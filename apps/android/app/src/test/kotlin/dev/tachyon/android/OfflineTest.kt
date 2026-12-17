@@ -311,3 +311,17 @@ class DownloaderTest {
         assertTrue(e is ApiException && e.status == 404)
     }
 }
+
+class OfflineSpaceTest {
+    @Test fun needsRoomPlusReserve() {
+        assertTrue(OfflineLogic.hasRoom(free = 5_000_000_000, needed = 1_000_000_000))
+        assertFalse(OfflineLogic.hasRoom(free = 1_100_000_000, needed = 1_000_000_000))
+        assertFalse(OfflineLogic.hasRoom(free = 500_000_000, needed = 1_000_000_000))
+        assertTrue(OfflineLogic.hasRoom(free = 0, needed = 0))
+    }
+
+    @Test fun messageSaysWhatToDo() {
+        val m = OfflineLogic.noRoomMessage(200_000_000, 2_000_000_000)
+        assertTrue(m.contains("2.0 GB") && m.contains("200.0 MB") && m.contains("Remove a download"))
+    }
+}

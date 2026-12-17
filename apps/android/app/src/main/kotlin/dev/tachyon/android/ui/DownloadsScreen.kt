@@ -153,7 +153,16 @@ fun DownloadAction(app: AppContainer, titleId: String, durationMs: Long?, positi
             selected = item != null,
         )
     }
-    if (ask) DownloadDialog(durationMs, originalBytes, settings?.downloadWifiOnly != false, onPick = { q -> scope.launch { app.offline.request(titleId, q, fileId, durationMs, positionMs) } }, onDismiss = { ask = false })
+    // On a TV the Downloads page is a few clicks away: say here when a download can't start (full disk, no server).
+    val tv = LocalIsTv.current
+    var failed by remember { mutableStateOf<String?>(null) }
+    failed?.let { msg ->
+        TDialog("Can't download this", { failed = null }) {
+            Text(msg, color = TColors.Muted2, fontSize = 14.sp)
+            TButton("OK", { failed = null }, primary = true)
+        }
+    }
+    if (ask) DownloadDialog(durationMs, originalBytes, settings?.downloadWifiOnly != false, onPick = { q -> scope.launch { app.offline.request(titleId, q, fileId, durationMs, positionMs); if (tv) failed = app.offline.lastError.value } }, onDismiss = { ask = false })
 }
 
 /** Plays a finished download from its local file with Media3: no network needed. */

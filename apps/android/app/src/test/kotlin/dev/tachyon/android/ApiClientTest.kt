@@ -113,6 +113,13 @@ class ApiClientTest {
         server.enqueue(ok("[]"))
         assertTrue(api.children("t1").isEmpty())
     }
+
+    @Test fun noServerYetFailsLikeALostConnection() = runBlocking {
+        conn = Conn("", null, null)
+        // the saved settings load a moment after start: a request before that must be an IOException (kept for later), not a crash
+        try { api.status(); fail() } catch (e: java.io.IOException) { assertEquals("No server set", e.message) }
+        assertEquals(0, server.requestCount)
+    }
 }
 
 class ApiClientV2Test {
@@ -235,4 +242,5 @@ class ApiClientV2Test {
             assertEquals(403, e.status); assertEquals("a limited profile can't change its PIN", e.message)
         }
     }
+
 }

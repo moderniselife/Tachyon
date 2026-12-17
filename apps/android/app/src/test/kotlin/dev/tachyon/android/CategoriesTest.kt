@@ -18,7 +18,10 @@ class CategoriesTest {
         )
         assertEquals(9, p.narrow.first().count)
         assertEquals(emptyList<Any>(), p.toRequest)
-        assertEquals("Crews and vaults. 42 titles in your library.", CategoryText.pageLine(p))
+        assertEquals("Crews and vaults. 42 in your library.", CategoryText.pageLine(p))
+        // the design's wording, with thousands marked on both numbers
+        val big = p.copy(libraryCount = 6311, requestCount = 7122, toRequest = listOf(dev.tachyon.android.data.RequestSuggestion(mediaType = "movie", tmdbId = 1, title = "Big")))
+        assertEquals("Crews and vaults. 6,311 in your library, 7,122 more you can ask for.", CategoryText.pageLine(big))
     }
 
     @Test

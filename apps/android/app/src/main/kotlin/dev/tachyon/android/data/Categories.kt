@@ -130,10 +130,10 @@ object CategoryText {
         "" to ""
     }
 
-    /** "Heist. 42 titles in your library, 18 more you can ask for." */
+    /** "Crews and vaults. 6,311 in your library, 7,122 more you can ask for." (the design's wording) */
     fun pageLine(p: CategoryPage): String {
         val asks = p.requestCount ?: 0
-        val more = if (asks > 0 && p.toRequest.isNotEmpty()) ", $asks more you can ask for" else ""
-        return "${p.description} ${p.libraryCount} ${if (p.libraryCount == 1) "title" else "titles"} in your library$more.".trim()
+        val more = if (asks > 0 && p.toRequest.isNotEmpty()) ", ${String.format(Locale.US, "%,d", asks)} more you can ask for" else ""
+        return "${p.description} ${String.format(Locale.US, "%,d", p.libraryCount)} in your library$more.".trim()
     }
 }

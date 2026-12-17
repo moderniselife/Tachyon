@@ -266,9 +266,11 @@ namespace Tachyon.Core.Tests.Home
         public void The_page_line_counts_titles_and_what_can_be_asked_for()
         {
             var p = TachyonJson.Deserialize<CategoryPage>(Fixture.Read("category_page.json"));
-            Assert.Equal("Plans, crews, and one last job. 42 titles in your library, 18 more you can ask for.", CategoryText.PageLine(p));
+            Assert.Equal("Plans, crews, and one last job. 42 in your library, 18 more you can ask for.", CategoryText.PageLine(p));
             p.ToRequest.Clear(); p.LibraryCount = 1; p.Description = "";
-            Assert.Equal("1 title in your library.", CategoryText.PageLine(p));
+            Assert.Equal("1 in your library.", CategoryText.PageLine(p));
+            p.LibraryCount = 6311; p.RequestCount = 7122; p.ToRequest.Add(new RequestSuggestion { Title = "Big" });
+            Assert.Equal("6,311 in your library, 7,122 more you can ask for.", CategoryText.PageLine(p));
         }
 
         [Fact]

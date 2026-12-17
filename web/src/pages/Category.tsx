@@ -1,6 +1,7 @@
+import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { mediaUrl } from '../api/client';
-import { useCategoryPage, type CategoryKind, type CategorySort } from '../api/categories';
+import { pageLine, useCategoryPage, type CategoryKind, type CategorySort } from '../api/categories';
 import { useCreateRequest } from '../api/requests';
 import { tmdbHref } from '../api/tmdb';
 import type { RequestSuggestion } from '../api/taste';
@@ -8,6 +9,7 @@ import { Art } from '../components/Art';
 import { kindYear, PosterCard, PosterSkeleton } from '../components/Cards';
 import { IconBack, IconChevronDown } from '../components/Icons';
 import { Menu } from '../components/Menu';
+import { useSettings, type Mode } from '../lib/settings';
 import { usePageTitle } from '../lib/usePageTitle';
 
 const SORTS: { id: CategorySort; label: string }[] = [
@@ -17,9 +19,8 @@ const SORTS: { id: CategorySort; label: string }[] = [
   { id: 'name', label: 'A to Z' },
 ];
 
-function plural(n: number, one: string, many: string) {
-  return `${n.toLocaleString()} ${n === 1 ? one : many}`;
-}
+/** How many posters show before "Show all": three rows on a phone (the design), two on a TV. */
+const FOLDED: Record<Mode, number> = { mobile: 9, desktop: 18, tv: 16 };
 
 /** A title the server doesn't have, with Request under it. */
 function ToRequest({ item }: { item: RequestSuggestion }) {
@@ -53,6 +54,10 @@ export default function Category() {
   const sort = (SORTS.find((s) => s.id === params.get('sort'))?.id ?? 'best') as CategorySort;
   const withChip = params.get('with');
   const q = useCategoryPage(id, kind, withChip, sort);
+  const { mode } = useSettings();
+  // a new filter or sort starts folded again
+  const [openFor, setOpenFor] = useState<string | null>(null);
+  const showAll = openFor === `${id}|${kind}|${withChip ?? ''}|${sort}`;
   const first = q.data?.pages[0];
   usePageTitle(first?.name ?? 'Category');
   const set = (k: string, v: string | null) => {
@@ -73,10 +78,8 @@ export default function Category() {
   const backdrop = items.find((t) => t.art.backdrop)?.art.backdrop;
   const wide = backdrop ? mediaUrl(backdrop, 1600) : null;
   const total = first?.libraryCount ?? 0;
-  const more = first?.requestCount ?? 0;
-  const counts = first
-    ? `${plural(total, 'title', 'titles')} in your library${more > 0 && (first.toRequest?.length ?? 0) > 0 ? `, ${more.toLocaleString()} more you can ask for` : ''}.`
-    : '';
+  const shown = showAll ? items : items.slice(0, FOLDED[mode]);
+  const folded = !showAll && total > shown.length;
   return (
     <div className="catp">
       {wide && <img className="catp-art" src={wide} alt="" />}
@@ -85,7 +88,7 @@ export default function Category() {
         <button type="button" className="catp-back focusable" aria-label="Back" onClick={() => navigate(-1)}><IconBack size={22} /></button>
         <header className="catp-head">
           <h1>{first?.name ?? ' '}</h1>
-          {first && <p>{first.description} {counts}</p>}
+          {first && <p>{pageLine(first)}</p>}
         </header>
         <div className="catp-filters">
           {!first?.only && (
@@ -125,11 +128,19 @@ export default function Category() {
           ) : items.length === 0 ? (
             <p className="empty">Nothing in your library fits{withChip ? ' with that filter' : ''} yet.</p>
           ) : (
-            <div className="catp-grid">{items.map((t) => <PosterCard key={t.id} item={t} badge={false} line={kindYear(t)} />)}</div>
+            <div className="catp-grid">{shown.map((t) => <PosterCard key={t.id} item={t} badge={false} line={kindYear(t)} />)}</div>
           )}
-          {q.hasNextPage && (
-            <button type="button" className="catp-more focusable" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>
-              {q.isFetchingNextPage ? 'Loading…' : total - items.length <= 200 ? `Show all ${total.toLocaleString()}` : 'Show more'}
+          {(folded || q.hasNextPage) && (
+            <button
+              type="button"
+              className="catp-more focusable"
+              disabled={q.isFetchingNextPage}
+              onClick={() => {
+                if (folded) setOpenFor(`${id}|${kind}|${withChip ?? ''}|${sort}`);
+                if (q.hasNextPage && (!folded || items.length < total)) void q.fetchNextPage();
+              }}
+            >
+              {q.isFetchingNextPage ? 'Loading…' : folded || total - items.length <= 200 ? `Show all ${total.toLocaleString('en-US')}` : 'Show more'}
             </button>
           )}
         </section>

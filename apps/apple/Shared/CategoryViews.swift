@@ -379,10 +379,14 @@ struct CategoryView: View {
     @State private var cursor: String?
     @State private var loadingMore = false
     @State private var asked: Set<String> = []
+    /// The library shows its first rows until "Show all" (the design: three rows on a phone).
+    @State private var showAll = false
 
     private static let sorts = [("best", "Best rated"), ("newest", "Newest"), ("added", "Recently added"), ("name", "A to Z")]
     private var items: [TitleCard] { (page.value?.items ?? []) + more }
-    private var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: Metrics.pick(8, pad: 14, tv: 24)), count: Metrics.isTV ? 7 : Metrics.isPad ? 5 : 3) }
+    private var columnCount: Int { Metrics.isTV ? 7 : Metrics.isPad ? 5 : 3 }
+    private var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: Metrics.pick(8, pad: 14, tv: 24)), count: columnCount) }
+    private var shown: [TitleCard] { showAll ? items : Array(items.prefix(columnCount * (Metrics.isPhone ? 3 : 2))) }
 
     var body: some View {
         ScrollView {
@@ -419,28 +423,28 @@ struct CategoryView: View {
                 .accessibilityHidden(true)
             }
         }
-        .ambientPage()
+        // the design's plain night page, not the blurred ambient art other pages use
+        .background(Palette.night.ignoresSafeArea())
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         #endif
-        .task(id: "\(id)|\(kind)|\(chip ?? "")|\(sort)") { await load() }
+        .task(id: "\(id)|\(kind)|\(chip ?? "")|\(sort)") { showAll = false; await load() }
     }
 
     private func header(_ p: CategoryPage) -> some View {
-        let asks = p.requestCount ?? 0
-        let more = asks > 0 && !p.toRequest.isEmpty ? ", \(asks) more you can ask for" : ""
-        return VStack(alignment: .leading, spacing: Metrics.pick(8, tv: 14)) {
+        VStack(alignment: .leading, spacing: Metrics.pick(8, tv: 14)) {
             Text(p.name)
                 .display(Metrics.pick(34, pad: 46, tv: 80), weight: 700, scaled: true)
                 .foregroundStyle(Palette.ink)
                 .accessibilityAddTraits(.isHeader)
-            Text("\(p.description) \(p.libraryCount) \(p.libraryCount == 1 ? "title" : "titles") in your library\(more).")
+            Text(CategoryText.pageLine(p))
                 .bodyText(Metrics.pick(14, tv: 24))
                 .foregroundStyle(Palette.ink.opacity(0.75))
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.top, Metrics.pick(150, pad: 190, tv: 240))
+        // the design puts the name 198pt from the top of the screen; the scroll view starts under the bar
+        .padding(.top, Metrics.pick(96, pad: 150, tv: 240))
     }
 
     private func filters(_ p: CategoryPage) -> some View {
@@ -501,8 +505,8 @@ struct CategoryView: View {
                 Text("Nothing in your library fits\(chip == nil ? "" : " with that filter") yet.")
                     .bodyText(Metrics.pick(14, tv: 22)).foregroundStyle(Palette.ink2)
             } else {
-                LazyVGrid(columns: columns, alignment: .leading, spacing: Metrics.pick(12, tv: 30)) {
-                    ForEach(items) { t in
+                LazyVGrid(columns: columns, alignment: .leading, spacing: Metrics.pick(10, tv: 30)) {
+                    ForEach(shown) { t in
                         // the poster carries the name; under it just "Series · 2024" (the design)
                         NavigationLink(value: Route.title(t.id)) {
                             VStack(alignment: .leading, spacing: 6) {
@@ -518,11 +522,19 @@ struct CategoryView: View {
                     }
                 }
             }
-            if cursor != nil {
-                Button { Task { await loadMore() } } label: {
-                    Text(loadingMore ? "Loading\u{2026}" : p.libraryCount - items.count <= 200 ? "Show all \(p.libraryCount)" : "Show more")
+            let folded = !showAll && p.libraryCount > shown.count
+            if folded || cursor != nil {
+                Button {
+                    if folded { showAll = true; if items.count < p.libraryCount { Task { await loadMore() } } } else { Task { await loadMore() } }
+                } label: {
+                    Text(loadingMore ? "Loading\u{2026}" : folded || p.libraryCount - items.count <= 200 ? "Show all \(p.libraryCount.formatted())" : "Show more")
+                        .bodyText(Metrics.pick(14, tv: 22), weight: 600)
+                        .foregroundStyle(Palette.ink)
+                        .padding(.horizontal, Metrics.pick(18, tv: 30))
+                        .padding(.vertical, Metrics.pick(10, tv: 16))
+                        .background(Color.white.opacity(0.09), in: Capsule())
                 }
-                .buttonStyle(SecondaryButtonStyle())
+                .buttonStyle(FocusRingStyle(radius: 24))
                 .disabled(loadingMore)
                 .frame(maxWidth: .infinity)
             }
@@ -543,16 +555,24 @@ struct CategoryView: View {
                             NavigationLink(value: Route.tmdbTitle(mediaType: r.mediaType, tmdbId: r.tmdbId)) {
                                 ArtView(art: Art(poster: r.poster, backdrop: nil, thumb: nil, bg: "#1C1F27", ink: "#F2F3F5"), title: r.title, shape: .poster, pixelWidth: 340)
                                     .frame(width: Metrics.pick(112, tv: 200), height: Metrics.pick(168, tv: 300))
-                                    .clipShape(RoundedRectangle(cornerRadius: Radius.poster, style: .continuous))
+                                    .clipShape(RoundedRectangle(cornerRadius: Metrics.pick(7, tv: 10), style: .continuous))
                                     .opacity(0.88)
                             }
-                            .buttonStyle(FocusRingStyle(radius: Radius.poster))
+                            .buttonStyle(FocusRingStyle(radius: Metrics.pick(7, tv: 10)))
                             .accessibilityLabel("\(r.title), not on the server")
                             Text(r.title).bodyText(Metrics.pick(12.5, tv: 20), weight: 600).foregroundStyle(Palette.ink).lineLimit(1)
                             let done = r.requested || asked.contains(r.id)
-                            Button(done ? "Requested" : "Request") { Task { await request(r) } }
-                                .buttonStyle(SecondaryButtonStyle())
-                                .disabled(done)
+                            // the design's light, full-width button
+                            Button { Task { await request(r) } } label: {
+                                Text(done ? "Requested" : "Request")
+                                    .bodyText(Metrics.pick(13, tv: 20), weight: 600)
+                                    .foregroundStyle(done ? Palette.ink : Palette.night)
+                                    .frame(maxWidth: .infinity, minHeight: Metrics.pick(32, tv: 52))
+                                    .background(done ? Color.white.opacity(0.09) : Palette.ink, in: Capsule())
+                            }
+                            .buttonStyle(FocusRingStyle(radius: Metrics.pick(16, tv: 26)))
+                            .disabled(done)
+                            .accessibilityLabel(done ? "\(r.title): requested" : "Request \(r.title)")
                         }
                         .frame(width: Metrics.pick(112, tv: 200))
                     }

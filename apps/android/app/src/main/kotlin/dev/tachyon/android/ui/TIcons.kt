@@ -31,6 +31,7 @@ object TIcons {
     val Mine = icon("mine", "M12 4a4 4 0 1 1 0 8a4 4 0 1 1 0-8z", "M4 21c1-4 4-6 8-6s7 2 8 6")
     val Search = icon("search", "M11 4a7 7 0 1 1 0 14a7 7 0 1 1 0-14z", "M20 20l-4-4")
     val Chevron = icon("chevron", "M9 6l6 6-6 6")
+    val Back = icon("back", "M15 5l-7 7 7 7")
     val Down = icon("down", "M6 9l6 6 6-6")
     val Download = icon("download", "M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14")
     val Settings = icon("settings", "M12 9a3 3 0 1 1 0 6a3 3 0 1 1 0-6z", "M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2")

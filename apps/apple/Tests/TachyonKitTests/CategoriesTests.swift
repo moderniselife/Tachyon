@@ -66,4 +66,14 @@ final class MusicPageTests: XCTestCase {
         XCTAssertEqual(p.albums.first?.inLibrary, true)
         XCTAssertEqual(p.singles, [])
     }
+
+    func testPageLine() throws {
+        let p = try JSONDecoder().decode(CategoryPage.self, from: Data("""
+        {"id":"crime","name":"Crime","description":"Crews and vaults.","libraryCount":6311,"requestCount":7122,
+         "toRequest":[{"mediaType":"movie","tmdbId":1,"title":"Big"}]}
+        """.utf8))
+        XCTAssertEqual(CategoryText.pageLine(p), "Crews and vaults. 6,311 in your library, 7,122 more you can ask for.")
+        let none = try JSONDecoder().decode(CategoryPage.self, from: Data(#"{"id":"x","name":"X","description":"Crews.","libraryCount":42}"#.utf8))
+        XCTAssertEqual(CategoryText.pageLine(none), "Crews. 42 in your library.")
+    }
 }

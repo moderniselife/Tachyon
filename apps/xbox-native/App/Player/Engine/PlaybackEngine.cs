@@ -13,6 +13,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Tachyon.Core;
 using Tachyon.Core.Playback;
+using Tachyon.Core.PlayerUi;
 using Windows.Media.Core;
 using Windows.Media.Playback;
 using Windows.Media.Streaming.Adaptive;
@@ -83,6 +84,20 @@ namespace Tachyon.XboxNative.Player.Engine
         string _offlinePath;                 // set while a download from this device plays (no server session then)
         readonly Dictionary<int, string> _localSubs = new Dictionary<int, string>();
 
+        // A YouTube video or an audiobook (not titles from the library): they have no play session of their own as titles do, so the session
+        // the screen sees is made up from them, and the engine reports their progress and gives their stream back itself.
+        readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
+        string _externalKind;                // PlayerSources.KindYouTube / KindAudiobook, else null
+        string _ytSessionId;                 // the server's stream for a YouTube video: stopped when it is closed
+        YouTubeVideo _yt;
+        bool _ytLive;
+        BookDetail _book;
+        List<BookPart> _parts;
+        MediaPlaybackList _bookList;
+        long _pendingOffsetMs = -1;          // where to go inside a part once it has opened
+        long _lastExternalReportMs;
+        bool _externalEnded;
+
         public PlaybackEngine(ApiClient api)
         {
             _api = api;
@@ -107,11 +122,22 @@ namespace Tachyon.XboxNative.Player.Engine
         /// <summary>A plain-language reason when State is Failed.</summary>
         public string FailureMessage { get; private set; }
 
-        public long PositionMs { get { return _mp == null ? 0 : (long)_mp.PlaybackSession.Position.TotalMilliseconds; } }
+        public long PositionMs
+        {
+            get
+            {
+                if (_mp == null) return 0;
+                var p = (long)_mp.PlaybackSession.Position.TotalMilliseconds;
+                // an audiobook is several files: the place is where the listener is in the whole book
+                if (_bookList != null && _parts != null) return BookLogic.Global(_parts, (int)_bookList.CurrentItemIndex, p);
+                return p;
+            }
+        }
         public long DurationMs
         {
             get
             {
+                if (_bookList != null && _session != null && _session.DurationMs.HasValue) return _session.DurationMs.Value;
                 if (_mp != null)
                 {
                     var d = _mp.PlaybackSession.NaturalDuration.TotalMilliseconds;
@@ -120,6 +146,14 @@ namespace Tachyon.XboxNative.Player.Engine
                 return _session != null && _session.DurationMs.HasValue ? _session.DurationMs.Value : 0;
             }
         }
+        /// <summary>A YouTube video is playing (or was asked for).</summary>
+        public bool IsYouTube { get { return _externalKind == PlayerSources.KindYouTube; } }
+        /// <summary>An audiobook is playing (or was asked for).</summary>
+        public bool IsAudiobook { get { return _externalKind == PlayerSources.KindAudiobook; } }
+        /// <summary>A live YouTube stream: nothing to seek.</summary>
+        public bool LiveStream { get { return _ytLive; } }
+        /// <summary>The YouTube video that plays (its channel, for the Channel chip); null for anything else.</summary>
+        public YouTubeVideo YouTube { get { return _yt; } }
         public bool IsPaused { get { return State == PlayerState.Paused; } }
         public bool IsBuffering { get { return State == PlayerState.Buffering || State == PlayerState.Opening; } }
 
@@ -218,21 +252,27 @@ namespace Tachyon.XboxNative.Player.Engine
         }
 
         /// <summary>Everything after the media source exists: the player, the events, the default subtitles. Shared by streams and downloads.</summary>
-        async Task BeginAsync(PlaySession session, MediaSource source, OpenOptions options, int gen)
+        async Task BeginAsync(PlaySession session, MediaSource source, OpenOptions options, int gen, MediaPlaybackList list = null)
         {
             _session = session;
             _nextUp.Capture(session);
             _startAtOpen = options.StartMs.HasValue ? options.StartMs.Value : PlaybackLogic.ResumeAt(session.StartMs, session.DurationMs);
-            _item = new MediaPlaybackItem(source);
-            var meta = _item.GetDisplayProperties();
-            meta.Type = Windows.Media.MediaPlaybackType.Video;
-            meta.VideoProperties.Title = session.Title.Title ?? "";
-            meta.VideoProperties.Subtitle = session.Title.ShowTitle ?? "";
-            _item.ApplyDisplayProperties(meta);
-            // The app draws subtitles itself (so they can be moved in time and styled); keep the system from drawing any.
-            _item.TimedMetadataTracksChanged += (it, a) => DisableSystemSubtitles(it);
+            _lastExternalReportMs = _clock.ElapsedMilliseconds;
+            _externalEnded = false;
+            if (list == null)
+            {
+                _item = new MediaPlaybackItem(source);
+                var meta = _item.GetDisplayProperties();
+                meta.Type = Windows.Media.MediaPlaybackType.Video;
+                meta.VideoProperties.Title = session.Title.Title ?? "";
+                meta.VideoProperties.Subtitle = session.Title.ShowTitle ?? (_externalKind != null ? session.Title.Code : null) ?? "";
+                _item.ApplyDisplayProperties(meta);
+                // The app draws subtitles itself (so they can be moved in time and styled); keep the system from drawing any.
+                _item.TimedMetadataTracksChanged += (it, a) => DisableSystemSubtitles(it);
+            }
+            else _item = null;
 
-            var mp = new MediaPlayer { AutoPlay = true, Source = _item };
+            var mp = new MediaPlayer { AutoPlay = true, Source = list != null ? (IMediaPlaybackSource)list : _item };
             mp.PlaybackSession.PlaybackRate = Speed;
             if (session.Loudness != null && session.Loudness.GainDb < 0) mp.Volume = Math.Max(0.05, Math.Min(1.0, Math.Pow(10, session.Loudness.GainDb / 20)));
             mp.MediaOpened += (s, a) => OnUi(() => OnOpened(s));
@@ -256,6 +296,105 @@ namespace Tachyon.XboxNative.Player.Engine
                 var def = session.Subtitles.FirstOrDefault(t => t.IsDefault);
                 if (def != null) await LoadSubtitleAsync(def, gen);
             }
+        }
+
+        /// <summary>
+        /// Plays a YouTube video or a title's trailer (POST /youtube/videos/{id}/play). It reports its place every 15 s and on pause,
+        /// and gives the stream back when closed. Never throws: failures become State Failed. startS: carry on from here (a restart).
+        /// </summary>
+        public async Task OpenYouTubeAsync(string videoId, double? startS = null)
+        {
+            var gen = ++_openGeneration;
+            await CloseCurrentAsync(false);
+            _queueId = null;
+            SubtitleOffsetMs = 0;
+            _titleId = videoId;
+            _audioIndex = null;
+            _burnedSubtitleIndex = null;
+            SetState(PlayerState.Opening);
+            FailureMessage = null;
+            try
+            {
+                var p = await _api.YouTubePlayAsync(videoId, false, startS);
+                if (gen != _openGeneration) { Quietly(_api.YouTubeStopAsync(p.Id)); return; }
+                _ytSessionId = p.Id;
+                _yt = p.Video;
+                _ytLive = p.Live;
+                _externalKind = PlayerSources.KindYouTube;
+                // the session id in the address is its credential; Urls.Media adds the token only for the person's own server
+                var uri = new Uri(Urls.Media(_api.BaseUrl, p.HlsUrl, _api.PlaybackToken) ?? p.HlsUrl);
+                var made = await AdaptiveMediaSource.CreateFromUriAsync(uri);
+                if (gen != _openGeneration) return;   // the newer open (or the stop) gives this session back
+                if (made.Status != AdaptiveMediaSourceCreationStatus.Success) { Fail("The video could not be opened (" + made.Status + ")."); return; }
+                var session = new PlaySession { Id = "", Title = PlayerSources.YouTubeItem(p), Method = "hls", DurationMs = p.DurationMs, Ready = true };
+                await BeginAsync(session, MediaSource.CreateFromAdaptiveMediaSource(made.MediaSource), new OpenOptions { StartMs = 0, AutoSubtitles = false }, gen);
+            }
+            catch (OperationCanceledException) { if (gen == _openGeneration) Fail("The server took too long to start this. Try again."); }
+            catch (Exception e) { if (gen == _openGeneration) Fail(e is ApiException || e is PlaybackApiException ? e.Message : Friendly.Message(e)); }
+        }
+
+        /// <summary>
+        /// Plays an audiobook: its parts one after the other (the position and length are those of the whole book), from startMs.
+        /// It saves its place every 15 s, on pause and when closed. Never throws: failures become State Failed.
+        /// </summary>
+        public async Task OpenAudiobookAsync(BookDetail book, long startMs)
+        {
+            var gen = ++_openGeneration;
+            await CloseCurrentAsync(false);
+            _queueId = null;
+            SubtitleOffsetMs = 0;
+            _titleId = book.Id;
+            _audioIndex = null;
+            _burnedSubtitleIndex = null;
+            SetState(PlayerState.Opening);
+            FailureMessage = null;
+            try
+            {
+                var parts = BookLogic.Parts(book);
+                if (parts.Count == 0) { Fail("This audiobook has no audio to play yet."); return; }
+                var list = new MediaPlaybackList { AutoRepeatEnabled = false };
+                foreach (var part in parts)
+                {
+                    // a part is on the person's own server: Urls.Media adds the token only there
+                    var address = Urls.Media(_api.BaseUrl, part.Url, _api.PlaybackToken);
+                    Uri uri;
+                    if (address == null || !Uri.TryCreate(address, UriKind.Absolute, out uri)) { Fail("This audiobook could not be opened."); return; }
+                    list.Items.Add(new MediaPlaybackItem(MediaSource.CreateFromUri(uri)));
+                }
+                int index; long offset;
+                BookLogic.Locate(parts, startMs, out index, out offset);
+                list.StartingItem = list.Items[index];
+                list.CurrentItemChanged += (s, a) => OnUi(() => { if (ReferenceEquals(s, _bookList)) ApplyPendingOffset(); });
+                var total = PlayerSources.BookTotal(book, parts);
+                _book = book;
+                _parts = parts;
+                _bookList = list;
+                _pendingOffsetMs = offset;
+                _externalKind = PlayerSources.KindAudiobook;
+                var session = new PlaySession
+                {
+                    Id = "", Title = PlayerSources.BookItem(book, total), Method = "direct", DurationMs = total, Ready = true,
+                    Chapters = PlayerSources.BookChapters(book, total),
+                };
+                await BeginAsync(session, null, new OpenOptions { StartMs = 0, AutoSubtitles = false }, gen, list);
+            }
+            catch (Exception e) { if (gen == _openGeneration) Fail("Could not play this audiobook: " + e.Message); }
+        }
+
+        void ApplyPendingOffset()
+        {
+            if (_mp == null || _pendingOffsetMs < 0) return;
+            var at = _pendingOffsetMs;
+            _pendingOffsetMs = -1;
+            if (at > 0) _mp.PlaybackSession.Position = TimeSpan.FromMilliseconds(at);
+        }
+
+        /// <summary>Previous (-1) or next (+1) chapter of an audiobook; with no chapters its audio files stand in.</summary>
+        public void StepChapter(int direction)
+        {
+            if (_book == null || _parts == null) return;
+            var to = PlayerSources.ChapterTarget(_parts, _book.Chapters, PositionMs, direction);
+            if (to.HasValue) SeekTo(to.Value);
         }
 
         /// <summary>
@@ -310,6 +449,7 @@ namespace Tachyon.XboxNative.Player.Engine
         void OnOpened(MediaPlayer mp)
         {
             if (mp != _mp) return;
+            if (_bookList != null) { ApplyPendingOffset(); return; }
             if (_startAtOpen > 0) { mp.PlaybackSession.Position = TimeSpan.FromMilliseconds(_startAtOpen); _startAtOpen = 0; }
             SelectAudioOnItem();
         }
@@ -343,6 +483,7 @@ namespace Tachyon.XboxNative.Player.Engine
             var s = _session;
             var dur = DurationMs;
             if (Remote(s)) Quietly(_api.PlaybackStopAsync(s.Id, dur));
+            if (_externalKind != null) { ReportExternal(true); _externalEnded = true; }
             _session = null;
             Ended?.Invoke();
         }
@@ -380,10 +521,17 @@ namespace Tachyon.XboxNative.Player.Engine
         /// <summary>Jump to a position (clamped). User-driven: raises UserCommanded.</summary>
         public void SeekTo(long positionMs)
         {
-            if (_mp == null) return;
+            if (_mp == null || _ytLive) return;
             var d = DurationMs;
             var p = Math.Max(0, d > 0 ? Math.Min(positionMs, d) : positionMs);
-            _mp.PlaybackSession.Position = TimeSpan.FromMilliseconds(p);
+            if (_bookList != null && _parts != null)
+            {
+                int index; long offset;
+                BookLogic.Locate(_parts, p, out index, out offset);
+                if (index == (int)_bookList.CurrentItemIndex) _mp.PlaybackSession.Position = TimeSpan.FromMilliseconds(offset);
+                else { _pendingOffsetMs = offset; _bookList.MoveTo((uint)index); }
+            }
+            else _mp.PlaybackSession.Position = TimeSpan.FromMilliseconds(p);
             UserCommanded?.Invoke(new UserCommand { Kind = UserCommandKind.Seek, PositionMs = p });
             UpdateCuesAndSkip();
         }
@@ -595,7 +743,7 @@ namespace Tachyon.XboxNative.Player.Engine
         /// <summary>Starts a new session for the same title at the current place (audio / picture subtitle / version changes).</summary>
         async Task ReloadAsync(SubtitleTrack textSubtitle = null, string fileId = null)
         {
-            if (_offlinePath != null) return;   // a download is one file: nothing to start again
+            if (_offlinePath != null || _externalKind != null) return;   // a download, a video from YouTube or a book is one stream: nothing to start again
             var titleId = _titleId;
             var pos = PositionMs;
             var opts = new OpenOptions
@@ -627,8 +775,19 @@ namespace Tachyon.XboxNative.Player.Engine
             UpdateCuesAndSkip();
             if (State == PlayerState.Playing)
             {
-                var now = Environment.TickCount;
-                if (now - _lastProgressAt >= PlaybackLogic.ProgressIntervalMs || _lastProgressAt == 0) { _lastProgressAt = now; SendProgress(false); }
+                if (_externalKind != null)
+                {
+                    // a video or a book reports every 15 s
+                    var due = _externalKind == PlayerSources.KindYouTube
+                        ? YouTubePlayback.ReportDue(_clock.ElapsedMilliseconds, _lastExternalReportMs, true, _ytLive)
+                        : BookLogic.SaveDue(_clock.ElapsedMilliseconds, _lastExternalReportMs, true);
+                    if (due) ReportExternal(false);
+                }
+                else
+                {
+                    var now = Environment.TickCount;
+                    if (now - _lastProgressAt >= PlaybackLogic.ProgressIntervalMs || _lastProgressAt == 0) { _lastProgressAt = now; SendProgress(false); }
+                }
             }
         }
 
@@ -645,8 +804,37 @@ namespace Tachyon.XboxNative.Player.Engine
             }
         }
 
+        /// <summary>
+        /// Tells the server where a YouTube video or an audiobook is (the video's seconds, the book's place in the whole book), or that it
+        /// is over (atEnd: watched, finished). A failure is nobody's business: the next report tries again.
+        /// </summary>
+        void ReportExternal(bool atEnd)
+        {
+            if (_externalKind == null || _mp == null && !atEnd) return;
+            _lastExternalReportMs = _clock.ElapsedMilliseconds;
+            if (_externalKind == PlayerSources.KindYouTube)
+            {
+                if (_ytLive || _titleId == null) return;
+                var d = DurationMs;
+                double? durS = d > 0 ? (double?)(d / 1000.0) : null;
+                double pos;
+                if (atEnd) { var e = YouTubePlayback.EndedPosition(durS); if (!e.HasValue) return; pos = e.Value; }
+                else pos = PositionMs / 1000.0;
+                if (pos <= 0) return;
+                Quietly(_api.YouTubeProgressAsync(_titleId, pos, durS));
+            }
+            else if (_book != null)
+            {
+                var total = DurationMs;
+                var at = atEnd ? total : PositionMs;
+                if (at <= 0 && !atEnd) return;
+                Quietly(_api.SaveBookProgressAsync(_book.Id, at, atEnd ? 1.0 : BookLogic.Percent(at, total), atEnd ? (bool?)true : null));
+            }
+        }
+
         void SendProgress(bool paused)
         {
+            if (_externalKind != null) { if (!_externalEnded) ReportExternal(false); return; }
             var s = _session;
             if (!Remote(s) || _mp == null) return;
             Quietly(_api.PlaybackProgressAsync(s.Id, PositionMs, paused));
@@ -665,8 +853,11 @@ namespace Tachyon.XboxNative.Player.Engine
         async Task CloseCurrentAsync(bool final)
         {
             _tick.Stop();
+            if (_externalKind != null && !_externalEnded) ReportExternal(false);   // keeps the place before the player goes
             var s = _session;
             var pos = PositionMs;
+            var yt = _ytSessionId;
+            ForgetExternal();
             _session = null;
             _offlinePath = null;
             _nextUp.Clear();
@@ -677,6 +868,23 @@ namespace Tachyon.XboxNative.Player.Engine
             {
                 try { await _api.PlaybackStopAsync(s.Id, pos); } catch (Exception) { /* the server times idle sessions out */ }
             }
+            if (yt != null)
+            {
+                try { await _api.YouTubeStopAsync(yt); } catch (Exception) { /* the server times idle streams out */ }
+            }
+        }
+
+        void ForgetExternal()
+        {
+            _externalKind = null;
+            _ytSessionId = null;
+            _yt = null;
+            _ytLive = false;
+            _book = null;
+            _parts = null;
+            _bookList = null;
+            _pendingOffsetMs = -1;
+            _externalEnded = false;
         }
 
         void TearDownPlayer()
@@ -695,12 +903,16 @@ namespace Tachyon.XboxNative.Player.Engine
             _disposed = true;
             _openGeneration++;
             _tick.Stop();
+            if (_externalKind != null && !_externalEnded) ReportExternal(false);
             var s = _session;
             var pos = PositionMs;
+            var yt = _ytSessionId;
+            ForgetExternal();
             _session = null;
             _nextUp.Clear();
             TearDownPlayer();
             if (Remote(s)) Quietly(_api.PlaybackStopAsync(s.Id, pos));
+            if (yt != null) Quietly(_api.YouTubeStopAsync(yt));
         }
 
         // ---------- helpers ----------

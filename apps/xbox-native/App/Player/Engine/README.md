@@ -44,6 +44,14 @@ await engine.OpenAsync(titleId, new OpenOptions { FileId = pickedVersion });
   (a new session shows the new track).
 - Stop: `await engine.StopAsync()` when leaving (saves the place). Progress goes every 5 s while playing and on pause.
 
+## YouTube and audiobooks
+
+The same engine plays them, so the player screen is one screen for everything: `await engine.OpenYouTubeAsync(videoId, startS)`
+(POST /youtube/videos/{id}/play; also a title's trailer) and `await engine.OpenAudiobookAsync(book, startMs)` (the parts in order;
+`PositionMs` and `DurationMs` are those of the whole book; `StepChapter(+-1)`). Their `Session` is made up from them (`PlayerSources`
+in Core), `IsYouTube` / `IsAudiobook` / `LiveStream` tell the screen which it is, and the engine reports their progress every 15 s,
+on pause and when closed, and gives a YouTube stream back (`/youtube/sessions/{id}/stop`) itself.
+
 ## Watch party
 
 `PartySession(api, new EnginePartyPlayer(engine), party)`; `RunAsync(token)` polls every 2 s from the UI thread.
@@ -52,7 +60,7 @@ Forward `engine.UserCommanded` to `LocalControlAsync` (see the comment in `Engin
 
 ## Not done here
 
-Live TV and YouTube sessions (other routes), loudness leveling beyond the volume factor set per title, cast, picture-in-picture,
+loudness leveling beyond the volume factor set per title, cast, picture-in-picture,
 downloads/offline playback.
 
 ## For whoever owns the base `ApiClient`

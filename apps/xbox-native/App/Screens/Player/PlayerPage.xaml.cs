@@ -49,6 +49,17 @@ namespace Tachyon.XboxNative.Player
         /// <summary>A finished download from this device: no play session on the server.</summary>
         bool IsOffline { get { return args != null && !string.IsNullOrEmpty(args.OfflineJobId); } }
         long lastOfflineSaveMs;
+        /// <summary>A YouTube video (or a trailer): the same player, its own stream.</summary>
+        bool IsYouTube { get { return args != null && !string.IsNullOrEmpty(args.YouTubeId); } }
+        /// <summary>An audiobook: the parts one after another, the cover instead of a picture.</summary>
+        bool IsBook { get { return args != null && !string.IsNullOrEmpty(args.BookId); } }
+        /// <summary>Not a title from the library (so no tracks, versions, subtitles, trickplay or watch party).</summary>
+        bool IsExternal { get { return IsYouTube || IsBook; } }
+        /// <summary>Nothing to scrub or seek: a live channel or a live YouTube stream.</summary>
+        bool NoSeek { get { return IsLive || (engine != null && engine.LiveStream); } }
+        BookDetail book;
+        string lastSubheading;
+        readonly Grid cover = new Grid { Width = 420, Height = 630, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 120), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
 
         // the layers over the video
         readonly Grid surface = new Grid { Background = new SolidColorBrush(Windows.UI.Colors.Transparent) };
@@ -102,6 +113,7 @@ namespace Tachyon.XboxNative.Player
 
         void BuildLayers()
         {
+            Root.Children.Add(cover);
             Root.Children.Add(surface);
             Root.Children.Add(subtitles);
             Root.Children.Add(spinner);
@@ -134,8 +146,8 @@ namespace Tachyon.XboxNative.Player
             chrome.BackClicked += Leave;
             chrome.PlayPauseClicked += () => { if (engine != null) engine.TogglePlayPause(); Poke(); };
             chrome.SeekByClicked += d => { if (engine != null) engine.SeekBy(d); Poke(); };
-            chrome.PreviousClicked += async () => { if (engine != null) await engine.PreviousAsync(); };
-            chrome.NextClicked += async () => await AdvanceAsync();
+            chrome.PreviousClicked += async () => { if (IsBook) { if (engine != null) engine.StepChapter(-1); Poke(); } else if (engine != null) await engine.PreviousAsync(); };
+            chrome.NextClicked += async () => { if (IsBook) { if (engine != null) engine.StepChapter(1); Poke(); } else await AdvanceAsync(); };
             chrome.Scrubber.SeekRequested += ms => { if (engine != null) engine.SeekTo(ms); Poke(); };
 
             skipButton.Click += async (s, e) => { if (engine != null) await engine.PerformSkipAsync(); Poke(); };
@@ -218,6 +230,8 @@ namespace Tachyon.XboxNative.Player
                     await engine.OpenChannelAsync(args.ChannelId);
                     return;
                 }
+                if (IsYouTube) { lastTitleId = args.YouTubeId; await engine.OpenYouTubeAsync(args.YouTubeId, null); return; }
+                if (IsBook) { await StartBookAsync(null); return; }
                 var opts = new OpenOptions { StartMs = args.StartMs, FileId = args.FileId, AudioIndex = args.AudioIndex, SubtitleIndex = args.SubtitleIndex };
                 Party joined = null;
                 if (!string.IsNullOrEmpty(args.PartyCode))
@@ -246,6 +260,21 @@ namespace Tachyon.XboxNative.Player
                 if (prefs != null) preferredSubtitleLanguage = prefs.SubtitleLanguage;
             }
             catch (Exception) { /* Find subtitles just stays hidden */ }
+        }
+
+        /// <summary>Opens the audiobook at where this profile left off (or at startMs), with its cover behind the controls.</summary>
+        async Task StartBookAsync(long? startMs)
+        {
+            if (book == null) book = await api.BookAsync(args.BookId);
+            if (gone) return;
+            if (book == null) { status.Show("That audiobook can't be found."); return; }
+            lastTitleId = book.Id;
+            var art = book.Art;
+            cover.Children.Clear();
+            cover.Children.Add(new ArtBox { ImageUrl = Tachyon.XboxNative.LibraryScreens.CardItem.Media(art == null ? null : (art.Poster ?? art.Thumb), 640), Bg = art == null ? null : art.Bg, Title = book.Title, TitleSize = 28, DecodeWidth = 640 });
+            RoundedClip.Apply(cover, 18);
+            cover.Visibility = Visibility.Visible;
+            await engine.OpenAudiobookAsync(book, startMs ?? args.StartMs ?? BookLogic.ResumeMs(book));
         }
 
         /// <summary>Plays a finished download from the device's folder, where the viewer left off.</summary>
@@ -303,14 +332,15 @@ namespace Tachyon.XboxNative.Player
             lastItem = s.Title;
 
             chrome.Heading = PlayerHeading.Heading(s.Title);
-            chrome.Subheading = IsLive ? "Live" : PlayerHeading.Subheading(s.Title);
-            chrome.ShowScrubber = !IsLive;
-            chrome.ShowSeekButtons = !IsLive;
-            chrome.ShowPrevious = args.Queue != null;
-            chrome.ShowNext = HasNextPage;
+            lastSubheading = IsLive ? "Live" : (IsExternal ? PlayerSources.Subheading(s.Title, s.Chapters, engine.PositionMs) : PlayerHeading.Subheading(s.Title));
+            chrome.Subheading = lastSubheading;
+            chrome.ShowScrubber = !NoSeek;
+            chrome.ShowSeekButtons = !NoSeek;
+            chrome.ShowPrevious = args.Queue != null || IsBook;
+            chrome.ShowNext = HasNextPage || IsBook;
             chrome.Scrubber.Chapters = s.Chapters;
             SetTrickplay(s.Trickplay);
-            if (s.Trickplay == null && !IsLive && !IsOffline) { var _ = LoadTrickplayAsync(s.Title.Id); }
+            if (s.Trickplay == null && !IsLive && !IsOffline && !IsExternal) { var _ = LoadTrickplayAsync(s.Title.Id); }
             RefreshChips();
             UpdateNextCard();
             Poke();
@@ -346,6 +376,12 @@ namespace Tachyon.XboxNative.Player
         {
             if (gone) return;
             lastPos = pos;
+            if (IsBook && engine != null && engine.Session != null)
+            {
+                // the line under the heading is the chapter that is playing
+                var line = PlayerSources.Subheading(engine.Session.Title, engine.Session.Chapters, pos);
+                if (line != lastSubheading) { lastSubheading = line; chrome.Subheading = line; }
+            }
             if (IsOffline && clock.ElapsedMilliseconds - lastOfflineSaveMs > 5000) { lastOfflineSaveMs = clock.ElapsedMilliseconds; SaveOfflinePlace(false); }
             if (controls.Visible) chrome.SetClock(pos, dur);
         }
@@ -491,6 +527,13 @@ namespace Tachyon.XboxNative.Player
             if (engine == null) return;
             if (IsLive) { await engine.OpenChannelAsync(args.ChannelId); return; }
             if (IsOffline) { await StartOfflineAsync(); return; }
+            if (IsYouTube)
+            {
+                // a live stream starts at the live edge; a video carries on from where it was (the server cuts the stream there)
+                await engine.OpenYouTubeAsync(args.YouTubeId, !engine.LiveStream && startMs.HasValue && startMs.Value > 0 ? (double?)(startMs.Value / 1000.0) : null);
+                return;
+            }
+            if (IsBook) { await StartBookAsync(startMs ?? (lastPos > 0 ? (long?)lastPos : null)); return; }
             var id = lastTitleId ?? args.TitleId;
             if (string.IsNullOrEmpty(id)) return;
             await engine.OpenAsync(id, new OpenOptions { StartMs = startMs });
@@ -635,7 +678,7 @@ namespace Tachyon.XboxNative.Player
         /// <summary>A seek from the keys while the controls are hidden: a small note says how far and where.</summary>
         void Seek(long deltaMs)
         {
-            if (engine == null || IsLive) return;
+            if (engine == null || NoSeek) return;
             var target = PlaybackLogic.Seek(engine.PositionMs, deltaMs, engine.DurationMs);
             engine.SeekBy(deltaMs);
             toast.Show((deltaMs > 0 ? "+" : "−") + (Math.Abs(deltaMs) / 1000).ToString(CultureInfo.InvariantCulture) + " s · " + PlayerClock.Format(target), 900);
@@ -686,6 +729,18 @@ namespace Tachyon.XboxNative.Player
             chrome.TopChips.Children.Clear();
             var s = engine == null ? null : engine.Session;
             if (s == null || IsLive) return; // a channel has no tracks to choose, chapters or versions (Live TV has its own party later)
+            if (IsYouTube)
+            {
+                // a video's channel (Android's YouTube player has the same chip)
+                var channel = engine.YouTube == null ? null : engine.YouTube.ChannelId;
+                if (!string.IsNullOrEmpty(channel)) AddChip("Channel", () => ShellPage.Current.Go(RouteTable.YouTubeChannel, channel));
+                return;
+            }
+            if (IsBook)
+            {
+                if (s.Chapters.Count > 1) AddChip("Chapters", OpenChaptersMenu);
+                return;
+            }
             AddChip("Audio", OpenAudioMenu);
             AddChip("Subtitles", OpenSubtitleMenu);
             if (s.Chapters.Count > 1) AddChip("Chapters", OpenChaptersMenu);

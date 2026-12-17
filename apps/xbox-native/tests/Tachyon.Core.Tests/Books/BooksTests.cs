@@ -153,5 +153,70 @@ namespace Tachyon.Core.Tests
             Assert.Equal(0.0375, (double)body["percent"]);
             Assert.Null(body["finished"]);
         }
+
+        static BookDetail TwoPartBook(bool chapters)
+        {
+            var b = new BookDetail
+            {
+                Id = "b2", Kind = "audiobook", Title = "Emma", Author = "Jane Austen", DurationMs = 3000000,
+                Parts =
+                {
+                    new BookPart { Index = 0, DurationMs = 1000000, StartMs = 0, Url = "/p0" },
+                    new BookPart { Index = 1, DurationMs = 2000000, StartMs = 1000000, Url = "/p1" },
+                },
+            };
+            if (chapters)
+            {
+                b.Chapters.Add(new BookChapter { Index = 1, Title = "Two", StartMs = 500000 });
+                b.Chapters.Add(new BookChapter { Index = 0, Title = "One", StartMs = 0 });
+                b.Chapters.Add(new BookChapter { Index = 2, Title = "", StartMs = 2000000 });
+            }
+            return b;
+        }
+
+        [Fact]
+        public void The_player_sees_a_book_as_a_title_with_the_author_under_it_and_its_chapters_in_order()
+        {
+            var b = TwoPartBook(true);
+            var parts = BookLogic.Parts(b);
+            var total = Tachyon.Core.PlayerUi.PlayerSources.BookTotal(b, parts);
+            Assert.Equal(3000000, total);
+            var item = Tachyon.Core.PlayerUi.PlayerSources.BookItem(b, total);
+            Assert.Equal("audiobook", item.Kind);
+            Assert.Equal("Emma", Tachyon.Core.PlayerUi.PlayerHeading.Heading(item));
+            var chapters = Tachyon.Core.PlayerUi.PlayerSources.BookChapters(b, total);
+            Assert.Equal(new long[] { 0, 500000, 2000000 }, chapters.Select(c => c.StartMs));
+            Assert.Equal(new long[] { 500000, 2000000, 3000000 }, chapters.Select(c => c.EndMs));
+            Assert.Equal("One", Tachyon.Core.PlayerUi.PlayerSources.Subheading(item, chapters, 100));
+            Assert.Equal("Two", Tachyon.Core.PlayerUi.PlayerSources.Subheading(item, chapters, 600000));
+            Assert.Equal("Jane Austen", Tachyon.Core.PlayerUi.PlayerSources.Subheading(item, chapters, 2500000));   // a chapter with no name
+            Assert.Equal("Jane Austen", Tachyon.Core.PlayerUi.PlayerSources.Subheading(item, new System.Collections.Generic.List<Tachyon.Core.Playback.Chapter>(), 5));
+            Assert.Equal(1000000 + 2000000, Tachyon.Core.PlayerUi.PlayerSources.BookTotal(new BookDetail(), parts));
+        }
+
+        [Fact]
+        public void Next_and_previous_chapter_go_where_the_audiobook_page_took_them()
+        {
+            var b = TwoPartBook(true);
+            var parts = BookLogic.Parts(b);
+            Assert.Equal(500000, Tachyon.Core.PlayerUi.PlayerSources.ChapterTarget(parts, b.Chapters, 100000, 1));
+            Assert.Null(Tachyon.Core.PlayerUi.PlayerSources.ChapterTarget(parts, b.Chapters, 2500000, 1));   // the last chapter
+            Assert.Equal(500000, Tachyon.Core.PlayerUi.PlayerSources.ChapterTarget(parts, b.Chapters, 900000, -1));   // more than 3 s in: start of this one
+            Assert.Equal(0, Tachyon.Core.PlayerUi.PlayerSources.ChapterTarget(parts, b.Chapters, 501000, -1));   // just in: the one before
+            Assert.Equal(0, Tachyon.Core.PlayerUi.PlayerSources.ChapterTarget(parts, b.Chapters, 1000, -1));
+        }
+
+        [Fact]
+        public void With_no_chapters_the_audio_files_are_the_chapters()
+        {
+            var b = TwoPartBook(false);
+            var parts = BookLogic.Parts(b);
+            Assert.Equal(1000000, Tachyon.Core.PlayerUi.PlayerSources.ChapterTarget(parts, b.Chapters, 10, 1));
+            Assert.Null(Tachyon.Core.PlayerUi.PlayerSources.ChapterTarget(parts, b.Chapters, 1500000, 1));
+            Assert.Equal(1000000, Tachyon.Core.PlayerUi.PlayerSources.ChapterTarget(parts, b.Chapters, 1500000, -1));   // more than 3 s into the second file
+            Assert.Equal(0, Tachyon.Core.PlayerUi.PlayerSources.ChapterTarget(parts, b.Chapters, 1001000, -1));
+            Assert.Equal(0, Tachyon.Core.PlayerUi.PlayerSources.ChapterTarget(parts, b.Chapters, 500, -1));
+            Assert.Null(Tachyon.Core.PlayerUi.PlayerSources.ChapterTarget(new System.Collections.Generic.List<BookPart>(), b.Chapters, 0, 1));
+        }
     }
 }

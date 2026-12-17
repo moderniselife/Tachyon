@@ -1,3 +1,4 @@
+using Tachyon.XboxNative.Player;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -367,7 +368,7 @@ namespace Tachyon.XboxNative.Titles
             if (choice == "trailer")
             {
                 var key = await actions.TrailerKeyAsync();
-                if (key != null) ShellPage.Current.Go(TitleRoutes.Trailer, key);
+                if (key != null) ShellPage.Current.Go(RouteTable.Player, PlayerArgs.ForYouTube(key));
             }
             else if (choice == "version")
             {

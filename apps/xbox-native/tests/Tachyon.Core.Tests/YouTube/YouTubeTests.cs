@@ -160,7 +160,15 @@ namespace Tachyon.Core.Tests
         }
 
         [Fact]
-        public void The_trailer_route_is_the_one_the_title_page_opens()
-            => Assert.Equal("youtube-play", TitleRoutes.Trailer);
+        public void The_player_sees_a_video_as_its_title_with_the_channel_under_it()
+        {
+            var item = Tachyon.Core.PlayerUi.PlayerSources.YouTubeItem(new YouTubePlay { DurationMs = 90000, Video = new YouTubeVideo { Id = "abc", Title = "A film", Channel = "Some channel" } });
+            Assert.Equal("abc", item.Id);
+            Assert.Equal("youtube", item.Kind);
+            Assert.Equal("A film", Tachyon.Core.PlayerUi.PlayerHeading.Heading(item));
+            Assert.Null(Tachyon.Core.PlayerUi.PlayerHeading.Subheading(item));   // not an episode
+            Assert.Equal("Some channel", Tachyon.Core.PlayerUi.PlayerSources.Subheading(item, null, 0));
+            Assert.Equal(90000, item.DurationMs);
+        }
     }
 }

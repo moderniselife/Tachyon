@@ -58,12 +58,6 @@ namespace Tachyon.Core
         /// </summary>
         public const string Tmdb = "tmdb";
 
-        /// <summary>
-        /// Where a trailer plays: the YouTube area registers it (the parameter is the YouTube video key, like
-        /// Android's Routes.ytPlay). A route nobody has registered opens the "not ready yet" page.
-        /// </summary>
-        public const string Trailer = "youtube-play";
-
         /// <summary>The route parameter for a TMDB page: "movie:603" or "tv:1399".</summary>
         public static string TmdbArg(string mediaType, long tmdbId) =>
             (mediaType == "tv" ? "tv" : "movie") + ":" + tmdbId.ToString(System.Globalization.CultureInfo.InvariantCulture);

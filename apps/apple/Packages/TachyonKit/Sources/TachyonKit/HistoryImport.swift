@@ -71,14 +71,29 @@ public enum HistoryImportText {
     }
 }
 
+/// The body of `POST /history/imports`: `mode` is "add" (the server's default) or "replace".
+struct HistoryImportBody: Encodable, Equatable {
+    let source: String
+    let text: String
+    let profileName: String?
+    let mode: String
+
+    init(source: String, text: String, profileName: String?, replace: Bool) {
+        self.source = source
+        self.text = text
+        self.profileName = profileName
+        self.mode = replace ? "replace" : "add"
+    }
+}
+
 public extension TachyonClient {
     func historyImports() async throws -> HistoryImports { try await get("/history/imports") }
 
     /// Sends the file's text; the server matches it in the background. A Netflix "Download all"
     /// file with several profiles throws `ApiError` with code `choose_profile` and `choices`.
-    func importHistory(source: String, text: String, profileName: String? = nil) async throws {
-        struct B: Encodable { let source: String; let text: String; let profileName: String? }
-        try await send("POST", "/history/imports", body: try JSONEncoder().encode(B(source: source, text: text, profileName: profileName)))
+    /// `replace` forgets what that service already imported first; otherwise the titles are added.
+    func importHistory(source: String, text: String, profileName: String? = nil, replace: Bool = false) async throws {
+        try await send("POST", "/history/imports", body: try JSONEncoder().encode(HistoryImportBody(source: source, text: text, profileName: profileName, replace: replace)))
     }
 
     func forgetHistoryImport(_ source: String) async throws {

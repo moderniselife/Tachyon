@@ -5,8 +5,9 @@
 //! The file is read at once and matched to TMDB in the background, a few titles at a time. What
 //! is in the library is marked watched (films, and episodes Netflix names); everything matched is
 //! kept in `outside_watches`, where it seeds recommendations (`apply`) and keeps titles a profile
-//! has already seen out of the "to request" rows. Importing the same service again replaces
-//! what the last import from it added. Trakt's sync adds what it finds that the library lacks
+//! has already seen out of the "to request" rows. Importing the same service again adds to what
+//! is there (a second Netflix profile's file joins the first's; a title in both keeps the larger
+//! play count and the later date), so importing one file twice changes nothing. Trakt's sync adds what it finds that the library lacks
 //! too (`trakt::sync_profile`).
 
 use std::collections::{HashMap, HashSet};
@@ -458,7 +459,13 @@ struct Found {
     group: Group,
 }
 
-async fn run(state: ApiState, profile: i64, source: String, groups: Vec<(Lookup, Group)>) {
+async fn run(
+    state: ApiState,
+    profile: i64,
+    source: String,
+    replace: bool,
+    groups: Vec<(Lookup, Group)>,
+) {
     let rows: i64 = groups.iter().map(|g| g.1.plays as i64).sum();
     let total = groups.len();
     let mut found: HashMap<(bool, i64), Found> = HashMap::new();
@@ -492,7 +499,7 @@ async fn run(state: ApiState, profile: i64, source: String, groups: Vec<(Lookup,
         f.group.last = f.group.last.max(g.last);
         f.group.episodes.extend(g.episodes);
     }
-    let result = save(state.catalog.pool(), profile, &source, &found).await;
+    let result = save(state.catalog.pool(), profile, &source, replace, &found).await;
     let mut jobs = jobs().lock().unwrap();
     let j = jobs.entry(profile).or_default();
     j.running = false;
@@ -512,21 +519,26 @@ async fn run(state: ApiState, profile: i64, source: String, groups: Vec<(Lookup,
     }
 }
 
-/// Keeps what was found, replacing this service's last import, and marks what the library has
+/// Adds what was found to what this service's earlier imports left (a title already there keeps
+/// the larger play count and the later date), or with `replace` first forgets what that service
+/// had imported for the profile (in the same transaction), and marks what the library has
 /// as watched. Returns (titles in the library, films and episodes newly marked watched).
 async fn save(
     pool: &PgPool,
     profile: i64,
     source: &str,
+    replace: bool,
     found: &HashMap<(bool, i64), Found>,
 ) -> Result<(usize, i64), sqlx::Error> {
     let list: Vec<&Found> = found.values().collect();
     let mut tx = pool.begin().await?;
-    sqlx::query("DELETE FROM outside_watches WHERE profile_id = $1 AND source = $2")
-        .bind(profile)
-        .bind(source)
-        .execute(&mut *tx)
-        .await?;
+    if replace {
+        sqlx::query("DELETE FROM outside_watches WHERE profile_id = $1 AND source = $2")
+            .bind(profile)
+            .bind(source)
+            .execute(&mut *tx)
+            .await?;
+    }
     for chunk in list.chunks(1000) {
         let kinds: Vec<&str> = chunk
             .iter()
@@ -540,7 +552,9 @@ async fn save(
             "INSERT INTO outside_watches (profile_id, source, media_type, tmdb_id, title, plays, last_watched)
              SELECT $1, $2, x.k, x.t, x.n, x.p, x.l
                FROM unnest($3::text[], $4::bigint[], $5::text[], $6::int[], $7::timestamptz[]) AS x(k, t, n, p, l)
-             ON CONFLICT (profile_id, source, media_type, tmdb_id) DO NOTHING",
+             ON CONFLICT (profile_id, source, media_type, tmdb_id) DO UPDATE SET
+                 plays = GREATEST(outside_watches.plays, EXCLUDED.plays),
+                 last_watched = GREATEST(outside_watches.last_watched, EXCLUDED.last_watched)",
         )
         .bind(profile)
         .bind(source)
@@ -689,6 +703,9 @@ struct Upload {
     text: String,
     /// For Netflix's "Download all" file, which holds every profile: whose rows to take.
     profile_name: Option<String>,
+    /// "add" (the default) keeps what earlier imports of this service left and adds to it;
+    /// "replace" forgets that service's earlier imported titles first.
+    mode: Option<String>,
 }
 
 /// Reads the file and starts matching it (202); `GET /history/imports` shows how it's going.
@@ -706,6 +723,11 @@ async fn start(
         "netflix" => "netflix",
         "csv" | "other" => "csv",
         _ => return Err(ApiError::bad_request("source is netflix or csv")),
+    };
+    let replace = match b.mode.as_deref().unwrap_or("add") {
+        "add" => false,
+        "replace" => true,
+        _ => return Err(ApiError::bad_request("mode is add or replace")),
     };
     let entries = read_file(&b.text, b.profile_name.as_deref()).map_err(|e| match e {
         FileError::NoTitles => ApiError::bad_request(
@@ -738,7 +760,7 @@ async fn start(
     }
     let titles = groups.len();
     let source = source.to_string();
-    tokio::spawn(run(state, profile, source, groups));
+    tokio::spawn(run(state, profile, source, replace, groups));
     Ok((
         StatusCode::ACCEPTED,
         Json(json!({ "started": true, "rows": entries.len(), "titles": titles })),
@@ -799,6 +821,37 @@ async fn forget(
         .execute(state.catalog.pool())
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// For the integration tests (`tests/history_import.rs`): saves titles as an import would, as
+/// (is a show, TMDB id, title, plays, last watched). Returns what `save` returns.
+#[doc(hidden)]
+pub async fn save_for_test(
+    pool: &PgPool,
+    profile: i64,
+    source: &str,
+    replace: bool,
+    titles: &[(bool, i64, &str, i32, Option<NaiveDate>)],
+) -> Result<(usize, i64), sqlx::Error> {
+    let found: HashMap<(bool, i64), Found> = titles
+        .iter()
+        .map(|(show, tmdb, title, plays, last)| {
+            (
+                (*show, *tmdb),
+                Found {
+                    show: *show,
+                    tmdb: *tmdb,
+                    title: (*title).to_string(),
+                    group: Group {
+                        plays: *plays,
+                        last: *last,
+                        episodes: Vec::new(),
+                    },
+                },
+            )
+        })
+        .collect();
+    save(pool, profile, source, replace, &found).await
 }
 
 #[cfg(test)]

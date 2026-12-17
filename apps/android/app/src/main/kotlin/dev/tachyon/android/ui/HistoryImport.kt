@@ -41,6 +41,8 @@ class HistoryImportVm(private val app: AppContainer) : ViewModel() {
     private var pending: Pair<String, String>? = null
     var profiles by mutableStateOf<List<String>>(emptyList())
         private set
+    /** Replace what the service already imported instead of adding to it. */
+    var replace by mutableStateOf(false)
     private var poller: Job? = null
 
     val busy get() = sending || status?.running == true
@@ -86,7 +88,7 @@ class HistoryImportVm(private val app: AppContainer) : ViewModel() {
         sending = true
         viewModelScope.launch {
             try {
-                app.api.importHistory(source, text, profileName)
+                app.api.importHistory(source, text, profileName, replace)
                 pending = null
                 profiles = emptyList()
             } catch (e: ApiException) {
@@ -124,6 +126,13 @@ fun HistoryImportRows(vm: HistoryImportVm) {
         note("To bring in your Netflix history, open Tachyon on your phone or a computer's browser and go to Settings.")
     } else {
         note("Netflix: in a browser, open Account, pick your profile, choose Viewing activity, then Download all at the bottom of the list. Pick that file here.")
+        if (vm.status?.sources?.any { it.source != "trakt" && it.titles > 0 } == true) {
+            note("If this service was imported before:")
+            FlowRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TButton((if (!vm.replace) "● " else "") + "Add to what's already imported", { vm.replace = false }, enabled = !vm.busy)
+                TButton((if (vm.replace) "● " else "") + "Replace what's already imported", { vm.replace = true }, enabled = !vm.busy)
+            }
+        }
         TButton(if (vm.busy) "Importing…" else "Choose a file", { picker.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "application/octet-stream")) }, enabled = !vm.busy)
     }
     if (vm.profiles.isNotEmpty()) {

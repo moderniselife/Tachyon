@@ -15,6 +15,8 @@ struct HistoryImportRows: View {
     /// A "Download all" file waiting for its profile: (source, text).
     @State private var pending: [String] = []
     @State private var profiles: [String] = []
+    /// Replace what the service already imported instead of adding to it.
+    @State private var replace = false
 
     private var busy: Bool { sending || status?.running == true }
 
@@ -25,6 +27,13 @@ struct HistoryImportRows: View {
             note("To bring in your Netflix history, open Tachyon on your iPhone, iPad, Mac or a computer's browser and go to Settings.")
             #else
             note("Netflix: in a browser, open Account, pick your profile, choose Viewing activity, then Download all at the bottom of the list. Pick that file here.")
+            if status?.sources.contains(where: { $0.source != "trakt" && $0.titles > 0 }) == true {
+                Picker("If this service was imported before", selection: $replace) {
+                    Text("Add to what's already imported").tag(false)
+                    Text("Replace what's already imported").tag(true)
+                }
+                .disabled(busy)
+            }
             Button(busy ? "Importing…" : "Choose a file") { picking = true }
                 .buttonStyle(SecondaryButtonStyle())
                 .disabled(busy)
@@ -123,7 +132,7 @@ struct HistoryImportRows: View {
         problem = nil
         sending = true
         do {
-            try await client.importHistory(source: source, text: text, profileName: profileName)
+            try await client.importHistory(source: source, text: text, profileName: profileName, replace: replace)
             pending = []
             profiles = []
         } catch let e as ApiError where e.code == "choose_profile" {

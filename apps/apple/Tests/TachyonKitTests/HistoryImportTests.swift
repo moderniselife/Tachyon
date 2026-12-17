@@ -20,6 +20,16 @@ final class HistoryImportTests: XCTestCase {
         XCTAssertEqual(HistoryImportText.source(fileName: "mine.csv", text: "name,watched\n"), "csv")
         XCTAssertEqual(HistoryImportText.sourceName("trakt"), "Trakt")
     }
+
+    func testBodyCarriesTheMode() throws {
+        func mode(_ replace: Bool) throws -> String? {
+            let b = HistoryImportBody(source: "netflix", text: "Title\n", profileName: nil, replace: replace)
+            let o = try JSONSerialization.jsonObject(with: JSONEncoder().encode(b)) as? [String: Any]
+            return o?["mode"] as? String
+        }
+        XCTAssertEqual(try mode(false), "add")
+        XCTAssertEqual(try mode(true), "replace")
+    }
 }
 
 final class ArtContrastTests: XCTestCase {

@@ -31,7 +31,7 @@ data class HistoryImports(
 )
 
 @Serializable
-data class HistoryUpload(val source: String, val text: String, val profileName: String? = null)
+data class HistoryUpload(val source: String, val text: String, val profileName: String? = null, val mode: String = "add")
 
 object HistoryImportText {
     /** "Netflix", "Trakt", "A CSV file". */

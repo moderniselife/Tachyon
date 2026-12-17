@@ -273,8 +273,9 @@ class ApiClient(
     // ---- watch history from other services (Netflix's download, any CSV) ----
     suspend fun historyImports() = get("/history/imports", HistoryImports.serializer())
     /** The server matches it in the background; a "Download all" file with several profiles throws `choose_profile`. */
-    suspend fun importHistory(source: String, text: String, profileName: String? = null) =
-        postUnit("/history/imports", json.encodeToString(HistoryUpload.serializer(), HistoryUpload(source, text, profileName)))
+    /** `replace` forgets what that service already imported first; otherwise the titles are added. */
+    suspend fun importHistory(source: String, text: String, profileName: String? = null, replace: Boolean = false) =
+        postUnit("/history/imports", json.encodeToString(HistoryUpload.serializer(), HistoryUpload(source, text, profileName, if (replace) "replace" else "add")))
     suspend fun forgetHistoryImport(source: String) = call("DELETE", "/history/imports/${java.net.URLEncoder.encode(source, "UTF-8")}", emptyMap(), null) { }
 
     suspend fun plexWatchStatus() = get("/plex-watch/status", PlexWatchStatus.serializer())

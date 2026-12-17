@@ -23,6 +23,14 @@ class HistoryImportTest {
     }
 
     @Test
+    fun theUploadCarriesTheMode() {
+        val add = TachyonJson.encodeToString(dev.tachyon.android.data.HistoryUpload.serializer(), dev.tachyon.android.data.HistoryUpload("netflix", "t"))
+        assertTrue(add, !add.contains("replace"))
+        val replace = TachyonJson.encodeToString(dev.tachyon.android.data.HistoryUpload.serializer(), dev.tachyon.android.data.HistoryUpload("netflix", "t", null, "replace"))
+        assertTrue(replace, replace.contains("\"mode\":\"replace\""))
+    }
+
+    @Test
     fun knowsANetflixFileAndReadsWhichProfilesToPick() {
         assertEquals("netflix", HistoryImportText.source("NetflixViewingHistory.csv", ""))
         assertEquals("netflix", HistoryImportText.source("history.csv", "﻿\"Title\",\"Date\"\n"))

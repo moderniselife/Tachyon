@@ -32,6 +32,8 @@ export interface ImportUpload {
   source: 'netflix' | 'csv';
   text: string;
   profileName?: string;
+  /** "add" (the server's default) keeps what that service already imported; "replace" forgets it first. */
+  mode?: 'add' | 'replace';
 }
 
 const KEY = ['history', 'imports'] as const;

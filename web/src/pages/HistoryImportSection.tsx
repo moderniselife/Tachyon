@@ -12,6 +12,7 @@ export default function HistoryImportSection() {
   const [pending, setPending] = useState<ImportUpload | null>(null);
   const [profiles, setProfiles] = useState<string[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
+  const [replace, setReplace] = useState(false);
 
   const send = (b: ImportUpload) => {
     setProblem(null);
@@ -38,12 +39,14 @@ export default function HistoryImportSection() {
       return;
     }
     const text = await f.text();
-    send({ source: /netflix|viewingactivity/i.test(f.name) || /^\uFEFF?"?(title|profile name)"?,/i.test(text) ? 'netflix' : 'csv', text });
+    send({ mode: replace ? 'replace' : 'add', source: /netflix|viewingactivity/i.test(f.name) || /^\uFEFF?"?(title|profile name)"?,/i.test(text) ? 'netflix' : 'csv', text });
     if (file.current) file.current.value = '';
   };
 
   const d = status.data;
   const busy = !!d?.running || act.start.isPending;
+  // only worth asking when a service already has imported titles
+  const hasImported = !!d?.sources.some((s) => s.source !== 'trakt' && s.titles > 0);
   return (
     <section className="set-section" aria-labelledby="set-history">
       <h2 id="set-history">Watch history from other services</h2>
@@ -58,6 +61,17 @@ export default function HistoryImportSection() {
           <p className="set-note">
             Netflix: on a computer, open Account, pick your profile, choose Viewing activity, then Download all at the bottom of the list. Pick that file here.
           </p>
+          {hasImported && (
+            <fieldset className="set-note" disabled={busy}>
+              <legend>If this service was imported before</legend>
+              <label>
+                <input type="radio" name="history-mode" className="focusable" checked={!replace} onChange={() => setReplace(false)} /> Add to what’s already imported
+              </label>{' '}
+              <label>
+                <input type="radio" name="history-mode" className="focusable" checked={replace} onChange={() => setReplace(true)} /> Replace what’s already imported
+              </label>
+            </fieldset>
+          )}
           <div className="set-actions">
             <input
               ref={file}

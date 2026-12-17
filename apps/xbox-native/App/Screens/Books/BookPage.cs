@@ -1,3 +1,4 @@
+using Tachyon.XboxNative.Player;
 using System.ComponentModel;
 using Tachyon.Core;
 using Tachyon.XboxNative.Design;
@@ -86,7 +87,7 @@ namespace Tachyon.XboxNative.BookScreens
             if (BookLogic.IsAudio(b.Kind))
             {
                 var resumed = BookLogic.ResumeMs(b) > 0;
-                main = RequestUi.Pill(resumed ? "Resume listening" : "Listen", () => ShellPage.Current.Go(RouteTable.Audiobook, b.Id));
+                main = RequestUi.Pill(resumed ? "Resume listening" : "Listen", () => ShellPage.Current.Go(RouteTable.Player, PlayerArgs.ForBook(b.Id)));
             }
             else main = RequestUi.Pill("Read", () => ShellPage.Current.Go(RouteTable.BookReader, b.Id));
             main.HorizontalAlignment = HorizontalAlignment.Left;

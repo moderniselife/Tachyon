@@ -26,6 +26,16 @@ namespace Tachyon.XboxNative.Player
         public string PartyCode { get; set; }
         /// <summary>Play this finished download from the device (the Downloads screen): no server session, so it works with no network.</summary>
         public string OfflineJobId { get; set; }
+        /// <summary>Play this YouTube video (its key; also a title's trailer) instead: it reports its place and gives the stream back on leaving.</summary>
+        public string YouTubeId { get; set; }
+        /// <summary>Play this audiobook (the book's id) instead: its parts in order, from where this profile left off (or StartMs), saving its place.</summary>
+        public string BookId { get; set; }
+
+        /// <summary>A YouTube video or trailer.</summary>
+        public static PlayerArgs ForYouTube(string videoId) { return new PlayerArgs { YouTubeId = videoId }; }
+
+        /// <summary>An audiobook.</summary>
+        public static PlayerArgs ForBook(string bookId) { return new PlayerArgs { BookId = bookId }; }
 
         /// <summary>The player's arguments for what a title page asked for: version, audio, subtitles, start and queue carry over.</summary>
         public static PlayerArgs From(TitlePlayRequest r)

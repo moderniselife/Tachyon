@@ -1,3 +1,4 @@
+using Tachyon.XboxNative.Player;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -281,7 +282,7 @@ namespace Tachyon.XboxNative.Titles
         async void OnTrailer()
         {
             var key = await vm.TrailerKeyAsync();
-            if (key != null) ShellPage.Current.Go(TitleRoutes.Trailer, key);
+            if (key != null) ShellPage.Current.Go(RouteTable.Player, PlayerArgs.ForYouTube(key));
         }
 
         void OpenMore(TmdbMore m)

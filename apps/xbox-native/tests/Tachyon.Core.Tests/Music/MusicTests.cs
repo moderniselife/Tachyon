@@ -134,5 +134,30 @@ namespace Tachyon.Core.Tests
             Assert.Equal(0.5, MusicLogic.GainVolume(new ReplayGain { AlbumGain = -6.0206 }), 3);
             Assert.Equal("Band · Album", MusicLogic.NowLine(new QueueItem { Artist = "Band", Album = "Album" }));
         }
+
+        static AppSettings Signed(string profile, string server = "https://tachyon.example") => new AppSettings
+        {
+            ServerUrl = server, Token = "t", ProfileId = profile,
+            Profiles = new List<Profile> { new Profile { Id = "p1" }, new Profile { Id = "p2" } },
+        };
+
+        [Fact]
+        public void Music_stops_when_the_person_signs_out_or_another_profile_or_server_takes_over()
+        {
+            var a = MusicLogic.SessionKey(Signed("p1"));
+            Assert.False(MusicLogic.MustStop(a, MusicLogic.SessionKey(Signed("p1"))));          // nothing changed (a new token, an accent...)
+            Assert.False(MusicLogic.MustStop(a, MusicLogic.SessionKey(Signed("p1", "https://TACHYON.example/"))));   // the same server written differently
+            Assert.True(MusicLogic.MustStop(a, MusicLogic.SessionKey(Signed("p2"))));           // switched profile
+            Assert.True(MusicLogic.MustStop(a, MusicLogic.SessionKey(Signed("p1", "https://other.example"))));
+            Assert.True(MusicLogic.MustStop(a, MusicLogic.SessionKey(new AppSettings { ServerUrl = "https://tachyon.example" })));   // signed out (no token)
+            Assert.True(MusicLogic.MustStop(a, MusicLogic.SessionKey(null)));
+            Assert.False(MusicLogic.MustStop(null, a));   // signing in starts nothing to stop
+        }
+
+        [Fact]
+        public void A_sign_in_with_no_chosen_profile_counts_as_the_first_profile()
+        {
+            Assert.Equal(MusicLogic.SessionKey(Signed("p1")), MusicLogic.SessionKey(Signed(null)));
+        }
     }
 }

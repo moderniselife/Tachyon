@@ -1,3 +1,4 @@
+using Tachyon.XboxNative.Player;
 using System;
 using Tachyon.Core;
 using Tachyon.XboxNative.Design;
@@ -34,7 +35,7 @@ namespace Tachyon.XboxNative.YouTubeScreens
 
         public static void Play(string videoId)
         {
-            if (!string.IsNullOrEmpty(videoId)) ShellPage.Current.Go(TitleRoutes.Trailer, videoId);
+            if (!string.IsNullOrEmpty(videoId)) ShellPage.Current.Go(RouteTable.Player, PlayerArgs.ForYouTube(videoId));
         }
 
         public static SectionRow Row(string title, System.Collections.Generic.IList<YouTubeItem> items, int limit)

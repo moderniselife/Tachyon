@@ -31,10 +31,23 @@ namespace Tachyon.XboxNative.MusicScreens
         int index;
         bool playing;
 
+        string sessionKey;
+
         MusicPlayer()
         {
             ui = Window.Current.Dispatcher;
             tick.Tick += (s, e) => Changed?.Invoke();
+            // The queue was made for one profile on one server: signing out, a 401, "Switch profile" or a new server ends it, and
+            // the mini player goes with it (MusicLogic.MustStop decides; the store says so from any thread).
+            sessionKey = MusicLogic.SessionKey(AppSession.Store.Current);
+            AppSession.Store.Changed += OnSessionChanged;
+        }
+
+        void OnSessionChanged()
+        {
+            var now = MusicLogic.SessionKey(AppSession.Store.Current);
+            var before = System.Threading.Interlocked.Exchange(ref sessionKey, now);
+            if (MusicLogic.MustStop(before, now)) OnUi(Stop);
         }
 
         /// <summary>What is queued, in play order (empty when nothing is).</summary>

@@ -39,6 +39,21 @@ namespace Tachyon.Core
         public static string TrackArtist(MusicTrack t, string albumArtist) =>
             !string.IsNullOrWhiteSpace(t.Artist) && t.Artist != albumArtist ? t.Artist : null;
 
+        /// <summary>
+        /// Who the music belongs to: the server and the profile, or null when nobody is signed in. Music is a queue of addresses made
+        /// for one profile, so it must not carry on into another profile or after signing out.
+        /// </summary>
+        public static string SessionKey(AppSettings s)
+        {
+            if (s == null || !s.SignedIn) return null;
+            var profile = s.ProfileId;
+            if (string.IsNullOrEmpty(profile) && s.Profiles != null && s.Profiles.Count > 0) profile = s.Profiles[0].Id;
+            return (s.ServerUrl ?? "").TrimEnd('/').ToLowerInvariant() + "|" + (profile ?? "");
+        }
+
+        /// <summary>True when the music that was playing must stop: the person signed out, or another profile or server took over.</summary>
+        public static bool MustStop(string keyBefore, string keyNow) => keyBefore != null && keyBefore != keyNow;
+
         /// <summary>Where a queue starts: the asked-for track, else the server's index, else the first.</summary>
         public static int StartIndex(MusicQueue q, string startTrackId = null)
         {

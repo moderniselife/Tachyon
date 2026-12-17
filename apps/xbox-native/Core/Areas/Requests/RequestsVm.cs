@@ -9,7 +9,7 @@ namespace Tachyon.Core
     /// <summary>
     /// The Requests screen (RequestsVm in Android's RequestsScreen.kt): find a film or series by name, ask for it,
     /// and see how this account's requests are doing. Opened from Search's "Request it" with the text typed there.
-    /// Films and series only: music and book requests belong to Music and Books.
+    /// A Music and a Books tab (when the server has them) switch it to <see cref="MusicVm"/> or <see cref="BooksVm"/>, as on Android TV.
     /// </summary>
     public sealed class RequestsVm : Observable
     {
@@ -24,6 +24,9 @@ namespace Tachyon.Core
         string pending;
         string error;
         int version;
+        string section = "";
+        MusicRequestsVm music;
+        BookRequestsVm books;
 
         public RequestsVm(ApiClient api, string initialQuery = null)
         {
@@ -47,6 +50,49 @@ namespace Tachyon.Core
         public string Error { get => error; private set => Set(ref error, value); }
         /// <summary>Hits requested in this visit, by <see cref="RequestLogic.Key"/>.</summary>
         public HashSet<string> Requested { get; } = new HashSet<string>();
+
+        /// <summary>What is being requested: "" (films and series), "music" or "books".</summary>
+        public string Section { get => section; private set => Set(ref section, value); }
+        public bool IsMusic => Section == "music";
+        public bool IsBooks => Section == "books";
+        /// <summary>Whether the Music and Books tabs show at all (the server has either).</summary>
+        public bool HasTabs => Status != null && (Status.Music || Status.Books);
+        /// <summary>The music part, made when first shown.</summary>
+        public MusicRequestsVm MusicVm => music ?? (music = Own(new MusicRequestsVm(api) { Debounce = PartDebounce }));
+        /// <summary>The books part, made when first shown.</summary>
+        public BookRequestsVm BooksVm => books ?? (books = Own(new BookRequestsVm(api) { Debounce = PartDebounce }));
+
+        TimeSpan PartDebounce => Debounce > TimeSpan.Zero ? TimeSpan.FromMilliseconds(350) : TimeSpan.Zero;
+
+        T Own<T>(T part) where T : Observable
+        {
+            part.PropertyChanged += (s, e) => Notify(s is MusicRequestsVm ? nameof(MusicVm) : nameof(BooksVm));
+            return part;
+        }
+
+        /// <summary>Switches the tab ("", "music" or "books") and searches the typed text there.</summary>
+        public async Task ShowAsync(string s)
+        {
+            Section = s;
+            switch (s)
+            {
+                case "music":
+                    var m = MusicVm;
+                    var mineTask = m.Mine == null ? m.RefreshAsync() : Task.CompletedTask;
+                    await m.OnQueryAsync(Query, true);
+                    await mineTask;
+                    break;
+                case "books":
+                    var b = BooksVm;
+                    var bookMine = b.Mine == null ? b.RefreshAsync() : Task.CompletedTask;
+                    await b.OnQueryAsync(Query, true);
+                    await bookMine;
+                    break;
+                default:
+                    await OnQueryAsync(Query, true);
+                    break;
+            }
+        }
 
         /// <summary>The server's answer about requests is in and says they are off.</summary>
         public bool Off => Status != null && !RequestLogic.Visible(Status);
@@ -80,6 +126,8 @@ namespace Tachyon.Core
         public async Task OnQueryAsync(string text, bool immediate = false)
         {
             Query = text ?? "";
+            if (IsMusic) { await MusicVm.OnQueryAsync(Query, immediate); return; }
+            if (IsBooks) { await BooksVm.OnQueryAsync(Query, immediate); return; }
             var ticket = ++version;
             var q = Query.Trim();
             if (q.Length < 2)

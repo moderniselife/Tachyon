@@ -17,7 +17,7 @@ namespace Tachyon.XboxNative.RequestScreens
     /// <summary>
     /// Requests (RequestsScreen in Android's RequestsScreen.kt): find a film or series by name, ask for it, and see where this
     /// account's requests stand. Search's "Request it" opens it with the text typed there (the navigation parameter, a string).
-    /// Music and book requests belong to the Music and Books areas.
+    /// With Music and Books tabs (when the server has them), as on Android TV: MusicBookUi builds those two.
     /// </summary>
     public sealed class RequestsPage : Page
     {
@@ -28,6 +28,7 @@ namespace Tachyon.XboxNative.RequestScreens
         };
         readonly StackPanel body = new StackPanel { Spacing = 20, Padding = new Thickness(0, 0, 0, 120) };
         readonly RequestUi.FocusKeeper focus = new RequestUi.FocusKeeper();
+        readonly StackPanel tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Margin = new Thickness(RequestUi.Gutter, 0, RequestUi.Gutter, 12) };
         RequestsVm vm;
         bool settingText;
 
@@ -53,11 +54,14 @@ namespace Tachyon.XboxNative.RequestScreens
             var root = new Grid();
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             root.Children.Add(title);
-            Grid.SetRow(bar, 1);
+            Grid.SetRow(tabs, 1);
+            root.Children.Add(tabs);
+            Grid.SetRow(bar, 2);
             root.Children.Add(bar);
-            Grid.SetRow(scroll, 2);
+            Grid.SetRow(scroll, 3);
             root.Children.Add(scroll);
             Content = root;
         }
@@ -105,10 +109,24 @@ namespace Tachyon.XboxNative.RequestScreens
             var keep = focus.Current();
             focus.Clear();
             body.Children.Clear();
+            RenderTabs();
 
             if (vm.Off)
             {
                 body.Children.Add(RequestUi.Note("Requests aren't set up on this server. An admin can connect Seerr under Admin > Requests."));
+                return;
+            }
+            if (vm.IsMusic)
+            {
+                MusicBookUi.Music(vm.MusicVm, body, focus, id => ShellPage.Current?.Go(RequestRoutes.MusicArtist, id), id => ShellPage.Current?.Go(RequestRoutes.MusicAlbum, id),
+                    x => _ = vm.OnQueryAsync(box.Text, true));
+                Restore(keep);
+                return;
+            }
+            if (vm.IsBooks)
+            {
+                MusicBookUi.Books(vm.BooksVm, body, focus, x => _ = vm.OnQueryAsync(box.Text, true));
+                Restore(keep);
                 return;
             }
             if (vm.Status != null && !vm.Status.CanRequest)
@@ -124,7 +142,34 @@ namespace Tachyon.XboxNative.RequestScreens
             });
             BuildMine();
 
+            Restore(keep);
+        }
+
+        void Restore(string keep)
+        {
             if (keep != null) { var idle = Dispatcher.RunIdleAsync(a => focus.Restore(keep)); }
+        }
+
+        /// <summary>Films &amp; series, Music and Books, when the server has music or books (the search box keeps its text across them).</summary>
+        void RenderTabs()
+        {
+            tabs.Children.Clear();
+            var hint = vm.IsMusic ? "Find an artist or album to request" : vm.IsBooks ? "Find a book to request" : "Find a film or series to request";
+            box.PlaceholderText = hint;
+            Windows.UI.Xaml.Automation.AutomationProperties.SetName(box, hint);
+            tabs.Visibility = vm.HasTabs && !vm.Off ? Visibility.Visible : Visibility.Collapsed;
+            if (tabs.Visibility == Visibility.Collapsed) return;
+            AddTab("Films & series", "", !vm.IsMusic && !vm.IsBooks);
+            if (vm.Status.Music) AddTab("Music", "music", vm.IsMusic);
+            if (vm.Status.Books) AddTab("Books", "books", vm.IsBooks);
+        }
+
+        void AddTab(string label, string section, bool on)
+        {
+            var tab = RequestUi.Pill(label, () => { if (vm.Section != section) _ = vm.ShowAsync(section); }, on);
+            Windows.UI.Xaml.Automation.AutomationProperties.SetName(tab, label + (on ? ", selected" : ""));
+            focus.Reg("tab:" + section, tab);
+            tabs.Children.Add(tab);
         }
 
         void BuildResults()

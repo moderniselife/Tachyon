@@ -1997,6 +1997,21 @@ pub async fn tick(
 /// `fulfil_one`'s answer when what was asked for hasn't aired yet.
 const NOT_AIRED: &str = "no aired seasons to look for yet";
 
+/// How many of a daily show's latest missing episodes one try looks for.
+const DAILY_RECENT: usize = 10;
+
+/// A talk or news show: released by air date rather than episode number, with hundreds of
+/// episodes a season. TMDB files them under the genres "Talk" and "News"; a season of 100 or more
+/// episodes is the same kind of show without the genre.
+fn is_daily(d: &tachyon_metadata::tmdb::Details) -> bool {
+    d.genres
+        .iter()
+        .any(|g| g.name == "Talk" || g.name == "News")
+        || d.seasons
+            .iter()
+            .any(|x| x.season_number > 0 && x.episode_count >= 100)
+}
+
 /// Searches and sends for one request; returns the release names sent.
 async fn fulfil_one(
     s: &Settings,
@@ -2078,6 +2093,66 @@ async fn fulfil_one(
         return Err(NOT_AIRED.into());
     }
     let mut misses = Vec::new();
+    if is_daily(&d) {
+        // Talk and news shows are released by air date ("Show 2025 12 16"), never as packs or
+        // S01E01, and run to hundreds of episodes a season: fetch the latest aired episodes that
+        // are missing, newest first, by date. Each later try picks up the next ones.
+        let today_d = chrono::Utc::now().date_naive();
+        let mut nums: Vec<i32> = seasons.iter().map(|(n, _)| *n).collect();
+        nums.sort_unstable();
+        let mut look: Vec<i32> = nums.iter().rev().take(2).copied().collect();
+        look.extend(lone.iter().map(|e| e.season));
+        look.sort_unstable();
+        look.dedup();
+        let mut wanted: Vec<(i32, i32, chrono::NaiveDate)> = Vec::new();
+        for n in look {
+            let sd = tmdb
+                .season(job.tmdb_id, n)
+                .await
+                .map_err(|e| format!("TMDB: {e}"))?;
+            let whole = seasons.iter().any(|(x, _)| *x == n);
+            for e in sd.episodes {
+                let Some(date) = e
+                    .air_date
+                    .as_deref()
+                    .and_then(|a| chrono::NaiveDate::parse_from_str(a, "%Y-%m-%d").ok())
+                else {
+                    continue;
+                };
+                let asked_for = whole
+                    || lone
+                        .iter()
+                        .any(|l| l.season == n && l.episode == e.episode_number);
+                if date <= today_d && asked_for && !present.contains(&(n, e.episode_number)) {
+                    wanted.push((n, e.episode_number, date));
+                }
+            }
+        }
+        wanted.sort_by_key(|w| std::cmp::Reverse(w.2));
+        for (season, episode, date) in wanted.into_iter().take(DAILY_RECENT) {
+            let want = Want::Dated {
+                title: title.clone(),
+                alt: alt.clone(),
+                date,
+            };
+            let rs = crate::fulfil::search(&s.indexer, &query(&want), false).await?;
+            match pick_with(&rs, &want, &s.quality, tried, lang) {
+                (Some(r), _) => {
+                    crate::fulfil::send(&s.client, r).await?;
+                    sent.push(r.title.clone());
+                }
+                _ => misses.push(format!("S{season:02}E{episode:02} ({date})")),
+            }
+        }
+        if sent.is_empty() {
+            return Err(if misses.is_empty() {
+                NOT_AIRED.into()
+            } else {
+                format!("no fitting release for {}", misses.join(", "))
+            });
+        }
+        return Ok(sent);
+    }
     let mut searches = 0;
     for (season, episodes) in seasons {
         let want = Want::Season {
@@ -2202,6 +2277,27 @@ async fn mark_part_arrivals(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn talk_and_news_shows_are_fetched_by_air_date() {
+        let show = |genres: &[&str], counts: &[i32]| {
+            serde_json::from_value::<tachyon_metadata::tmdb::Details>(serde_json::json!({
+                "id": 1,
+                "genres": genres.iter().map(|g| serde_json::json!({"name": g})).collect::<Vec<_>>(),
+                "seasons": counts.iter().enumerate().map(|(i, c)| serde_json::json!({"season_number": i, "episode_count": c})).collect::<Vec<_>>(),
+            }))
+            .unwrap()
+        };
+        assert!(super::is_daily(&show(&["Talk", "Comedy"], &[0, 150, 160])));
+        assert!(super::is_daily(&show(&["News"], &[0, 40])));
+        // no genre, but a season of 100+ episodes
+        assert!(super::is_daily(&show(&["Comedy"], &[0, 24, 180])));
+        // an ordinary show, and specials alone don't count
+        assert!(!super::is_daily(&show(
+            &["Comedy", "Animation"],
+            &[300, 22, 22]
+        )));
+    }
+
     #[test]
     fn a_request_is_mine_when_it_is_my_profiles_or_the_account_is_shared() {
         assert!(super::mine_profile(Some(1), Some(1)));

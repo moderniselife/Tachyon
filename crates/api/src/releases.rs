@@ -38,6 +38,13 @@ pub enum Want {
         season: i32,
         episode: i32,
     },
+    /// One episode of a show released by air date rather than number (talk and news shows:
+    /// "The.Late.Show.with.Stephen.Colbert.2025.12.16.Guest.1080p.WEB").
+    Dated {
+        title: String,
+        alt: Vec<String>,
+        date: chrono::NaiveDate,
+    },
 }
 
 /// Quality preferences (admin settings).
@@ -185,7 +192,8 @@ pub fn reject(r: &Release, want: &Want, q: &Quality) -> Option<&'static str> {
     let (title, alt) = match want {
         Want::Movie { title, alt, .. }
         | Want::Season { title, alt, .. }
-        | Want::Episode { title, alt, .. } => (title, alt),
+        | Want::Episode { title, alt, .. }
+        | Want::Dated { title, alt, .. } => (title, alt),
     };
     let Some(n) = std::iter::once(title)
         .chain(alt.iter())
@@ -261,6 +269,27 @@ pub fn reject(r: &Release, want: &Want, q: &Quality) -> Option<&'static str> {
             };
             if rest.first().and_then(|x| season_episode(x)) != Some((*season, Some(*episode))) {
                 return Some("not that episode");
+            }
+            if q.max_episode_gb > 0.0 && gb > q.max_episode_gb {
+                return Some("too large");
+            }
+        }
+        Want::Dated { date, .. } => {
+            // The air date right after the title, year first ("2025 12 16") or, as some
+            // groups write it, last ("16 12 2025").
+            use chrono::Datelike;
+            let num = |i: usize| after.get(i).and_then(|x| x.parse::<u32>().ok());
+            let ymd = (num(0), num(1), num(2));
+            let on = |y: u32, m: u32, d: u32| {
+                y as i32 == date.year() && m == date.month() && d == date.day()
+            };
+            let fits = match ymd {
+                (Some(a), Some(b), Some(c)) if after[0].len() == 4 => on(a, b, c),
+                (Some(a), Some(b), Some(c)) if after[2].len() == 4 => on(c, b, a),
+                _ => false,
+            };
+            if !fits {
+                return Some("not that day's episode");
             }
             if q.max_episode_gb > 0.0 && gb > q.max_episode_gb {
                 return Some("too large");
@@ -407,7 +436,8 @@ fn title_len(w: &[String], want: &Want) -> usize {
     let (title, alt) = match want {
         Want::Movie { title, alt, .. }
         | Want::Season { title, alt, .. }
-        | Want::Episode { title, alt, .. } => (title, alt),
+        | Want::Episode { title, alt, .. }
+        | Want::Dated { title, alt, .. } => (title, alt),
     };
     std::iter::once(title)
         .chain(alt.iter())
@@ -538,6 +568,9 @@ pub fn query(want: &Want) -> String {
             episode,
             ..
         } => format!("{} S{season:02}E{episode:02}", clean(title)),
+        Want::Dated { title, date, .. } => {
+            format!("{} {}", clean(title), date.format("%Y %m %d"))
+        }
     }
 }
 
@@ -555,6 +588,56 @@ mod tests {
             indexer: None,
         }
     }
+    #[test]
+    fn a_talk_show_episode_is_found_by_its_air_date() {
+        let q = Quality::default();
+        let w = Want::Dated {
+            title: "The Late Show with Stephen Colbert".into(),
+            alt: vec![],
+            date: chrono::NaiveDate::from_ymd_opt(2025, 12, 16).unwrap(),
+        };
+        assert_eq!(query(&w), "the late show with stephen colbert 2025 12 16");
+        for ok in [
+            "The.Late.Show.with.Stephen.Colbert.2025.12.16.Jon.Stewart.1080p.WEB.h264-EDITH",
+            "The Late Show with Stephen Colbert 2025-12-16 720p HDTV x264",
+            "The.Late.Show.with.Stephen.Colbert.16.12.2025.1080p.WEB",
+        ] {
+            assert_eq!(reject(&r(ok, 1.5, 40), &w, &q), None, "{ok}");
+        }
+        assert_eq!(
+            reject(
+                &r(
+                    "The.Late.Show.with.Stephen.Colbert.2025.12.17.1080p.WEB",
+                    1.5,
+                    40
+                ),
+                &w,
+                &q
+            ),
+            Some("not that day's episode")
+        );
+        assert_eq!(
+            reject(
+                &r(
+                    "The.Late.Show.with.Stephen.Colbert.S11E60.1080p.WEB",
+                    1.5,
+                    40
+                ),
+                &w,
+                &q
+            ),
+            Some("not that day's episode")
+        );
+        assert_eq!(
+            reject(
+                &r("Late.Night.with.Seth.Meyers.2025.12.16.1080p.WEB", 1.5, 40),
+                &w,
+                &q
+            ),
+            Some("a different title")
+        );
+    }
+
     fn movie(t: &str, y: i32) -> Want {
         Want::Movie {
             title: t.into(),

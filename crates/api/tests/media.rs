@@ -1147,3 +1147,170 @@ async fn music_photos_and_books_end_to_end() {
     let _ = (photos, books);
     t.finish().await;
 }
+
+/// Audiobooks in a music library were filed as albums. The tagger files them as audiobooks now,
+/// and migration 1600 moves the ones already indexed (run here against rows that exist).
+#[tokio::test(flavor = "multi_thread")]
+async fn audiobooks_in_a_music_library_are_filed_as_audiobooks() {
+    if !ffmpeg_ok() {
+        eprintln!("SKIP: no ffmpeg, so the audiobook fixtures could not be made");
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let r = root.path();
+    mp3(
+        r,
+        "music/Artist/Album/01 Song.mp3",
+        &[
+            ("title", "Song"),
+            ("artist", "Artist"),
+            ("album", "Album"),
+            ("genre", "Rock"),
+        ],
+        false,
+    );
+    for (n, f) in [(1, "ch1.mp3"), (2, "ch2.mp3")] {
+        mp3(
+            r,
+            &format!("music/Atomic Habits/{f}"),
+            &[
+                ("title", &format!("Chapter {n}")),
+                ("artist", "James Clear"),
+                ("album", "Atomic Habits"),
+                ("genre", "Audiobook"),
+                ("track", &format!("{n}/2")),
+            ],
+            false,
+        );
+    }
+    mp3(
+        r,
+        "music/Audiobooks/Other Book/01.mp3",
+        &[
+            ("title", "One"),
+            ("artist", "Someone"),
+            ("album", "Other Book"),
+        ],
+        false,
+    );
+    let Some((t, cfg)) = setup(r).await else {
+        return;
+    };
+    let cat = &t.cat;
+    let music = cat
+        .upsert_library(
+            "Music",
+            LibraryKind::Music,
+            &json!({"path_prefixes": ["music"]}),
+        )
+        .await
+        .unwrap();
+    // where the apps look for audiobooks
+    cat.upsert_library(
+        "Books",
+        LibraryKind::Books,
+        &json!({"path_prefixes": ["books"]}),
+    )
+    .await
+    .unwrap();
+    Ingester::new(cat.clone()).sync_source(&cfg).await.unwrap();
+    let mut sources = HashMap::new();
+    sources.insert(
+        "disk".to_string(),
+        Arc::new(Source::new(cfg.clone()).unwrap()),
+    );
+    let tagger = MediaTagger::new(
+        cat.clone(),
+        sources,
+        ArtStore::new(t._art.path().to_path_buf()).unwrap(),
+        TaggerConfig::default(),
+    );
+
+    // Old data: what the tagger used to do, every file filed as a music track and album.
+    let files: Vec<(i64, String)> =
+        sqlx::query_as("SELECT file_id, path FROM media_files ORDER BY path")
+            .fetch_all(cat.pool())
+            .await
+            .unwrap();
+    assert_eq!(files.len(), 4);
+    for (id, path) in &files {
+        let (artist, album, genre) = if path.contains("Atomic") {
+            ("James Clear", "Atomic Habits", Some("Audiobook"))
+        } else if path.contains("Other Book") {
+            ("Someone", "Other Book", None)
+        } else {
+            ("Artist", "Album", Some("Rock"))
+        };
+        cat.store_track(&NewTrack {
+            file_id: *id,
+            library_id: music.0,
+            artist: artist.into(),
+            artist_key: artist.to_lowercase(),
+            artist_sort: artist.into(),
+            album: album.into(),
+            album_key: album.to_lowercase(),
+            album_sort: album.into(),
+            title: "t".into(),
+            disc: 1,
+            genre: genre.map(String::from),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    }
+    sqlx::query("UPDATE media_files SET state = 'done'")
+        .execute(cat.pool())
+        .await
+        .unwrap();
+    let albums: i64 = sqlx::query_scalar("SELECT count(*) FROM music_albums")
+        .fetch_one(cat.pool())
+        .await
+        .unwrap();
+    assert_eq!(albums, 3);
+
+    // The migration takes the audiobooks out of Music, tidies up and queues them again.
+    sqlx::raw_sql(include_str!(
+        "../../catalog/migrations/1600_audiobooks_filed_as_music.sql"
+    ))
+    .execute(cat.pool())
+    .await
+    .unwrap();
+    let left: Vec<String> = sqlx::query_scalar("SELECT title FROM music_albums ORDER BY title")
+        .fetch_all(cat.pool())
+        .await
+        .unwrap();
+    assert_eq!(left, ["Album"], "no audiobook albums are left");
+    let artists: i64 = sqlx::query_scalar("SELECT count(*) FROM music_artists")
+        .fetch_one(cat.pool())
+        .await
+        .unwrap();
+    assert_eq!(artists, 1, "no empty artists are left");
+    let pending: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM media_files WHERE state = 'pending'")
+            .fetch_one(cat.pool())
+            .await
+            .unwrap();
+    assert_eq!(pending, 3);
+
+    // Reading them again files them as audiobooks (and a fresh read does the same).
+    while tagger.run_once(50).await.unwrap() > 0 {}
+    let list = t.get("/books?kind=audiobook").await;
+    let mut titles: Vec<&str> = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["title"].as_str().unwrap())
+        .collect();
+    titles.sort();
+    assert_eq!(titles, ["Atomic Habits", "Other Book"], "{list}");
+    let albums = t.get(&format!("/music/albums?library={}", music.0)).await;
+    assert_eq!(albums["items"].as_array().unwrap().len(), 1, "{albums}");
+    assert_eq!(albums["items"][0]["title"], "Album");
+    let genres: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM music_tracks WHERE genre = 'Audiobook'")
+            .fetch_one(cat.pool())
+            .await
+            .unwrap();
+    assert_eq!(genres, 0);
+    t.finish().await;
+}

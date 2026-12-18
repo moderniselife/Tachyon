@@ -128,7 +128,7 @@ fn parse_opf(xml: &str) -> Opf {
                             }
                             "identifier" if opf.meta.isbn.is_none() => opf.meta.isbn = isbn_of(&t),
                             "description" if opf.meta.description.is_none() => {
-                                opf.meta.description = Some(t)
+                                opf.meta.description = crate::text::plain_description(&t)
                             }
                             "meta" => match prop.as_deref() {
                                 Some("belongs-to-collection") if collection.is_none() => {

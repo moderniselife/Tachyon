@@ -62,6 +62,27 @@ pub fn kind_for(library_kind: &str, name: &str) -> Option<MediaKind> {
     }
 }
 
+/// Whether an audio file found in a music library is really an audiobook: its genre tag says so
+/// ("Audiobook", "Audio Book", "Spoken Word", "Speech") or it sits in a folder called
+/// "Audiobooks". The migration that re-files old albums (`1600_audiobooks_filed_as_music.sql`)
+/// uses the same rule in SQL; change both together.
+pub fn looks_like_audiobook(genre: Option<&str>, path: &str) -> bool {
+    if let Some(g) = genre {
+        let g = g.trim().to_lowercase();
+        if g.contains("audiobook")
+            || g.contains("audio book")
+            || g.contains("spoken word")
+            || g == "speech"
+        {
+            return true;
+        }
+    }
+    let mut dirs: Vec<&str> = path.split('/').collect();
+    dirs.pop();
+    dirs.iter()
+        .any(|d| d.eq_ignore_ascii_case("audiobooks") || d.eq_ignore_ascii_case("audiobook"))
+}
+
 /// Whether a file name is of any media kind (the walkers' filter when libraries are not video).
 pub fn is_any_media(name: &str) -> bool {
     ["music", "photos", "books"]
@@ -72,6 +93,22 @@ pub fn is_any_media(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audiobooks_in_a_music_library() {
+        assert!(looks_like_audiobook(Some("Audiobook"), "music/a/b.mp3"));
+        assert!(looks_like_audiobook(Some(" Audio Book "), "x.mp3"));
+        assert!(looks_like_audiobook(Some("Spoken Word"), "x.mp3"));
+        assert!(looks_like_audiobook(
+            None,
+            "Audiobooks/James Clear/Atomic Habits/01.mp3"
+        ));
+        assert!(!looks_like_audiobook(
+            Some("Rock"),
+            "music/Artist/Album/01.mp3"
+        ));
+        assert!(!looks_like_audiobook(None, "music/Artist/Audiobooks.mp3"));
+    }
 
     #[test]
     fn kinds_by_library() {

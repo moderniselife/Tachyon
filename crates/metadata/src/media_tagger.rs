@@ -237,6 +237,14 @@ impl MediaTagger {
                 }
             }
         };
+        if tachyon_media::kinds::looks_like_audiobook(meta.genre.as_deref(), &task.path) {
+            // spoken books belong with the audiobooks (in a books library, where the apps look
+            // for them), not among the albums; with no books library they stay where they are
+            if let Some(lib) = self.catalog.books_library().await? {
+                self.catalog.drop_music_track(task.file_id.0).await?;
+                return self.audiobook_in(task, lib).await;
+            }
+        }
         let g = guess_from_path(&task.path);
         let title = nonempty(meta.title.as_deref()).unwrap_or_else(|| g.title.clone());
         let album = nonempty(meta.album.as_deref())
@@ -473,6 +481,11 @@ impl MediaTagger {
     }
 
     async fn audiobook(&self, task: &MediaTask) -> Result<(), TagError> {
+        self.audiobook_in(task, task.library_id.0).await
+    }
+
+    /// Files an audiobook (a single M4B, or one part of a folder) in books library `library`.
+    async fn audiobook_in(&self, task: &MediaTask, library: i64) -> Result<(), TagError> {
         let ext = ext_of(&task.path);
         let single = tachyon_media::kinds::AUDIOBOOK_EXTENSIONS.contains(&ext.as_str());
         let size = task.size.max(0) as u64;
@@ -508,7 +521,7 @@ impl MediaTagger {
                 .unwrap_or(name_title);
             let dur = meta.duration_ms.map(|d| d as i64);
             let book = NewBook {
-                library_id: task.library_id.0,
+                library_id: library,
                 kind: "audiobook".into(),
                 ident: task.path.clone(),
                 sort_title: sort_name(&title),
@@ -550,7 +563,7 @@ impl MediaTagger {
         let author = author.or(folder_author);
         let title = nonempty(meta.album.as_deref()).unwrap_or(folder_title);
         let book = NewBook {
-            library_id: task.library_id.0,
+            library_id: library,
             kind: "audiobook".into(),
             ident,
             sort_title: sort_name(&title),

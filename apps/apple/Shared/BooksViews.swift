@@ -169,6 +169,7 @@ struct BookView: View {
     @State private var detail = Loadable<BookDetail>()
     #if os(iOS)
     @State private var reading: ReadTarget?
+    @State private var readingEpub: EpubTarget?
     #endif
 
     var body: some View {
@@ -187,6 +188,9 @@ struct BookView: View {
         #if os(iOS)
         .coverScreen(item: $reading) { target in
             SafariView(url: target.url).ignoresSafeArea()
+        }
+        .coverScreen(item: $readingEpub) { target in
+            EpubReaderView(bookId: target.id) { readingEpub = nil }
         }
         #endif
     }
@@ -262,7 +266,12 @@ struct BookView: View {
         default:
             #if os(iOS)
             Button {
-                if let url = app.client?.readerSessionURL(bookId: d.id) { reading = ReadTarget(url: url) }
+                if d.card.kind == .ebook, d.card.format.lowercased() == "epub" {
+                    // EPUBs open in the built-in reader; PDFs and comics still in the web reader
+                    readingEpub = EpubTarget(id: d.id)
+                } else if let url = app.client?.readerSessionURL(bookId: d.id) {
+                    reading = ReadTarget(url: url)
+                }
             } label: {
                 Label("Read", systemImage: d.card.kind == .comic ? "book.pages" : "book")
             }

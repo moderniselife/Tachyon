@@ -54,7 +54,8 @@ export default function EpubReader({ book, onClose }: { book: BookDetail; onClos
           if (e.key === 'ArrowRight') void r.next();
           if (e.key === 'ArrowLeft') void r.prev();
         });
-        const resume = book.resume && !book.resume.finished ? book.resume.position : undefined;
+        // the apps' built-in readers save `tachyon:<chapter>:<fraction>`, which epub.js cannot open
+        const resume = book.resume && !book.resume.finished && book.resume.position.startsWith('epubcfi(') ? book.resume.position : undefined;
         await r.display(resume || undefined);
         void b.loaded.navigation.then((n) => { if (!cancelled) setToc(n.toc); });
         if (!cancelled) setState('ready');

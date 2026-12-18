@@ -16,6 +16,7 @@ pub mod lookup;
 pub mod mp4chapters;
 pub mod names;
 pub mod reader;
+pub mod text;
 
 pub use audio::{read_audio, AudioMeta, Cover};
 

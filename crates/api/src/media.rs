@@ -1755,7 +1755,10 @@ async fn book_detail(
     };
     Ok(Json(BookDetail {
         book: r.card(),
-        description: r.description.clone(),
+        description: r
+            .description
+            .as_deref()
+            .and_then(tachyon_media::text::plain_description),
         publisher: r.publisher.clone(),
         language: r.language.clone(),
         isbn: r.isbn.clone(),

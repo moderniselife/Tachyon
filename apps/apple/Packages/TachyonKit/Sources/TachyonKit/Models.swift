@@ -149,6 +149,8 @@ public struct EpisodeCard: Card, Decodable, Hashable, Identifiable, Sendable {
     public let watched: Bool
     public let ready: Bool
     public let overview: String?
+    /// The overview with its formatting (bold, lists, links); nil on an older server or when plain.
+    public let overviewRich: [RichBlock]?
     /// TMDB's audience score for the episode, out of 10.
     public let rating: Double?
     /// Directors, writers and guest stars, from TMDB.
@@ -257,6 +259,8 @@ public struct Library: Decodable, Hashable, Identifiable, Sendable {
 public struct TitleDetail: Decodable, Hashable, Sendable {
     public let card: TitleCard
     public let overview: String?
+    /// The overview with its formatting (bold, lists, links); nil on an older server or when plain.
+    public let overviewRich: [RichBlock]?
     public let genres: [String]
     public let runtimeMs: Int?
     public let firstAired: String?
@@ -279,7 +283,7 @@ public struct TitleDetail: Decodable, Hashable, Sendable {
     public let facts: TitleFacts?
 
     private enum Keys: String, CodingKey {
-        case overview, genres, runtimeMs, firstAired, lastAired, seasonCount, episodeCount, readyCount, tags, next, seasons
+        case overview, overviewRich, genres, runtimeMs, firstAired, lastAired, seasonCount, episodeCount, readyCount, tags, next, seasons
         case inWatchlist, favorite, userRating, rating, ratings, versions, facts
     }
 
@@ -287,6 +291,7 @@ public struct TitleDetail: Decodable, Hashable, Sendable {
         card = try TitleCard(from: decoder)
         let c = try decoder.container(keyedBy: Keys.self)
         overview = try c.decodeIfPresent(String.self, forKey: .overview)
+        overviewRich = (try? c.decodeIfPresent([RichBlock].self, forKey: .overviewRich)) ?? nil
         genres = try c.decodeIfPresent([String].self, forKey: .genres) ?? []
         runtimeMs = try c.decodeIfPresent(Int.self, forKey: .runtimeMs)
         firstAired = try c.decodeIfPresent(String.self, forKey: .firstAired)

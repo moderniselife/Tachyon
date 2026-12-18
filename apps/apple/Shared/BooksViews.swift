@@ -223,9 +223,7 @@ struct BookView: View {
                 }
             }
             actions(d)
-            if let desc = d.description, !desc.isEmpty {
-                Text(desc).bodyText(Metrics.pick(15, tv: 24)).foregroundStyle(Palette.soft).fixedSize(horizontal: false, vertical: true)
-            }
+            RichDescription(blocks: d.descriptionRich, fallback: d.description, size: Metrics.pick(15, tv: 24))
             if c.kind == .audiobook, !d.chapters.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     SectionTitle("Chapters")

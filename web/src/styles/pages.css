@@ -517,3 +517,17 @@ a.ep:hover { background: rgba(255, 255, 255, 0.05); }
 .wanted-card { display: flex; flex-direction: column; }
 .wanted-card .wanted-ask, .wanted-card .wanted-state { margin-top: 8px; align-self: flex-start; }
 .wanted-card .card-artist .card-art, .wanted-card.card-artist .card-art { border-radius: 50%; }
+
+/* Descriptions with formatting (RichText): paragraphs, headings, lists, quotes, links. */
+.rich { white-space: pre-line; }
+.rich > * { margin: 0 0 0.7em; }
+.rich > :last-child { margin-bottom: 0; }
+.rich-h { font-weight: 700; color: var(--text, inherit); line-height: 1.25; margin-top: 0.4em; }
+.rich-h1 { font-size: 1.3em; }
+.rich-h2 { font-size: 1.2em; }
+.rich-h3 { font-size: 1.1em; }
+.rich-quote { border-left: 3px solid var(--accent, currentColor); padding-left: 0.9em; font-style: italic; margin-left: 0; }
+.rich-list { padding-left: 1.4em; white-space: normal; }
+.rich-list li { margin: 0.2em 0; white-space: pre-line; }
+.rich a { color: var(--accent, #7c9cff); text-decoration: underline; text-underline-offset: 2px; }
+.rich a:focus-visible { outline: 2px solid var(--accent, #7c9cff); outline-offset: 2px; border-radius: 2px; }

@@ -37,6 +37,8 @@ export interface EpisodeCard extends TitleCard {
   watched: boolean;
   ready: boolean;
   overview: string | null;
+  /** The overview with its formatting, when it has any (newer servers). */
+  overviewRich?: RichBlock[];
   /** TMDB's audience score for the episode, out of 10. */
   rating?: number | null;
   credits?: EpisodeCredits | null;
@@ -88,8 +90,25 @@ export interface Library {
   countLabel: string;
 }
 
+/** A run of description text with one style; "\n" is a line break. */
+export interface RichSpan {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  /** An http(s) address (checked again before it is opened). */
+  href?: string;
+}
+
+/** A description's structure, from the server (never HTML). */
+export type RichBlock =
+  | { type: 'paragraph'; spans: RichSpan[] }
+  | { type: 'heading'; level: number; spans: RichSpan[] }
+  | { type: 'quote'; spans: RichSpan[] }
+  | { type: 'list'; ordered: boolean; start: number; items: RichSpan[][] };
+
 export interface TitleDetail extends TitleCard {
   overview: string | null;
+  overviewRich?: RichBlock[];
   genres: string[];
   runtimeMs: number | null;
   firstAired: string | null;
@@ -193,6 +212,7 @@ export interface PersonDetail {
   name: string;
   photo: string | null;
   biography: string | null;
+  biographyRich?: RichBlock[];
   birthday: string | null;
   deathday: string | null;
   placeOfBirth: string | null;
@@ -628,6 +648,7 @@ export interface BookProgress {
 
 export interface BookDetail extends BookCard {
   description: string | null;
+  descriptionRich?: RichBlock[];
   publisher: string | null;
   language: string | null;
   isbn: string | null;

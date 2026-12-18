@@ -517,13 +517,23 @@ impl Q<'_> {
                 k
             })
             .collect();
-        Ok(json!({
-            "id": p.id.to_string(), "tmdbId": p.tmdb_id, "name": p.name, "photo": p.photo, "biography": p.biography,
+        let bio = p
+            .biography
+            .as_deref()
+            .map(tachyon_media::richtext::describe)
+            .unwrap_or_default();
+        let mut out = json!({
+            "id": p.id.to_string(), "tmdbId": p.tmdb_id, "name": p.name, "photo": p.photo, "biography": bio.plain,
             "birthday": p.birthday.map(|d| d.to_string()), "deathday": p.deathday.map(|d| d.to_string()),
             "placeOfBirth": p.place_of_birth, "knownForDepartment": p.known_for_department,
             "knownFor": known_for,
             "filmography": {"inLibrary": in_library, "notInLibrary": not_in},
-        }))
+        });
+        // the biography with its formatting, as safe blocks, when it has any
+        if let Some(rich) = bio.rich {
+            out["biographyRich"] = json!(rich);
+        }
+        Ok(out)
     }
 }
 

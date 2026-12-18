@@ -2,6 +2,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useBook } from '../../api/media';
 import { mediaUrl } from '../../api/client';
 import { Art } from '../../components/Art';
+import { RichText } from '../../components/RichText';
 import { IconBack, IconBook, IconHeadphones } from '../../components/Icons';
 import { fmtClock, fmtDuration } from '../../lib/format';
 import { usePageTitle } from '../../lib/usePageTitle';
@@ -49,7 +50,7 @@ export default function BookPage() {
             {book.finished && <span className="tag">Finished</span>}
             {started && !audio && <span className="tag">{pct}% read</span>}
           </div>
-          {book.description && <p className="book-desc">{book.description}</p>}
+          <RichText blocks={book.descriptionRich} fallback={book.description} className="book-desc" />
           <div className="tp-meta">
             {book.publisher && <span>Publisher: {book.publisher}</span>}
             {book.isbn && <span>ISBN: {book.isbn}</span>}

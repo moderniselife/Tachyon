@@ -176,7 +176,7 @@ fun BookScreen(vm: BookVm, onListen: () -> Unit, onRead: (BookDetail) -> Unit) {
                 }
             }
             b.progress?.takeIf { it > 0 }?.let { item { Text(if (b.finished) "Finished" else "${(it * 100).toInt()}% complete", color = TColors.Muted, fontSize = 13.sp) } }
-            b.description?.let { item { Text(it, color = TColors.Muted2, fontSize = 15.sp, lineHeight = 22.sp) } }
+            if (!b.description.isNullOrBlank() || !b.descriptionRich.isNullOrEmpty()) item { RichDescription(b.descriptionRich, b.description) }
             if (b.kind == "audiobook" && b.chapters.isNotEmpty()) {
                 item { Text("${b.chapters.size} chapters", color = TColors.Muted, fontSize = 13.sp) }
             }

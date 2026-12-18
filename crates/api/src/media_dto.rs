@@ -288,6 +288,10 @@ pub struct BookDetail {
     #[serde(flatten)]
     pub book: BookCard,
     pub description: Option<String>,
+    /// The description with its formatting (bold, lists, links) as safe blocks; only when it has
+    /// any. Apps without support show `description`, the plain rendering.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description_rich: Option<Vec<tachyon_media::richtext::Block>>,
     pub publisher: Option<String>,
     pub language: Option<String>,
     pub isbn: Option<String>,

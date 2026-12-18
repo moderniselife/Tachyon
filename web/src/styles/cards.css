@@ -36,6 +36,19 @@
 .card:focus-visible .card-art { box-shadow: var(--ring), 0 24px 50px -20px rgba(0, 0, 0, 0.85); }
 .card-art-title { position: relative; z-index: 1; font-family: var(--font-head); font-weight: 600; letter-spacing: -0.02em; line-height: 1.05; }
 
+.card-land-wrap { position: relative; flex: none; }
+/* The (i) on a Continue watching card: opens the page so a different episode can be picked. */
+.card-info {
+  position: absolute; top: 8px; right: 8px; z-index: 3; width: 32px; height: 32px; border-radius: 50%; color: var(--text);
+  display: flex; align-items: center; justify-content: center;
+  border: 0.5px solid rgba(255, 255, 255, 0.18); background: rgba(7, 8, 12, 0.62);
+  -webkit-backdrop-filter: var(--frost-blur); backdrop-filter: var(--frost-blur);
+}
+.card-info::after { content: ''; position: absolute; inset: -6px; } /* 44px to tap */
+.card-info:hover { background: rgba(255, 255, 255, 0.22); }
+.card-info:focus-visible { box-shadow: var(--ring); }
+[data-mode='tv'] .card-info { top: 1rem; right: 1rem; width: 4.4rem; height: 4.4rem; }
+[data-mode='tv'] .card-info svg { width: 2.4rem; height: 2.4rem; }
 .card-land { width: var(--land-w); gap: 8px; }
 .card-land .card-name { margin-top: 2px; }
 .card-land .card-meta { margin-top: -6px; font-size: 13px; color: var(--ink-3); }

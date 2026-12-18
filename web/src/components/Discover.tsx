@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useState, type MouseEvent } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useLibraries } from '../api/hooks';
 import { MediaDiscover } from '../pages/media/Picks';
 import { recordOpen, useDiscover, useNotInterested, withRequestRows, type DiscoverItem, type DiscoverPick, type DiscoverRow, type RequestRow, type RequestSuggestion } from '../api/taste';
@@ -84,10 +84,17 @@ function RequestRowView({ row }: { row: RequestRow }) {
 
 function Pick({ pick, onNext, busy }: { pick: DiscoverPick; onNext: () => void; busy: boolean }) {
   const notInterested = useNotInterested();
+  const navigate = useNavigate();
   const backdrop = mediaUrl(pick.art.backdrop ?? pick.art.poster, 1280);
   const logo = mediaUrl(pick.logo ?? null, 600);
+  // Clicking the card itself (not one of its buttons) opens the title's page.
+  const open = (e: MouseEvent<HTMLElement>) => {
+    if (e.defaultPrevented || (e.target as HTMLElement).closest('a, button')) return;
+    recordOpen(pick.id);
+    navigate(`/title/${pick.id}`);
+  };
   return (
-    <article className="disc-pick" aria-labelledby="disc-pick-title" aria-busy={busy}>
+    <article className="disc-pick is-clickable" aria-labelledby="disc-pick-title" aria-busy={busy} onClick={open}>
       {backdrop && <img className="disc-pick-art" src={backdrop} alt="" />}
       <div className="disc-pick-shade" aria-hidden="true" />
       <div className="disc-pick-text">

@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import type { Hero as HeroT } from '../api/types';
 import { mediaUrl } from '../api/client';
 import { useStatus } from '../api/hooks';
@@ -8,7 +8,7 @@ import { Badge } from './Badge';
 import { IconBolt, IconCheck, IconPlay, IconPlus } from './Icons';
 import { PlayLink } from './PlayLink';
 import { Skel } from './Skeleton';
-import { useState } from 'react';
+import { useState, type MouseEvent } from 'react';
 import { useAmbient } from './Ambient';
 import { useSettings } from '../lib/settings';
 
@@ -17,6 +17,13 @@ export function Hero({ hero }: { hero: HeroT }) {
   const { mode } = useSettings();
   const [listed, toggle] = useWatchlist(hero.id);
   const [imgOk, setImgOk] = useState(false);
+  const navigate = useNavigate();
+  const detail = `/title/${hero.id}${hero.kind === 'movie' ? '' : '#episodes'}`;
+  // Clicking the card itself (not one of its buttons) opens the title's page.
+  const open = (e: MouseEvent<HTMLElement>) => {
+    if (e.defaultPrevented || (e.target as HTMLElement).closest('a, button')) return;
+    navigate(detail);
+  };
   const next = hero.next;
   const playId = next?.id ?? hero.id;
   const playLabel = next ? `${next.positionMs ? 'Resume' : 'Play'} ${next.code}` : 'Play';
@@ -28,7 +35,7 @@ export function Hero({ hero }: { hero: HeroT }) {
   useAmbient(hero.art.backdrop ?? hero.art.poster, hero.art.bg);
   const showSpeed = !!next?.ready && status?.medianStartMs != null && status.medianStartMs >= 1000;
   return (
-    <section className={`billboard ${portrait ? 'is-portrait' : ''} ${posterOnly ? 'is-poster-only' : ''}`} aria-label="Featured" style={{ '--hero-bg': hero.art.bg } as React.CSSProperties}>
+    <section className={`billboard ${portrait ? 'is-portrait' : ''} ${posterOnly ? 'is-poster-only' : ''}`} aria-label="Featured" onClick={open} style={{ '--hero-bg': hero.art.bg } as React.CSSProperties}>
       <div className="bb-art" aria-hidden="true">
         {image && <img src={image} alt="" className={imgOk ? 'is-loaded' : ''} onLoad={() => setImgOk(true)} />}
         {posterOnly && image && <img src={image} alt="" className={`bb-poster ${imgOk ? 'is-loaded' : ''}`} />}
@@ -49,7 +56,7 @@ export function Hero({ hero }: { hero: HeroT }) {
             <IconPlay size={20} />
             {playLabel}
           </PlayLink>
-          <Link to={`/title/${hero.id}${hero.kind === 'movie' ? '' : '#episodes'}`} className="btn focusable">{hero.kind === 'movie' ? 'More info' : 'Episodes'}</Link>
+          <Link to={detail} className="btn focusable">{hero.kind === 'movie' ? 'More info' : 'Episodes'}</Link>
           <button type="button" className="btn btn-icon focusable" aria-pressed={listed} aria-label={listed ? 'Remove from my list' : 'Add to my list'} onClick={toggle}>
             {listed ? <IconCheck size={20} /> : <IconPlus size={20} />}
           </button>

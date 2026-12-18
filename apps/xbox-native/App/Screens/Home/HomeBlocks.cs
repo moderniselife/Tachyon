@@ -42,6 +42,26 @@ namespace Tachyon.XboxNative.Home
             return card;
         }
 
+        /// <summary>A card that plays when chosen, with a small (i) under it (one Down on the d-pad) that opens the show's page.</summary>
+        public static FrameworkElement WithInfo(LandscapeCard card, TitleCard c)
+        {
+            var target = HomeLayout.InfoTarget(c);
+            if (target == null) return card;
+            var name = HomeLayout.CardTitle(c);
+            var info = new Button
+            {
+                Style = Sty("IconButtonStyle"), Width = 56, Height = 56, MinWidth = 56, MinHeight = 56,
+                HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 4, 0, 0),
+                Content = new TIcon { Glyph = "Info", Size = 28 },
+            };
+            info.Click += (s, e) => HomeNav.OpenTitle(target);
+            Windows.UI.Xaml.Automation.AutomationProperties.SetName(info, "More about " + name);
+            var stack = new StackPanel { Orientation = Orientation.Vertical };
+            stack.Children.Add(card);
+            stack.Children.Add(info);
+            return stack;
+        }
+
         /// <summary>A short label on a card ("84 min", "New episodes", "Request").</summary>
         public static Border Tag(string text)
         {
@@ -119,7 +139,7 @@ namespace Tachyon.XboxNative.Home
             for (var i = 0; i < row.Items.Count; i++)
             {
                 var c = row.Items[i];
-                if (block.Landscape) stack.Children.Add(Landscape(c, row.Id, i));
+                if (block.Landscape) stack.Children.Add(WithInfo(Landscape(c, row.Id, i), c));
                 else
                 {
                     var poster = Poster(c, row.Id, i);

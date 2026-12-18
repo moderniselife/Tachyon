@@ -30,6 +30,7 @@ namespace Tachyon.XboxNative.Design
             { "Play", "M7 5l12 7-12 7z" },
             { "Plus", "M12 5v14M5 12h14" },
             { "Check", "M5 12.5l4.5 4.5L19 7.5" },
+            { "Info", "M12 3a9 9 0 1 1 0 18a9 9 0 1 1 0-18zM12 11v6M12 7.5v.5" },
             { "Bell", "M6 17V11a6 6 0 1 1 12 0v6l1.5 2h-15z M10 21h4" },
             // the title page's round buttons (TIcon in Components.kt), on the same grid
             { "Heart", "M12 19.68C2.88 13.44 2.4 7.68 6.72 5.76C9.6 4.32 11.52 6.24 12 7.68C12.48 6.24 14.4 4.32 17.28 5.76C21.6 7.68 21.12 13.44 12 19.68z" },

@@ -137,6 +137,17 @@ namespace Tachyon.Core.Tests.Home
         }
 
         [Fact]
+        public void A_card_that_plays_when_chosen_has_an_info_button_to_its_show()
+        {
+            var e = new TitleCard { Id = "e1", Kind = "episode", ShowId = "s1", Playable = true };
+            Assert.Equal("s1", HomeLayout.InfoTarget(e));
+            e.ShowId = null;
+            Assert.Equal("e1", HomeLayout.InfoTarget(e));
+            Assert.Null(HomeLayout.InfoTarget(new TitleCard { Id = "m1", Kind = "movie", Playable = true }));
+            Assert.Null(HomeLayout.InfoTarget(new TitleCard { Id = "e2", Kind = "episode", ShowId = "s1", Playable = false }));
+        }
+
+        [Fact]
         public void The_meta_line_joins_the_label_and_meta()
         {
             Assert.Equal("New episode · 1093 eps", HomeLayout.MetaLine(new Hero { Label = "New episode", Meta = "1093 eps" }));

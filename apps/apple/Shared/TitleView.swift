@@ -752,8 +752,9 @@ struct TitleView: View {
                     Text(d.title).display(80, weight: 700).foregroundStyle(Palette.text).lineLimit(2).minimumScaleFactor(0.5)
                         .shadow(color: .black.opacity(0.45), radius: 18, y: 2)
                     tagline(d, size: 24)
-                    if let o = d.overview {
-                        Text(o).bodyText(24).foregroundStyle(Palette.soft).lineLimit(4).frame(maxWidth: 900, alignment: .leading)
+                    if d.overview != nil || d.overviewRich != nil {
+                        RichDescription(blocks: d.overviewRich, fallback: d.overview, size: 24, lineLimit: 4, maxBlocks: 3)
+                            .frame(maxWidth: 900, alignment: .leading)
                             .shadow(color: .black.opacity(0.45), radius: 14, y: 1)
                     }
                     buttons(d).padding(.vertical, 6)
@@ -819,9 +820,7 @@ struct TitleView: View {
                     tagRow(d)
                     buttons(d)
                     tagline(d, size: 15)
-                    if let o = d.overview {
-                        Text(o).bodyText(15).foregroundStyle(Palette.soft).fixedSize(horizontal: false, vertical: true)
-                    }
+                    RichDescription(blocks: d.overviewRich, fallback: d.overview)
                     aboutFacts(d)
                 }
                 .padding(.horizontal, Metrics.gutter)
@@ -885,9 +884,7 @@ struct TitleView: View {
                         tagRow(d)
                         buttons(d)
                         tagline(d, size: 15)
-                        if let o = d.overview {
-                            Text(o).bodyText(15).foregroundStyle(Palette.soft).fixedSize(horizontal: false, vertical: true)
-                        }
+                        RichDescription(blocks: d.overviewRich, fallback: d.overview)
                         seasonPicker(d)
                         episodeList(d)
                         notInLibrary(d)

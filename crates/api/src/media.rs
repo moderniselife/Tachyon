@@ -1753,12 +1753,15 @@ async fn book_detail(
     } else {
         Vec::new()
     };
+    let described = r
+        .description
+        .as_deref()
+        .map(tachyon_media::richtext::describe)
+        .unwrap_or_default();
     Ok(Json(BookDetail {
         book: r.card(),
-        description: r
-            .description
-            .as_deref()
-            .and_then(tachyon_media::text::plain_description),
+        description: described.plain,
+        description_rich: described.rich,
         publisher: r.publisher.clone(),
         language: r.language.clone(),
         isbn: r.isbn.clone(),

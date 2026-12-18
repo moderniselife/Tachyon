@@ -116,9 +116,9 @@ namespace Tachyon.XboxNative.Titles
             column.Children.Add(BuildTitleRow(d));
             AddTags(d);
             if (!string.IsNullOrWhiteSpace(d.Facts.Tagline)) column.Children.Add(Parts.Text(d.Facts.Tagline, 30, Parts.Ink2, italic: true));
-            if (!string.IsNullOrWhiteSpace(d.Overview))
+            if (!string.IsNullOrWhiteSpace(d.Overview) || (d.OverviewRich != null && d.OverviewRich.Count > 0))
             {
-                var overview = Parts.Text(d.Overview, 30, Parts.Ink2, lineHeight: 44, maxLines: 4);
+                var overview = RichView.Build(d.OverviewRich, d.Overview, 30, 44, maxBlocks: 3, maxLines: 4);
                 overview.MaxWidth = 1280;
                 overview.HorizontalAlignment = HorizontalAlignment.Left;
                 column.Children.Add(overview);

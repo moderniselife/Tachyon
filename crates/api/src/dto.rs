@@ -83,6 +83,10 @@ pub struct EpisodeCard {
     pub watched: bool,
     pub ready: bool,
     pub overview: Option<String>,
+    /// The overview with its formatting (bold, lists, links) as safe blocks; only when it has
+    /// any. Apps without support show `overview`, which is the plain rendering.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overview_rich: Option<Vec<tachyon_media::richtext::Block>>,
     /// TMDB's audience score for the episode, out of 10.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rating: Option<f64>,
@@ -170,6 +174,10 @@ pub struct TitleDetail {
     #[serde(flatten)]
     pub card: TitleCard,
     pub overview: Option<String>,
+    /// The overview with its formatting (bold, lists, links) as safe blocks; only when it has
+    /// any. Apps without support show `overview`, which is the plain rendering.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overview_rich: Option<Vec<tachyon_media::richtext::Block>>,
     pub genres: Vec<String>,
     pub runtime_ms: Option<i64>,
     pub first_aired: Option<String>,

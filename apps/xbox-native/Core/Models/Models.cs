@@ -282,6 +282,8 @@ namespace Tachyon.Core
         public double? Progress { get; set; }
         public bool Playable { get; set; } = true;
         public string Overview { get; set; }
+        /// <summary>The overview with its formatting (newer servers); null when plain.</summary>
+        public List<RichBlock> OverviewRich { get; set; }
         public List<string> Genres { get; set; } = new List<string>();
         public long? RuntimeMs { get; set; }
         public string FirstAired { get; set; }

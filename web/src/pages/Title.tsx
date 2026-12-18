@@ -19,6 +19,7 @@ import { LibraryRequestStrip } from '../components/RequestStrip';
 import { MissingEpisodeRow, MissingSeasonPanel, MissingSummary, UpcomingSeasonPanel } from '../components/Missing';
 import { PlayLink } from '../components/PlayLink';
 import { RecapCard } from '../components/Recap';
+import { RichText } from '../components/RichText';
 import { CastRow, CrewLine, FactsBlock, KeywordChips, MoreLikeThis, RatingsBar } from '../components/TitleExtras';
 import { TrailerModal } from '../components/TrailerModal';
 import { Skel } from '../components/Skeleton';
@@ -358,7 +359,7 @@ export default function Title() {
         {t.originalTitle && t.originalTitle !== t.title && <p className="tp-original">{t.originalTitle}</p>}
         {t.facts?.tagline && <p className="tp-tagline">{t.facts.tagline}</p>}
         <RatingsBar ratings={t.ratings} />
-        {t.overview && <p className="tp-overview">{t.overview}</p>}
+        <RichText blocks={t.overviewRich} fallback={t.overview} className="tp-overview" />
         <CrewLine crew={t.crew ?? []} />
         {t.collection && <p className="tp-collection">Part of the <Link to={`/collections/${t.collection.id}`}>{t.collection.name}</Link></p>}
         {(t.kind === 'movie' || t.kind === 'show') && <LibraryRequestStrip titleId={t.id} enabled={!!reqStatus.data?.enabled} />}

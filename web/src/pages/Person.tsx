@@ -4,6 +4,7 @@ import { mediaUrl } from '../api/client';
 import { usePerson } from '../api/hooks';
 import type { FilmographyItem } from '../api/types';
 import { IconBack } from '../components/Icons';
+import { RichText } from '../components/RichText';
 import { PosterCard } from '../components/Cards';
 import { usePageTitle } from '../lib/usePageTitle';
 
@@ -60,7 +61,7 @@ export default function Person() {
               {[p.knownForDepartment, lifespan(p.birthday, p.deathday), p.placeOfBirth].filter(Boolean).join(' · ')}
             </p>
           )}
-          {p?.biography && <p className="tp-overview person-bio">{p.biography}</p>}
+          <RichText blocks={p?.biographyRich} fallback={p?.biography} className="tp-overview person-bio" />
         </div>
       </header>
 

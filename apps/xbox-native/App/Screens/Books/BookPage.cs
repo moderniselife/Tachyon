@@ -98,9 +98,9 @@ namespace Tachyon.XboxNative.BookScreens
             top.Children.Add(cover);
             top.Children.Add(text);
             body.Children.Add(top);
-            if (!string.IsNullOrWhiteSpace(b.Description))
+            if (!string.IsNullOrWhiteSpace(b.Description) || (b.DescriptionRich != null && b.DescriptionRich.Count > 0))
             {
-                var about = Line(b.Description, "BodyStyle", "Ink2Brush");
+                var about = Titles.RichView.Build(b.DescriptionRich, b.Description, 28, 40);
                 about.MaxWidth = 1300;
                 body.Children.Add(about);
             }

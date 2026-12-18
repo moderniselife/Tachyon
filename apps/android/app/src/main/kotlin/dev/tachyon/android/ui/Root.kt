@@ -297,6 +297,25 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                         onOpenAlbum = { nav.navigate(Routes.album(it)) },
                         onOpenBook = { nav.navigate(Routes.BOOK.replace("{id}", it.id)) },
                         onOpenArtist = { nav.navigate(Routes.artist(it)) },
+                        chips = SearchChipActions(
+                            playTitle = { c ->
+                                scope.launch {
+                                    if (c.kind != "show") { nav.navigate(Routes.player(SearchChips.playTargetId(c.kind, c.id, null))); return@launch }
+                                    // a show plays its next (or resumed) episode; if that can't be read, open its page
+                                    val d = runCatching { app.api.title(c.id) }.getOrNull()
+                                    if (d == null) nav.navigate(Routes.title(c.id)) else nav.navigate(Routes.player(SearchChips.playTargetId("show", c.id, d.next?.id)))
+                                }
+                            },
+                            playAlbum = { musicActions.playAlbum(it, false, null) },
+                            playArtist = { musicActions.playArtist(it, false) },
+                            playBook = { b ->
+                                scope.launch {
+                                    if (b.kind == "audiobook") {
+                                        runCatching { app.api.book(b.id) }.onSuccess { app.audio.playBook(it); nav.navigate(Routes.NOWPLAYING) }.onFailure { nav.navigate(Routes.BOOK.replace("{id}", b.id)) }
+                                    } else nav.navigate((if (b.kind == "ebook" && b.format.equals("epub", true)) Routes.EPUB else Routes.READER).replace("{id}", b.id))
+                                }
+                            },
+                        ),
                     )
                 }
             }

@@ -27,13 +27,20 @@ namespace Tachyon.XboxNative.LibraryScreens
         /// <summary>Search: set on a match the library doesn't have (open its request page, not a title).</summary>
         public OutsideHit Outside { get; set; }
 
-        /// <summary>A search result, library or not, with its Play / Request / Requested label.</summary>
-        public static CardItem Search(SearchEntry e)
+        /// <summary>Search: what this card stands for (a title, artist, album or book, in the library or not).</summary>
+        public SearchEntry Entry { get; set; }
+        /// <summary>Search: an album or artist cover is square.</summary>
+        public bool Square { get; set; }
+        /// <summary>Search: what is said for the chip ("Play Ted", "Request Ted").</summary>
+        public string ChipLabel { get; set; }
+
+        /// <summary>A search result, library or not, with its Play / Request / Requested label (<paramref name="pill"/> null: none, a profile that can't request).</summary>
+        public static CardItem Search(SearchEntry e, string pill)
         {
-            if (e.Library != null) return new CardItem { Card = e.Library, ImageUrl = Media(e.Library.Art?.Poster, 400), Pill = e.Pill };
-            var h = e.Outside;
-            var card = new TitleCard { Id = "", Title = h.Title, Year = h.Year, Meta = string.Join(" \u00B7 ", new[] { h.Year?.ToString(), h.MediaType == "tv" ? "Series" : "Film" }.Where(x => !string.IsNullOrEmpty(x))) };
-            return new CardItem { Card = card, ImageUrl = Media(h.Poster, 400), Pill = e.Pill, Outside = h };
+            var card = e.Library ?? new TitleCard { Id = "", Title = e.Title, Year = e.Outside?.Year, Meta = e.Subtitle };
+            var s = AppSession.Store.Current;
+            var image = e.InLibrary ? Media(e.Cover, 400) : ExternalArt.Url(s.ServerUrl, e.Cover, s.Token, 400);
+            return new CardItem { Card = card, ImageUrl = image, Pill = pill, Outside = e.Outside, Entry = e, Square = e.Square, ChipLabel = SearchChips.Label(e) };
         }
 
         public static CardItem Poster(TitleCard c) =>

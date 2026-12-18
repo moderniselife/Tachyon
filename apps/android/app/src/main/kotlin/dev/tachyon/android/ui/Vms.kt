@@ -314,8 +314,46 @@ class SearchVm(val app: AppContainer) : ViewModel() {
     private var requestsStatus: dev.tachyon.android.data.RequestsStatus? = null
     private suspend fun requests() = requestsStatus ?: runCatching { app.api.requestsStatus() }.getOrDefault(dev.tachyon.android.data.RequestsStatus()).also { requestsStatus = it }
 
+    /** Whether this profile may request at all (the chips hide "Request" when it can't). */
+    var canRequest by mutableStateOf(true)
+        private set
+    /** Requests sent from the search grid: "title-movie-123", "album-<mbid>" to status. */
+    var asked by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
+    /** Requests on their way, and the plain-words reason one did not go through. */
+    var busy by mutableStateOf<Set<String>>(emptySet())
+        private set
+    var errors by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
+
+    fun loadRequestStatus() {
+        viewModelScope.launch { canRequest = runCatching { app.api.requestsStatus().canRequest }.getOrDefault(true) }
+    }
+
+    private fun ask(key: String, send: suspend () -> String, done: (String) -> Unit) {
+        if (key in busy) return
+        busy = busy + key
+        errors = errors - key
+        viewModelScope.launch {
+            runCatching { send() }
+                .onSuccess { done(it) }
+                .onFailure { errors = errors + (key to friendly(it)) }
+            busy = busy - key
+        }
+    }
+
     fun requestBook(b: dev.tachyon.android.data.BookHit) {
-        viewModelScope.launch { runCatching { app.api.requestBook(kind, b.work) }.onSuccess { askedBooks = askedBooks + (b.work to it.status) } }
+        val k = kind
+        ask("book-${b.work}", { app.api.requestBook(k, b.work).status }) { askedBooks = askedBooks + (b.work to it) }
+    }
+
+    /** A film, in one tap. (A show asks which seasons, so its chip opens the request page.) */
+    fun requestFilm(h: dev.tachyon.android.data.RequestHit) {
+        ask("title-${h.mediaType}-${h.tmdbId}", { app.api.createRequest(h.mediaType, h.tmdbId).status }) { asked = asked + ("title-${h.mediaType}-${h.tmdbId}" to it) }
+    }
+
+    fun requestAlbum(a: dev.tachyon.android.data.MusicAlbum) {
+        ask("album-${a.mbid}", { app.api.requestMusic("album", a.mbid).status }) { asked = asked + ("album-${a.mbid}" to it) }
     }
     /** Live TV channels matching the search. */
     var channels by mutableStateOf<List<dev.tachyon.android.data.Channel>>(emptyList())

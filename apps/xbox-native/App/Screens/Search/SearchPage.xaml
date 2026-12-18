@@ -20,12 +20,14 @@
         </Style>
         <DataTemplate x:Key="CardTemplate" x:DataType="lib:CardItem">
             <design:PosterCard Title="{x:Bind Title}" Meta="{x:Bind Meta}" ImageUrl="{x:Bind ImageUrl}" Bg="{x:Bind Bg}"
-                               Progress="{x:Bind Progress}" Badge="{x:Bind Badge}" Pill="{x:Bind Pill}" Margin="0,0,24,28" Click="OnCardClick" />
+                               Progress="{x:Bind Progress}" Badge="{x:Bind Badge}" Pill="{x:Bind Pill}" Interactive="True" Square="{x:Bind Square}"
+                               ChipLabel="{x:Bind ChipLabel}" Margin="0,0,24,28" Click="OnCardClick" ChipClick="OnChipClick" />
         </DataTemplate>
     </Page.Resources>
 
     <Grid>
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
@@ -42,7 +44,10 @@
             <Button x:Name="GoButton" Grid.Column="1" Style="{StaticResource TButtonStyle}" Content="Search" Click="OnSearchClick" VerticalAlignment="Center" />
         </Grid>
 
-        <Grid Grid.Row="1">
+        <!-- what it looks through: Films & shows, Music, Audiobooks, E-books (only the kinds the server has) -->
+        <ContentControl x:Name="KindChips" Grid.Row="1" HorizontalContentAlignment="Stretch" Margin="0,0,0,8" Visibility="Collapsed" />
+
+        <Grid Grid.Row="2">
             <!-- before anything is typed: Discover -->
             <ScrollViewer x:Name="DiscoverScroll" Style="{StaticResource PageScrollerStyle}">
                 <StackPanel Spacing="36" Padding="0,0,0,120">
@@ -58,6 +63,8 @@
                       ItemContainerStyle="{StaticResource BareGridItemStyle}" ItemTemplate="{StaticResource CardTemplate}" Padding="96,8,0,120">
             </GridView>
 
+            <TextBlock x:Name="Hint" Visibility="Collapsed" Margin="96,24,96,0" VerticalAlignment="Top" Style="{StaticResource BodyStyle}" Foreground="{StaticResource Ink2Brush}" />
+            <TextBlock x:Name="Notice" Visibility="Collapsed" Margin="96,0,96,24" VerticalAlignment="Bottom" Style="{StaticResource BodyStyle}" Foreground="{StaticResource InkBrush}" />
             <Grid x:Name="Busy" Visibility="Collapsed"><design:Spinner /></Grid>
             <design:ErrorView x:Name="Problem" Visibility="Collapsed" Margin="96,0,96,0" />
             <StackPanel x:Name="NoResults" Visibility="Collapsed" Margin="96,24,96,0" Spacing="24" VerticalAlignment="Top">

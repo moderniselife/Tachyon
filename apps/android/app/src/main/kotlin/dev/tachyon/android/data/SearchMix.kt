@@ -72,3 +72,12 @@ object SearchMix {
         return mix(library, requestable.filter { !it.inLibrary && fold("${it.title} ${it.author.orEmpty()}") !in have }, query, { it.title }, { it.title })
     }
 }
+
+/** What the chips on a search result do. */
+object SearchChips {
+    /** Films request in one tap; a show asks which seasons and an artist which albums, so those chips open the request page. */
+    fun requestsInOneTap(mediaType: String) = mediaType == "movie"
+
+    /** A film plays itself; a show plays its next (or resumed) episode, like the page's Play, or its own id when the server has no next. */
+    fun playTargetId(kind: String, id: String, nextId: String?) = if (kind == "show") nextId ?: id else id
+}

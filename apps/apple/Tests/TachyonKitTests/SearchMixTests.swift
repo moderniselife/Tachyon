@@ -37,4 +37,15 @@ final class SearchMixTests: XCTestCase {
         }
         XCTAssertEqual(names, ["Ted", "Ted Lasso", "Ted: The Animated Series"])
     }
+
+    func testFilmsRequestInOneTapShowsOpenTheirPage() {
+        XCTAssertTrue(SearchChips.requestsInOneTap(mediaType: "movie"))
+        XCTAssertFalse(SearchChips.requestsInOneTap(mediaType: "tv"))
+    }
+
+    func testPlayChipStartsAFilmItselfAndAShowAtItsNextEpisode() {
+        XCTAssertEqual(SearchChips.playTargetId(isShow: false, id: "m1", nextId: nil), "m1")
+        XCTAssertEqual(SearchChips.playTargetId(isShow: true, id: "s1", nextId: "e5"), "e5")
+        XCTAssertEqual(SearchChips.playTargetId(isShow: true, id: "s1", nextId: nil), "s1")
+    }
 }

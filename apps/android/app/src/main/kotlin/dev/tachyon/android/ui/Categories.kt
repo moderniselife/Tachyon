@@ -5,6 +5,13 @@ package dev.tachyon.android.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -242,19 +249,74 @@ fun CardTag(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** The quiet glass chip at the bottom-left of a search result: Play, + Request or Requested. */
+/** The one place the search chip colours live: Play is dark glass, Request and Requested a soft purple tint over a dark base.
+ *  White text and an edge on both, so they read on a white poster and on a black one. */
+object SearchChipColors {
+    val PlayBg = Color(0xC70E101C)   // dark glass
+    val PlayInk = Color(0xFFFFFFFF)
+    val PlayEdge = Color(0x59FFFFFF)
+    val AskBg = Color(0xE05A5EAC)    // soft purple tint over a dark base, so it reads on a white poster
+    val AskInk = Color(0xFFFFFFFF)
+    val AskEdge = Color(0xBFC8CCFF)
+}
+
+/** Links a TV card with its chip, so the D-pad can step from one to the other (Down from a poster, Right from a row). */
+class ChipLink {
+    val chip = androidx.compose.ui.focus.FocusRequester()
+    val host = androidx.compose.ui.focus.FocusRequester()
+    var hostFocused by mutableStateOf(false)
+}
+
 @Composable
-fun SearchPillChip(pill: dev.tachyon.android.data.SearchPill, modifier: Modifier = Modifier) {
+fun rememberChipLink() = remember { ChipLink() }
+
+/** Put before the card's tvClickable. On a TV, [toChip] (Down for a poster, Right for a row) moves focus to the card's chip. */
+fun Modifier.chipHost(link: ChipLink?, tv: Boolean, toChip: androidx.compose.ui.input.key.Key = androidx.compose.ui.input.key.Key.DirectionDown): Modifier =
+    if (link == null || !tv) this else this
+        .focusRequester(link.host)
+        .onFocusChanged { link.hostFocused = it.isFocused }
+        .onKeyEvent { e ->
+            if (link.hostFocused && e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.key == toChip) { runCatching { link.chip.requestFocus() }.isSuccess } else false
+        }
+
+/**
+ * The chip at the bottom-left of a search result: Play, + Request or Requested. Given [onClick] it is a button of its own
+ * (44dp to tap on a phone; a second focus target on a TV, see [chipHost]) and "Requested" stays a plain label.
+ */
+@Composable
+fun SearchPillChip(
+    pill: dev.tachyon.android.data.SearchPill, modifier: Modifier = Modifier, description: String? = null, busy: Boolean = false,
+    link: ChipLink? = null, back: androidx.compose.ui.input.key.Key = androidx.compose.ui.input.key.Key.DirectionUp, onClick: (() -> Unit)? = null,
+) {
     val tv = LocalIsTv.current
     val play = pill == dev.tachyon.android.data.SearchPill.Play
-    val tint = if (play) Color(0xFF0E101C).copy(alpha = 0.62f) else Color(0xFF7B83F0).copy(alpha = 0.6f)
-    val edge = if (play) Color.White.copy(alpha = 0.35f) else Color(0xFFC8CCFF).copy(alpha = 0.75f)
+    val live = onClick != null && pill != dev.tachyon.android.data.SearchPill.Requested
+    val bg = if (play) SearchChipColors.PlayBg else SearchChipColors.AskBg
+    val ink = if (play) SearchChipColors.PlayInk else SearchChipColors.AskInk
+    val edge = if (play) SearchChipColors.PlayEdge else SearchChipColors.AskEdge
     val mark = when (pill) { dev.tachyon.android.data.SearchPill.Play -> "▶ "; dev.tachyon.android.data.SearchPill.Request -> "+ "; else -> "✓ " }
-    Text(
-        mark + pill.label, color = Color.White, fontSize = if (tv) 11.sp else 10.5.sp, fontWeight = FontWeight.Normal, maxLines = 1,
-        modifier = modifier.padding(if (tv) 7.dp else 6.dp).clip(CircleShape).background(tint, CircleShape).border(1.dp, edge, CircleShape)
-            .padding(horizontal = if (tv) 9.dp else 7.dp, vertical = if (tv) 3.dp else 2.dp),
-    )
+    val label = if (busy) "Requesting…" else pill.label
+    val focus = if (live && tv && link != null) Modifier
+        .focusRequester(link.chip)
+        .onKeyEvent { e -> if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.key == back) { runCatching { link.host.requestFocus() }.isSuccess } else false } else Modifier
+    val tap = when {
+        !live -> Modifier
+        tv -> focus.tvClickable(999f, true, 1.12f) { if (!busy) onClick!!() }
+        else -> Modifier.clickable(interactionSource = null, indication = null) { if (!busy) onClick!!() }
+    }
+    val a11y = if (description != null && live) Modifier.semantics { contentDescription = description; if (live) role = androidx.compose.ui.semantics.Role.Button } else Modifier
+    // A phone taps the whole 44dp box around the chip; a TV focuses the chip itself.
+    Box(
+        modifier.then(if (live && !tv) Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp).then(tap).then(a11y) else Modifier).then(if (tv) Modifier.padding(7.dp) else Modifier),
+        contentAlignment = Alignment.BottomStart,
+    ) {
+        Text(
+            mark + label, color = ink, fontSize = if (tv) 11.sp else 10.5.sp, fontWeight = FontWeight.Normal, maxLines = 1,
+            modifier = Modifier.then(if (tv) tap.then(a11y) else Modifier.padding(6.dp))
+                .shadow(2.dp, CircleShape).background(bg, CircleShape).border(1.dp, edge, CircleShape)
+                .padding(horizontal = if (tv) 9.dp else 7.dp, vertical = if (tv) 3.dp else 2.dp),
+        )
+    }
 }
 
 /** A title the server doesn't have, among a row's cards: its page, where it can be requested. */

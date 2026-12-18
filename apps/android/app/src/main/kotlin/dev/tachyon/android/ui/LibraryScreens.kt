@@ -21,6 +21,7 @@ import androidx.compose.runtime.*
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -31,6 +32,7 @@ import dev.tachyon.android.data.LibraryFilters
 import dev.tachyon.android.data.Load
 import dev.tachyon.android.data.SearchEntry
 import dev.tachyon.android.data.SearchMix
+import dev.tachyon.android.data.SearchChips
 import dev.tachyon.android.data.SearchPill
 import dev.tachyon.android.data.TitleCard
 
@@ -82,9 +84,10 @@ fun LibraryScreen(vm: LibraryVm, libraries: List<Library>, libraryId: String, on
 }
 
 @Composable
-fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((String) -> Unit)? = null, onPlay: (String) -> Unit = {}, onTellTaste: () -> Unit = {}, onWatchChannel: (String) -> Unit = {}, onOpenTmdb: (String, Long) -> Unit = { _, _ -> }, hasMusic: Boolean = false, hasBooks: Boolean = false, onOpenAlbum: (String) -> Unit = {}, onOpenBook: (BookCard) -> Unit = {}, onOpenArtist: (String) -> Unit = {}) {
+fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((String) -> Unit)? = null, onPlay: (String) -> Unit = {}, onTellTaste: () -> Unit = {}, onWatchChannel: (String) -> Unit = {}, onOpenTmdb: (String, Long) -> Unit = { _, _ -> }, hasMusic: Boolean = false, hasBooks: Boolean = false, onOpenAlbum: (String) -> Unit = {}, onOpenBook: (BookCard) -> Unit = {}, onOpenArtist: (String) -> Unit = {}, chips: SearchChipActions = SearchChipActions()) {
     val tv = LocalIsTv.current
     val pad = if (tv) 48.dp else 20.dp
+    LaunchedEffect(Unit) { vm.loadRequestStatus() }
     // what the library doesn't have, only where requests are on
     val outside = if (onRequestIt != null) vm.outside else emptyList()
     // What Search looks through: Music, Audiobooks and E-books only where the server has them.
@@ -112,7 +115,7 @@ fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((Strin
             items(kinds, key = { it.first }) { (k, label) -> Chip(label, kind == k) { vm.chooseKind(k) } }
         }
         if (vm.query.isNotBlank() && kind != "video") {
-            KindResults(vm, kind, onOpenAlbum, onOpenBook, onOpenArtist)
+            KindResults(vm, kind, onOpenAlbum, onOpenBook, onOpenArtist, chips)
             return@Column
         }
         when (val r = vm.results) {
@@ -132,8 +135,16 @@ fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((Strin
                     val mixed = SearchMix.titles(r.value, outside, vm.query)
                     items(mixed, key = { e -> when (e) { is SearchEntry.Library -> "l-${e.item.id}"; is SearchEntry.Requestable -> "r-${e.item.mediaType}-${e.item.tmdbId}" } }) { e ->
                         when (e) {
-                            is SearchEntry.Library -> PosterCard(e.item, { onOpen(e.item) }, Modifier.fillMaxWidth(), pill = SearchPill.Play)
-                            is SearchEntry.Requestable -> OutsideCard(e.item) { onOpenTmdb(e.item.mediaType, e.item.tmdbId) }
+                            is SearchEntry.Library -> PosterCard(e.item, { onOpen(e.item) }, Modifier.fillMaxWidth(), pill = SearchPill.Play, onPill = { chips.playTitle(e.item) })
+                            is SearchEntry.Requestable -> {
+                                val h = e.item
+                                val k = "title-${h.mediaType}-${h.tmdbId}"
+                                OutsideCard(
+                                    h.title, h.year, h.poster, h.status in setOf("pending", "processing", "partial") || k in vm.asked, fill = true,
+                                    canRequest = vm.canRequest, busy = k in vm.busy, error = vm.errors[k],
+                                    onPill = { if (SearchChips.requestsInOneTap(h.mediaType)) vm.requestFilm(h) else onOpenTmdb(h.mediaType, h.tmdbId) },
+                                ) { onOpenTmdb(h.mediaType, h.tmdbId) }
+                            }
                         }
                     }
                     if (vm.channels.isNotEmpty()) {
@@ -155,7 +166,7 @@ fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((Strin
 /** Search with the Music, Audiobooks or E-books chip on: what the library has mixed with what can be
  *  requested, best match first, each marked Play, Request or Requested. */
 @Composable
-private fun KindResults(vm: SearchVm, kind: String, onOpenAlbum: (String) -> Unit, onOpenBook: (BookCard) -> Unit, onOpenArtist: (String) -> Unit) {
+private fun KindResults(vm: SearchVm, kind: String, onOpenAlbum: (String) -> Unit, onOpenBook: (BookCard) -> Unit, onOpenArtist: (String) -> Unit, chips: SearchChipActions) {
     val tv = LocalIsTv.current
     val pad = if (tv) 48.dp else 20.dp
     val toRequest = LocalMusicToRequest.current
@@ -176,20 +187,24 @@ private fun KindResults(vm: SearchVm, kind: String, onOpenAlbum: (String) -> Uni
                     if (artists.isEmpty() && albums.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Text("No $what match “$q”.", color = TColors.Muted) }
                     items(artists, key = { e -> when (e) { is SearchEntry.Library -> "artist-${e.item.id}"; is SearchEntry.Requestable -> "ask-artist-${e.item.mbid}" } }, span = { GridItemSpan(maxLineSpan) }) { e ->
                         when (e) {
-                            is SearchEntry.Library -> ArtistLine(e.item.name, e.item.meta, e.item.art, SearchPill.Play, "${e.item.name}, in the library") { onOpenArtist(e.item.id) }
+                            is SearchEntry.Library -> ArtistLine(e.item.name, e.item.meta, e.item.art, SearchPill.Play, "${e.item.name}, in the library", "Play ${e.item.name}", onPill = { chips.playArtist(e.item.id) }) { onOpenArtist(e.item.id) }
                             is SearchEntry.Requestable -> {
                                 val pill = SearchPill.forRequest(e.item.requested)
                                 ArtistLine(e.item.name, listOfNotNull("Artist", e.item.disambiguation, e.item.country).joinToString(" · "), dev.tachyon.android.data.Art(), pill,
-                                    "${e.item.name}, ${if (pill == SearchPill.Requested) "requested" else "not in the library, request it"}") { toRequest.openArtist(e.item.mbid) }
+                                    "${e.item.name}, ${if (pill == SearchPill.Requested) "requested" else "not in the library, request it"}", "Request ${e.item.name}",
+                                    onPill = if (vm.canRequest || pill == SearchPill.Requested) ({ toRequest.openArtist(e.item.mbid) }) else null, hideChip = !vm.canRequest && pill != SearchPill.Requested) { toRequest.openArtist(e.item.mbid) }
                             }
                         }
                     }
                     items(albums, key = { e -> when (e) { is SearchEntry.Library -> "album-${e.item.id}"; is SearchEntry.Requestable -> "ask-album-${e.item.mbid}" } }) { e ->
                         when (e) {
-                            is SearchEntry.Library -> SearchTile(e.item.title, e.item.artist, SearchPill.Play, "${e.item.title} by ${e.item.artist}, in the library", 1f, art = e.item.art) { onOpenAlbum(e.item.id) }
+                            is SearchEntry.Library -> SearchTile(e.item.title, e.item.artist, SearchPill.Play, "${e.item.title} by ${e.item.artist}, in the library", 1f, art = e.item.art, pillLabel = "Play ${e.item.title}", onPill = { chips.playAlbum(e.item.id) }) { onOpenAlbum(e.item.id) }
                             is SearchEntry.Requestable -> {
-                                val pill = SearchPill.forRequest(e.item.requested)
-                                SearchTile(e.item.title, e.item.artist, pill, "${e.item.title} by ${e.item.artist}, ${if (pill == SearchPill.Requested) "requested" else "not in the library, request it"}", 1f, cover = e.item.cover) { toRequest.openAlbum(e.item.mbid) }
+                                val k = "album-${e.item.mbid}"
+                                val pill = SearchPill.forRequest(vm.asked[k] ?: e.item.requested)
+                                SearchTile(e.item.title, e.item.artist, pill, "${e.item.title} by ${e.item.artist}, ${if (pill == SearchPill.Requested) "requested" else "not in the library, request it"}", 1f, cover = e.item.cover,
+                                    pillLabel = "Request ${e.item.title}", busy = k in vm.busy, error = vm.errors[k], hideChip = !vm.canRequest && pill != SearchPill.Requested,
+                                    onPill = { vm.requestAlbum(e.item) }) { toRequest.openAlbum(e.item.mbid) }
                             }
                         }
                     }
@@ -204,11 +219,14 @@ private fun KindResults(vm: SearchVm, kind: String, onOpenAlbum: (String) -> Uni
                     if (books.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Text("No $what match “$q”.", color = TColors.Muted) }
                     items(books, key = { e -> when (e) { is SearchEntry.Library -> "book-${e.item.id}"; is SearchEntry.Requestable -> "ask-book-${e.item.work}" } }) { e ->
                         when (e) {
-                            is SearchEntry.Library -> SearchTile(e.item.title, e.item.author ?: e.item.meta, SearchPill.Play, listOfNotNull(e.item.title, e.item.author, "in the library").joinToString(", "), 2f / 3f, art = e.item.art) { onOpenBook(e.item) }
+                            is SearchEntry.Library -> SearchTile(e.item.title, e.item.author ?: e.item.meta, SearchPill.Play, listOfNotNull(e.item.title, e.item.author, "in the library").joinToString(", "), 2f / 3f, art = e.item.art,
+                                pillLabel = (if (e.item.kind == "audiobook") "Listen to " else "Read ") + e.item.title, onPill = { chips.playBook(e.item) }) { onOpenBook(e.item) }
                             is SearchEntry.Requestable -> {
+                                val k = "book-${e.item.work}"
                                 val pill = SearchPill.forRequest(vm.askedBooks[e.item.work] ?: e.item.requested)
-                                SearchTile(e.item.title, e.item.author.orEmpty(), pill, listOfNotNull(e.item.title, e.item.author, if (pill == SearchPill.Requested) "requested" else "not in the library, request it").joinToString(", "), 2f / 3f, cover = e.item.cover) {
-                                    if (pill != SearchPill.Requested) vm.requestBook(e.item)
+                                SearchTile(e.item.title, e.item.author.orEmpty(), pill, listOfNotNull(e.item.title, e.item.author, if (pill == SearchPill.Requested) "requested" else "not in the library, request it").joinToString(", "), 2f / 3f, cover = e.item.cover,
+                                    pillLabel = "Request ${e.item.title}", busy = k in vm.busy, error = vm.errors[k], hideChip = !vm.canRequest && pill != SearchPill.Requested, onPill = { vm.requestBook(e.item) }) {
+                                    if (pill != SearchPill.Requested && vm.canRequest) vm.requestBook(e.item)
                                 }
                             }
                         }
@@ -219,63 +237,82 @@ private fun KindResults(vm: SearchVm, kind: String, onOpenAlbum: (String) -> Uni
     }
 }
 
+/** What the Play chips do on a search result: start it now, without opening its page. */
+class SearchChipActions(
+    val playTitle: (TitleCard) -> Unit = {},
+    val playAlbum: (String) -> Unit = {},
+    val playArtist: (String) -> Unit = {},
+    val playBook: (BookCard) -> Unit = {},
+)
+
 @Composable
-private fun ArtistLine(name: String, meta: String, art: dev.tachyon.android.data.Art, pill: SearchPill, description: String, onClick: () -> Unit) {
+private fun ArtistLine(
+    name: String, meta: String, art: dev.tachyon.android.data.Art, pill: SearchPill, description: String, pillLabel: String,
+    onPill: (() -> Unit)? = null, hideChip: Boolean = false, onClick: () -> Unit,
+) {
     val tv = LocalIsTv.current
+    val link = rememberChipLink()
     Row(
-        Modifier.fillMaxWidth().tvClickable(10f, tv, onClick).semantics(mergeDescendants = true) { contentDescription = description }.padding(vertical = 6.dp),
+        Modifier.fillMaxWidth().chipHost(link, tv, androidx.compose.ui.input.key.Key.DirectionRight).tvClickable(10f, tv, onClick).semantics { contentDescription = description }.padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         ArtBox(art, name, ArtKind.Poster, Modifier.size(44.dp), corner = 22.dp, titleSize = 12)
         Column(Modifier.weight(1f)) { Text(name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis); Text(meta, color = TColors.Muted, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
-        SearchPillChip(pill)
+        if (!hideChip) SearchPillChip(pill, Modifier, pillLabel, link = link, back = androidx.compose.ui.input.key.Key.DirectionLeft, onClick = onPill)
     }
 }
 
-/** An album or book cover in the search grid: from the library (its art) or one to request (a cover picture), with its pill. */
+/** An album or book cover in the search grid: from the library (its art) or one to request (a cover picture), with its chip. */
 @Composable
-private fun SearchTile(title: String, subtitle: String, pill: SearchPill, description: String, aspect: Float, art: dev.tachyon.android.data.Art? = null, cover: String? = null, onClick: () -> Unit) {
+private fun SearchTile(
+    title: String, subtitle: String, pill: SearchPill, description: String, aspect: Float, art: dev.tachyon.android.data.Art? = null, cover: String? = null,
+    pillLabel: String = title, busy: Boolean = false, error: String? = null, hideChip: Boolean = false, onPill: (() -> Unit)? = null, onClick: () -> Unit,
+) {
     val tv = LocalIsTv.current
+    val link = rememberChipLink()
+    val posterMod = Modifier.fillMaxWidth().aspectRatio(aspect).chipHost(link, tv).tvClickable(10f, tv, onClick).semantics { contentDescription = description }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (art != null) {
-            ArtBox(art, title, ArtKind.Poster, Modifier.fillMaxWidth().aspectRatio(aspect).tvClickable(10f, tv, onClick).semantics(mergeDescendants = true) { contentDescription = description }, corner = 10.dp, titleSize = 14) {
-                SearchPillChip(pill, Modifier.align(Alignment.BottomStart))
+            ArtBox(art, title, ArtKind.Poster, posterMod, corner = 10.dp, titleSize = 14) {
+                if (!hideChip) SearchPillChip(pill, Modifier.align(Alignment.BottomStart), pillLabel, busy, link, onClick = onPill)
             }
         } else {
-            Box(
-                Modifier.fillMaxWidth().aspectRatio(aspect).clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).background(TColors.Fill1)
-                    .tvClickable(10f, tv, onClick).semantics(mergeDescendants = true) { contentDescription = description },
-            ) {
+            Box(Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).background(TColors.Fill1).then(posterMod)) {
                 if (!cover.isNullOrBlank()) coil3.compose.AsyncImage(model = cover, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize())
                 else Text(title, color = TColors.Ink2, fontSize = 12.sp, modifier = Modifier.align(Alignment.Center).padding(8.dp))
-                SearchPillChip(pill, Modifier.align(Alignment.BottomStart))
+                if (!hideChip) SearchPillChip(pill, Modifier.align(Alignment.BottomStart), pillLabel, busy, link, onClick = onPill)
             }
         }
         Text(title, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        if (subtitle.isNotBlank()) Text(subtitle, color = TColors.Muted, fontSize = 11.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        if (error != null) Text(error, color = Color(0xFFFF8A80), fontSize = 11.sp, maxLines = 2)
+        else if (subtitle.isNotBlank()) Text(subtitle, color = TColors.Muted, fontSize = 11.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }
 
-/** A search match the library doesn't have: its poster, marked Request (or Requested). */
+/** A title the library doesn't have (a search match, or one Discover suggests to request). The chip asks (or opens the page) when [onPill] is given. */
 @Composable
-private fun OutsideCard(h: dev.tachyon.android.data.RequestHit, onClick: () -> Unit) =
-    OutsideCard(h.title, h.year, h.poster, h.status in setOf("pending", "processing", "partial"), fill = true, onClick = onClick)
-
-/** A title the library doesn't have (a search match, or one Discover suggests to request). */
-@Composable
-fun OutsideCard(title: String, year: Int?, poster: String?, asked: Boolean, fill: Boolean = false, onClick: () -> Unit) {
+fun OutsideCard(
+    title: String, year: Int?, poster: String?, asked: Boolean, fill: Boolean = false, canRequest: Boolean = true, busy: Boolean = false, error: String? = null,
+    onPill: (() -> Unit)? = null, onClick: () -> Unit,
+) {
     val tv = LocalIsTv.current
+    val link = rememberChipLink()
     Column((if (fill) Modifier.fillMaxWidth() else Modifier.width(if (tv) 110.dp else 108.dp)), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)).background(TColors.Fill1)
+                .chipHost(if (onPill != null) link else null, tv)
                 .tvClickable(8f, tv) { onClick() }
                 .semantics { contentDescription = "${title}${year?.let { ", $it" } ?: ""}, ${if (asked) "requested" else "not in the library, request it"}" },
         ) {
             if (poster != null) coil3.compose.AsyncImage(model = poster, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize())
             else Text(title, color = TColors.Ink2, fontSize = 12.sp, modifier = Modifier.align(Alignment.Center).padding(8.dp))
-            SearchPillChip(if (asked) dev.tachyon.android.data.SearchPill.Requested else dev.tachyon.android.data.SearchPill.Request, Modifier.align(Alignment.BottomStart))
+            if (asked || canRequest) SearchPillChip(
+                if (asked) dev.tachyon.android.data.SearchPill.Requested else dev.tachyon.android.data.SearchPill.Request, Modifier.align(Alignment.BottomStart),
+                "Request $title", busy, link, onClick = onPill,
+            )
         }
         Text(title, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        year?.let { Text(it.toString(), color = TColors.Muted, fontSize = 12.sp) }
+        if (error != null) Text(error, color = Color(0xFFFF8A80), fontSize = 12.sp, maxLines = 2)
+        else year?.let { Text(it.toString(), color = TColors.Muted, fontSize = 12.sp) }
     }
 }

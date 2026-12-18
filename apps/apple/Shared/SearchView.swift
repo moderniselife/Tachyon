@@ -21,6 +21,16 @@ struct SearchView: View {
     @State private var askMusic: MusicSearchResult?
     @State private var askBooks: [BookHit] = []
     @State private var askedBooks: [String: String] = [:]
+    /// Requests sent from the chips ("title-movie-1", "album-<mbid>"), the ones on their way, and why one failed.
+    @State private var askedKeys: Set<String> = []
+    @State private var busyKeys: Set<String> = []
+    @State private var requestError: String?
+    /// A page a chip opens when it can't act in place (a show's seasons, an artist's albums, a book).
+    @State private var goto: Route?
+
+    /// Profiles that may not request get no "Request" chip.
+    private var canRequest: Bool { app.requestsStatus?.canRequest ?? true }
+    private func askPill(_ requested: Bool) -> SearchPill? { requested ? .requested : (canRequest ? .request : nil) }
 
     private var kinds: [(SearchKind, String)] { SearchKind.available(app) }
     private var shownKind: SearchKind { kinds.contains { $0.0 == kind } ? kind : .video }
@@ -34,6 +44,9 @@ struct SearchView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Metrics.pick(14, tv: 28)) {
                 SearchKindChips(kinds: kinds, kind: $kind)
+                if let requestError {
+                    Text(requestError).bodyText(Metrics.pick(13, tv: 20)).foregroundStyle(Palette.muted).padding(.horizontal, Metrics.gutter).accessibilityAddTraits(.isStaticText)
+                }
                 if let error {
                     ErrorBanner(message: error)
                 } else if query.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -62,14 +75,29 @@ struct SearchView: View {
                         ForEach(Array(SearchMix.titles(library: results, requestable: outside, query: trimmed).enumerated()), id: \.offset) { _, entry in
                             switch entry {
                             case .library(let item):
-                                NavigationLink(value: Route.title(item.id)) {
-                                    PosterCard(card: .title(item), pill: .play)
+                                SearchChipCell(pill: .play, label: "Play \(item.title)", posterHeight: Metrics.posterHeight, action: { Task { await playTitle(item) } }) {
+                                    NavigationLink(value: Route.title(item.id)) {
+                                        PosterCard(card: .title(item), pill: .play)
+                                    }
+                                    .buttonStyle(FocusRingStyle(radius: Metrics.cardRadius))
                                 }
-                                .buttonStyle(FocusRingStyle(radius: Metrics.cardRadius))
                             case .request(let h):
-                                NavigationLink(value: Route.tmdbTitle(mediaType: h.mediaType, tmdbId: h.tmdbId)) { OutsidePoster(hit: h) }
+                                let key = "title-\(h.mediaType)-\(h.tmdbId)"
+                                let requested = OutsidePoster.isRequested(h) || askedKeys.contains(key)
+                                SearchChipCell(
+                                    pill: askPill(requested), label: "Request \(h.title)", posterHeight: Metrics.posterHeight, busy: busyKeys.contains(key),
+                                    action: {
+                                        // A film asks in one tap; a show asks which seasons, so its page opens.
+                                        if SearchChips.requestsInOneTap(mediaType: h.mediaType) { Task { await requestFilm(h) } }
+                                        else { goto = .tmdbTitle(mediaType: h.mediaType, tmdbId: h.tmdbId) }
+                                    }
+                                ) {
+                                    NavigationLink(value: Route.tmdbTitle(mediaType: h.mediaType, tmdbId: h.tmdbId)) {
+                                        OutsidePoster(title: h.title, year: h.year, poster: h.poster, requested: requested)
+                                    }
                                     .buttonStyle(FocusRingStyle(radius: Radius.poster))
-                                    .accessibilityLabel("\(h.title)\(h.year.map { ", \($0)" } ?? ""), \(OutsidePoster.isRequested(h) ? "requested" : "not in the library, request it")")
+                                    .accessibilityLabel("\(h.title)\(h.year.map { ", \($0)" } ?? ""), \(requested ? "requested" : "not in the library, request it")")
+                                }
                             }
                         }
                     }
@@ -88,6 +116,7 @@ struct SearchView: View {
         .scrollDismissesKeyboard(.interactively)
         #endif
         .ambientPage()
+        .navigationDestination(item: $goto) { RouteDestination(route: $0).tvBarInset() }
         .task(id: "\(shownKind.rawValue)|\(query)") { await search() }
     }
 
@@ -105,16 +134,21 @@ struct SearchView: View {
             ForEach(Array(artists.enumerated()), id: \.offset) { _, entry in
                 switch entry {
                 case .library(let a):
-                    NavigationLink(value: Route.artist(a.id)) { artistRow(name: a.name, meta: a.meta, pill: .play) }
-                        .buttonStyle(FocusRingStyle(radius: 12))
-                        .accessibilityLabel("\(a.name), in the library")
+                    artistCell(pill: .play, label: "Play \(a.name)", action: { Task { await app.playMusic(MusicQueueRequest(artistId: a.id)) } }) {
+                        NavigationLink(value: Route.artist(a.id)) { artistRow(name: a.name, meta: a.meta) }
+                            .buttonStyle(FocusRingStyle(radius: 12))
+                            .accessibilityLabel("\(a.name), in the library")
+                    }
                 case .request(let a):
                     let pill = SearchPill.forRequest(status: a.requested)
-                    NavigationLink(value: Route.musicArtist(a.mbid)) {
-                        artistRow(name: a.name, meta: (["Artist"] + [a.disambiguation, a.country].compactMap { $0 }).joined(separator: " \u{00B7} "), pill: pill)
+                    // An artist is asked for by choosing albums, so the chip opens the artist's request page.
+                    artistCell(pill: askPill(pill == .requested), label: "Request \(a.name)", action: { goto = .musicArtist(a.mbid) }) {
+                        NavigationLink(value: Route.musicArtist(a.mbid)) {
+                            artistRow(name: a.name, meta: (["Artist"] + [a.disambiguation, a.country].compactMap { $0 }).joined(separator: " \u{00B7} "))
+                        }
+                        .buttonStyle(FocusRingStyle(radius: 12))
+                        .accessibilityLabel("\(a.name), \(pill == .requested ? "requested" : "not in the library, request it")")
                     }
-                    .buttonStyle(FocusRingStyle(radius: 12))
-                    .accessibilityLabel("\(a.name), \(pill == .requested ? "requested" : "not in the library, request it")")
                 }
             }
             if !albums.isEmpty {
@@ -122,15 +156,20 @@ struct SearchView: View {
                     ForEach(Array(albums.enumerated()), id: \.offset) { _, entry in
                         switch entry {
                         case .library(let album):
-                            NavigationLink(value: Route.album(album.id)) { AlbumTile(album: album, width: tileWidth, pill: .play) }
-                                .buttonStyle(FocusRingStyle(radius: Radius.poster))
-                        case .request(let a):
-                            let pill = SearchPill.forRequest(status: a.requested)
-                            NavigationLink(value: Route.musicAlbum(a.mbid)) {
-                                RequestCoverTile(title: a.title, subtitle: a.artist, cover: a.cover, pill: pill, width: tileWidth, square: true)
+                            SearchChipCell(pill: .play, label: "Play \(album.title)", posterHeight: tileWidth, action: { Task { await app.playMusic(MusicQueueRequest(albumId: album.id)) } }) {
+                                NavigationLink(value: Route.album(album.id)) { AlbumTile(album: album, width: tileWidth, pill: .play) }
+                                    .buttonStyle(FocusRingStyle(radius: Radius.poster))
                             }
-                            .buttonStyle(FocusRingStyle(radius: Radius.poster))
-                            .accessibilityLabel("\(a.title) by \(a.artist), \(pill == .requested ? "requested" : "not in the library, request it")")
+                        case .request(let a):
+                            let key = "album-\(a.mbid)"
+                            let pill = SearchPill.forRequest(status: askedKeys.contains(key) ? "pending" : a.requested)
+                            SearchChipCell(pill: askPill(pill == .requested), label: "Request \(a.title)", posterHeight: tileWidth, busy: busyKeys.contains(key), action: { Task { await requestAlbum(a) } }) {
+                                NavigationLink(value: Route.musicAlbum(a.mbid)) {
+                                    RequestCoverTile(title: a.title, subtitle: a.artist, cover: a.cover, pill: pill, width: tileWidth, square: true)
+                                }
+                                .buttonStyle(FocusRingStyle(radius: Radius.poster))
+                                .accessibilityLabel("\(a.title) by \(a.artist), \(pill == .requested ? "requested" : "not in the library, request it")")
+                            }
                         }
                     }
                 }
@@ -140,7 +179,8 @@ struct SearchView: View {
         .padding(.vertical, 12)
     }
 
-    private func artistRow(name: String, meta: String, pill: SearchPill) -> some View {
+    /// An artist's row; its chip is drawn by `artistCell`, beside it (under it on Apple TV).
+    private func artistRow(name: String, meta: String) -> some View {
         HStack(spacing: 12) {
             Image(systemName: "music.mic").foregroundStyle(Palette.muted).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
@@ -148,9 +188,9 @@ struct SearchView: View {
                 Text(meta).bodyText(Metrics.pick(12, tv: 18)).foregroundStyle(Palette.muted)
             }
             Spacer()
-            SearchPillView(pill: pill)
         }
         .padding(.vertical, 4)
+        .padding(.trailing, Metrics.isTV ? 0 : 100)
     }
 
     /// Audiobooks or E-books chip: the library's books mixed with the ones that can be requested.
@@ -166,17 +206,28 @@ struct SearchView: View {
                     ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
                         switch entry {
                         case .library(let b):
-                            NavigationLink(value: Route.book(b.id)) { BookTile(book: b, width: tileWidth, pill: .play) }
-                                .buttonStyle(FocusRingStyle(radius: Radius.poster))
+                            SearchChipCell(
+                                pill: .play, label: "\(b.kind == .audiobook ? "Listen to" : "Read") \(b.title)", posterHeight: tileWidth * 1.5,
+                                action: { Task { await playBook(b) } }
+                            ) {
+                                NavigationLink(value: Route.book(b.id)) { BookTile(book: b, width: tileWidth, pill: .play) }
+                                    .buttonStyle(FocusRingStyle(radius: Radius.poster))
+                            }
                         case .request(let b):
                             let state = askedBooks["\(shownKind.rawValue)-\(b.work)"] ?? b.requested
                             let pill = SearchPill.forRequest(status: state)
-                            Button { Task { await requestBook(b) } } label: {
-                                RequestCoverTile(title: b.title, subtitle: b.author ?? "", cover: b.cover, pill: pill, width: tileWidth, square: false)
+                            // A book has no page to choose on: the poster and its chip both ask for it.
+                            SearchChipCell(
+                                pill: askPill(pill == .requested), label: "Request \(b.title)", posterHeight: tileWidth * 1.5, busy: busyKeys.contains("book-\(b.work)"),
+                                action: { Task { await requestBook(b) } }
+                            ) {
+                                Button { Task { await requestBook(b) } } label: {
+                                    RequestCoverTile(title: b.title, subtitle: b.author ?? "", cover: b.cover, pill: pill, width: tileWidth, square: false)
+                                }
+                                .buttonStyle(FocusRingStyle(radius: Radius.poster))
+                                .disabled(pill == .requested)
+                                .accessibilityLabel("\(b.title)\(b.author.map { ", \($0)" } ?? ""), \(pill == .requested ? "requested" : "not in the library, request it")")
                             }
-                            .buttonStyle(FocusRingStyle(radius: Radius.poster))
-                            .disabled(pill == .requested)
-                            .accessibilityLabel("\(b.title)\(b.author.map { ", \($0)" } ?? ""), \(pill == .requested ? "requested" : "not in the library, request it")")
                         }
                     }
                 }
@@ -186,13 +237,72 @@ struct SearchView: View {
         .padding(.vertical, 12)
     }
 
-    private func requestBook(_ b: BookHit) async {
-        guard let client = app.client else { return }
-        let key = "\(shownKind.rawValue)-\(b.work)"
+    /// An artist row with its chip: beside the row on a phone, under it on Apple TV.
+    @ViewBuilder
+    private func artistCell<Row: View>(pill: SearchPill?, label: String, action: @escaping () -> Void, @ViewBuilder row: () -> Row) -> some View {
+        if Metrics.isTV {
+            VStack(alignment: .leading, spacing: 8) {
+                row().environment(\.searchPillHidden, true)
+                SearchChipCell(pill: pill, label: label, posterHeight: 0, action: action) { EmptyView() }
+            }
+        } else {
+            ZStack(alignment: .trailing) {
+                row().environment(\.searchPillHidden, true)
+                SearchChipCell(pill: pill, label: label, posterHeight: 0, action: action) { EmptyView() }
+                    .padding(.trailing, 0)
+            }
+        }
+    }
+
+    /// Runs a request, with the chip showing "Requesting" meanwhile; a failure is said in plain words above the results.
+    private func sendRequest(_ key: String, _ send: (TachyonClient) async throws -> Void) async {
+        guard let client = app.client, !busyKeys.contains(key) else { return }
+        busyKeys.insert(key)
+        requestError = nil
+        defer { busyKeys.remove(key) }
         do {
-            askedBooks[key] = try await client.requestBook(kind: shownKind.rawValue, work: b.work).status
+            try await send(client)
+            askedKeys.insert(key)
         } catch {
-            self.error = error.localizedDescription
+            requestError = error.localizedDescription
+            app.handle(error)
+        }
+    }
+
+    private func requestFilm(_ h: RequestHit) async {
+        await sendRequest("title-\(h.mediaType)-\(h.tmdbId)") { _ = try await $0.createRequest(mediaType: h.mediaType, tmdbId: h.tmdbId) }
+    }
+
+    private func requestAlbum(_ a: MusicAlbum) async {
+        await sendRequest("album-\(a.mbid)") { _ = try await $0.requestMusic(kind: "album", mbid: a.mbid) }
+    }
+
+    private func requestBook(_ b: BookHit) async {
+        let kindName = shownKind.rawValue
+        let key = "book-\(b.work)"
+        await sendRequest(key) { client in
+            askedBooks["\(kindName)-\(b.work)"] = try await client.requestBook(kind: kindName, work: b.work).status
+        }
+    }
+
+    /// The Play chip on a film or show: starts it without opening its page (a show at its next episode).
+    private func playTitle(_ item: TitleCard) async {
+        guard item.kind == .show, let client = app.client else { app.play(item.id); return }
+        do {
+            let detail = try await client.title(id: item.id)
+            app.play(SearchChips.playTargetId(isShow: true, id: item.id, nextId: detail.next?.id))
+        } catch {
+            goto = .title(item.id)
+        }
+    }
+
+    /// An audiobook starts where it left off; an e-book has no player here, so its page (with Read) opens.
+    private func playBook(_ b: BookCard) async {
+        guard b.kind == .audiobook, let client = app.client else { goto = .book(b.id); return }
+        do {
+            await app.openAudiobook(try await client.book(id: b.id))
+        } catch {
+            goto = .book(b.id)
         }
     }
 

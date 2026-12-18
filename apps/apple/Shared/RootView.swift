@@ -177,36 +177,42 @@ struct SectionContent: View {
     }
 }
 
+/// The page a `Route` opens. Shared by the stack's destinations and by chips that open a page themselves.
+struct RouteDestination: View {
+    let route: Route
+
+    var body: some View {
+        switch route {
+        case .title(let id): TitleView(id: id).onAppear { ImpressionLog.shared.opened(titleId: id) }
+        case .tmdbTitle(let mediaType, let tmdbId): TmdbTitleView(mediaType: mediaType, tmdbId: tmdbId)
+        case .library(let lib): LibraryView(library: lib)
+        case .collection(let id): CollectionView(id: id)
+        case .playlist(let id): PlaylistView(id: id)
+        case .album(let id): AlbumView(id: id)
+        case .artist(let id): ArtistView(id: id)
+        case .book(let id): BookView(id: id)
+        case .requests(let q): RequestsView(initialQuery: q)
+        case .youtubeChannel(let id): YouTubeChannelView(id: id)
+        case .category(let id): CategoryView(id: id)
+        case .musicArtist(let id): MusicArtistRequestView(mbid: id)
+        case .musicAlbum(let id): MusicAlbumRequestView(mbid: id)
+        case .section(let section):
+            #if os(iOS)
+            SectionContent(section: section)
+                .navigationTitle(section.title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbarBackground(.hidden, for: .navigationBar)
+            #else
+            SectionContent(section: section)
+            #endif
+        }
+    }
+}
+
 extension View {
     func tachyonDestinations() -> some View {
         navigationDestination(for: Route.self) { route in
-            Group {
-            switch route {
-            case .title(let id): TitleView(id: id).onAppear { ImpressionLog.shared.opened(titleId: id) }
-            case .tmdbTitle(let mediaType, let tmdbId): TmdbTitleView(mediaType: mediaType, tmdbId: tmdbId)
-            case .library(let lib): LibraryView(library: lib)
-            case .collection(let id): CollectionView(id: id)
-            case .playlist(let id): PlaylistView(id: id)
-            case .album(let id): AlbumView(id: id)
-            case .artist(let id): ArtistView(id: id)
-            case .book(let id): BookView(id: id)
-            case .requests(let q): RequestsView(initialQuery: q)
-            case .youtubeChannel(let id): YouTubeChannelView(id: id)
-            case .category(let id): CategoryView(id: id)
-            case .musicArtist(let id): MusicArtistRequestView(mbid: id)
-            case .musicAlbum(let id): MusicAlbumRequestView(mbid: id)
-            case .section(let section):
-                #if os(iOS)
-                SectionContent(section: section)
-                    .navigationTitle(section.title)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbarBackground(.hidden, for: .navigationBar)
-                #else
-                SectionContent(section: section)
-                #endif
-            }
-            }
-            .tvBarInset()
+            RouteDestination(route: route).tvBarInset()
         }
     }
 

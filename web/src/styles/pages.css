@@ -4,7 +4,7 @@
 /* ---- home: billboard ----------------------------------------------------------------------- */
 .home { display: flex; flex-direction: column; gap: 34px; }
 /* Full bleed: under the floating nav and out to the window edges. */
-.billboard {
+.billboard { cursor: pointer;
   position: relative; display: flex; align-items: flex-end; min-height: 560px; height: 78vh; max-height: 900px;
   margin: calc(-1 * (var(--nav-top, 18px) * 2 + var(--nav-h, 52px) + 12px)) calc(-1 * var(--gutter)) -96px; padding: 0 var(--gutter) 150px;
 }

@@ -170,21 +170,26 @@ private struct PickCard: View {
             ArtView(art: pick.card.art, title: "", shape: .backdrop, pixelWidth: Metrics.isTV ? 1600 : 1000)
             LinearGradient(colors: [Palette.night.opacity(0.9), Palette.night.opacity(0.3), .clear], startPoint: .leading, endPoint: .trailing)
             LinearGradient(colors: [.clear, Palette.night.opacity(0.7)], startPoint: .center, endPoint: .bottom)
+            // Tapping the card (outside its buttons) opens the title's page.
+            OpensTitle(id: pick.card.id, title: pick.card.title)
             VStack(alignment: .leading, spacing: Metrics.pick(6, pad: 10, tv: 16)) {
                 Text("Tonight’s pick")
                     .bodyText(Metrics.pick(12, tv: 20), weight: 600)
                     .foregroundStyle(Palette.muted)
+                    .allowsHitTesting(false)
                 Text(pick.card.title)
                     .display(Metrics.pick(26, pad: 40, tv: 72), weight: 700)
                     .foregroundStyle(Palette.text)
                     .lineLimit(2)
                     .minimumScaleFactor(0.6)
+                    .allowsHitTesting(false)
                 HStack(spacing: 6) {
                     Circle().fill(app.accentColor).frame(width: 6, height: 6)
                     Text(why).lineLimit(1)
                 }
                 .bodyText(Metrics.pick(12, tv: 20))
                 .foregroundStyle(Palette.soft)
+                .allowsHitTesting(false)
                 if Metrics.isTV || Metrics.isPad, let o = pick.overview {
                     Text(o)
                         .bodyText(Metrics.pick(14, tv: 22))

@@ -7,7 +7,7 @@ import { isEpisode } from '../api/types';
 import { Art } from './Art';
 import { Badge } from './Badge';
 import { Skel } from './Skeleton';
-import { IconChevronRight, IconChevronDown } from './Icons';
+import { IconChevronRight, IconChevronDown, IconInfo } from './Icons';
 import { PlayLink } from './PlayLink';
 import { useSettings } from '../lib/settings';
 import { useMarks, useToggleWatchlist } from '../api/hooks';
@@ -41,10 +41,21 @@ export function LandscapeCard({ item }: { item: TitleCard | EpisodeCard }) {
       </div>
     </>
   );
-  return item.playable ? (
+  const card = item.playable ? (
     <PlayLink id={item.id} className="card card-land" aria-label={label} data-title={ep ? ep.showId : item.id}>{inner}</PlayLink>
   ) : (
     <Link to={titleHref(item)} className="card card-land" aria-label={label} data-title={ep ? ep.showId : item.id}>{inner}</Link>
+  );
+  // Only a card that resumes playback needs the extra way in: the others already open the page.
+  if (!item.playable) return card;
+  // The (i) sits beside the card, not inside it: a link can't hold a link.
+  return (
+    <div className="card-land-wrap">
+      {card}
+      <Link to={titleHref(item)} className="card-info focusable" aria-label={`More about ${name}`} title="More info">
+        <IconInfo size={18} />
+      </Link>
+    </div>
   );
 }
 

@@ -214,10 +214,67 @@ struct MediaRow: View {
         if playsDirectly && item.playable {
             Button { app.play(item.id) } label: { card }
                 .buttonStyle(FocusRingStyle(radius: landscape ? Radius.landscape : Radius.poster))
+                // Resuming is the tap; the (i) (touch) or a long press (Apple TV) opens the page to choose another episode.
+                .overlay(alignment: .topTrailing) {
+                    CardInfoButton(id: item.destinationId, title: item.episode?.showTitle ?? item.title)
+                }
+                .contextMenu {
+                    Button { app.play(item.id) } label: { Label("Play", systemImage: "play.fill") }
+                    NavigationLink(value: Route.title(item.destinationId)) { Label("More about \(item.episode?.showTitle ?? item.title)", systemImage: "info.circle") }
+                }
         } else {
             NavigationLink(value: Route.title(item.destinationId)) { card }
                 .buttonStyle(FocusRingStyle(radius: landscape ? Radius.landscape : Radius.poster))
         }
+    }
+}
+
+// MARK: - Opening a title from its card
+
+/// A layer that opens a title's page when the card under its buttons is tapped. Laid below the
+/// buttons so they keep their own taps; its words sit over it with hit testing off. Apple TV
+/// leaves it out: the remote's Select on the card keeps its buttons (Play, More info) and focus
+/// order as they are.
+struct OpensTitle: View {
+    let id: String
+    let title: String
+
+    var body: some View {
+        #if os(tvOS)
+        EmptyView()
+        #else
+        NavigationLink(value: Route.title(id)) {
+            Color.clear.contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("More about \(title)")
+        #endif
+    }
+}
+
+/// The small (i) on a Continue watching card: opens the title so another episode can be picked.
+/// Touch only; on Apple TV the same page is in the card's long-press menu.
+private struct CardInfoButton: View {
+    let id: String
+    let title: String
+
+    var body: some View {
+        #if os(tvOS)
+        EmptyView()
+        #else
+        NavigationLink(value: Route.title(id)) {
+            Image(systemName: "info")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Palette.ink)
+                .frame(width: 28, height: 28)
+                .glassSurface(shape: Circle())
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(2)
+        .accessibilityLabel("More about \(title)")
+        #endif
     }
 }
 
@@ -271,6 +328,7 @@ struct HeroView: View {
                     .mask(LinearGradient(stops: [.init(color: .black, location: 0.55), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
                     .ignoresSafeArea(edges: .horizontal)
             }
+            .overlay { OpensTitle(id: hero.card.id, title: hero.card.title) }
             .overlay(alignment: Metrics.isPhone ? .bottom : .bottomLeading) { text }
             .ignoresSafeArea(edges: .top)
             .padding(.bottom, -Metrics.pick(48, tv: 72))
@@ -286,12 +344,14 @@ struct HeroView: View {
                 .multilineTextAlignment(Metrics.isPhone ? .center : .leading)
                 .lineLimit(2)
                 .minimumScaleFactor(0.6)
+                .allowsHitTesting(false)
                 .accessibilityAddTraits(.isHeader)
             if !metaLine.isEmpty {
                 Text(metaLine)
                     .bodyText(Metrics.pick(14, tv: 22), weight: 500, style: .subheadline)
                     .foregroundStyle(Palette.ink2)
                     .lineLimit(1)
+                    .allowsHitTesting(false)
             }
             if let overview = hero.overview, !overview.isEmpty, !Metrics.isPhone {
                 Text(overview)
@@ -299,6 +359,7 @@ struct HeroView: View {
                     .foregroundStyle(Palette.soft)
                     .lineLimit(Metrics.isTV ? 3 : 2)
                     .frame(maxWidth: Metrics.isTV ? 820 : 560, alignment: .leading)
+                    .allowsHitTesting(false)
             }
             HStack(spacing: Metrics.pick(10, tv: 20)) {
                 Button { app.play(playId) } label: {

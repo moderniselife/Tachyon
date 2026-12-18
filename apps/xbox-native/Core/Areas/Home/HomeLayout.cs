@@ -121,6 +121,10 @@ namespace Tachyon.Core
         /// <summary>The title of a landscape card: an episode shows its show.</summary>
         public static string CardTitle(TitleCard c) => c.IsEpisode ? (c.ShowTitle ?? c.Title) : c.Title;
 
+        /// <summary>The page the (i) under a card opens, or null when the card has none: a card that plays when chosen
+        /// (an episode to continue) gets one to the show's page, to pick another episode; the rest already open their page.</summary>
+        public static string InfoTarget(TitleCard c) => c.IsEpisode && c.Playable ? (string.IsNullOrEmpty(c.ShowId) ? c.Id : c.ShowId) : null;
+
         /// <summary>The line under a landscape card.</summary>
         public static string CardMeta(TitleCard c) => c.IsEpisode ? EpisodeLine(c) : c.Meta;
     }

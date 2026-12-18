@@ -14,6 +14,7 @@
 .disc-chips .chip { display: inline-flex; align-items: center; gap: 6px; }
 
 .disc-pick { position: relative; overflow: hidden; border-radius: var(--r-panel, 24px); min-height: 420px; display: flex; align-items: flex-end; background: #10131c; box-shadow: 0 30px 80px -40px rgba(0, 0, 0, 0.9); }
+.disc-pick.is-clickable { cursor: pointer; }
 .disc-pick.is-skeleton { animation: recap-pulse 1.4s ease-in-out infinite; }
 .disc-pick-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .disc-pick-shade { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(11, 12, 16, 0.9) 0%, rgba(11, 12, 16, 0.35) 60%, transparent), linear-gradient(0deg, rgba(11, 12, 16, 0.6), transparent 50%); }

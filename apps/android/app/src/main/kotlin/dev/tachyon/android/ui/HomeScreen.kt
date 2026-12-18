@@ -15,6 +15,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.layout
@@ -118,7 +120,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.rowItems(rows: List<d
                         ) {
                             itemsIndexed(row.items, key = { _, it -> it.id }) { i, c ->
                               Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                if (landscape) LandscapeCard(c, { actions.open(c) }, surface = row.id, slot = i)
+                                if (landscape) LandscapeCard(c, { actions.open(c) }, surface = row.id, slot = i, onInfo = if (c.isEpisode && c.playable) ({ actions.openId(c.showId ?: c.id) }) else null)
                                 else Box {
                                     PosterCard(c, { actions.open(c) }, surface = row.id, slot = i)
                                     about?.tags?.get(c.id)?.let { tag ->
@@ -167,7 +169,9 @@ private fun Billboard(hero: Hero, a: HomeActions, focus: FocusRequester?, header
     val height = (if (tv) screenH * 0.62f else screenH * 0.66f).dp.coerceAtLeast(300.dp)
     val pad = if (tv) 48.dp else 20.dp
     val target = hero.next?.id ?: hero.id.takeIf { hero.kind == "movie" }
-    Box(Modifier.fillMaxWidth()) {
+    // Tapping the billboard (outside its buttons) opens the title's page. Touch only: on a TV the
+    // card is not a focus stop, Play keeps Select and More info is the way in.
+    Box(Modifier.fillMaxWidth().pointerInput(hero.id) { detectTapGestures { a.openId(hero.id) } }) {
         ArtBox(
             hero.art, hero.title, ArtKind.Backdrop,
             // The art fades out into the ambient wash below rather than ending on a hard edge.

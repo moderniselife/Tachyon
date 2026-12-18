@@ -17,6 +17,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -420,7 +422,8 @@ private fun PickCard(page: DiscoverPage, vm: SearchVm, onOpen: (TitleCard) -> Un
     val p = page.pick ?: return
     val tv = LocalIsTv.current
     val card = TitleCard(id = p.id, kind = p.kind, title = p.title, year = p.year, badge = p.badge, art = p.art, meta = p.meta, playable = p.playable)
-    Box(modifier.fillMaxWidth().height(if (tv) 300.dp else 240.dp).clip(RoundedCornerShape(24.dp))) {
+    // Tapping the card (outside its buttons) opens the title's page; on a TV "More" is the way in.
+    Box(modifier.fillMaxWidth().height(if (tv) 300.dp else 240.dp).clip(RoundedCornerShape(24.dp)).pointerInput(p.id) { detectTapGestures { vm.recordOpen(p.id); onOpen(card) } }) {
         ArtBox(p.art, "", ArtKind.Backdrop, Modifier.fillMaxSize(), corner = 24.dp, showTitleWhenEmpty = false) {
             Box(Modifier.matchParentSize().background(Brush.horizontalGradient(0f to TColors.Ground.copy(alpha = 0.9f), 0.6f to TColors.Ground.copy(alpha = 0.3f), 1f to Color.Transparent)))
             Box(Modifier.matchParentSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to TColors.Ground.copy(alpha = 0.6f))))

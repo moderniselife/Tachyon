@@ -131,20 +131,42 @@ fun PosterCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier = Modifi
 }
 
 @Composable
-fun LandscapeCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier = Modifier, surface: String? = null, slot: Int = 0) {
+fun LandscapeCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier = Modifier, surface: String? = null, slot: Int = 0, onInfo: (() -> Unit)? = null) {
     val tv = LocalIsTv.current
     val w = if (tv) 180.dp else 208.dp
+    val name = if (card.isEpisode) (card.showTitle ?: card.title) else card.title
     Column(modifier.width(w).impression(card, surface, slot), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         ArtBox(
             card.art, if (card.isEpisode) (card.showTitle ?: card.title) else card.title, ArtKind.Thumb,
             Modifier.width(w).aspectRatio(16f / 9f).tvClickable(16f, tv) { recordOpened(card, surface, slot); onClick() }, corner = 16.dp, titleSize = if (tv) 15 else 17,
         ) {
             card.progress?.takeIf { it > 0 }?.let { ProgressBar(it.toFloat(), Modifier.align(Alignment.BottomCenter)) }
+            // Touch: the (i) sits on the picture's corner. On a TV it is in the name line below instead,
+            // so the picture keeps its one focus ring and Down from it reaches the (i).
+            if (onInfo != null && !tv) InfoChip(name, onInfo, Modifier.align(Alignment.TopEnd))
         }
         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(if (card.isEpisode) (card.showTitle ?: card.title) else card.title, color = TColors.Text, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(name, color = TColors.Text, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (onInfo != null && tv) InfoChip(name, onInfo)
+            }
             val line = if (card.isEpisode) Format.episodeLine(card) else card.meta
             Text(line, color = TColors.Ink2, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** The small (i) on a Continue watching card: opens the title's page so another episode can be picked.
+ *  A 44dp touch target around a 28dp glass circle; a separate focus stop on a TV. */
+@Composable
+fun InfoChip(title: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val tv = LocalIsTv.current
+    Box(
+        modifier.size(if (tv) 28.dp else 44.dp).tvClickable(999f, tv, onClick).semantics { contentDescription = "More about $title"; role = androidx.compose.ui.semantics.Role.Button },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(28.dp).glass(CircleShape), contentAlignment = Alignment.Center) {
+            androidx.compose.material3.Icon(TIcons.Info, contentDescription = null, tint = TColors.Text, modifier = Modifier.size(16.dp))
         }
     }
 }

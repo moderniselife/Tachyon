@@ -684,6 +684,10 @@ export interface MusicPlaylistItem extends TrackDto {
 
 export interface MusicPlaylistDetail extends MusicPlaylistCard {
   items: MusicPlaylistItem[];
+  /** Set when the playlist was imported from another service. */
+  importId?: string;
+  /** Imported songs still to arrive; they join the playlist by themselves. */
+  waiting?: number;
 }
 
 export interface Chapter {

@@ -98,6 +98,9 @@ namespace Tachyon.XboxNative.MusicScreens
             var shuffle = RequestUi.Pill("Shuffle", () => Play(true), false);
             focus.Reg("shuffle", shuffle);
             buttons.Children.Add(shuffle);
+            var addAll = RequestUi.Pill("Add to playlist", () => MusicUi.AddToPlaylist(a.Tracks.ConvertAll(t => t.Id)), false, a.Tracks.Count > 0);
+            focus.Reg("addall", addAll);
+            buttons.Children.Add(addAll);
             text.Children.Add(buttons);
             Grid.SetColumn(text, 1);
             head.Children.Add(text);
@@ -139,12 +142,20 @@ namespace Tachyon.XboxNative.MusicScreens
             var hit = new Button
             {
                 Style = RequestUi.Res<Style>("CardButtonStyle"), Content = inner, HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(RequestUi.Gutter, 0, RequestUi.Gutter, 0),
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
             };
             var id = t.Id;
             hit.Click += (s, e) => Play(false, id);
             Windows.UI.Xaml.Automation.AutomationProperties.SetName(hit, t.Title);
-            return hit;
+            var add = RequestUi.Pill("Add to playlist", () => MusicUi.AddToPlaylist(new[] { id }), false);
+            Windows.UI.Xaml.Automation.AutomationProperties.SetName(add, "Add " + t.Title + " to a playlist");
+            var row = new Grid { ColumnSpacing = 16, Margin = new Thickness(RequestUi.Gutter, 0, RequestUi.Gutter, 0) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Children.Add(hit);
+            Grid.SetColumn(add, 1);
+            row.Children.Add(add);
+            return row;
         }
     }
 }

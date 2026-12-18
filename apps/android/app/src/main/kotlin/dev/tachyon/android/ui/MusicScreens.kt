@@ -3,6 +3,7 @@ package dev.tachyon.android.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -38,7 +39,12 @@ class MusicActions(
     val playArtist: (artistId: String, shuffle: Boolean) -> Unit,
     val openAlbum: (String) -> Unit,
     val openArtist: (String) -> Unit,
+    val playPlaylist: (playlistId: String, shuffle: Boolean, startTrackId: String?) -> Unit = { _, _, _ -> },
+    val openPlaylist: (String) -> Unit = {},
 )
+
+/** Opens a music playlist from anywhere (the import cards in Requests). */
+val LocalOpenMusicPlaylist = androidx.compose.runtime.staticCompositionLocalOf<(String) -> Unit> { {} }
 
 @Composable
 fun AlbumTile(a: AlbumCard, onClick: () -> Unit) {
@@ -52,11 +58,12 @@ fun AlbumTile(a: AlbumCard, onClick: () -> Unit) {
 }
 
 @Composable
-fun MusicScreen(albums: PagedListVm<AlbumCard>, artists: PagedListVm<ArtistCard>, actions: MusicActions, picks: PicksVm? = null) {
+fun MusicScreen(albums: PagedListVm<AlbumCard>, artists: PagedListVm<ArtistCard>, actions: MusicActions, picks: PicksVm? = null, playlists: MusicPlaylistsVm? = null) {
     val tv = LocalIsTv.current
     val pad = screenPad()
-    // -1: For you (picks), 0: albums, 1: artists
+    // -1: For you (picks), 0: albums, 1: artists, 2: playlists
     var tab by remember { mutableStateOf(if (picks != null) -1 else 0) }
+    LaunchedEffect(tab) { if (tab == 2) playlists?.refresh() }
     val albumsState = rememberGridPaging(albums::loadMore, albums.items.size)
     val artistsState = rememberGridPaging(artists::loadMore, artists.items.size)
     val cell = if (tv) 130.dp else 150.dp
@@ -67,18 +74,24 @@ fun MusicScreen(albums: PagedListVm<AlbumCard>, artists: PagedListVm<ArtistCard>
         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
-            Row(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                ScreenTitle("Music", Modifier.padding(end = 12.dp))
-                if (picks != null) Chip("For you", tab == -1) { tab = -1 }
-                Chip("Albums", tab == 0) { tab = 0 }; Chip("Artists", tab == 1) { tab = 1 }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                ScreenTitle("Music")
+                Row(Modifier.weight(1f).focusGroup().horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (picks != null) Chip("For you", tab == -1) { tab = -1 }
+                    Chip("Albums", tab == 0) { tab = 0 }; Chip("Artists", tab == 1) { tab = 1 }
+                    if (playlists != null) Chip("Playlists", tab == 2) { tab = 2 }
+                }
             }
         }
         if (tab == -1 && picks != null) {
             item(span = { GridItemSpan(maxLineSpan) }) { MusicPicksSection(picks, actions.openAlbum) }
+        } else if (tab == 2 && playlists != null) {
+            items((playlists.playlists as? Load.Ok)?.value.orEmpty(), key = { "pl-" + it.id }) { p -> PlaylistTile(p) { actions.openPlaylist(p.id) } }
+            item(span = { GridItemSpan(maxLineSpan) }) { MusicPlaylistsHeader(playlists, actions.openPlaylist) }
         } else if (tab == 0) {
             items(albums.items, key = { it.id }) { a -> AlbumTile(a) { actions.openAlbum(a.id) } }
             pagedFooter(albums.loading, albums.error, albums.items.isEmpty(), "No albums yet. The server tags new music in the background.", albums::loadMore)
-        } else {
+        } else if (tab == 1) {
             items(artists.items, key = { it.id }) { a ->
                 Column(Modifier.width(cell), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     ArtBox(a.art, a.name, ArtKind.Poster, Modifier.size(cell).tvClickable(999f, tv) { actions.openArtist(a.id) }, corner = 999.dp, titleSize = 14)
@@ -92,8 +105,10 @@ fun MusicScreen(albums: PagedListVm<AlbumCard>, artists: PagedListVm<ArtistCard>
 }
 
 @Composable
-fun AlbumScreen(vm: LoadVm<AlbumDetail>, actions: MusicActions) {
+fun AlbumScreen(vm: LoadVm<AlbumDetail>, actions: MusicActions, playlists: MusicPlaylistsVm? = null) {
     val tv = LocalIsTv.current
+    var addTo by remember { mutableStateOf<List<String>?>(null) }
+    addTo?.let { ids -> if (playlists != null) AddToPlaylistDialog(playlists, ids) { addTo = null } }
     val pad = screenPad()
     val focus = remember { FocusRequester() }
     LaunchedEffect(vm.state is Load.Ok) { if (tv) runCatching { focus.requestFocus() } }
@@ -113,19 +128,26 @@ fun AlbumScreen(vm: LoadVm<AlbumDetail>, actions: MusicActions) {
                 Row(Modifier.focusGroup().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TButton("Play", { actions.playAlbum(a.id, false, null) }, Modifier.focusRequester(focus), primary = true)
                     TButton("Shuffle", { actions.playAlbum(a.id, true, null) })
+                    if (playlists != null) TButton("Add to playlist", { addTo = a.tracks.map { it.id } })
                 }
             }
             items(a.tracks, key = { it.id }) { t ->
                 Row(
-                    Modifier.fillMaxWidth().tvClickable(10f, tv) { actions.playAlbum(a.id, false, t.id) }.clip(RoundedCornerShape(10.dp)).background(TColors.Surface).padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+                    Modifier.fillMaxWidth().focusGroup().clip(RoundedCornerShape(10.dp)).background(TColors.Surface).padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text((if (a.discs > 1) "${t.disc}." else "") + (t.track?.toString() ?: "-"), color = TColors.Dim, fontSize = 13.sp, modifier = Modifier.width(36.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(t.title, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (t.artist.isNotBlank() && t.artist != a.artist) Text(t.artist, color = TColors.Muted, fontSize = 12.sp, maxLines = 1)
+                    Row(
+                        Modifier.weight(1f).tvClickable(10f, tv) { actions.playAlbum(a.id, false, t.id) }.padding(vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text((if (a.discs > 1) "${t.disc}." else "") + (t.track?.toString() ?: "-"), color = TColors.Dim, fontSize = 13.sp, modifier = Modifier.width(36.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(t.title, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (t.artist.isNotBlank() && t.artist != a.artist) Text(t.artist, color = TColors.Muted, fontSize = 12.sp, maxLines = 1)
+                        }
+                        t.durationMs?.let { Text(Format.clock(it), color = TColors.Muted, fontSize = 13.sp) }
                     }
-                    t.durationMs?.let { Text(Format.clock(it), color = TColors.Muted, fontSize = 13.sp) }
+                    if (playlists != null) Chip("+ Playlist", false) { addTo = listOf(t.id) }
                 }
             }
         }

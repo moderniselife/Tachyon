@@ -139,6 +139,7 @@ public struct MusicProfile: Encodable, Hashable, Sendable {
 public struct MusicQueueRequest: Encodable, Hashable, Sendable {
     public var albumId: String?
     public var artistId: String?
+    public var playlistId: String?
     public var trackIds: [String]?
     public var libraryId: String?
     public var shuffle: Bool?
@@ -146,10 +147,11 @@ public struct MusicQueueRequest: Encodable, Hashable, Sendable {
     public var limit: Int?
     public var profile: MusicProfile? = .apple
 
-    public init(albumId: String? = nil, artistId: String? = nil, trackIds: [String]? = nil, libraryId: String? = nil,
+    public init(albumId: String? = nil, artistId: String? = nil, playlistId: String? = nil, trackIds: [String]? = nil, libraryId: String? = nil,
                 shuffle: Bool? = nil, startTrackId: String? = nil, limit: Int? = nil, profile: MusicProfile? = .apple) {
         self.albumId = albumId
         self.artistId = artistId
+        self.playlistId = playlistId
         self.trackIds = trackIds
         self.libraryId = libraryId
         self.shuffle = shuffle

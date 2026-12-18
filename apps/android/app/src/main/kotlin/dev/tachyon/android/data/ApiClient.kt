@@ -448,6 +448,20 @@ class ApiClient(
     suspend fun musicQueue(req: MusicQueueRequest) =
         post("/music/queue", MusicQueue.serializer(), json.encodeToString(MusicQueueRequest.serializer(), req))
 
+    // ---- music playlists ----
+    suspend fun musicPlaylists() = get("/music/playlists", MusicPlaylistList.serializer()).items
+    suspend fun musicPlaylist(id: String) = get("/music/playlists/$id", MusicPlaylistDetail.serializer())
+    suspend fun createMusicPlaylist(name: String, trackIds: List<String>? = null) =
+        post("/music/playlists", MusicPlaylistDetail.serializer(), json.encodeToString(NewMusicPlaylist.serializer(), NewMusicPlaylist(name, trackIds)))
+    suspend fun renameMusicPlaylist(id: String, name: String) =
+        call("PATCH", "/music/playlists/$id", emptyMap(), json.encodeToString(RenameMusicPlaylist.serializer(), RenameMusicPlaylist(name))) { json.decodeFromString(MusicPlaylistDetail.serializer(), it) }
+    suspend fun deleteMusicPlaylist(id: String) = call("DELETE", "/music/playlists/$id") { }
+    suspend fun addToMusicPlaylist(id: String, trackIds: List<String>) =
+        post("/music/playlists/$id/tracks", MusicPlaylistDetail.serializer(), json.encodeToString(MusicTrackIds.serializer(), MusicTrackIds(trackIds)))
+    suspend fun removeFromMusicPlaylist(id: String, itemId: String) = call("DELETE", "/music/playlists/$id/tracks/$itemId") { }
+    suspend fun reorderMusicPlaylist(id: String, itemIds: List<String>) =
+        call("PUT", "/music/playlists/$id/order", emptyMap(), json.encodeToString(MusicItemOrder.serializer(), MusicItemOrder(itemIds))) { json.decodeFromString(MusicPlaylistDetail.serializer(), it) }
+
     // ---- photos ----
     suspend fun photos(library: String?, cursor: String?) =
         get("/photos", Page.serializer(PhotoCard.serializer()), mapOf("library" to library, "cursor" to cursor, "limit" to "120"))

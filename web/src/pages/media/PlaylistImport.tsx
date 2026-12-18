@@ -14,7 +14,7 @@ import {
 } from '../../api/playlistImport';
 import { ApiError } from '../../api/client';
 
-function ImportRow({ i }: { i: PlaylistImport }) {
+export function ImportRow({ i }: { i: PlaylistImport }) {
   const setMode = useSetSyncMode();
   const stop = useStopImport();
   const [open, setOpen] = useState(false);

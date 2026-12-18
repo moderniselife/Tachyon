@@ -22,7 +22,7 @@ struct CoverImage: View {
     }
 }
 
-private enum MusicTab: Hashable { case forYou, albums, artists }
+private enum MusicTab: Hashable { case forYou, albums, artists, playlists }
 
 struct MusicView: View {
     @Environment(AppModel.self) private var app
@@ -39,11 +39,12 @@ struct MusicView: View {
         SectionScroll {
             VStack(alignment: .leading, spacing: Metrics.pick(14, tv: 28)) {
                 ScreenTitle("Music")
-                ChipBar(options: [(MusicTab.forYou, "For you"), (MusicTab.albums, "Albums"), (MusicTab.artists, "Artists")], selection: $tab)
+                ChipBar(options: [(MusicTab.forYou, "For you"), (MusicTab.albums, "Albums"), (MusicTab.artists, "Artists"), (MusicTab.playlists, "Playlists")], selection: $tab)
                 switch tab {
                 case .forYou: MusicPicksSection(tileWidth: tileWidth)
                 case .albums: albumGrid
                 case .artists: artistGrid
+                case .playlists: MusicPlaylistsSection(tileWidth: tileWidth)
                 }
             }
             .padding(.bottom, 40)
@@ -182,13 +183,16 @@ struct AlbumView: View {
         ScrollView {
             if let d = detail.value {
                 VStack(alignment: .leading, spacing: Metrics.pick(16, tv: 28)) {
-                    header(d.album)
+                    header(d.album, tracks: d.tracks)
                     VStack(spacing: Metrics.pick(2, tv: 8)) {
                         ForEach(d.tracks) { t in
-                            Button {
-                                Task { await app.playMusic(MusicQueueRequest(albumId: id, startTrackId: t.id)) }
-                            } label: { trackRow(t) }
-                            .buttonStyle(FocusRingStyle(radius: 12))
+                            HStack(spacing: Metrics.pick(4, tv: 12)) {
+                                Button {
+                                    Task { await app.playMusic(MusicQueueRequest(albumId: id, startTrackId: t.id)) }
+                                } label: { trackRow(t) }
+                                .buttonStyle(FocusRingStyle(radius: 12))
+                                AddToPlaylistButton(trackIds: [t.id], compact: true)
+                            }
                         }
                     }
                 }
@@ -209,7 +213,7 @@ struct AlbumView: View {
         await detail.run(app: app) { try await $0.album(id: id) }
     }
 
-    private func header(_ a: AlbumCard) -> some View {
+    private func header(_ a: AlbumCard, tracks: [TrackDto]) -> some View {
         let cover = Metrics.pick(150, pad: 220, tv: 380)
         return HStack(alignment: .bottom, spacing: Metrics.pick(16, tv: 40)) {
             ArtView(art: a.art, title: a.title, shape: .poster, titleSize: 18, pixelWidth: 700)
@@ -240,6 +244,7 @@ struct AlbumView: View {
                     } label: { Label("Shuffle", systemImage: "shuffle") }
                         .buttonStyle(SecondaryButtonStyle())
                 }
+                AddToPlaylistButton(trackIds: tracks.map(\.id))
             }
         }
         .padding(.top, 8)

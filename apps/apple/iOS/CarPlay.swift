@@ -252,8 +252,21 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             }
             return item
         }
+        let lists = ((try? await client.musicPlaylists()) ?? []).filter { $0.trackCount > 0 }.prefix(30).map { p -> CPListItem in
+            let item = CPListItem(text: p.name, detailText: PlaylistLogic.countText(p.trackCount), image: UIImage(systemName: "music.note.list"))
+            item.handler = { [weak self] _, done in
+                Task { @MainActor in
+                    CarPlayback.shared.stop()
+                    await app.playMusic(MusicQueueRequest(playlistId: p.id))
+                    self?.showNowPlaying()
+                    done()
+                }
+            }
+            return item
+        }
         var sections: [CPListSection] = []
         if !top.isEmpty { sections.append(CPListSection(items: top)) }
+        if !lists.isEmpty { sections.append(CPListSection(items: Array(lists), header: "Playlists", sectionIndexTitle: nil)) }
         if !items.isEmpty { sections.append(CPListSection(items: items, header: "Recently added", sectionIndexTitle: nil)) }
         return (sections, Array(zip(items, albums.map { $0.art.poster ?? $0.art.thumb })))
     }

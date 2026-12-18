@@ -13,7 +13,8 @@ import {
   useReorderMusicPlaylist,
 } from '../../api/musicPlaylists';
 import type { MusicPlaylistCard } from '../../api/types';
-import { PlaylistImport } from './PlaylistImport';
+import { ImportRow, PlaylistImport } from './PlaylistImport';
+import { useImports } from '../../api/playlistImport';
 import { Menu } from '../../components/Menu';
 import { IconBack, IconChevronDown, IconClose, IconMusic, IconPlay, IconPlus, IconShuffle, IconUp } from '../../components/Icons';
 import { fmtClock, fmtDuration } from '../../lib/format';
@@ -117,6 +118,8 @@ export default function MusicPlaylistPage() {
   const reorder = useReorderMusicPlaylist();
   const rename = useRenameMusicPlaylist();
   const del = useDeleteMusicPlaylist();
+  const imports = useImports();
+  const imported = imports.data?.imports.find((i) => i.playlistId === id);
   const [editing, setEditing] = useState<string | null>(null);
   usePageTitle(q.data?.name ?? 'Playlist');
   if (q.isError) return <div className="page-error" role="alert"><p>Couldn't load this playlist.</p><Link className="btn focusable" to="/">Home</Link></div>;
@@ -147,6 +150,10 @@ export default function MusicPlaylistPage() {
           </div>
         </div>
       </header>
+      {imported && <ul className="mpl-imports"><ImportRow i={imported} /></ul>}
+      {(p.waiting ?? 0) > 0 && (
+        <p className="empty" role="status">{p.waiting} {p.waiting === 1 ? 'song is' : 'songs are'} still on the way. {p.waiting === 1 ? 'It' : 'They'} will appear here by themselves, in place, when {p.waiting === 1 ? 'it arrives' : 'they arrive'}.</p>
+      )}
       {p.items.length === 0 ? (
         <p className="empty">This playlist is empty. Add tracks from an album page with the + button.</p>
       ) : (

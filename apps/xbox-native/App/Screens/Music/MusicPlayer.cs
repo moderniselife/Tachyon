@@ -84,6 +84,9 @@ namespace Tachyon.XboxNative.MusicScreens
         public Task<string> PlayAlbumAsync(string albumId, bool shuffle, string startTrackId = null) =>
             LoadAndPlayAsync(() => MusicQueues.AlbumAsync(AppSession.Api, albumId, shuffle, startTrackId), startTrackId);
 
+        public Task<string> PlayPlaylistAsync(string playlistId, bool shuffle, string startTrackId = null) =>
+            LoadAndPlayAsync(() => MusicQueues.PlaylistAsync(AppSession.Api, playlistId, shuffle, startTrackId), startTrackId);
+
         public Task<string> PlayArtistAsync(string artistId, bool shuffle) =>
             LoadAndPlayAsync(() => MusicQueues.ArtistAsync(AppSession.Api, artistId, shuffle), null);
 

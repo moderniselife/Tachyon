@@ -116,6 +116,12 @@ namespace Tachyon.Core
                 AlbumId = albumId, Shuffle = shuffle ? (bool?)true : null, StartTrackId = startTrackId, Profile = MusicLogic.Profile(),
             });
 
+        public static async Task<MusicQueue> PlaylistAsync(ApiClient api, string playlistId, bool shuffle, string startTrackId = null)
+            => await api.MusicQueueAsync(new MusicQueueRequest
+            {
+                PlaylistId = playlistId, Shuffle = shuffle ? (bool?)true : null, StartTrackId = startTrackId, Profile = MusicLogic.Profile(),
+            });
+
         public static async Task<MusicQueue> ArtistAsync(ApiClient api, string artistId, bool shuffle)
             => await api.MusicQueueAsync(new MusicQueueRequest
             {

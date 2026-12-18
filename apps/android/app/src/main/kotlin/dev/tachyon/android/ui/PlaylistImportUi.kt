@@ -79,9 +79,10 @@ class PlaylistImportVm(private val app: AppContainer) : ViewModel() {
 }
 
 @Composable
-private fun ImportCard(vm: PlaylistImportVm, i: PlaylistImport) {
+fun ImportCard(vm: PlaylistImportVm, i: PlaylistImport, onOpen: ((String) -> Unit)? = null) {
     Column(Modifier.fillMaxWidth().widthIn(max = 720.dp).clip(RoundedCornerShape(14.dp)).background(TColors.Surface).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(i.title ?: "Imported playlist", fontWeight = FontWeight.SemiBold)
+        if (onOpen != null && i.playlistId.isNotEmpty()) TButton("Open playlist", { onOpen(i.playlistId) })
         Text(ImportLogic.status(i), color = LocalAccent.current, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         if (i.progress.total > 0) {
             Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(TColors.Surface2)) {
@@ -92,7 +93,7 @@ private fun ImportCard(vm: PlaylistImportVm, i: PlaylistImport) {
         i.limitMessage?.let { Text(it, color = TColors.Muted2, fontSize = 13.sp) }
         if (i.truncated) Text("Only the first ${i.maxTracks} songs were taken.", color = TColors.Muted, fontSize = 12.sp)
         Text("Keep in sync", color = TColors.Ink2, fontSize = 13.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        @OptIn(ExperimentalLayoutApi::class) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             ImportLogic.syncChoices.forEach { (m, label, _) -> Chip(label, i.syncMode == m) { if (i.syncMode != m) vm.setSync(i, m) } }
         }
         ImportLogic.syncChoices.firstOrNull { it.first == i.syncMode }?.let { Text(it.third, color = TColors.Muted, fontSize = 12.sp) }
@@ -108,25 +109,40 @@ private fun ImportCard(vm: PlaylistImportVm, i: PlaylistImport) {
     }
 }
 
+/** The import form (and today's limit), shared by Requests and the Playlists tab of Music. */
+@Composable
+private fun ImportForm(vm: PlaylistImportVm, data: PlaylistImports?) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Import a playlist", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+        Text("Paste the link of a YouTube or YouTube Music playlist. Songs you have go in straight away; the rest are requested and join the playlist when they arrive.", color = TColors.Muted, fontSize = 13.sp)
+        TTextField(
+            vm.url, { vm.url = it }, "Playlist link", Modifier.widthIn(max = 640.dp),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+        )
+        @OptIn(ExperimentalLayoutApi::class) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ImportLogic.syncChoices.forEach { (m, label, _) -> Chip(label, vm.mode == m) { vm.mode = m } }
+        }
+        TButton(if (vm.starting) "Importing…" else "Import", { vm.start() }, primary = true, enabled = !vm.starting && ImportLogic.looksLikePlaylistLink(vm.url))
+        vm.error?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 13.sp) }
+        if (data != null) Text("Today: ${data.limit.used} of ${data.limit.daily} songs requested.", color = TColors.Muted, fontSize = 12.sp)
+    }
+}
+
 /** The import form and the imports so far, at the top of the music half of Requests. */
-fun LazyListScope.playlistImportItems(vm: PlaylistImportVm) {
+fun LazyListScope.playlistImportItems(vm: PlaylistImportVm, onOpen: ((String) -> Unit)? = null) {
     val data = (vm.imports as? Load.Ok)?.value
     if (data != null && (!data.enabled || !data.youtube)) return
-    item {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Import a playlist", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
-            Text("Paste the link of a YouTube or YouTube Music playlist. Songs you have go in straight away; the rest are requested and join the playlist when they arrive. The playlist is in Music on the web app.", color = TColors.Muted, fontSize = 13.sp)
-            TTextField(
-                vm.url, { vm.url = it }, "Playlist link", Modifier.widthIn(max = 640.dp),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ImportLogic.syncChoices.forEach { (m, label, _) -> Chip(label, vm.mode == m) { vm.mode = m } }
-            }
-            TButton(if (vm.starting) "Importing…" else "Import", { vm.start() }, primary = true, enabled = !vm.starting && ImportLogic.looksLikePlaylistLink(vm.url))
-            vm.error?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 13.sp) }
-            if (data != null) Text("Today: ${data.limit.used} of ${data.limit.daily} songs requested.", color = TColors.Muted, fontSize = 12.sp)
-        }
+    item { ImportForm(vm, data) }
+    if (data != null) items(data.imports, key = { "imp-" + it.id }) { ImportCard(vm, it, onOpen ?: LocalOpenMusicPlaylist.current) }
+}
+
+/** The same, as one block, for the Playlists tab of Music. */
+@Composable
+fun PlaylistImportBox(vm: PlaylistImportVm, onOpen: ((String) -> Unit)? = null) {
+    val data = (vm.imports as? Load.Ok)?.value
+    if (data != null && (!data.enabled || !data.youtube)) return
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ImportForm(vm, data)
+        data?.imports?.forEach { ImportCard(vm, it, onOpen) }
     }
-    if (data != null) items(data.imports, key = { "imp-" + it.id }) { ImportCard(vm, it) }
 }

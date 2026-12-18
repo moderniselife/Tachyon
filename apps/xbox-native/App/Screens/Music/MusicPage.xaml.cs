@@ -20,11 +20,12 @@ namespace Tachyon.XboxNative.MusicScreens
     /// </summary>
     public sealed partial class MusicPage : Page
     {
-        const string ForYou = "picks", AlbumsTab = "albums", ArtistsTab = "artists";
+        const string ForYou = "picks", AlbumsTab = "albums", ArtistsTab = "artists", PlaylistsTab = "playlists";
 
         readonly ObservableCollection<MusicTileItem> albums = new ObservableCollection<MusicTileItem>();
         readonly ObservableCollection<MusicTileItem> artists = new ObservableCollection<MusicTileItem>();
         readonly StackPanel chipRow = new StackPanel();
+        readonly MusicPlaylistsView playlists = new MusicPlaylistsView();
         MusicLibraryVm vm;
         string tab = ForYou;
         bool focusedOnce;
@@ -38,14 +39,22 @@ namespace Tachyon.XboxNative.MusicScreens
             chipRow.Children.Add(Chips.Make(ForYou, "For you", true, OnTab));
             chipRow.Children.Add(Chips.Make(AlbumsTab, "Albums", false, OnTab));
             chipRow.Children.Add(Chips.Make(ArtistsTab, "Artists", false, OnTab));
+            chipRow.Children.Add(Chips.Make(PlaylistsTab, "Playlists", false, OnTab));
+            PlaylistsHost.Content = playlists;
             TabChips.Content = Chips.Scroller(chipRow);
             Problem.Retry += (s, e) => Retry();
         }
 
+        protected override void OnNavigatedFrom(NavigationEventArgs e) => playlists.Deactivate();
+
         protected override void OnNavigatedTo(NavigationEventArgs e)
         {
             var id = e.Parameter as string;
-            if (vm != null && vm.LibraryId == id) return; // coming back: everything is as it was
+            if (vm != null && vm.LibraryId == id)
+            {
+                if (tab == PlaylistsTab) playlists.Activate(); // coming back: a playlist may have changed
+                return; // everything else is as it was
+            }
             Detach();
             albums.Clear();
             artists.Clear();
@@ -103,13 +112,16 @@ namespace Tachyon.XboxNative.MusicScreens
             PicksScroller.Visibility = tab == ForYou ? Visibility.Visible : Visibility.Collapsed;
             AlbumsGrid.Visibility = tab == AlbumsTab ? Visibility.Visible : Visibility.Collapsed;
             ArtistsGrid.Visibility = tab == ArtistsTab ? Visibility.Visible : Visibility.Collapsed;
+            PlaylistsHost.Visibility = tab == PlaylistsTab ? Visibility.Visible : Visibility.Collapsed;
+            if (tab == PlaylistsTab) playlists.Activate(); else playlists.Deactivate();
             Render();
         }
 
         void Retry()
         {
             if (vm == null) return;
-            if (tab == ForYou) _ = vm.LoadPicksAsync();
+            if (tab == PlaylistsTab) playlists.Activate();
+            else if (tab == ForYou) _ = vm.LoadPicksAsync();
             else if (tab == AlbumsTab) _ = vm.Albums.LoadMoreAsync();
             else _ = vm.Artists.LoadMoreAsync();
         }
@@ -119,6 +131,14 @@ namespace Tachyon.XboxNative.MusicScreens
             if (vm == null) return;
             bool loading, hasItems;
             string error, empty = null;
+            if (tab == PlaylistsTab)
+            {
+                // the playlists view shows its own spinner, errors and empty note
+                Busy.Visibility = Visibility.Collapsed;
+                Problem.Visibility = Visibility.Collapsed;
+                Empty.Visibility = Visibility.Collapsed;
+                return;
+            }
             if (tab == ForYou)
             {
                 loading = vm.PicksLoading;

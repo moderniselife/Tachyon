@@ -189,6 +189,7 @@ struct RouteDestination: View {
         case .collection(let id): CollectionView(id: id)
         case .playlist(let id): PlaylistView(id: id)
         case .album(let id): AlbumView(id: id)
+        case .musicPlaylist(let id): MusicPlaylistView(id: id)
         case .artist(let id): ArtistView(id: id)
         case .book(let id): BookView(id: id)
         case .requests(let q): RequestsView(initialQuery: q)

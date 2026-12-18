@@ -6,10 +6,13 @@ using System.Linq;
 using Tachyon.Core;
 using Tachyon.XboxNative.Design;
 using Tachyon.XboxNative.LibraryScreens;
+using Tachyon.XboxNative.MusicScreens;
+using Tachyon.XboxNative.Player;
 using Tachyon.XboxNative.Services;
 using Tachyon.XboxNative.Shell;
 using Windows.System;
 using Windows.UI.Xaml;
+using Windows.UI.Xaml.Automation;
 using Windows.UI.Xaml.Controls;
 using Windows.UI.Xaml.Input;
 using Windows.UI.Xaml.Media;
@@ -21,13 +24,17 @@ namespace Tachyon.XboxNative.SearchScreens
     /// Search (SearchScreen in Android's LibraryScreens.kt, SearchView.swift): a box that works with a keyboard or the
     /// on-screen one, the library's matches and what it doesn't have (to request) mixed in one grid of posters, best match first. Before anything is typed it
     /// shows Discover: tonight's pick and rows built from the profile's taste (DiscoverSection in TasteScreens.kt,
-    /// DiscoverView.swift). Films and shows only; Music, Audiobooks, E-books and Live TV matches belong to those areas.
+    /// DiscoverView.swift). The chips pick Films &amp; shows, Music, Audiobooks or E-books; each shows what the library has and
+    /// what can be requested together, and every poster has a chip that plays it or asks for it without opening its page.
+    /// Live TV matches belong to Live TV.
     /// </summary>
     public sealed partial class SearchPage : Page
     {
         readonly SearchVm vm = new SearchVm(AppSession.Api);
         readonly ObservableCollection<CardItem> cards = new ObservableCollection<CardItem>();
         readonly StackPanel genreRow = new StackPanel();
+        readonly StackPanel kindRow = new StackPanel();
+        string kindChipsFor;
         DiscoverPage shownPage;
         string genreChipsFor;
         bool wasOnPick;
@@ -38,6 +45,7 @@ namespace Tachyon.XboxNative.SearchScreens
             NavigationCacheMode = NavigationCacheMode.Enabled;
             Cards.ItemsSource = cards;
             GenreChips.Content = Chips.Scroller(genreRow);
+            KindChips.Content = Chips.Scroller(kindRow);
             vm.PropertyChanged += OnVm;
             Problem.Retry += (s, e) => _ = vm.SearchAsync(vm.Query, true);
             DiscoverProblem.Retry += (s, e) => _ = vm.LoadDiscoverAsync();
@@ -46,6 +54,9 @@ namespace Tachyon.XboxNative.SearchScreens
         protected override void OnNavigatedTo(NavigationEventArgs e)
         {
             vm.OutsideEnabled = ShellPage.Current?.Features?.RequestsEnabled == true;
+            vm.MusicEnabled = ShellPage.Current?.Features?.Music.Any() == true;
+            vm.BooksEnabled = ShellPage.Current?.Features?.Books.Any() == true;
+            _ = vm.LoadRequestStatusAsync();
             if (vm.Discover == null && !vm.DiscoverLoading) _ = vm.LoadDiscoverAsync();
             Render();
             var idle = Dispatcher.RunIdleAsync(a =>
@@ -72,35 +83,145 @@ namespace Tachyon.XboxNative.SearchScreens
         void BuildCards()
         {
             cards.Clear();
-            foreach (var e in vm.Mixed) cards.Add(CardItem.Search(e));
+            foreach (var e in vm.Mixed) cards.Add(CardItem.Search(e, vm.PillOf(e)));
         }
 
         void OnVm(object sender, PropertyChangedEventArgs e)
         {
-            if (e.PropertyName == nameof(SearchVm.Mixed)) BuildCards();
+            if (e.PropertyName == nameof(SearchVm.Mixed) || e.PropertyName == nameof(SearchVm.CanRequest)) BuildCards();
             Render();
         }
+
+        string Placeholder()
+        {
+            switch (vm.ShownKind)
+            {
+                case SearchVm.Music: return "Search artists and albums";
+                case SearchVm.Audiobook: return "Search audiobooks and authors";
+                case SearchVm.Ebook: return "Search e-books and authors";
+                default: return "Search titles";
+            }
+        }
+
+        void BuildKindChips()
+        {
+            var kinds = vm.Kinds;
+            var signature = string.Join(",", kinds.Select(k => k.Key));
+            if (signature != kindChipsFor)
+            {
+                kindChipsFor = signature;
+                kindRow.Children.Clear();
+                foreach (var k in kinds) kindRow.Children.Add(Chips.Make(k.Key, k.Value, vm.ShownKind == k.Key, OnKindChip));
+            }
+            Chips.Select(kindRow, vm.ShownKind);
+            KindChips.Visibility = kinds.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        void OnKindChip(object sender, RoutedEventArgs e) => _ = vm.ChooseKindAsync((string)((FrameworkElement)sender).Tag);
 
         void Render()
         {
             var typed = !string.IsNullOrWhiteSpace(vm.Query);
-            DiscoverScroll.Visibility = !typed ? Visibility.Visible : Visibility.Collapsed;
+            var video = vm.ShownKind == SearchVm.Video;
+            BuildKindChips();
+            Box.PlaceholderText = Placeholder();
+            AutomationProperties.SetName(Box, Placeholder());
+            // before anything is typed: Discover for films and shows, a line of help for the other kinds
+            DiscoverScroll.Visibility = !typed && video ? Visibility.Visible : Visibility.Collapsed;
+            Hint.Visibility = !typed && !video ? Visibility.Visible : Visibility.Collapsed;
+            Hint.Text = "Type to search " + (vm.ShownKind == SearchVm.Music ? "music" : vm.ShownKind == SearchVm.Audiobook ? "audiobooks" : "e-books") + ".";
+            Notice.Text = vm.RequestError ?? "";
+            Notice.Visibility = string.IsNullOrEmpty(vm.RequestError) ? Visibility.Collapsed : Visibility.Visible;
             Cards.Visibility = typed && vm.State == SearchState.Done && !vm.HasNothing ? Visibility.Visible : Visibility.Collapsed;
             Busy.Visibility = typed && vm.State == SearchState.Loading ? Visibility.Visible : Visibility.Collapsed;
             Problem.Visibility = typed && vm.State == SearchState.Failed ? Visibility.Visible : Visibility.Collapsed;
             if (Problem.Visibility == Visibility.Visible) Problem.Message = vm.Error ?? "";
             NoResults.Visibility = typed && vm.HasNothing ? Visibility.Visible : Visibility.Collapsed;
-            NoResultsText.Text = "No results for \"" + vm.Query.Trim() + "\".";
-            RequestIt.Visibility = vm.OutsideEnabled ? Visibility.Visible : Visibility.Collapsed;
+            NoResultsText.Text = "No " + (video ? "results" : vm.ShownKind == SearchVm.Music ? "music" : vm.ShownKind == SearchVm.Audiobook ? "audiobooks" : "e-books") + " for \"" + vm.Query.Trim() + "\".";
+            RequestIt.Visibility = video && vm.OutsideEnabled ? Visibility.Visible : Visibility.Collapsed;
 
-            if (!typed) RenderDiscover();
+            if (!typed && video) RenderDiscover();
         }
 
+        /// <summary>The poster opens its page: the title, the artist or album, the book, or the request page of what the library doesn't have.</summary>
         void OnCardClick(object sender, RoutedEventArgs e)
         {
-            if (!(((FrameworkElement)sender).DataContext is CardItem item)) return;
-            if (item.Outside != null) OpenTmdb(item.Outside.MediaType, item.Outside.TmdbId);
-            else Chips.OpenTitle(item.Id);
+            if (!(((FrameworkElement)sender).DataContext is CardItem item) || item.Entry == null) return;
+            var entry = item.Entry;
+            var shell = ShellPage.Current;
+            switch (entry.Kind)
+            {
+                case SearchEntryKind.Title:
+                    if (entry.Outside != null) OpenTmdb(entry.Outside.MediaType, entry.Outside.TmdbId);
+                    else Chips.OpenTitle(entry.Library.Id);
+                    break;
+                case SearchEntryKind.Artist:
+                    if (entry.LibraryArtist != null) shell.Go(RouteTable.ArtistDetail, entry.LibraryArtist.Id);
+                    else shell.Go(RequestRoutes.MusicArtist, entry.AskArtist.Mbid);
+                    break;
+                case SearchEntryKind.Album:
+                    if (entry.LibraryAlbum != null) shell.Go(RouteTable.AlbumDetail, entry.LibraryAlbum.Id);
+                    else shell.Go(RequestRoutes.MusicAlbum, entry.AskAlbum.Mbid);
+                    break;
+                default:
+                    // a book the library has opens its page; one to request has no page, so pressing it asks for it
+                    if (entry.LibraryBook != null) shell.Go(RouteTable.Book, entry.LibraryBook.Id);
+                    else OnChipClick(sender, e);
+                    break;
+            }
+        }
+
+        /// <summary>The chip plays it, asks for it, or (a show's seasons, an artist's albums) opens the page to choose on.</summary>
+        void OnChipClick(object sender, RoutedEventArgs e)
+        {
+            var card = sender as PosterCard;
+            if (!(((FrameworkElement)sender).DataContext is CardItem item) || item.Entry == null) return;
+            switch (SearchChips.ActionFor(item.Entry, vm.CanRequest))
+            {
+                case ChipAction.Play: _ = PlayAsync(item.Entry); break;
+                case ChipAction.RequestNow: _ = RequestAsync(card, item); break;
+                case ChipAction.OpenPage: OnCardClick(sender, e); break;
+            }
+        }
+
+        async System.Threading.Tasks.Task RequestAsync(PosterCard card, CardItem item)
+        {
+            if (card != null) card.Busy = true;
+            var done = await vm.RequestAsync(item.Entry);
+            if (card != null)
+            {
+                card.Busy = false;
+                if (done)
+                {
+                    // it stays "Requested": a label now, so the focus goes back to the poster
+                    item.Pill = "requested";
+                    card.Pill = "requested";
+                    card.Focus();
+                }
+            }
+        }
+
+        async System.Threading.Tasks.Task PlayAsync(SearchEntry e)
+        {
+            var shell = ShellPage.Current;
+            string problem = null;
+            switch (e.Kind)
+            {
+                case SearchEntryKind.Title:
+                    // a film plays itself, a show its next episode; if that can't be found out, its page opens
+                    var id = await vm.PlayTargetAsync(e.Library);
+                    if (id == null) Chips.OpenTitle(e.Library.Id);
+                    else shell.Go(RouteTable.Player, id);
+                    break;
+                case SearchEntryKind.Artist: problem = await MusicPlayer.Instance.PlayArtistAsync(e.LibraryArtist.Id, false); break;
+                case SearchEntryKind.Album: problem = await MusicPlayer.Instance.PlayAlbumAsync(e.LibraryAlbum.Id, false); break;
+                default:
+                    // an audiobook starts where it left off; an e-book opens in the reader
+                    if (e.LibraryBook.Kind == "audiobook") shell.Go(RouteTable.Player, PlayerArgs.ForBook(e.LibraryBook.Id));
+                    else shell.Go(RouteTable.BookReader, e.LibraryBook.Id);
+                    break;
+            }
+            if (problem != null) { Notice.Text = problem; Notice.Visibility = Visibility.Visible; }
         }
 
         void OpenTmdb(string mediaType, long tmdbId) => ShellPage.Current.Go(SearchRoutes.Tmdb, SearchRoutes.TmdbArg(mediaType, tmdbId));

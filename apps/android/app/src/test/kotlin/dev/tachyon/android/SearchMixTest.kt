@@ -3,6 +3,7 @@ package dev.tachyon.android
 import dev.tachyon.android.data.AlbumCard
 import dev.tachyon.android.data.MusicAlbum
 import dev.tachyon.android.data.RequestHit
+import dev.tachyon.android.data.SearchChips
 import dev.tachyon.android.data.SearchEntry
 import dev.tachyon.android.data.SearchMix
 import dev.tachyon.android.data.SearchPill
@@ -50,5 +51,16 @@ class SearchMixTest {
         assertEquals(SearchPill.Requested, SearchPill.forRequest("pending"))
         assertEquals(SearchPill.Request, SearchPill.forRequest("none"))
         assertEquals(SearchPill.Request, SearchPill.forRequest(null))
+    }
+
+    @Test fun filmsRequestInOneTapShowsOpenTheirPage() {
+        assertEquals(true, SearchChips.requestsInOneTap("movie"))
+        assertEquals(false, SearchChips.requestsInOneTap("tv"))
+    }
+
+    @Test fun playChipStartsAFilmItselfAndAShowAtItsNextEpisode() {
+        assertEquals("m1", SearchChips.playTargetId("movie", "m1", null))
+        assertEquals("e5", SearchChips.playTargetId("show", "s1", "e5"))
+        assertEquals("s1", SearchChips.playTargetId("show", "s1", null))
     }
 }

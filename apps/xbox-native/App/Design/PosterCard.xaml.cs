@@ -19,6 +19,10 @@ namespace Tachyon.XboxNative.Design
         public static readonly DependencyProperty BgProperty = Prop<string>(nameof(Bg), null, c => c.Art.Bg = c.Bg);
         public static readonly DependencyProperty ProgressProperty = Prop<double>(nameof(Progress), 0.0, c => c.Refresh());
         public static readonly DependencyProperty PillProperty = Prop<string>(nameof(Pill), null, c => c.Refresh());
+        public static readonly DependencyProperty InteractiveProperty = Prop<bool>(nameof(Interactive), false, c => c.Refresh());
+        public static readonly DependencyProperty SquareProperty = Prop<bool>(nameof(Square), false, c => c.Refresh());
+        public static readonly DependencyProperty BusyProperty = Prop<bool>(nameof(Busy), false, c => c.Refresh());
+        public static readonly DependencyProperty ChipLabelProperty = Prop<string>(nameof(ChipLabel), null, c => c.Refresh());
         public static readonly DependencyProperty BadgeProperty = Prop<string>(nameof(Badge), null, c => c.Refresh());
 
         static DependencyProperty Prop<T>(string name, T def, Action<PosterCard> changed) =>
@@ -38,7 +42,20 @@ namespace Tachyon.XboxNative.Design
         /// <summary>Search: the label at the bottom-left ("play", "request" or "requested"); null shows none.</summary>
         public string Pill { get => (string)GetValue(PillProperty); set => SetValue(PillProperty, value); }
 
+        /// <summary>Search: Play and Request are a button of their own (<see cref="ChipClick"/>), separate from the poster's <see cref="Click"/>.</summary>
+        public bool Interactive { get => (bool)GetValue(InteractiveProperty); set => SetValue(InteractiveProperty, value); }
+        /// <summary>A square cover (an album, an artist) instead of a 2:3 poster.</summary>
+        public bool Square { get => (bool)GetValue(SquareProperty); set => SetValue(SquareProperty, value); }
+        /// <summary>The chip's request is on its way: it says "Requesting…".</summary>
+        public bool Busy { get => (bool)GetValue(BusyProperty); set => SetValue(BusyProperty, value); }
+        /// <summary>What the controller's narrator says for the chip ("Play Ted", "Request Ted").</summary>
+        public string ChipLabel { get => (string)GetValue(ChipLabelProperty); set => SetValue(ChipLabelProperty, value); }
+
         UIElement pillView;
+        Button chipButton;
+
+        /// <summary>The chip was pressed (the poster itself was not).</summary>
+        public event RoutedEventHandler ChipClick;
 
         public event RoutedEventHandler Click;
 
@@ -52,7 +69,12 @@ namespace Tachyon.XboxNative.Design
         /// <summary>Puts focus on the card (for the first card of a screen).</summary>
         public bool Focus() => Hit.Focus(FocusState.Programmatic);
 
+        /// <summary>Puts focus on the chip (when there is one), else on the poster.</summary>
+        public bool FocusChip() => chipButton != null ? chipButton.Focus(FocusState.Programmatic) : Hit.Focus(FocusState.Programmatic);
+
         void OnHit(object sender, RoutedEventArgs e) => Click?.Invoke(this, e);
+
+        void OnChip(object sender, RoutedEventArgs e) => ChipClick?.Invoke(this, e);
 
         void Refresh()
         {
@@ -72,8 +94,26 @@ namespace Tachyon.XboxNative.Design
                 BadgeHost.Visibility = Visibility.Visible;
             }
             else BadgeHost.Visibility = Visibility.Collapsed;
+            Hit.Height = Square ? 224 : 336;
             if (pillView != null) { Face.Children.Remove(pillView); pillView = null; }
-            if (!string.IsNullOrEmpty(Pill)) Face.Children.Add(pillView = SearchPill.Make(Pill));
+            if (chipButton != null) { chipButton.Click -= OnChip; chipButton = null; ChipHost.Child = null; }
+            ChipHost.Visibility = Visibility.Collapsed;
+            Hit.XYFocusDown = null;
+            if (!string.IsNullOrEmpty(Pill))
+            {
+                if (Interactive && (Pill == "play" || Pill == "request"))
+                {
+                    // the chip is its own focus target: Down from the poster reaches it, Up goes back
+                    chipButton = new Button { Style = Application.Current.Resources["CardButtonStyle"] as Style, Content = SearchPill.Make(Pill, true, Busy), IsEnabled = !Busy };
+                    chipButton.Click += OnChip;
+                    chipButton.XYFocusUp = Hit;
+                    Hit.XYFocusDown = chipButton;
+                    AutomationProperties.SetName(chipButton, string.IsNullOrEmpty(ChipLabel) ? (Pill == "play" ? "Play " : "Request ") + Title : ChipLabel);
+                    ChipHost.Child = chipButton;
+                    ChipHost.Visibility = Visibility.Visible;
+                }
+                else Face.Children.Add(pillView = SearchPill.Make(Pill));
+            }
             var name = string.IsNullOrWhiteSpace(Meta) ? Title : Title + ", " + Meta;
             AutomationProperties.SetName(Hit, string.IsNullOrEmpty(Pill) ? name : name + ", " + SearchPill.Spoken(Pill));
         }

@@ -5,16 +5,20 @@
     xmlns:local="using:Tachyon.XboxNative.Design"
     IsTabStop="False" Width="224">
     <StackPanel Spacing="12">
-        <Button x:Name="Hit" Style="{StaticResource CardButtonStyle}" Click="OnHit" Width="224" Height="336" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
-            <Grid x:Name="Face">
-                <local:ArtBox x:Name="Art" DecodeWidth="400" TitleSize="28" />
-                <Border x:Name="BadgeHost" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="16"
-                        CornerRadius="20" Padding="18,6,18,6">
-                    <TextBlock x:Name="BadgeText" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource InkBrush}" />
-                </Border>
-                <local:TProgressBar x:Name="Bar" VerticalAlignment="Bottom" Visibility="Collapsed" />
-            </Grid>
-        </Button>
+        <Grid Width="224">
+            <Button x:Name="Hit" Style="{StaticResource CardButtonStyle}" Click="OnHit" Width="224" Height="336" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+                <Grid x:Name="Face">
+                    <local:ArtBox x:Name="Art" DecodeWidth="400" TitleSize="28" />
+                    <Border x:Name="BadgeHost" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="16"
+                            CornerRadius="20" Padding="18,6,18,6">
+                        <TextBlock x:Name="BadgeText" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource InkBrush}" />
+                    </Border>
+                    <local:TProgressBar x:Name="Bar" VerticalAlignment="Bottom" Visibility="Collapsed" />
+                </Grid>
+            </Button>
+            <!-- Search: the Play / Request chip, a button of its own (Down from the poster reaches it, Up goes back) -->
+            <Border x:Name="ChipHost" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8" Visibility="Collapsed" />
+        </Grid>
         <StackPanel Spacing="2">
             <TextBlock x:Name="TitleText" Style="{StaticResource BodyStyle}" LineHeight="30" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Foreground="{StaticResource InkBrush}" />
             <TextBlock x:Name="MetaText" Style="{StaticResource MetaStyle}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />

@@ -88,3 +88,14 @@ public enum SearchMix {
         return mix(library: library, requestable: requestable.filter { !$0.inLibrary && !have.contains(fold("\($0.title) \($0.author ?? "")")) }, query: query, libraryName: { $0.title }, requestName: { $0.title })
     }
 }
+
+/// What the chips on a search result do.
+public enum SearchChips {
+    /// Films request in one tap. A show asks which seasons and an artist which albums, so those chips
+    /// open the request page.
+    public static func requestsInOneTap(mediaType: String) -> Bool { mediaType == "movie" }
+
+    /// A film plays itself; a show plays its next (or resumed) episode, like the page's Play button,
+    /// or its own id when the server has no next episode.
+    public static func playTargetId(isShow: Bool, id: String, nextId: String?) -> String { isShow ? (nextId ?? id) : id }
+}

@@ -230,5 +230,71 @@ namespace Tachyon.Core.Tests
             // Severance (exact "sev"? no: starts with), Sev (exact) first, then Severance, then Sevens
             Assert.Equal(new[] { "Sev", "Severance", "Sevens" }, vm.Mixed.Select(e => e.Title).ToArray());
         }
+
+        [Fact]
+        public void The_chip_plays_what_the_library_has_and_asks_for_the_rest()
+        {
+            var film = new SearchEntry { Outside = new OutsideHit { TmdbId = 1, MediaType = "movie", Title = "Ted" } };
+            var show = new SearchEntry { Outside = new OutsideHit { TmdbId = 2, MediaType = "tv", Title = "Ted: The Animated Series" } };
+            var artist = new SearchEntry { AskArtist = new RqMusicArtist { Mbid = "a", Name = "Ted" } };
+            var album = new SearchEntry { AskAlbum = new RqMusicAlbum { Mbid = "b", Title = "Ted", Artist = "X" } };
+            var have = new SearchEntry { Library = new TitleCard { Id = "1", Title = "Ted" } };
+            Assert.Equal(ChipAction.Play, SearchChips.ActionFor(have, true));
+            Assert.Equal(ChipAction.RequestNow, SearchChips.ActionFor(film, true));
+            Assert.Equal(ChipAction.OpenPage, SearchChips.ActionFor(show, true));
+            Assert.Equal(ChipAction.OpenPage, SearchChips.ActionFor(artist, true));
+            Assert.Equal(ChipAction.RequestNow, SearchChips.ActionFor(album, true));
+            Assert.Equal(ChipAction.None, SearchChips.ActionFor(film, false));
+            Assert.Equal("Play Ted", SearchChips.Label(have));
+            Assert.Equal("Request Ted", SearchChips.Label(film));
+            Assert.Equal("e1", SearchChips.PlayTargetId(true, "s1", "e1"));
+            Assert.Equal("s1", SearchChips.PlayTargetId(true, "s1", null));
+            Assert.Equal("m1", SearchChips.PlayTargetId(false, "m1", "x"));
+        }
+
+        [Fact]
+        public async Task Requesting_a_film_posts_it_and_the_chip_stays_requested()
+        {
+            var h = new StubHandler().Json("{\"id\":\"r1\",\"status\":\"pending\"}");
+            var vm = new SearchVm(Make.Api(h), NoWait);
+            var e = new SearchEntry { Outside = new OutsideHit { TmdbId = 7, MediaType = "movie", Title = "Ted" } };
+            Assert.Equal("request", e.Pill);
+            Assert.True(await vm.RequestAsync(e));
+            Assert.Equal("/api/v1/requests", h.Requests[0].Uri.AbsolutePath);
+            Assert.Equal("requested", e.Pill);
+            Assert.False(await vm.RequestAsync(e)); // already asked: nothing more is sent
+            Assert.Single(h.Requests);
+        }
+
+        [Fact]
+        public async Task A_request_that_fails_says_so_and_stays_a_request()
+        {
+            var h = new StubHandler().Throw(new System.Net.Http.HttpRequestException("x"));
+            var vm = new SearchVm(Make.Api(h), NoWait);
+            var e = new SearchEntry { Outside = new OutsideHit { TmdbId = 7, MediaType = "movie", Title = "Ted" } };
+            Assert.False(await vm.RequestAsync(e));
+            Assert.Equal("request", e.Pill);
+            Assert.False(string.IsNullOrEmpty(vm.RequestError));
+        }
+
+        [Fact]
+        public async Task A_show_is_not_requested_in_one_tap()
+        {
+            var h = new StubHandler();
+            var vm = new SearchVm(Make.Api(h), NoWait);
+            var e = new SearchEntry { Outside = new OutsideHit { TmdbId = 2, MediaType = "tv", Title = "Ted" } };
+            Assert.False(await vm.RequestAsync(e));
+            Assert.Empty(h.Requests);
+        }
+
+        [Fact]
+        public void Music_and_books_mix_the_library_with_what_can_be_requested()
+        {
+            var artists = SearchMix.Artists(new[] { new ArtistCard { Id = "1", Name = "Ted" } }, new[] { new RqMusicArtist { Mbid = "m", Name = "Ted" }, new RqMusicArtist { Mbid = "n", Name = "Teddy" } }, "ted");
+            Assert.Equal(new[] { "play", "request" }, artists.Select(a => a.Pill).ToArray()); // the duplicate name is left out
+            var books = SearchMix.Books(new[] { new BookCard { Id = "b", Title = "Dune", Author = "Frank Herbert" } }, new[] { new RqBookHit { Work = "w", Title = "Dune", Author = "Frank Herbert" }, new RqBookHit { Work = "x", Title = "Dune Messiah", Author = "Frank Herbert" } }, "ebook", "dune");
+            Assert.Equal(new[] { "Dune", "Dune Messiah" }, books.Select(b => b.Title).ToArray());
+            Assert.Equal(new[] { "play", "request" }, books.Select(b => b.Pill).ToArray());
+        }
 }
 }

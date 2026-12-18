@@ -20,6 +20,17 @@ namespace Tachyon.Core
             var r = await GetAsync<OutsideHits>("/requests/search", Query("q", text), ct: ct).ConfigureAwait(false);
             return r?.Items ?? new List<OutsideHit>();
         }
+
+        /// <summary>GET /music/search: the library's own artists, albums and songs that match (Search's Music chip).</summary>
+        public async Task<LibraryMusicSearch> SearchLibraryMusicAsync(string text, CancellationToken ct = default(CancellationToken))
+            => await GetAsync<LibraryMusicSearch>("/music/search", Query("q", text), ct: ct).ConfigureAwait(false) ?? new LibraryMusicSearch();
+    }
+
+    /// <summary>What the music library has for a typed text (LibraryMusicSearch in Android's Models2.kt).</summary>
+    public sealed class LibraryMusicSearch
+    {
+        public List<ArtistCard> Artists { get; set; } = new List<ArtistCard>();
+        public List<AlbumCard> Albums { get; set; } = new List<AlbumCard>();
     }
 
     /// <summary>A search match from TMDB. Without a <see cref="TitleId"/> the library doesn't have it.</summary>

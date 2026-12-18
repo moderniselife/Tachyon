@@ -295,13 +295,27 @@ html.no-scroll { overflow: hidden; }
 [data-mode='tv'] .nhf-new-name { font-size: 2.2rem; }
 [data-mode='tv'] .nhf-act:focus-visible, [data-mode='tv'] .nhf-top-row:focus-visible, [data-mode='tv'] .nhf-new:focus-visible { transform: scale(1.04); }
 
-/* search results: Play / Request / Requested chip at the bottom-left of a poster */
+/* search results: Play / Request / Requested chip at the bottom-left of a poster.
+   The one place the chip colours live: Play is a dark glass chip, Request and Requested a soft purple tint
+   over a dark base so they stay readable on a white poster. All white text, with an edge and a soft shadow. */
+:root {
+  --pill-play-bg: rgba(14, 16, 28, 0.78); --pill-play-ink: #ffffff; --pill-play-edge: rgba(255, 255, 255, 0.35);
+  --pill-ask-bg: linear-gradient(rgba(123, 131, 240, 0.6), rgba(123, 131, 240, 0.6)), rgba(14, 16, 28, 0.72);
+  --pill-ask-ink: #ffffff; --pill-ask-edge: rgba(200, 204, 255, 0.75);
+}
 .poster-pill {
   position: absolute; left: 8px; bottom: 8px; z-index: 2; display: inline-flex; align-items: center; gap: 0.3em; padding: 3px 9px; border-radius: 999px;
-  font-size: 11px; font-weight: 400; line-height: 1.4; color: #fff; white-space: nowrap;
-  background: rgba(14, 16, 28, 0.62); border: 1px solid rgba(255, 255, 255, 0.35); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  font-size: 11px; font-weight: 400; line-height: 1.4; white-space: nowrap; border: 1px solid; box-shadow: 0 1px 5px rgba(0, 0, 0, 0.5);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
 }
-.poster-pill.is-request, .poster-pill.is-requested { background: rgba(123, 131, 240, 0.6); border-color: rgba(200, 204, 255, 0.75); }
+.poster-pill.is-play { background: var(--pill-play-bg); color: var(--pill-play-ink); border-color: var(--pill-play-edge); }
+.poster-pill.is-request, .poster-pill.is-requested { background: var(--pill-ask-bg); color: var(--pill-ask-ink); border-color: var(--pill-ask-edge); }
 .poster-pill-sign { font-size: 1.15em; line-height: 1; }
+/* a button of its own: the touch target grows to 44px without growing the chip */
+.poster-pill.is-button { cursor: pointer; font-family: inherit; }
+.poster-pill.is-button::after { content: ''; position: absolute; inset: -12px -8px; }
+.poster-pill.is-button:disabled { opacity: 0.8; cursor: default; }
+.poster-pill.is-button:focus-visible { box-shadow: var(--ring); }
 [data-mode='desktop'] .poster-pill { font-size: 12.5px; left: 12px; bottom: 12px; padding: 3px 11px; }
 [data-mode='tv'] .poster-pill { left: 1.4rem; bottom: 1.4rem; padding: 0.4rem 1.2rem; font-size: 1.7rem; }
+[data-mode='tv'] .poster-pill.is-button:focus-visible { transform: scale(1.12); }

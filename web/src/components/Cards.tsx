@@ -11,7 +11,7 @@ import { IconChevronRight, IconChevronDown } from './Icons';
 import { PlayLink } from './PlayLink';
 import { useSettings } from '../lib/settings';
 import { useMarks, useToggleWatchlist } from '../api/hooks';
-import { PosterPill } from './PosterPill';
+import { TitlePlayChip } from './PlayChips';
 import type { Pill } from '../lib/searchMix';
 
 export function titleHref(t: TitleCard): string {
@@ -80,7 +80,7 @@ export function PosterCard({ item, caption = false, badge = true, tag, line, pil
       <Art art={item.art} variant="poster" title={item.title} className="card-art" titleClassName="card-art-title" width={360}>
         {badge && item.badge && !tag && <Badge badge={item.badge} className="card-badge" />}
         {tag && <span className="card-tag" aria-hidden="true">{tag}</span>}
-        {pill && <PosterPill pill={pill} />}
+        {pill === 'play' && <TitlePlayChip item={item} />}
         {(item.kind === 'movie' || item.kind === 'show') && <WatchlistButton id={item.id} />}
         {item.progress != null && item.progress > 0 && item.progress < 1 && (
           <div className="pbar" aria-hidden="true">

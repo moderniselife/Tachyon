@@ -8,6 +8,7 @@ import android.content.pm.ActivityInfo
 import android.view.KeyEvent as AKeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -22,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -538,7 +540,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
 
         // ---- controls ----
         androidx.compose.animation.AnimatedVisibility(
-            controls && error == null && !inPip, Modifier.fillMaxSize(),
+            controls && error == null && !inPip, Modifier.fillMaxSize().focusProperties { canFocus = menu == Menu.None },
             enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200, easing = TEase)),
             exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200, easing = TEase)),
         ) {
@@ -605,7 +607,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             }
             Box(Modifier.fillMaxSize().background(Color(0x99000000)).pointerInput(Unit) { detectTapGestures { menu = Menu.None } }, contentAlignment = Alignment.CenterEnd) {
                 Column(
-                    Modifier.padding(24.dp).width(340.dp).heightIn(max = 360.dp).glass(RoundedCornerShape(24.dp), GlassWeight.Thick).padding(12.dp)
+                    Modifier.padding(24.dp).width(340.dp).heightIn(max = 360.dp).glass(RoundedCornerShape(24.dp), GlassWeight.Thick).padding(12.dp).trapFocus()
                         .pointerInput(Unit) { detectTapGestures { } },
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -932,6 +934,11 @@ private fun versionOptions(session: PlaySession, vm: PlayerVm, position: Long): 
     }
 }
 
+/** Keeps the D-pad inside an open player panel: Up, Down, Left and Right at its edges stay on the first or last item
+ *  (nothing leaks to the player controls underneath) until Back closes it. */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+internal fun Modifier.trapFocus(): Modifier = this.focusGroup().focusProperties { exit = { FocusRequester.Cancel } }
+
 /** Watch together: start a party, or see its code and who's here, invite, leave. */
 @Composable
 private fun PartyPanel(link: PartyLink, serverBase: String, curPos: () -> Long, playing: Boolean, onClose: () -> Unit) {
@@ -942,7 +949,7 @@ private fun PartyPanel(link: PartyLink, serverBase: String, curPos: () -> Long, 
     val first = remember { FocusRequester() }
     LaunchedEffect(p?.code) { runCatching { first.requestFocus() } }
     Column(
-        Modifier.padding(24.dp).width(360.dp).glass(RoundedCornerShape(24.dp), GlassWeight.Thick).padding(18.dp)
+        Modifier.padding(24.dp).width(360.dp).glass(RoundedCornerShape(24.dp), GlassWeight.Thick).padding(18.dp).trapFocus()
             .pointerInput(Unit) { detectTapGestures { } },
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {

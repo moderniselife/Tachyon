@@ -45,6 +45,7 @@ struct MusicRequestsSection: View {
                 }
             }
             if !resultsOnly {
+                PlaylistImportSection()
                 if !waiting.isEmpty {
                     SectionTitle("Music waiting for approval").padding(.top, 8)
                     ForEach(waiting) { requestRow($0, manage: true) }

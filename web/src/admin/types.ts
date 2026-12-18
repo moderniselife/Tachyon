@@ -223,6 +223,8 @@ export interface AdminUser {
   requests?: import('./RequestPerms').UserRequestPerms;
   createdAt: string;
   lastPlayed: string | null;
+  /** Songs a day this person's playlist imports may request; null: the server's default. */
+  playlistImportLimit?: number | null;
   profiles: AdminProfile[];
 }
 

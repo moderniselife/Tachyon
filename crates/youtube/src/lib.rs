@@ -387,7 +387,7 @@ impl YouTube {
             "-J".into(),
             "--flat-playlist".into(),
             "--playlist-end".into(),
-            limit.clamp(1, 200).to_string(),
+            limit.clamp(1, 10_000).to_string(),
             "--extractor-args".into(),
             "youtubetab:approximate_date".into(),
             url.to_string(),
@@ -448,6 +448,28 @@ impl YouTube {
             false,
             key,
             Duration::from_secs(1800),
+        )
+        .await
+    }
+
+    /// The videos of a public playlist, in order (`list` is its id, e.g. `PLxxxx` or `OLAK5uy_xxxx`).
+    /// Only the address built here is fetched, never one a person typed. Needs no account.
+    pub async fn playlist(
+        &self,
+        list: &str,
+        limit: usize,
+    ) -> Result<Fetched<Arc<Listing>>, YtError> {
+        if !model::valid_playlist_id(list) {
+            return Err(YtError::BadRequest("That isn't a YouTube playlist.".into()));
+        }
+        let key = format!("playlist:{list}:{limit}");
+        self.flat(
+            &format!("https://www.youtube.com/playlist?list={list}"),
+            limit,
+            None,
+            false,
+            key,
+            Duration::from_secs(120),
         )
         .await
     }

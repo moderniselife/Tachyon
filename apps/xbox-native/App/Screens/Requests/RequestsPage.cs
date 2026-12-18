@@ -31,11 +31,14 @@ namespace Tachyon.XboxNative.RequestScreens
         readonly StackPanel tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Margin = new Thickness(RequestUi.Gutter, 0, RequestUi.Gutter, 12) };
         RequestsVm vm;
         bool settingText;
+        /// <summary>While something is being imported, looks again every few seconds.</summary>
+        readonly Windows.UI.Xaml.DispatcherTimer importTimer = new Windows.UI.Xaml.DispatcherTimer { Interval = System.TimeSpan.FromSeconds(5) };
 
         public RequestsPage()
         {
             NavigationCacheMode = NavigationCacheMode.Disabled;
             Windows.UI.Xaml.Automation.AutomationProperties.SetName(box, "Find a film or series to request");
+            importTimer.Tick += (s, e) => { if (vm != null && vm.IsMusic && vm.MusicVm.Import.AnyBusy) _ = vm.MusicVm.Import.RefreshAsync(); };
             box.TextChanged += OnTextChanged;
             box.KeyDown += OnBoxKeyDown;
 
@@ -72,6 +75,7 @@ namespace Tachyon.XboxNative.RequestScreens
             var text = (e.Parameter as string ?? "").Trim();
             vm = new RequestsVm(AppSession.Api, text);
             vm.PropertyChanged += OnVm;
+            importTimer.Start();
             settingText = true;
             box.Text = text;
             settingText = false;
@@ -87,6 +91,7 @@ namespace Tachyon.XboxNative.RequestScreens
 
         void Detach()
         {
+            importTimer.Stop();
             if (vm != null) vm.PropertyChanged -= OnVm;
         }
 

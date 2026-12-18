@@ -13,6 +13,7 @@ import {
   useReorderMusicPlaylist,
 } from '../../api/musicPlaylists';
 import type { MusicPlaylistCard } from '../../api/types';
+import { PlaylistImport } from './PlaylistImport';
 import { Menu } from '../../components/Menu';
 import { IconBack, IconChevronDown, IconClose, IconMusic, IconPlay, IconPlus, IconShuffle, IconUp } from '../../components/Icons';
 import { fmtClock, fmtDuration } from '../../lib/format';
@@ -59,6 +60,7 @@ export function PlaylistsTab() {
         <input id="mpl-name" className="pl-input focusable" placeholder="New playlist" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} />
         <button type="submit" className="btn focusable" disabled={!name.trim() || create.isPending}><IconPlus size={14} /> Create</button>
       </form>
+      <PlaylistImport />
       {list.data && list.data.items.length === 0 && <p className="empty">No playlists yet. Create one here, or add tracks from an album with the + menu.</p>}
       <div className="grid grid-square">{list.data?.items.map((p) => <PlaylistTile key={p.id} p={p} />)}</div>
     </>

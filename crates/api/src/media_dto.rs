@@ -354,4 +354,9 @@ pub struct MusicPlaylistDetail {
     #[serde(flatten)]
     pub card: MusicPlaylistCard,
     pub items: Vec<MusicPlaylistItem>,
+    /// Set when the playlist was imported from another service: its import, and how many songs
+    /// are still to arrive (they join the playlist by themselves).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub import_id: Option<String>,
+    pub waiting: i64,
 }

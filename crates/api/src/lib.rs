@@ -53,6 +53,7 @@ mod opensubs;
 pub mod parental;
 mod parties;
 mod people;
+pub mod playlist_import;
 pub mod plexfriends;
 pub mod plexsync;
 mod preview;
@@ -386,6 +387,7 @@ where
         .merge(impressions::router())
         .merge(recs_eval::router())
         .merge(music_requests::router())
+        .merge(playlist_import::router())
         .merge(book_requests::router())
         .merge(plexfriends::router())
         .merge(opensubs::router())

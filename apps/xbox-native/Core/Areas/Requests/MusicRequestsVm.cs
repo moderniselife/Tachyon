@@ -27,6 +27,7 @@ namespace Tachyon.Core
         string error;
         bool watch = true;
         int version;
+        PlaylistImportVm import;
 
         public MusicRequestsVm(ApiClient api) { this.api = api ?? throw new ArgumentNullException(nameof(api)); }
 
@@ -51,6 +52,20 @@ namespace Tachyon.Core
         /// <summary>What was requested in this visit: "album-mbid" to its status.</summary>
         public Dictionary<string, string> Asked { get; } = new Dictionary<string, string>();
 
+        /// <summary>Importing a playlist from YouTube, made when first shown.</summary>
+        public PlaylistImportVm Import
+        {
+            get
+            {
+                if (import == null)
+                {
+                    import = new PlaylistImportVm(api);
+                    import.PropertyChanged += (s, e) => Notify(nameof(Import));
+                }
+                return import;
+            }
+        }
+
         public static string Key(string kind, string mbid) => kind + "-" + mbid;
 
         /// <summary>A hit's status: asked for in this visit, or already asked for before.</summary>
@@ -59,6 +74,7 @@ namespace Tachyon.Core
 
         public async Task RefreshAsync()
         {
+            await Import.RefreshAsync();
             try
             {
                 Mine = await api.RqMusicRequestsAsync();

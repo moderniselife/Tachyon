@@ -249,11 +249,14 @@ pub struct UserRow {
     pub created_at: DateTime<Utc>,
     pub last_played: Option<DateTime<Utc>>,
     pub profiles: Vec<(i64, String)>,
+    /// Songs this user's playlist imports may request a day; none: the server's default.
+    pub playlist_import_limit: Option<i32>,
 }
 
+#[allow(clippy::type_complexity)]
 pub async fn users(pool: &PgPool) -> Result<Vec<UserRow>, ApiError> {
-    let users: Vec<(i64, String, Value, DateTime<Utc>)> =
-        sqlx::query_as("SELECT id, name, permissions, created_at FROM users WHERE left(name, 2) <> '__' ORDER BY id").fetch_all(pool).await?;
+    let users: Vec<(i64, String, Value, DateTime<Utc>, Option<i32>)> =
+        sqlx::query_as("SELECT id, name, permissions, created_at, playlist_import_limit FROM users WHERE left(name, 2) <> '__' ORDER BY id").fetch_all(pool).await?;
     let profiles: Vec<(i64, i64, String)> =
         sqlx::query_as("SELECT id, user_id, name FROM profiles ORDER BY id")
             .fetch_all(pool)
@@ -265,18 +268,21 @@ pub async fn users(pool: &PgPool) -> Result<Vec<UserRow>, ApiError> {
     .await?;
     Ok(users
         .into_iter()
-        .map(|(id, name, permissions, created_at)| UserRow {
-            id,
-            name,
-            permissions,
-            created_at,
-            last_played: last.iter().find(|l| l.0 == id).map(|l| l.1),
-            profiles: profiles
-                .iter()
-                .filter(|p| p.1 == id)
-                .map(|p| (p.0, p.2.clone()))
-                .collect(),
-        })
+        .map(
+            |(id, name, permissions, created_at, playlist_import_limit)| UserRow {
+                playlist_import_limit,
+                id,
+                name,
+                permissions,
+                created_at,
+                last_played: last.iter().find(|l| l.0 == id).map(|l| l.1),
+                profiles: profiles
+                    .iter()
+                    .filter(|p| p.1 == id)
+                    .map(|p| (p.0, p.2.clone()))
+                    .collect(),
+            },
+        )
         .collect())
 }
 

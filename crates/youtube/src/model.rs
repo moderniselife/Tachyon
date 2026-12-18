@@ -116,6 +116,14 @@ pub fn valid_video_id(id: &str) -> bool {
 }
 
 /// A channel id (`UC…`) or handle (`@name`).
+/// A playlist id: letters, digits, `-` and `_`, 10 to 64 long.
+pub fn valid_playlist_id(id: &str) -> bool {
+    (10..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 pub fn valid_channel(id: &str) -> bool {
     let ok = |s: &str| {
         !s.is_empty()

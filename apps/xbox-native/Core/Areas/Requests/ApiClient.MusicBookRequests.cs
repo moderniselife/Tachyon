@@ -32,6 +32,19 @@ namespace Tachyon.Core
         public Task RqMusicRequestActionAsync(string id, string action, CancellationToken ct = default(CancellationToken))
             => action == "remove" ? DeleteAsync("/music/requests/" + Seg(id), ct) : PostUnitAsync("/music/requests/" + Seg(id) + "/" + action, null, ct);
 
+        /// <summary>GET /music/imports: the playlists being imported, and today's limit.</summary>
+        public Task<RqPlaylistImports> RqPlaylistImportsAsync(CancellationToken ct = default(CancellationToken))
+            => GetAsync<RqPlaylistImports>("/music/imports", ct: ct);
+
+        public Task<RqPlaylistImport> RqImportPlaylistAsync(string url, string syncMode, CancellationToken ct = default(CancellationToken))
+            => PostAsync<RqPlaylistImport>("/music/imports", new { url, syncMode }, ct);
+
+        public Task RqSetImportSyncAsync(string id, string syncMode, CancellationToken ct = default(CancellationToken))
+            => PutUnitAsync("/music/imports/" + Seg(id), new { syncMode }, ct);
+
+        public Task RqStopImportAsync(string id, CancellationToken ct = default(CancellationToken))
+            => DeleteAsync("/music/imports/" + Seg(id), ct);
+
         /// <summary>GET /books/catalog/search: Open Library, for the asked form (audiobook or ebook).</summary>
         public Task<RqBookSearch> RqBookSearchAsync(string q, string kind, CancellationToken ct = default(CancellationToken))
             => GetAsync<RqBookSearch>("/books/catalog/search", Query("q", q, "kind", kind), ct: ct);

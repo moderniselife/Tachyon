@@ -117,6 +117,8 @@ public struct BookResume: Decodable, Hashable, Sendable {
 public struct BookDetail: Decodable, Hashable, Sendable {
     public let card: BookCard
     public let description: String?
+    /// The description with its formatting (bold, lists, links); nil on an older server or when plain.
+    public let descriptionRich: [RichBlock]?
     public let publisher: String?
     public let language: String?
     public let isbn: String?
@@ -128,13 +130,14 @@ public struct BookDetail: Decodable, Hashable, Sendable {
     public let resume: BookResume?
 
     private enum Keys: String, CodingKey {
-        case description, publisher, language, isbn, fileUrl, mime, pagesUrl, chapters, parts, resume
+        case description, descriptionRich, publisher, language, isbn, fileUrl, mime, pagesUrl, chapters, parts, resume
     }
 
     public init(from decoder: Decoder) throws {
         card = try BookCard(from: decoder)
         let c = try decoder.container(keyedBy: Keys.self)
         description = try c.decodeIfPresent(String.self, forKey: .description)
+        descriptionRich = (try? c.decodeIfPresent([RichBlock].self, forKey: .descriptionRich)) ?? nil
         publisher = try c.decodeIfPresent(String.self, forKey: .publisher)
         language = try c.decodeIfPresent(String.self, forKey: .language)
         isbn = try c.decodeIfPresent(String.self, forKey: .isbn)

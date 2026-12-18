@@ -239,7 +239,7 @@ internal fun TitleBody(
                         items(d.tags) { t -> Text(t, color = TColors.Muted2, fontSize = 12.sp, modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(TColors.Fill).padding(horizontal = 8.dp, vertical = 4.dp)) }
                     }
                     d.facts.tagline?.takeIf { it.isNotBlank() }?.let { Text(it, color = TColors.Ink2, fontSize = 15.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic) }
-                    d.overview?.let { Text(it, color = TColors.Muted2, fontSize = if (tv) 15.sp else 15.sp, lineHeight = 22.sp, maxLines = if (tv) 4 else 8, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 640.dp)) }
+                    RichDescription(d.overviewRich, d.overview, Modifier.widthIn(max = 640.dp), maxBlocks = if (tv) 3 else Int.MAX_VALUE, maxLinesPerBlock = if (tv) 4 else 8)
                     if (d.readyCount != null && d.episodeCount != null && d.readyCount > 0) {
                         Text("${d.readyCount} ready to start instantly", color = LocalAccent.current, fontSize = 12.sp)
                     }

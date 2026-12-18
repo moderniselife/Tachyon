@@ -492,6 +492,11 @@ impl Q<'_> {
         now: DateTime<Utc>,
     ) -> EpisodeCard {
         let ready = best.is_some_and(|b| self.hooks.is_ready(&b.source, &b.path));
+        let overview = r
+            .overview
+            .as_deref()
+            .map(tachyon_media::richtext::describe)
+            .unwrap_or_default();
         EpisodeCard {
             note: None,
             card: r.card(now, &self.badges),
@@ -505,7 +510,8 @@ impl Q<'_> {
             position_ms: r.position_ms.filter(|_| r.played == Some(false)),
             watched: r.played == Some(true),
             ready,
-            overview: r.overview.clone(),
+            overview: overview.plain,
+            overview_rich: overview.rich,
             rating: r
                 .metadata
                 .get("rating")
@@ -872,6 +878,11 @@ impl Q<'_> {
         let x = self
             .detail_extras(id.0, r.kind.as_str(), meta, profile)
             .await?;
+        let overview = r
+            .overview
+            .as_deref()
+            .map(tachyon_media::richtext::describe)
+            .unwrap_or_default();
         Ok(TitleDetail {
             cast: x.cast,
             crew: x.crew,
@@ -893,7 +904,8 @@ impl Q<'_> {
             favorite,
             user_rating,
             rating: meta.get("rating").and_then(Value::as_f64),
-            overview: r.overview.clone(),
+            overview: overview.plain,
+            overview_rich: overview.rich,
             genres: strings("genres"),
             runtime_ms: r.duration_ms,
             first_aired: first,
@@ -1118,11 +1130,14 @@ impl Q<'_> {
         };
         let hero = match hero {
             Some(mut h) if h.overview.is_none() => {
-                h.overview = sqlx::query_scalar("SELECT overview FROM titles WHERE id = $1")
-                    .bind(h.card.id.parse::<i64>().unwrap_or(0))
-                    .fetch_optional(self.pool)
-                    .await?
-                    .flatten();
+                h.overview = sqlx::query_scalar::<_, Option<String>>(
+                    "SELECT overview FROM titles WHERE id = $1",
+                )
+                .bind(h.card.id.parse::<i64>().unwrap_or(0))
+                .fetch_optional(self.pool)
+                .await?
+                .flatten()
+                .and_then(|o| tachyon_media::richtext::describe_plain(&o));
                 Some(h)
             }
             other => other,

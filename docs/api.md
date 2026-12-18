@@ -54,9 +54,40 @@ interface EpisodeCard extends TitleCard {
   positionMs: number | null;
   watched: boolean;
   ready: boolean;           // open index cached: starts in one round trip
-  overview: string | null;
+  overview: string | null;  // plain text (any markup in the stored text is taken out)
+  overviewRich?: RichBlock[];  // formatted overview, only when it has formatting; see "Rich text"
 }
 ```
+
+### Rich text
+
+Descriptions (a title's or episode's `overview`, a book's `description`, a person's `biography`) are
+often stored with Markdown or HTML in them. The server never sends that markup on. The plain field
+(`overview`, `description`, `biography`) is always plain text, with the markup taken out. When the
+text has any formatting (bold, italic, a link, a heading, a list, a quote) a second field next to it
+(`overviewRich`, `descriptionRich`, `biographyRich`) carries it as blocks; it is left out otherwise,
+and older servers never have it, so apps draw it when present and fall back to the plain field.
+
+```ts
+interface RichSpan {
+  text: string;             // "\n" is a line break
+  bold?: true; italic?: true;
+  href?: string;            // an http(s) address; open it in the system browser
+}
+type RichBlock =
+  | { type: "paragraph"; spans: RichSpan[] }
+  | { type: "heading"; level: 1..6; spans: RichSpan[] }
+  | { type: "quote"; spans: RichSpan[] }                         // one per paragraph; draw neighbours together
+  | { type: "list"; ordered: boolean; start: number; items: RichSpan[][] };  // nested lists are flattened
+```
+
+The text is read by an allow-list: only paragraphs, headings, lists, quotes, line breaks, bold,
+italic and links survive. Scripts, styles, frames, images, forms, comments and every attribute are
+dropped; links must be `http` or `https` (`javascript:`, `data:`, `file:`, relative and the like
+lose the link and keep the text); bare web addresses in the text become links. At most 64 KiB of
+the text is read, with a cap on nesting, blocks and spans. Apps must draw the blocks natively (never
+as HTML) and check a link is `http(s)` again before opening it. Music albums and artists carry no
+description today.
 
 ## Routes
 
@@ -126,6 +157,7 @@ interface Library {
 
 interface TitleDetail extends TitleCard {
   overview: string | null;
+  overviewRich?: RichBlock[];
   genres: string[];
   runtimeMs: number | null;
   firstAired: string | null;
@@ -228,7 +260,7 @@ interface Credit { personId: string | null; name: string; photo: string | null;
                    job: string | null }        // crew: Director, Writer, Screenplay, Creator
 interface Trailer { key: string; name: string; type: "Trailer" | "Teaser" }  // play from https://www.youtube-nocookie.com/embed/{key}
 interface PersonDetail {
-  id: string; tmdbId: number; name: string; photo: string | null; biography: string | null;
+  id: string; tmdbId: number; name: string; photo: string | null; biography: string | null; biographyRich?: RichBlock[];
   birthday: string | null; deathday: string | null; placeOfBirth: string | null; knownForDepartment: string | null;
   knownFor: { tmdbId: number; kind: "movie" | "show"; title: string; year: number | null; poster: string | null; titleId: string | null }[];
   filmography: { inLibrary: FilmographyItem[]; notInLibrary: FilmographyItem[] };
@@ -737,7 +769,7 @@ interface BookCard {
   finished: boolean;
 }
 interface BookDetail extends BookCard {
-  description; publisher; language; isbn;
+  description; descriptionRich?: RichBlock[]; publisher; language; isbn;
   fileUrl: string | null;    // ebooks, comics, single-file audiobooks (Range-capable)
   mime: string;
   pagesUrl: string | null;   // comics: /api/v1/books/{id}/pages/{n}, n from 0

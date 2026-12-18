@@ -2064,7 +2064,7 @@ async fn discover_page(
                 Some(DiscoverPick {
                     card: card.clone(),
                     reason,
-                    overview,
+                    overview: overview.and_then(|o| tachyon_media::richtext::describe_plain(&o)),
                     logo,
                 })
             }

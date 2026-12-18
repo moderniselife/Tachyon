@@ -242,6 +242,21 @@ fun CardTag(text: String, modifier: Modifier = Modifier) {
     )
 }
 
+/** The quiet glass chip at the bottom-left of a search result: Play, + Request or Requested. */
+@Composable
+fun SearchPillChip(pill: dev.tachyon.android.data.SearchPill, modifier: Modifier = Modifier) {
+    val tv = LocalIsTv.current
+    val play = pill == dev.tachyon.android.data.SearchPill.Play
+    val tint = if (play) Color(0xFF0E101C).copy(alpha = 0.62f) else Color(0xFF7B83F0).copy(alpha = 0.6f)
+    val edge = if (play) Color.White.copy(alpha = 0.35f) else Color(0xFFC8CCFF).copy(alpha = 0.75f)
+    val mark = when (pill) { dev.tachyon.android.data.SearchPill.Play -> "▶ "; dev.tachyon.android.data.SearchPill.Request -> "+ "; else -> "✓ " }
+    Text(
+        mark + pill.label, color = Color.White, fontSize = if (tv) 11.sp else 10.5.sp, fontWeight = FontWeight.Normal, maxLines = 1,
+        modifier = modifier.padding(if (tv) 7.dp else 6.dp).clip(CircleShape).background(tint, CircleShape).border(1.dp, edge, CircleShape)
+            .padding(horizontal = if (tv) 9.dp else 7.dp, vertical = if (tv) 3.dp else 2.dp),
+    )
+}
+
 /** A title the server doesn't have, among a row's cards: its page, where it can be requested. */
 @Composable
 fun RequestPosterCard(item: RequestSuggestion, openTmdb: (String, Long) -> Unit) {

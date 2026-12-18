@@ -17,6 +17,10 @@ struct SearchView: View {
     /// Music chip: the library's artists and albums. Book chips: the library's books of that form.
     @State private var music: LibraryMusicSearch?
     @State private var books: [BookCard] = []
+    /// What the Music and book chips can request, mixed into the same lists as the library's.
+    @State private var askMusic: MusicSearchResult?
+    @State private var askBooks: [BookHit] = []
+    @State private var askedBooks: [String: String] = [:]
 
     private var kinds: [(SearchKind, String)] { SearchKind.available(app) }
     private var shownKind: SearchKind { kinds.contains { $0.0 == kind } ? kind : .video }
@@ -54,16 +58,23 @@ struct SearchView: View {
                     .padding(.horizontal, Metrics.gutter)
                 } else {
                     LazyVGrid(columns: columns, alignment: .leading, spacing: Metrics.pick(16, tv: 40)) {
-                        ForEach(results) { item in
-                            NavigationLink(value: Route.title(item.id)) {
-                                PosterCard(card: .title(item))
+                        // The library's titles and the ones that can only be requested, best match first.
+                        ForEach(Array(SearchMix.titles(library: results, requestable: outside, query: trimmed).enumerated()), id: \.offset) { _, entry in
+                            switch entry {
+                            case .library(let item):
+                                NavigationLink(value: Route.title(item.id)) {
+                                    PosterCard(card: .title(item), pill: .play)
+                                }
+                                .buttonStyle(FocusRingStyle(radius: Metrics.cardRadius))
+                            case .request(let h):
+                                NavigationLink(value: Route.tmdbTitle(mediaType: h.mediaType, tmdbId: h.tmdbId)) { OutsidePoster(hit: h) }
+                                    .buttonStyle(FocusRingStyle(radius: Radius.poster))
+                                    .accessibilityLabel("\(h.title)\(h.year.map { ", \($0)" } ?? ""), \(OutsidePoster.isRequested(h) ? "requested" : "not in the library, request it")")
                             }
-                            .buttonStyle(FocusRingStyle(radius: Metrics.cardRadius))
                         }
                     }
                     .padding(.horizontal, Metrics.gutter)
                     .padding(.vertical, 12)
-                    if !outside.isEmpty { outsideResults }
                     if !channels.isEmpty { liveResults }
                 }
             }
@@ -82,86 +93,107 @@ struct SearchView: View {
 
     private var tileWidth: CGFloat { Metrics.posterWidth }
 
-    /// Music chip: what the library has, then what can be requested.
+    /// Music chip: the library's artists and albums mixed with the ones that can be requested.
     private var musicResults: some View {
-        VStack(alignment: .leading, spacing: Metrics.pick(12, tv: 22)) {
-            if let m = music {
-                if m.artists.isEmpty && m.albums.isEmpty && !searching {
-                    Text("No music on the server matches \u{201C}\(trimmed)\u{201D}.")
-                        .bodyText(Metrics.pick(15, tv: 24)).foregroundStyle(Palette.muted)
-                }
-                ForEach(m.artists) { a in
-                    NavigationLink(value: Route.artist(a.id)) {
-                        HStack(spacing: 12) {
-                            Image(systemName: "music.mic").foregroundStyle(Palette.muted).accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(a.name).bodyText(Metrics.pick(15, tv: 24), weight: 600).foregroundStyle(Palette.text)
-                                Text(a.meta).bodyText(Metrics.pick(12, tv: 18)).foregroundStyle(Palette.muted)
-                            }
-                            Spacer()
-                        }
-                        .padding(.vertical, 4)
-                    }
-                    .buttonStyle(FocusRingStyle(radius: 12))
-                }
-                if !m.albums.isEmpty {
-                    LazyVGrid(columns: columns, alignment: .leading, spacing: Metrics.pick(16, tv: 40)) {
-                        ForEach(m.albums) { album in
-                            NavigationLink(value: Route.album(album.id)) { AlbumTile(album: album, width: tileWidth) }
-                                .buttonStyle(FocusRingStyle(radius: Radius.poster))
-                        }
-                    }
-                }
-            }
-            if app.requestsStatus?.music == true {
-                MusicRequestsSection(query: trimmed, resultsOnly: true)
-            }
-        }
-        .padding(.horizontal, Metrics.gutter)
-        .padding(.vertical, 12)
-    }
-
-    /// Audiobooks or E-books chip: the library's books of that form, then what can be requested.
-    private var bookResults: some View {
-        VStack(alignment: .leading, spacing: Metrics.pick(12, tv: 22)) {
-            if books.isEmpty && !searching {
-                Text("No \(shownKind == .audiobook ? "audiobooks" : "e-books") on the server match \u{201C}\(trimmed)\u{201D}.")
+        let artists = SearchMix.artists(library: music?.artists ?? [], requestable: askMusic?.artists ?? [], query: trimmed)
+        let albums = SearchMix.albums(library: music?.albums ?? [], requestable: askMusic?.albums ?? [], query: trimmed)
+        return VStack(alignment: .leading, spacing: Metrics.pick(12, tv: 22)) {
+            if music != nil, artists.isEmpty, albums.isEmpty, !searching {
+                Text("No music matches \u{201C}\(trimmed)\u{201D}.")
                     .bodyText(Metrics.pick(15, tv: 24)).foregroundStyle(Palette.muted)
             }
-            if !books.isEmpty {
-                LazyVGrid(columns: columns, alignment: .leading, spacing: Metrics.pick(16, tv: 40)) {
-                    ForEach(books) { b in
-                        NavigationLink(value: Route.book(b.id)) { BookTile(book: b, width: tileWidth) }
-                            .buttonStyle(FocusRingStyle(radius: Radius.poster))
+            ForEach(Array(artists.enumerated()), id: \.offset) { _, entry in
+                switch entry {
+                case .library(let a):
+                    NavigationLink(value: Route.artist(a.id)) { artistRow(name: a.name, meta: a.meta, pill: .play) }
+                        .buttonStyle(FocusRingStyle(radius: 12))
+                        .accessibilityLabel("\(a.name), in the library")
+                case .request(let a):
+                    let pill = SearchPill.forRequest(status: a.requested)
+                    NavigationLink(value: Route.musicArtist(a.mbid)) {
+                        artistRow(name: a.name, meta: (["Artist"] + [a.disambiguation, a.country].compactMap { $0 }).joined(separator: " \u{00B7} "), pill: pill)
                     }
+                    .buttonStyle(FocusRingStyle(radius: 12))
+                    .accessibilityLabel("\(a.name), \(pill == .requested ? "requested" : "not in the library, request it")")
                 }
             }
-            if app.requestsStatus?.books == true {
-                BookRequestsSection(query: trimmed, only: shownKind.rawValue).id(shownKind)
+            if !albums.isEmpty {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: Metrics.pick(16, tv: 40)) {
+                    ForEach(Array(albums.enumerated()), id: \.offset) { _, entry in
+                        switch entry {
+                        case .library(let album):
+                            NavigationLink(value: Route.album(album.id)) { AlbumTile(album: album, width: tileWidth, pill: .play) }
+                                .buttonStyle(FocusRingStyle(radius: Radius.poster))
+                        case .request(let a):
+                            let pill = SearchPill.forRequest(status: a.requested)
+                            NavigationLink(value: Route.musicAlbum(a.mbid)) {
+                                RequestCoverTile(title: a.title, subtitle: a.artist, cover: a.cover, pill: pill, width: tileWidth, square: true)
+                            }
+                            .buttonStyle(FocusRingStyle(radius: Radius.poster))
+                            .accessibilityLabel("\(a.title) by \(a.artist), \(pill == .requested ? "requested" : "not in the library, request it")")
+                        }
+                    }
+                }
             }
         }
         .padding(.horizontal, Metrics.gutter)
         .padding(.vertical, 12)
     }
 
-    /// Not in the library: what TMDB has by that name, each opening its own page to request it or watch its trailer.
-    private var outsideResults: some View {
-        VStack(alignment: .leading, spacing: Metrics.pick(10, tv: 18)) {
-            Text("Not in the library").bodyText(Metrics.pick(20, tv: 32), weight: 700, style: .title3).foregroundStyle(Palette.text)
-                .padding(.horizontal, Metrics.gutter)
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: Metrics.rowSpacing) {
-                    ForEach(outside) { h in
-                        NavigationLink(value: Route.tmdbTitle(mediaType: h.mediaType, tmdbId: h.tmdbId)) { OutsidePoster(hit: h) }
+    private func artistRow(name: String, meta: String, pill: SearchPill) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "music.mic").foregroundStyle(Palette.muted).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).bodyText(Metrics.pick(15, tv: 24), weight: 600).foregroundStyle(Palette.text)
+                Text(meta).bodyText(Metrics.pick(12, tv: 18)).foregroundStyle(Palette.muted)
+            }
+            Spacer()
+            SearchPillView(pill: pill)
+        }
+        .padding(.vertical, 4)
+    }
+
+    /// Audiobooks or E-books chip: the library's books mixed with the ones that can be requested.
+    private var bookResults: some View {
+        let entries = SearchMix.books(library: books, requestable: askBooks, query: trimmed)
+        return VStack(alignment: .leading, spacing: Metrics.pick(12, tv: 22)) {
+            if entries.isEmpty && !searching {
+                Text("No \(shownKind == .audiobook ? "audiobooks" : "e-books") match \u{201C}\(trimmed)\u{201D}.")
+                    .bodyText(Metrics.pick(15, tv: 24)).foregroundStyle(Palette.muted)
+            }
+            if !entries.isEmpty {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: Metrics.pick(16, tv: 40)) {
+                    ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
+                        switch entry {
+                        case .library(let b):
+                            NavigationLink(value: Route.book(b.id)) { BookTile(book: b, width: tileWidth, pill: .play) }
+                                .buttonStyle(FocusRingStyle(radius: Radius.poster))
+                        case .request(let b):
+                            let state = askedBooks["\(shownKind.rawValue)-\(b.work)"] ?? b.requested
+                            let pill = SearchPill.forRequest(status: state)
+                            Button { Task { await requestBook(b) } } label: {
+                                RequestCoverTile(title: b.title, subtitle: b.author ?? "", cover: b.cover, pill: pill, width: tileWidth, square: false)
+                            }
                             .buttonStyle(FocusRingStyle(radius: Radius.poster))
-                            .accessibilityLabel("\(h.title)\(h.year.map { ", \($0)" } ?? ""), not in the library")
+                            .disabled(pill == .requested)
+                            .accessibilityLabel("\(b.title)\(b.author.map { ", \($0)" } ?? ""), \(pill == .requested ? "requested" : "not in the library, request it")")
+                        }
                     }
                 }
-                .padding(.horizontal, Metrics.gutter)
             }
-            .scrollClipDisabled()
         }
-        .padding(.bottom, 12)
+        .padding(.horizontal, Metrics.gutter)
+        .padding(.vertical, 12)
+    }
+
+    private func requestBook(_ b: BookHit) async {
+        guard let client = app.client else { return }
+        let key = "\(shownKind.rawValue)-\(b.work)"
+        do {
+            askedBooks[key] = try await client.requestBook(kind: shownKind.rawValue, work: b.work).status
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 
     /// Live TV channels matching the search, under the titles.
@@ -228,6 +260,8 @@ struct SearchView: View {
             channelTotal = 0
             music = nil
             books = []
+            askMusic = nil
+            askBooks = []
             searching = false
             error = nil
             return
@@ -236,14 +270,17 @@ struct SearchView: View {
         try? await Task.sleep(nanoseconds: 300_000_000)
         if Task.isCancelled { return }
         searching = true
-        // Music, audiobooks and e-books search their own libraries (requests come from the
-        // sections below the results).
+        // Music, audiobooks and e-books search their own libraries and, beside it, what can be requested.
         switch shownKind {
         case .music:
             do {
+                let musicOn = app.requestsStatus?.music == true
+                async let ask: MusicSearchResult? = musicOn ? (try? await client.musicSearch(q)) : nil
                 let m = try await client.searchLibraryMusic(q)
+                let a = await ask
                 if Task.isCancelled { return }
                 music = m
+                askMusic = a
                 error = nil
             } catch {
                 if Task.isCancelled { return }
@@ -253,9 +290,14 @@ struct SearchView: View {
             return
         case .audiobook, .ebook:
             do {
+                let kindName = shownKind.rawValue
+                let booksOn = app.requestsStatus?.books == true
+                async let ask: BookSearchResult? = booksOn ? (try? await client.bookSearch(q, kind: kindName)) : nil
                 let page = try await client.books(kind: shownKind == .audiobook ? .audiobook : .ebook, query: q)
+                let a = await ask
                 if Task.isCancelled { return }
                 books = page.items
+                askBooks = a?.books ?? []
                 error = nil
             } catch {
                 if Task.isCancelled { return }
@@ -308,8 +350,12 @@ struct OutsidePoster: View {
     }
 
     init(hit: RequestHit) {
-        self.init(title: hit.title, year: hit.year, poster: hit.poster,
-                  requested: ["pending", "processing", "partial"].contains(hit.status))
+        self.init(title: hit.title, year: hit.year, poster: hit.poster, requested: Self.isRequested(hit))
+    }
+
+    /// Someone has asked for it (or part of it is here and the rest was asked for).
+    static func isRequested(_ hit: RequestHit) -> Bool {
+        SearchPill.forRequest(status: hit.status) == .requested || hit.status == "partial"
     }
 
     var body: some View {
@@ -323,19 +369,46 @@ struct OutsidePoster: View {
                             .multilineTextAlignment(.center).padding(10)
                     }
                 }
-                .overlay(alignment: .bottomLeading) {
-                    Text(requested ? "Requested" : "Request")
-                        .bodyText(Metrics.pick(10, tv: 16), weight: 600, style: .caption2)
-                        .foregroundStyle(Palette.ink)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Palette.night.opacity(0.78), in: Capsule())
-                        .padding(6)
-                }
+                .searchPill(requested ? SearchPill.requested : SearchPill.request)
                 .clipShape(RoundedRectangle(cornerRadius: Radius.poster, style: .continuous))
             Text(title).bodyText(Metrics.pick(13, tv: 20), weight: 600).foregroundStyle(Palette.text).lineLimit(1)
             if let y = year { Text(String(y)).bodyText(Metrics.pick(12, tv: 18)).foregroundStyle(Palette.muted) }
         }
         .frame(width: Metrics.posterWidth, alignment: .leading)
+    }
+}
+
+/// A cover of something that can only be requested (an album or a book), with its Request pill.
+struct RequestCoverTile: View {
+    let title: String
+    let subtitle: String
+    let cover: String?
+    let pill: SearchPill
+    let width: CGFloat
+    /// Albums are square, books are 2:3.
+    let square: Bool
+    @State private var loaded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Palette.fill
+                .frame(width: width, height: square ? width : width * 1.5)
+                .overlay { CachedImage(url: cover.flatMap { $0.isEmpty ? nil : URL(string: $0) }, loaded: $loaded) }
+                .overlay {
+                    if !loaded {
+                        Text(title).bodyText(Metrics.pick(13, tv: 20), weight: 600).foregroundStyle(Palette.ink2)
+                            .multilineTextAlignment(.center).padding(10)
+                    }
+                }
+                .searchPill(pill)
+                .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius))
+            Text(title).bodyText(Metrics.pick(13, tv: 20), weight: 600, style: .footnote).foregroundStyle(Palette.text).lineLimit(1)
+                .frame(width: width, alignment: .leading)
+            if !subtitle.isEmpty {
+                Text(subtitle).bodyText(Metrics.pick(12, tv: 18), style: .caption1).foregroundStyle(Palette.muted).lineLimit(1)
+                    .frame(width: width, alignment: .leading)
+            }
+        }
+        .frame(width: width, alignment: .leading)
     }
 }

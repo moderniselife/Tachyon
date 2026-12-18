@@ -109,16 +109,18 @@ fun ProgressBar(fraction: Float, modifier: Modifier = Modifier, height: Dp = 3.d
 }
 
 @Composable
-fun PosterCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier = Modifier, surface: String? = null, slot: Int = 0) {
+fun PosterCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier = Modifier, surface: String? = null, slot: Int = 0, pill: dev.tachyon.android.data.SearchPill? = null) {
     val tv = LocalIsTv.current
     val w = if (tv) 112.dp else 124.dp
     Column(modifier.width(w).impression(card, surface, slot), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         ArtBox(
             card.art, card.title, ArtKind.Poster,
-            Modifier.width(w).aspectRatio(2f / 3f).tvClickable(14f, tv) { recordOpened(card, surface, slot); onClick() },
+            Modifier.width(w).aspectRatio(2f / 3f).tvClickable(14f, tv) { recordOpened(card, surface, slot); onClick() }
+                .then(if (pill != null) Modifier.semantics(mergeDescendants = true) { contentDescription = "${card.title}${if (card.year != null) ", ${card.year}" else ""}, in the library" } else Modifier),
             corner = 14.dp, titleSize = if (tv) 14 else 15,
         ) {
             BadgePill(card.badge, Modifier.align(Alignment.TopStart).padding(8.dp), small = true)
+            if (pill != null) SearchPillChip(pill, Modifier.align(Alignment.BottomStart))
             card.progress?.takeIf { it > 0 }?.let { ProgressBar(it.toFloat(), Modifier.align(Alignment.BottomCenter)) }
         }
         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {

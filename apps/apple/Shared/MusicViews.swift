@@ -120,11 +120,14 @@ struct MusicView: View {
 struct AlbumTile: View {
     let album: AlbumCard
     var width: CGFloat
+    /// Set on search results: "Play" at the bottom-left of the cover.
+    var pill: SearchPill?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             ArtView(art: album.art, title: album.title, shape: .poster, titleSize: Metrics.pick(14, tv: 22), pixelWidth: 480)
                 .frame(width: width, height: width)
+                .searchPill(pill)
                 .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius))
             Text(album.title)
                 .bodyText(Metrics.pick(14, tv: 22), weight: 600, style: .subheadline)
@@ -138,7 +141,7 @@ struct AlbumTile: View {
                 .frame(width: width, alignment: .leading)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(album.title) by \(album.artist)")
+        .accessibilityLabel("\(album.title) by \(album.artist)\(pill == nil ? "" : ", in the library")")
     }
 }
 

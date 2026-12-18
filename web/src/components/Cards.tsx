@@ -11,6 +11,8 @@ import { IconChevronRight, IconChevronDown } from './Icons';
 import { PlayLink } from './PlayLink';
 import { useSettings } from '../lib/settings';
 import { useMarks, useToggleWatchlist } from '../api/hooks';
+import { PosterPill } from './PosterPill';
+import type { Pill } from '../lib/searchMix';
 
 export function titleHref(t: TitleCard): string {
   return isEpisode(t) ? `/title/${t.showId}` : `/title/${t.id}`;
@@ -72,12 +74,13 @@ function WatchlistButton({ id }: { id: string }) {
 /** A category page's line under a poster: "Series · 2024", "Film · 2023" (the poster carries the name). */
 export const kindYear = (t: TitleCard) => [t.kind === 'show' ? 'Series' : t.kind === 'movie' ? 'Film' : null, t.year].filter(Boolean).join(' · ');
 
-export function PosterCard({ item, caption = false, badge = true, tag, line }: { item: TitleCard; caption?: boolean; badge?: boolean; tag?: string; line?: string }) {
+export function PosterCard({ item, caption = false, badge = true, tag, line, pill }: { item: TitleCard; caption?: boolean; badge?: boolean; tag?: string; line?: string; pill?: Pill }) {
   return (
-    <Link to={titleHref(item)} className={`card card-poster ${caption ? 'has-caption' : ''}`} aria-label={`${item.title}${item.meta ? `, ${item.meta}` : ''}${tag ? `, ${tag}` : ''}`} data-title={item.kind === 'movie' || item.kind === 'show' ? item.id : undefined}>
+    <Link to={titleHref(item)} className={`card card-poster ${caption ? 'has-caption' : ''}`} aria-label={`${item.title}${item.meta ? `, ${item.meta}` : ''}${tag ? `, ${tag}` : ''}${pill ? ', in the library' : ''}`} data-title={item.kind === 'movie' || item.kind === 'show' ? item.id : undefined}>
       <Art art={item.art} variant="poster" title={item.title} className="card-art" titleClassName="card-art-title" width={360}>
         {badge && item.badge && !tag && <Badge badge={item.badge} className="card-badge" />}
         {tag && <span className="card-tag" aria-hidden="true">{tag}</span>}
+        {pill && <PosterPill pill={pill} />}
         {(item.kind === 'movie' || item.kind === 'show') && <WatchlistButton id={item.id} />}
         {item.progress != null && item.progress > 0 && item.progress < 1 && (
           <div className="pbar" aria-hidden="true">

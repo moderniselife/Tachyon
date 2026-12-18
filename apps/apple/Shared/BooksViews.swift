@@ -124,6 +124,8 @@ struct BooksView: View {
 struct BookTile: View {
     let book: BookCard
     let width: CGFloat
+    /// Set on search results: "Play" at the bottom-left of the cover.
+    var pill: SearchPill?
 
     private var kindSymbol: String {
         switch book.kind {
@@ -148,6 +150,7 @@ struct BookTile: View {
                 .overlay(alignment: .bottom) {
                     if let p = book.progress, p > 0, !book.finished { ProgressBar(value: p) }
                 }
+                .searchPill(pill)
                 .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius))
             Text(book.title)
                 .bodyText(Metrics.pick(13, tv: 20), weight: 600, style: .footnote)
@@ -159,7 +162,7 @@ struct BookTile: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([book.title, book.author, book.kind == .audiobook ? "Audiobook" : nil].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([book.title, book.author, book.kind == .audiobook ? "Audiobook" : nil, pill == nil ? nil : "in the library"].compactMap { $0 }.joined(separator: ", "))
     }
 }
 

@@ -20,7 +20,7 @@
         </Style>
         <DataTemplate x:Key="CardTemplate" x:DataType="lib:CardItem">
             <design:PosterCard Title="{x:Bind Title}" Meta="{x:Bind Meta}" ImageUrl="{x:Bind ImageUrl}" Bg="{x:Bind Bg}"
-                               Progress="{x:Bind Progress}" Badge="{x:Bind Badge}" Margin="0,0,24,28" Click="OnCardClick" />
+                               Progress="{x:Bind Progress}" Badge="{x:Bind Badge}" Pill="{x:Bind Pill}" Margin="0,0,24,28" Click="OnCardClick" />
         </DataTemplate>
     </Page.Resources>
 
@@ -53,19 +53,9 @@
                 </StackPanel>
             </ScrollViewer>
 
-            <!-- once something is typed: what the library has, then what it doesn't -->
+            <!-- once something is typed: what the library has and what it doesn't, in one grid, best match first -->
             <GridView x:Name="Cards" SelectionMode="None" IsItemClickEnabled="False" IsTabStop="False" Visibility="Collapsed"
                       ItemContainerStyle="{StaticResource BareGridItemStyle}" ItemTemplate="{StaticResource CardTemplate}" Padding="96,8,0,120">
-                <GridView.Footer>
-                    <StackPanel Spacing="24" Margin="0,0,0,0">
-                        <StackPanel x:Name="OutsideSection" Visibility="Collapsed" Spacing="10">
-                            <TextBlock Text="Not in the library" Style="{StaticResource RowTitleStyle}" Foreground="{StaticResource InkBrush}" />
-                            <ScrollViewer Style="{StaticResource RowScrollerStyle}" Margin="-96,0,0,0">
-                                <StackPanel x:Name="OutsideRow" Style="{StaticResource RowStackStyle}" />
-                            </ScrollViewer>
-                        </StackPanel>
-                    </StackPanel>
-                </GridView.Footer>
             </GridView>
 
             <Grid x:Name="Busy" Visibility="Collapsed"><design:Spinner /></Grid>

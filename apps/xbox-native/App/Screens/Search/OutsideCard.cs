@@ -22,23 +22,7 @@ namespace Tachyon.XboxNative.SearchScreens
             Width = 224;
             var face = new Grid();
             face.Children.Add(new ArtBox { ImageUrl = imageUrl, Title = title, TitleSize = 28, DecodeWidth = 400 });
-            var badge = new Border
-            {
-                HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(16),
-                CornerRadius = new CornerRadius(20),
-                Padding = new Thickness(18, 6, 18, 6),
-                Background = (Windows.UI.Xaml.Media.Brush)Application.Current.Resources["FrostBrush"],
-                Child = new TextBlock
-                {
-                    Text = asked ? "Requested" : "Request",
-                    FontSize = 20,
-                    FontWeight = Windows.UI.Text.FontWeights.SemiBold,
-                    Foreground = (Windows.UI.Xaml.Media.Brush)Application.Current.Resources["InkBrush"],
-                },
-            };
-            face.Children.Add(badge);
+            face.Children.Add(SearchPill.Make(asked ? "requested" : "request"));
             RoundedClip.Apply(face, 14);
 
             hit = new Button
@@ -49,7 +33,7 @@ namespace Tachyon.XboxNative.SearchScreens
                 Content = face,
             };
             hit.Click += (s, e) => Click?.Invoke(this, e);
-            AutomationProperties.SetName(hit, title + (year == null ? "" : ", " + year) + ", not in the library");
+            AutomationProperties.SetName(hit, title + (year == null ? "" : ", " + year) + ", " + SearchPill.Spoken(asked ? "requested" : "request"));
 
             var text = new StackPanel { Spacing = 2 };
             text.Children.Add(new TextBlock

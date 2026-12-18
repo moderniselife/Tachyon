@@ -18,6 +18,7 @@ namespace Tachyon.XboxNative.Design
         public static readonly DependencyProperty ImageUrlProperty = Prop<string>(nameof(ImageUrl), null, c => c.Art.ImageUrl = c.ImageUrl);
         public static readonly DependencyProperty BgProperty = Prop<string>(nameof(Bg), null, c => c.Art.Bg = c.Bg);
         public static readonly DependencyProperty ProgressProperty = Prop<double>(nameof(Progress), 0.0, c => c.Refresh());
+        public static readonly DependencyProperty PillProperty = Prop<string>(nameof(Pill), null, c => c.Refresh());
         public static readonly DependencyProperty BadgeProperty = Prop<string>(nameof(Badge), null, c => c.Refresh());
 
         static DependencyProperty Prop<T>(string name, T def, Action<PosterCard> changed) =>
@@ -33,6 +34,11 @@ namespace Tachyon.XboxNative.Design
         public double Progress { get => (double)GetValue(ProgressProperty); set => SetValue(ProgressProperty, value); }
         /// <summary>A badge id ("new-episode", "binge-ready", ...); anything else shows none.</summary>
         public string Badge { get => (string)GetValue(BadgeProperty); set => SetValue(BadgeProperty, value); }
+
+        /// <summary>Search: the label at the bottom-left ("play", "request" or "requested"); null shows none.</summary>
+        public string Pill { get => (string)GetValue(PillProperty); set => SetValue(PillProperty, value); }
+
+        UIElement pillView;
 
         public event RoutedEventHandler Click;
 
@@ -66,7 +72,10 @@ namespace Tachyon.XboxNative.Design
                 BadgeHost.Visibility = Visibility.Visible;
             }
             else BadgeHost.Visibility = Visibility.Collapsed;
-            AutomationProperties.SetName(Hit, string.IsNullOrWhiteSpace(Meta) ? Title : Title + ", " + Meta);
+            if (pillView != null) { Face.Children.Remove(pillView); pillView = null; }
+            if (!string.IsNullOrEmpty(Pill)) Face.Children.Add(pillView = SearchPill.Make(Pill));
+            var name = string.IsNullOrWhiteSpace(Meta) ? Title : Title + ", " + Meta;
+            AutomationProperties.SetName(Hit, string.IsNullOrEmpty(Pill) ? name : name + ", " + SearchPill.Spoken(Pill));
         }
     }
 }

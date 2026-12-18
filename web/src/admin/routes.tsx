@@ -20,6 +20,7 @@ const Copies = lazy(() => import('./pages/Copies'));
 const Duplicates = lazy(() => import('./pages/Duplicates'));
 const Requests = lazy(() => import('./pages/Requests'));
 const Notifications = lazy(() => import('./pages/Notifications'));
+const Automation = lazy(() => import('./pages/Automation'));
 const Trakt = lazy(() => import('./pages/Trakt'));
 const PlexHistory = lazy(() => import('./pages/PlexHistory'));
 const YouTubeAdmin = lazy(() => import('./pages/YouTube'));
@@ -55,6 +56,7 @@ export default function AdminRoutes() {
         <Route path="duplicates" element={<Duplicates />} />
         <Route path="requests" element={<Requests />} />
         <Route path="notifications" element={<Notifications />} />
+        <Route path="automation" element={<Automation />} />
         <Route path="trakt" element={<Trakt />} />
         <Route path="plex-history" element={<PlexHistory />} />
         <Route path="youtube" element={<YouTubeAdmin />} />

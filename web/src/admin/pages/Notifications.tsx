@@ -46,7 +46,7 @@ function TestButton({ channel, body, to }: { channel: 'email' | 'discord' | 'web
 function Types({ kinds, value, onChange }: { kinds: Kind[]; value: string[]; onChange: (v: string[]) => void }) {
   return (
     <fieldset className="ad-fieldset">
-      <legend>Send these (none ticked sends everything)</legend>
+      <legend>Send these (none ticked sends every request and issue event; playback events are only sent when ticked)</legend>
       <div className="ad-checks">
         {kinds.map((k) => (
           <label key={k.kind} className="ad-check">

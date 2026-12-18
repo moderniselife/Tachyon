@@ -427,6 +427,7 @@ async fn create(
                     recipients,
                     actor: Some(a.user),
                     vars: Default::default(),
+                    raw_body: None,
                 },
             )
             .await;

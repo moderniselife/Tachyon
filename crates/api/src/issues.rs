@@ -573,6 +573,7 @@ async fn try_notify(
         recipients,
         actor: Some(actor),
         vars: Default::default(),
+        raw_body: None,
     };
     for (k, v) in [
         ("media_type", media_type),

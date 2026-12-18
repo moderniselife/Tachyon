@@ -113,6 +113,7 @@ impl AdminHooks for Admin {
 
 struct T {
     app: Router,
+    state: ApiState,
     cat: Catalog,
     admin: sqlx::PgPool,
     name: String,
@@ -162,9 +163,10 @@ impl T {
             Arc::new(Hooks),
         )
         .with_admin(Arc::new(Admin));
-        let app = Router::new().nest("/api/v1", router(state));
+        let app = Router::new().nest("/api/v1", router(state.clone()));
         Some(Self {
             app,
+            state,
             cat,
             admin,
             name,
@@ -2192,5 +2194,366 @@ async fn apps_report_crashes_to_the_log() {
         )
         .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
+    t.finish().await;
+}
+
+// ---- automation feed ----------------------------------------------------------------------
+
+async fn next_event(
+    rx: &mut tokio::sync::broadcast::Receiver<Arc<tachyon_api::automation::AutoEvent>>,
+) -> Arc<tachyon_api::automation::AutoEvent> {
+    tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+        .await
+        .expect("an event within 5 s")
+        .expect("the bus is open")
+}
+
+#[tokio::test]
+async fn automation_tokens_only_open_the_automation_routes() {
+    let mut t = t!();
+    let admin = t.setup_admin().await;
+    let (_, _, show, movie) = t.seed().await;
+    t.post_ok(
+        "/admin/users",
+        json!({"name": "viewer", "password": "pw reweiv 2026"}),
+    )
+    .await;
+    let viewer = t.login("viewer", "pw reweiv 2026").await;
+
+    // nothing to see, and no token yet
+    assert_eq!(t.get("/admin/automation/tokens").await["tokens"], json!([]));
+    let (s, _) = t.call("GET", "/automation/now-playing", None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+
+    // a viewer can't make one; the name is needed
+    let (s, _) = t
+        .send(
+            "POST",
+            "/admin/automation/tokens",
+            Some(json!({"name": "x"})),
+            Some(&viewer),
+            &[],
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _) = t
+        .call(
+            "POST",
+            "/admin/automation/tokens",
+            Some(json!({"name": " "})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // made once, shown once, stored hashed
+    let made = t
+        .post_ok(
+            "/admin/automation/tokens",
+            json!({"name": "Home Assistant"}),
+        )
+        .await;
+    let tok = made["token"].as_str().unwrap().to_owned();
+    assert!(tok.starts_with("tat_"));
+    let id = made["id"].as_str().unwrap().to_owned();
+    let listed = t.get("/admin/automation/tokens").await;
+    assert_eq!(listed["tokens"][0]["name"], "Home Assistant");
+    assert_eq!(listed["tokens"][0]["lastUsedAt"], Value::Null);
+    assert!(
+        !listed.to_string().contains(&tok),
+        "the list never shows it"
+    );
+    let stored: Vec<u8> = sqlx::query_scalar("SELECT token_hash FROM automation_tokens")
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+    assert_eq!(stored.len(), 32);
+    assert!(!tok
+        .as_bytes()
+        .windows(8)
+        .any(|w| stored.windows(8).any(|x| x == w)));
+
+    // idle first
+    let (s, v) = t
+        .send("GET", "/automation/now-playing", None, Some(&tok), &[])
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(
+        (v["playing"].clone(), v["count"].clone(), v["state"].clone()),
+        (json!(false), json!(0), json!("idle"))
+    );
+    assert!(t.get("/admin/automation/tokens").await["tokens"][0]["lastUsedAt"].is_string());
+
+    // something playing, with rows to find: an episode and a film
+    let hdr = [("x-tachyon-client", "Tachyon Apple TV")];
+    let (s, play) = t
+        .send(
+            "POST",
+            &format!("/titles/{}/play", show.0),
+            Some(json!({})),
+            Some(&viewer),
+            &hdr,
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{play}");
+    let sid = play["id"].as_str().unwrap().to_owned();
+    let (s, _) = t
+        .send(
+            "POST",
+            &format!("/titles/{}/play", movie.0),
+            Some(json!({})),
+            Some(&viewer),
+            &[("x-tachyon-client", "Tachyon Web")],
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    t.send(
+        "POST",
+        &format!("/sessions/{sid}/progress"),
+        Some(json!({"positionMs": 90_000, "paused": true})),
+        Some(&viewer),
+        &[],
+    )
+    .await;
+    let (_, v) = t
+        .send("GET", "/automation/now-playing", None, Some(&tok), &[])
+        .await;
+    assert_eq!(
+        (v["playing"].clone(), v["count"].clone()),
+        (json!(true), json!(2))
+    );
+    let list = v["sessions"].as_array().unwrap();
+    let ep = list.iter().find(|x| x["id"] == sid.as_str()).unwrap();
+    assert_eq!(ep["state"], "paused");
+    assert_eq!(ep["kind"], "episode");
+    assert_eq!(ep["show"], "The Office");
+    assert_eq!(ep["season"], 1);
+    assert_eq!(ep["episode"], 1);
+    assert_eq!(ep["user"], "viewer");
+    assert_eq!(ep["client"], "Tachyon Apple TV");
+    assert_eq!(ep["positionMs"], 90_000);
+    assert_eq!(ep["durationMs"], 3_600_000);
+    assert!(ep["startedAt"].is_string());
+    let film = list.iter().find(|x| x["kind"] == "movie").unwrap();
+    assert_eq!(film["title"], "The Matrix");
+    assert_eq!(film["show"], Value::Null);
+    assert_eq!(film["state"], "playing");
+    // no addresses or failover internals
+    let text = v.to_string();
+    for leak in ["\"ip\"", "failover", "sourceLabel", "bitrate", "userId"] {
+        assert!(!text.contains(leak), "{leak} in {text}");
+    }
+
+    // the token opens nothing else: reads, writes, admin routes, sign-in routes
+    for (m, path) in [
+        ("GET", "/auth/me".to_string()),
+        ("GET", "/home".to_string()),
+        ("GET", "/libraries".to_string()),
+        ("GET", format!("/titles/{}", movie.0)),
+        ("GET", "/admin/sessions".to_string()),
+        ("GET", "/admin/dashboard".to_string()),
+        ("GET", "/admin/automation/tokens".to_string()),
+        ("GET", "/admin/users".to_string()),
+        ("POST", format!("/titles/{}/play", movie.0)),
+        ("POST", format!("/sessions/{sid}/stop")),
+        ("POST", format!("/sessions/{sid}/progress")),
+        ("POST", "/admin/automation/tokens".to_string()),
+        ("POST", "/admin/users".to_string()),
+        ("DELETE", format!("/admin/automation/tokens/{id}")),
+    ] {
+        let (s, _) = t
+            .send(m, &path, Some(json!({"name": "x"})), Some(&tok), &[])
+            .await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED, "{m} {path}");
+        // not even in the address
+        let (s, _) = t
+            .send(m, &format!("{path}?token={tok}"), None, None, &[])
+            .await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED, "{m} {path}?token=");
+    }
+    // and the automation routes refuse everything else: no token, a sign-in token, a made-up one
+    for bad in [
+        None,
+        Some(admin.as_str()),
+        Some(viewer.as_str()),
+        Some("tat_nope"),
+    ] {
+        let (s, _) = t
+            .send("GET", "/automation/now-playing", None, bad, &[])
+            .await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED, "{bad:?}");
+    }
+    let (s, _) = t
+        .send(
+            "GET",
+            &format!("/automation/now-playing?token={tok}"),
+            None,
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED, "the header only");
+    let (s, _) = t
+        .send("POST", "/automation/now-playing", None, Some(&tok), &[])
+        .await;
+    assert!(
+        s == StatusCode::METHOD_NOT_ALLOWED || s == StatusCode::UNAUTHORIZED,
+        "{s}"
+    );
+
+    // revoked: refused at once
+    let (s, _) = t
+        .call("DELETE", &format!("/admin/automation/tokens/{id}"), None)
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _) = t
+        .send("GET", "/automation/now-playing", None, Some(&tok), &[])
+        .await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (s, _) = t
+        .call("DELETE", &format!("/admin/automation/tokens/{id}"), None)
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn automation_events_follow_a_session_from_start_to_stop() {
+    let mut t = t!();
+    t.setup_admin().await;
+    let (_, _, _, movie) = t.seed().await;
+    t.post_ok(
+        "/admin/users",
+        json!({"name": "viewer", "password": "pw reweiv 2026"}),
+    )
+    .await;
+    let viewer = t.login("viewer", "pw reweiv 2026").await;
+    let mut rx = t.state.automation_subscribe();
+    let progress = |pos: i64, paused: bool| json!({"positionMs": pos, "paused": paused});
+
+    let (_, play) = t
+        .send(
+            "POST",
+            &format!("/titles/{}/play", movie.0),
+            Some(json!({})),
+            Some(&viewer),
+            &[("x-tachyon-client", "Tachyon Web")],
+        )
+        .await;
+    let sid = play["id"].as_str().unwrap().to_owned();
+    let e = next_event(&mut rx).await;
+    assert_eq!(e.kind, "play.start");
+    assert_eq!(e.session["title"], "The Matrix");
+    assert_eq!(e.session["state"], "playing");
+    assert_eq!(e.json()["event"], "play.start");
+
+    let send = |body: Value, what: &'static str| {
+        let (t, sid, viewer) = (&t, sid.clone(), viewer.clone());
+        async move {
+            let (s, _) = t
+                .send(
+                    "POST",
+                    &format!("/sessions/{sid}/{what}"),
+                    Some(body),
+                    Some(&viewer),
+                    &[],
+                )
+                .await;
+            assert_eq!(s, StatusCode::NO_CONTENT);
+        }
+    };
+    // a first progress report is due at once; the next one inside 15 s is not sent
+    send(progress(20_000, false), "progress").await;
+    assert_eq!(next_event(&mut rx).await.kind, "play.progress");
+    send(progress(25_000, false), "progress").await;
+    send(progress(26_000, true), "progress").await;
+    let e = next_event(&mut rx).await;
+    assert_eq!(e.kind, "play.pause", "the throttled progress was skipped");
+    assert_eq!(e.session["state"], "paused");
+    assert_eq!(e.session["positionMs"], 26_000);
+    send(progress(26_000, false), "progress").await;
+    assert_eq!(next_event(&mut rx).await.kind, "play.resume");
+
+    // the app says stop: told at once, not after the timeout
+    send(progress(30_000, false), "stop").await;
+    let e = next_event(&mut rx).await;
+    assert_eq!(e.kind, "play.stop");
+    assert_eq!(e.session["state"], "stopped");
+    assert_eq!(e.session["reason"], "stopped");
+    assert_eq!(e.session["positionMs"], 30_000);
+    assert_eq!(t.state.automation_sessions().len(), 0);
+    assert_eq!(t.state.expire_sessions(std::time::Duration::ZERO).await, 0);
+
+    // a session that goes quiet ends once, by timeout, and a late report brings it back
+    let (_, play) = t
+        .send(
+            "POST",
+            &format!("/titles/{}/play", movie.0),
+            Some(json!({})),
+            Some(&viewer),
+            &[("x-tachyon-client", "Tachyon Web")],
+        )
+        .await;
+    let sid2 = play["id"].as_str().unwrap().to_owned();
+    assert_eq!(next_event(&mut rx).await.kind, "play.start");
+    assert_eq!(t.state.expire_sessions(std::time::Duration::ZERO).await, 1);
+    assert_eq!(
+        t.state.expire_sessions(std::time::Duration::ZERO).await,
+        0,
+        "once"
+    );
+    let e = next_event(&mut rx).await;
+    assert_eq!(
+        (e.kind, e.session["reason"].clone()),
+        ("play.stop", json!("timeout"))
+    );
+    assert_eq!(e.session["id"], sid2.as_str());
+    assert_eq!(t.state.automation_sessions().len(), 0);
+    let (s, _) = t
+        .send(
+            "POST",
+            &format!("/sessions/{sid2}/progress"),
+            Some(progress(40_000, false)),
+            Some(&viewer),
+            &[],
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert_eq!(next_event(&mut rx).await.kind, "play.resume");
+    assert_eq!(t.state.automation_sessions().len(), 1);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn automation_event_stream_opens_with_a_snapshot_and_ends_when_revoked() {
+    let mut t = t!();
+    t.setup_admin().await;
+    let made = t
+        .post_ok("/admin/automation/tokens", json!({"name": "HA"}))
+        .await;
+    let tok = made["token"].as_str().unwrap().to_owned();
+    // refused without a token
+    let (s, _) = t.send("GET", "/automation/events", None, None, &[]).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+
+    let req = Request::builder()
+        .uri("/api/v1/automation/events")
+        .header("authorization", format!("Bearer {tok}"))
+        .body(Body::empty())
+        .unwrap();
+    let res = t.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(
+        res.headers()["content-type"].to_str().unwrap(),
+        "text/event-stream"
+    );
+    let mut body = res.into_body();
+    let frame = tokio::time::timeout(std::time::Duration::from_secs(5), body.frame())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let text = String::from_utf8(frame.into_data().unwrap().to_vec()).unwrap();
+    assert!(text.contains("event: snapshot"), "{text}");
+    assert!(text.contains("\"playing\":false"), "{text}");
     t.finish().await;
 }

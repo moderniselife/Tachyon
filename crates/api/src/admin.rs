@@ -513,6 +513,13 @@ pub(crate) struct LiveMeta {
     pub profile_name: String,
     pub title_name: String,
     pub group_name: String,
+    /// The title alone (the episode's name, or the film's), for automations.
+    pub item_title: String,
+    pub show: Option<String>,
+    pub season: Option<i32>,
+    pub episode: Option<i32>,
+    pub year: Option<i32>,
+    pub poster: Option<String>,
     pub kind: String,
     pub started_at: DateTime<Utc>,
     pub position_ms: i64,
@@ -549,6 +556,24 @@ pub(crate) async fn session_started(
     play: &PlaySession,
 ) -> LiveMeta {
     let (title_name, group_name, kind) = display_names(&play.title);
+    let (item_title, show, season, episode, year, poster) = match &play.title {
+        Card::Episode(e) => (
+            e.card.title.clone(),
+            Some(e.show_title.clone()),
+            e.season_number,
+            e.episode_number,
+            e.card.year,
+            e.card.art.poster.clone(),
+        ),
+        Card::Title(t) => (
+            t.title.clone(),
+            None,
+            None,
+            None,
+            t.year,
+            t.art.poster.clone(),
+        ),
+    };
     // how the stream is delivered: the session says (it was always "direct" before)
     let method = match play.method.as_str() {
         m @ ("direct" | "remux" | "transcode") => m,
@@ -581,6 +606,12 @@ pub(crate) async fn session_started(
         profile_name,
         title_name,
         group_name,
+        item_title,
+        show,
+        season,
+        episode,
+        year,
+        poster,
         kind: kind.into(),
         started_at: Utc::now(),
         position_ms: play.start_ms,
@@ -967,6 +998,7 @@ pub fn router() -> Router<ApiState> {
         .route("/logs/stream", get(log_stream))
         .route("/about", get(about))
         .merge(crate::collections::admin_router())
+        .merge(crate::automation::admin_router())
         .merge(crate::livetv::admin_router())
         .merge(crate::channels::admin_router())
         .merge(crate::ai::admin_router())

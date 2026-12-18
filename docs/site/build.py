@@ -46,6 +46,7 @@ PAGES = [
     ("languages", HERE / "src/languages.md", "Hiding other-language titles", "Use it"),
     ("plex-friends", HERE / "src/plex-friends.md", "Friends' Plex servers", "Use it"),
     ("trakt", HERE / "src/trakt.md", "Trakt", "Use it"),
+    ("automation", HERE / "src/automation.md", "Home automation", "Use it"),
     ("health", HERE / "src/health.md", "Health checks", "Help"),
     ("troubleshooting", HERE / "src/troubleshooting.md", "Troubleshooting", "Help"),
     ("api", DOCS / "api.md", "Client API", "Reference"),

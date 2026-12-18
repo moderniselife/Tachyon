@@ -1372,3 +1372,128 @@ writes it to its log (`GET /admin/logs?q=app%20crash`); nothing else is stored.
 | Route | |
 |---|---|
 | `POST /clients/crashes` | `{app, error, version?, device?, screen?, at?, details?}`: `app` is which app (`"xbox"`...), `error` one line (the error's type and message), `details` the stack trace and inner errors (cut at 8000 characters). `204`; `400` without an `error`; `429` after 20 reports an hour from one account. |
+
+## Automation
+
+For Home Assistant, Homebridge, Node-RED or any script that wants to know what Tachyon is
+playing (to dim the lights, pause the music, start a scene). The admin panel's **Automation** page
+makes the token; the routes are read-only.
+
+### Token
+
+An admin makes a token under Admin, Automation (`POST /admin/automation/tokens` with `{"name": "Home Assistant"}`;
+`GET /admin/automation/tokens` lists them, `DELETE /admin/automation/tokens/{id}` revokes one at
+once). The token looks like `tat_...` and is shown once, when it is made; the server keeps only a
+hash of it, the name, when it was made and when it was last used. Send it as
+`Authorization: Bearer tat_...` (the header only: an address ends up in logs).
+
+A token opens `/automation/*` and nothing else: every other route, GET or POST, and every admin
+route answers `401`. Revoking is immediate and ends open event streams. Wrong tokens are rate
+limited (`429`).
+
+### `GET /automation/now-playing`
+
+```json
+{
+  "playing": true,
+  "state": "playing",
+  "count": 1,
+  "sessions": [{
+    "id": "c0ffee",
+    "state": "playing",
+    "title": "Pilot",
+    "displayTitle": "The Office · S01 E01 · Pilot",
+    "kind": "episode",
+    "titleId": "42",
+    "show": "The Office",
+    "season": 1,
+    "episode": 1,
+    "year": 2005,
+    "poster": "/api/v1/art/...",
+    "user": "alex",
+    "profile": "Alex",
+    "client": "Tachyon Apple TV",
+    "positionMs": 90000,
+    "durationMs": 1380000,
+    "startedAt": "2026-01-01T20:00:00Z"
+  }]
+}
+```
+
+- Top level: `playing` is true when any session is playing; `state` is `playing`, else `paused`
+  if something is paused, else `idle`; `count` is the number of sessions.
+- `state` of a session is `playing` or `paused`. `kind` is `movie` or `episode`; `show`, `season`
+  and `episode` are null for films. `poster` is a path on this server, or null. `client` is the app
+  or browser as it names itself.
+- A session is listed until its app says it stopped, or it has not reported for 150 seconds.
+- Fields are only ever added, never renamed. No addresses and no stream internals are included.
+- Live TV and YouTube plays are not in this feed yet.
+
+### `GET /automation/events`
+
+Server-sent events (`text/event-stream`). The first event is `snapshot` (the same body as
+now-playing), then one event per change, each with `event:` set to its name, `id:` a counter, and
+`data:` a JSON body `{"event": "play.pause", "at": "...", "session": { ... }}` where `session` has
+the shape above:
+
+| event | when |
+|---|---|
+| `play.start` | a playback session began |
+| `play.pause` | the app reported paused |
+| `play.resume` | it played again (also when a session that timed out reports again) |
+| `play.stop` | the app said stop (`session.reason` is `stopped`), the app went quiet for 150 s (`timeout`), or the same device started the title again (`replaced`); `session.state` is `stopped` |
+| `play.progress` | position update, at most one every 15 s per session |
+
+A comment line (`: keep-alive`) is sent every 15 seconds. At most 16 streams are open at once
+(`429` after that), and a stream that falls too far behind is closed: reconnect and the snapshot
+catches you up.
+
+```sh
+curl -N -H "Authorization: Bearer tat_..." https://tachyon.example.com/api/v1/automation/events
+```
+
+### Webhook and Home Assistant
+
+Playback events can also go to the notification webhook (Admin, Notifications): tick the
+`play.start`, `play.pause`, `play.resume` and `play.stop` types. They are off unless ticked, even
+when no type is ticked (which still means "every request and issue event"). Without a template of
+your own the body is `{"event", "at", "session"}` as above; a template can use `{{play_title}}`,
+`{{play_state}}`, `{{play_user}}`, `{{play_client}}`, `{{play_kind}}`, `{{play_show}}`,
+`{{play_season}}`, `{{play_episode}}`, `{{play_positionMs}}`, `{{play_reason}}` and the other
+`play_` fields.
+
+A Home Assistant `rest` sensor (in `configuration.yaml`) and an automation that dims the lights:
+
+```yaml
+rest:
+  - resource: https://tachyon.example.com/api/v1/automation/now-playing
+    scan_interval: 10
+    headers:
+      Authorization: "Bearer tat_..."
+    sensor:
+      - name: "Tachyon"
+        value_template: "{{ value_json.state }}"
+        json_attributes: [sessions, count]
+    binary_sensor:
+      - name: "Tachyon playing"
+        value_template: "{{ value_json.playing }}"
+
+automation:
+  - alias: "Dim lights while Tachyon plays"
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.tachyon_playing
+    action:
+      - choose:
+          - conditions: "{{ trigger.to_state.state == 'on' }}"
+            sequence:
+              - service: light.turn_on
+                target: { entity_id: light.living_room }
+                data: { brightness_pct: 15 }
+        default:
+          - service: light.turn_on
+            target: { entity_id: light.living_room }
+            data: { brightness_pct: 100 }
+```
+
+Polling every 10 seconds is fine; for instant reactions use the event stream or the webhook.

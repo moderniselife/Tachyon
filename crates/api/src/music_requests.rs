@@ -818,6 +818,7 @@ async fn notify_pending(pool: &PgPool, status: &str, title: &str, by: &str, acto
             recipients,
             actor: Some(actor),
             vars: Default::default(),
+            raw_body: None,
         },
     )
     .await;

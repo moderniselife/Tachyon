@@ -263,6 +263,7 @@ pub(crate) async fn arrivals(pool: &PgPool) -> Result<(), ApiError> {
             recipients: vec![user],
             actor: None,
             vars: Default::default(),
+            raw_body: None,
         };
         for (k, v) in [
             ("media_type", m.clone()),

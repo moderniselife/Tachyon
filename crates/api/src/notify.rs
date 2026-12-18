@@ -41,8 +41,21 @@ pub const KINDS: [(&str, &str, &str); 10] = [
     ("issue_reopened", "An issue was reopened", "you"),
 ];
 
+/// Playback events for home automation. Only the webhook (and Discord) can send them, and only
+/// when the admin lists them in its types: an empty list means "every request event", never these.
+pub const PLAY_KINDS: [(&str, &str); 4] = [
+    ("play.start", "Playback started"),
+    ("play.pause", "Playback paused"),
+    ("play.resume", "Playback resumed"),
+    ("play.stop", "Playback stopped"),
+];
+
+fn is_play(kind: &str) -> bool {
+    PLAY_KINDS.iter().any(|x| x.0 == kind)
+}
+
 pub fn known_kind(k: &str) -> bool {
-    KINDS.iter().any(|x| x.0 == k)
+    KINDS.iter().any(|x| x.0 == k) || is_play(k)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -58,6 +71,8 @@ pub struct Event {
     pub actor: Option<i64>,
     /// Template variables (`media_type`, `request_id`, ...).
     pub vars: BTreeMap<String, String>,
+    /// For the webhook, when no template of the admin's is set: sent as is.
+    pub raw_body: Option<String>,
 }
 
 // ---- settings ----------------------------------------------------------------------------
@@ -131,7 +146,7 @@ fn public(c: &Config) -> Value {
         "smtp": { "enabled": c.smtp.enabled, "host": c.smtp.host, "port": c.smtp.port, "user": c.smtp.user, "hasPassword": !c.smtp.password.is_empty(), "from": c.smtp.from, "security": c.smtp.security },
         "discord": { "enabled": c.discord.enabled, "hasUrl": !c.discord.url.is_empty(), "username": c.discord.username, "types": c.discord.types },
         "webhook": { "enabled": c.webhook.enabled, "url": c.webhook.url, "hasAuthHeader": !c.webhook.auth_header.is_empty(), "template": if c.webhook.template.is_empty() { DEFAULT_TEMPLATE } else { &c.webhook.template }, "types": c.webhook.types },
-        "kinds": KINDS.iter().map(|k| json!({ "kind": k.0, "label": k.1, "audience": k.2 })).collect::<Vec<_>>(),
+        "kinds": KINDS.iter().map(|k| json!({ "kind": k.0, "label": k.1, "audience": k.2 })).chain(PLAY_KINDS.iter().map(|k| json!({ "kind": k.0, "label": k.1, "audience": "automation" }))).collect::<Vec<_>>(),
     })
 }
 
@@ -346,6 +361,8 @@ impl Event {
 pub fn label(kind: &str) -> &'static str {
     KINDS
         .iter()
+        .map(|k| (k.0, k.1))
+        .chain(PLAY_KINDS)
         .find(|k| k.0 == kind)
         .map(|k| k.1)
         .unwrap_or("Notification")
@@ -636,7 +653,76 @@ fn http() -> reqwest::Client {
 }
 
 fn wants_type(list: &[String], kind: &str) -> bool {
+    if is_play(kind) {
+        return list.iter().any(|k| k == kind);
+    }
     list.is_empty() || list.iter().any(|k| k == kind)
+}
+
+/// What a playback event looks like to a webhook's template: `{{play_title}}`, `{{play_state}}`,
+/// `{{play_user}}` and so on.
+fn play_event(kind: &str, session: &Value) -> Event {
+    let text = |k: &str| match &session[k] {
+        Value::Null => String::new(),
+        Value::String(s) => s.clone(),
+        v => v.to_string(),
+    };
+    let mut vars = BTreeMap::new();
+    for k in [
+        "id",
+        "state",
+        "title",
+        "displayTitle",
+        "kind",
+        "show",
+        "season",
+        "episode",
+        "year",
+        "user",
+        "profile",
+        "client",
+        "positionMs",
+        "durationMs",
+        "reason",
+    ] {
+        vars.insert(format!("play_{k}"), text(k));
+    }
+    let body = json!({
+        "event": kind,
+        "at": chrono::Utc::now(),
+        "session": session,
+    });
+    Event {
+        kind: kind.into(),
+        subject: text("displayTitle"),
+        message: format!("{} on {}", label(kind), text("client")),
+        vars,
+        raw_body: Some(body.to_string()),
+        ..Default::default()
+    }
+}
+
+/// Sends a playback event to the webhook and Discord if the admin opted into that kind. Never
+/// fails playback; nothing happens (and nothing is read but one setting) when they didn't.
+pub async fn emit_play(pool: &PgPool, kind: &str, session: &Value) {
+    let c = match config(pool).await {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!("notifications: {}", e.message);
+            return;
+        }
+    };
+    let ev = play_event(kind, session);
+    if c.webhook.enabled && wants_type(&c.webhook.types, kind) {
+        if let Err(e) = send_webhook(&c, &ev).await {
+            tracing::warn!("webhook notification failed: {e}");
+        }
+    }
+    if c.discord.enabled && wants_type(&c.discord.types, kind) {
+        if let Err(e) = send_discord(&c, &ev).await {
+            tracing::warn!("Discord notification failed: {e}");
+        }
+    }
 }
 
 pub async fn send_discord(c: &Config, ev: &Event) -> Result<(), String> {
@@ -671,7 +757,10 @@ pub async fn send_webhook(c: &Config, ev: &Event) -> Result<(), String> {
     } else {
         &c.webhook.template
     };
-    let body = render_template(tpl, &ev.vars_for_template(c));
+    let body = match (&ev.raw_body, c.webhook.template.is_empty()) {
+        (Some(b), true) => b.clone(),
+        _ => render_template(tpl, &ev.vars_for_template(c)),
+    };
     serde_json::from_str::<Value>(&body)
         .map_err(|e| format!("the template is not valid JSON: {e}"))?;
     let auth = Some(c.webhook.auth_header.as_str()).filter(|a| !a.is_empty());
@@ -1052,5 +1141,41 @@ mod tests {
                 && !p.wants("email", "request_declined")
                 && p.wants("inApp", "request_declined")
         );
+    }
+
+    #[test]
+    fn playback_events_are_off_unless_listed() {
+        let none: Vec<String> = vec![];
+        assert!(
+            wants_type(&none, "request_approved"),
+            "empty list: every request event"
+        );
+        assert!(!wants_type(&none, "play.start"), "but never playback");
+        let some = vec!["request_approved".to_string()];
+        assert!(!wants_type(&some, "play.stop"));
+        let on = vec!["play.stop".to_string()];
+        assert!(wants_type(&on, "play.stop") && !wants_type(&on, "play.start"));
+        // the admin can list them, and the panel is told about them
+        let c = merged(
+            &Config::default(),
+            &json!({"webhook": {"url": "https://h/x", "enabled": true, "types": ["play.pause"]}}),
+        )
+        .unwrap();
+        assert_eq!(c.webhook.types, vec!["play.pause"]);
+        assert!(public(&c).to_string().contains("play.start"));
+    }
+
+    #[test]
+    fn playback_webhook_body_carries_the_session() {
+        let s = json!({"id": "s1", "state": "paused", "title": "Pilot", "displayTitle": "The Office · S01E01 · Pilot", "client": "Tachyon Web", "positionMs": 5});
+        let ev = play_event("play.pause", &s);
+        assert_eq!(ev.vars["play_state"], "paused");
+        assert_eq!(ev.vars["play_positionMs"], "5");
+        assert_eq!(ev.vars["play_show"], "");
+        let body: Value = serde_json::from_str(ev.raw_body.as_ref().unwrap()).unwrap();
+        assert_eq!(body["event"], "play.pause");
+        assert_eq!(body["session"]["title"], "Pilot");
+        let out = render_template(r#"{"s":"{{play_state}}","t":"{{play_title}}"}"#, &ev.vars);
+        assert_eq!(out, r#"{"s":"paused","t":"Pilot"}"#);
     }
 }

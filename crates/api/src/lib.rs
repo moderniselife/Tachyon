@@ -10,6 +10,7 @@ pub mod ai;
 mod analysis;
 pub mod art;
 pub mod auth;
+pub mod automation;
 pub mod backdrop;
 pub mod badges;
 pub mod book_requests;
@@ -87,6 +88,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use percent_encoding::{utf8_percent_encode, AsciiSet, CONTROLS};
 use serde::Deserialize;
+use serde_json::json;
 use tachyon_catalog::{Catalog, ProfileId, TitleId};
 use tachyon_metadata::{ArtError, ArtStore};
 pub use tachyon_playback;
@@ -178,6 +180,8 @@ struct Session {
     title: TitleId,
     duration_ms: Option<i64>,
     last_seen: Instant,
+    /// Said to automations to have ended (no report for a while); a late report revives it.
+    gone: bool,
     meta: admin::LiveMeta,
     /// The furthest position any report of this session gave.
     furthest_ms: i64,
@@ -193,6 +197,8 @@ pub struct ApiState {
     /// TMDB enrichment, for searching and re-matching; without it those routes answer 503.
     pub enricher: Option<Arc<tachyon_metadata::Enricher>>,
     sessions: Arc<Mutex<HashMap<String, Session>>>,
+    /// The automation event bus (`/automation/*`).
+    automation: Arc<automation::Hub>,
     admin: Arc<admin::AdminState>,
     /// Badge rules (the `badge_rules` setting), refreshed every 30 seconds.
     badges: Arc<Mutex<(Option<Instant>, Arc<badges::BadgeConfig>)>>,
@@ -223,6 +229,7 @@ impl ApiState {
             art: None,
             enricher: None,
             sessions: Default::default(),
+            automation: Default::default(),
             admin: Arc::new(admin::AdminState::none()),
             badges: Default::default(),
             livetv: None,
@@ -364,6 +371,7 @@ where
         .merge(ai::router())
         .merge(requests::router())
         .merge(notify::router())
+        .merge(automation::router())
         .merge(issues::router())
         .merge(crashes::router())
         .merge(trakt::router())
@@ -1255,27 +1263,46 @@ async fn play(
         state.hooks.on_play(target.0, upcoming);
     }
     let meta = admin::session_started(&state, &a, &ci, &session_id, target.0, &play).await;
-    let mut sessions = state.sessions.lock().expect("sessions lock");
-    sessions.retain(|_, s| s.last_seen.elapsed().as_secs() < 6 * 3600);
-    // The same profile starting the same title again from the same device and address (a retry,
-    // or the app restarted after a crash) replaces the old session: it isn't a second stream.
-    sessions.retain(|_, s| {
-        !(s.profile == a.profile
-            && s.title == target
-            && s.meta.client == meta.client
-            && s.meta.ip == meta.ip)
-    });
-    sessions.insert(
-        session_id,
-        Session {
-            profile: a.profile,
-            title: target,
-            duration_ms: play.duration_ms,
-            last_seen: Instant::now(),
-            meta,
-            furthest_ms: 0,
-        },
-    );
+    let session = Session {
+        profile: a.profile,
+        title: target,
+        duration_ms: play.duration_ms,
+        last_seen: Instant::now(),
+        gone: false,
+        meta,
+        furthest_ms: 0,
+    };
+    let started = automation::snapshot(&session_id, &session);
+    let mut replaced = Vec::new();
+    {
+        let mut sessions = state.sessions.lock().expect("sessions lock");
+        sessions.retain(|_, s| s.last_seen.elapsed().as_secs() < 6 * 3600);
+        // The same profile starting the same title again from the same device and address (a
+        // retry, or the app restarted after a crash) replaces the old session: it isn't a second
+        // stream.
+        let old: Vec<String> = sessions
+            .iter()
+            .filter(|(_, s)| {
+                s.profile == a.profile
+                    && s.title == target
+                    && s.meta.client == session.meta.client
+                    && s.meta.ip == session.meta.ip
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in old {
+            if let Some(s) = sessions.remove(&id) {
+                if !s.gone {
+                    replaced.push(automation::snapshot(&id, &s));
+                }
+            }
+        }
+        sessions.insert(session_id, session);
+    }
+    for r in replaced {
+        state.automation_emit("play.stop", r, "replaced");
+    }
+    state.automation_emit("play.start", started, "");
     Ok(Json(play))
 }
 
@@ -1333,10 +1360,25 @@ async fn progress(
             )
             .await?;
     }
-    if let Some(live) = state.sessions.lock().expect("sessions lock").get_mut(&id) {
-        live.meta.position_ms = p.position_ms.max(0);
-        live.meta.paused = p.paused;
-        live.furthest_ms = live.furthest_ms.max(p.position_ms);
+    let changed = {
+        let mut sessions = state.sessions.lock().expect("sessions lock");
+        sessions.get_mut(&id).map(|live| {
+            let (was_paused, was_gone) = (live.meta.paused, live.gone);
+            live.meta.position_ms = p.position_ms.max(0);
+            live.meta.paused = p.paused;
+            live.furthest_ms = live.furthest_ms.max(p.position_ms);
+            live.gone = false;
+            (automation::snapshot(&id, live), was_paused, was_gone)
+        })
+    };
+    if let Some((snap, was_paused, was_gone)) = changed {
+        if p.paused && (!was_paused || was_gone) {
+            state.automation_emit("play.pause", snap, "");
+        } else if !p.paused && (was_paused || was_gone) {
+            state.automation_emit("play.resume", snap, "");
+        } else if state.automation_progress_due(&id) {
+            state.automation_emit("play.progress", snap, "");
+        }
     }
     admin::session_progress(&state, s.meta.history, p.position_ms).await;
     let phase = if p.paused {
@@ -1383,7 +1425,12 @@ async fn stop(
             )
             .await?;
     }
-    state.sessions.lock().expect("sessions lock").remove(&id);
+    let ended = state.sessions.lock().expect("sessions lock").remove(&id);
+    if let Some(ended) = ended.filter(|e| !e.gone) {
+        let mut snap = automation::snapshot(&id, &ended);
+        snap["positionMs"] = json!(p.position_ms.max(0));
+        state.automation_emit("play.stop", snap, "stopped");
+    }
     if let Some(pb) = state.hooks.playback() {
         pb.stop(&id).await;
     }

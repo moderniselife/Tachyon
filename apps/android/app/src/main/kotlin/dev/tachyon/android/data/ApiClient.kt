@@ -60,6 +60,9 @@ class ApiClient(
     ): T {
         val c = conn()
         val base = (baseOverride ?: c.baseUrl).trimEnd('/')
+        // No server yet: the saved settings load a moment after the app starts, and a request that
+        // fires first (queued offline progress being sent) must fail like a lost connection, not crash.
+        if (base.isEmpty()) throw IOException("No server set")
         val url = "$base${Api.BASE}$path".toHttpUrl().newBuilder().apply {
             query.forEach { (k, v) -> if (!v.isNullOrEmpty()) addQueryParameter(k, v) }
         }.build()

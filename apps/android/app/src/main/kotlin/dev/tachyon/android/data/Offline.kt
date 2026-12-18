@@ -126,6 +126,16 @@ object OfflineLogic {
     /** The "Download on Wi-Fi only" rule: may a transfer run on this network? */
     fun networkAllowed(wifiOnly: Boolean, online: Boolean, metered: Boolean): Boolean = online && !(wifiOnly && metered)
 
+    /** Keep this much free after a download, so the device (a TV with a few GB) never runs out completely. */
+    const val SPACE_RESERVE = 300_000_000L
+
+    /** Is there room for [needed] more bytes with [free] bytes left? Unknown sizes always fit. */
+    fun hasRoom(free: Long, needed: Long): Boolean = needed <= 0 || free - needed >= SPACE_RESERVE
+
+    /** The message when a download does not fit. */
+    fun noRoomMessage(free: Long, needed: Long): String =
+        "Not enough space on this device: it needs ${size(needed)} and ${size(free.coerceAtLeast(0))} is free. Remove a download or pick a lower quality."
+
     /** `Range` header to resume a partly copied file; null to start from the beginning. */
     fun resumeRange(have: Long): String? = if (have > 0) "bytes=$have-" else null
 

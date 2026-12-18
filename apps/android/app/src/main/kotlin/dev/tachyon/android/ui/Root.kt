@@ -691,6 +691,7 @@ private fun MoreScreen(f: Features, header: @Composable () -> Unit, tv: Boolean,
             f.books.forEach { add(it.name to Routes.books(it.id)) }
             if (f.requestsEnabled) add("Requests" to Routes.REQUESTS)
             add("Downloads" to Routes.DOWNLOADS)
+            add("Settings" to Routes.SETTINGS)
             return@buildList
         }
         if (f.youtubeEnabled) add("YouTube" to Routes.YOUTUBE)

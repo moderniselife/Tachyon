@@ -93,6 +93,14 @@ class OfflineController(
             return
         }
         val existing = store.get(job.id)
+        // a TV often has only a few GB: don't start what can't fit (the server's copy is dropped again)
+        val need = job.sizeBytes ?: job.estimatedBytes ?: 0
+        val free = runCatching { store.dir.usableSpace }.getOrDefault(Long.MAX_VALUE)
+        if (existing?.done != true && !OfflineLogic.hasRoom(free, need)) {
+            runCatching { api.deleteDownload(job.id) }
+            lastError.value = OfflineLogic.noRoomMessage(free, need)
+            return
+        }
         store.put(
             existing ?: OfflineItem(
                 jobId = job.id, titleId = job.titleId, kind = job.kind,
@@ -197,6 +205,12 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         // 2. copy the file, resuming a partial one
         val dir = store.dir
         val target = File(dir, "$jobId.${OfflineLogic.extension(url)}.part")
+        val still = (job.sizeBytes ?: 0) - target.length().coerceAtLeast(0)
+        val free = runCatching { dir.usableSpace }.getOrDefault(Long.MAX_VALUE)
+        if (!OfflineLogic.hasRoom(free, still)) {
+            store.patch(jobId) { it.copy(phase = Phase.FAILED, error = OfflineLogic.noRoomMessage(free, still)) }
+            return Result.failure()
+        }
         store.patch(jobId) { it.copy(phase = Phase.DOWNLOADING, progress = 0.0, error = null, sizeBytes = job.sizeBytes ?: it.sizeBytes) }
         try {
             var lastNote = 0L

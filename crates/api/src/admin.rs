@@ -148,6 +148,16 @@ pub trait AdminHooks: Send + Sync + 'static {
     fn run_task(&self, _id: &str) -> Result<(), String> {
         Err("unknown task".into())
     }
+    /// A background loop in the API crate finished a pass: show it in "Scheduled tasks".
+    fn task_report(
+        &self,
+        _id: &'static str,
+        _name: &'static str,
+        _description: &'static str,
+        _every: std::time::Duration,
+        _result: String,
+    ) {
+    }
     /// Config-file settings (secrets already redacted). All of them need a restart to change.
     fn config_info(&self) -> Vec<ConfigEntry> {
         Vec::new()
@@ -971,6 +981,7 @@ pub fn router() -> Router<ApiState> {
         .merge(crate::channels::admin_router())
         .merge(crate::ai::admin_router())
         .merge(crate::requests::admin_router())
+        .merge(crate::playlist_import::admin_router())
         .merge(crate::notify::admin_router())
         .merge(crate::languages::admin_router())
         .merge(crate::langhide::admin_router())
@@ -1532,6 +1543,7 @@ fn user_json(u: &aq::UserRow) -> Value {
         "requests": crate::reqperm::editable(&u.permissions, &Default::default()),
         "createdAt": u.created_at,
         "lastPlayed": u.last_played,
+        "playlistImportLimit": u.playlist_import_limit,
         "profiles": u.profiles.iter().map(|(id, name)| json!({ "id": id.to_string(), "name": name })).collect::<Vec<_>>(),
     })
 }

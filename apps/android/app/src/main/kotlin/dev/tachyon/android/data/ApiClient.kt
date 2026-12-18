@@ -220,6 +220,13 @@ class ApiClient(
     suspend fun musicRequests(all: Boolean = false) = get("/music/requests", MusicRequests.serializer(), mapOf("scope" to (if (all) "all" else null)))
     suspend fun requestMusic(kind: String, mbid: String, watch: Boolean = false) =
         post("/music/requests", MusicRequested.serializer(), json.encodeToString(NewMusicRequest.serializer(), NewMusicRequest(kind, mbid, watch)))
+    // importing a playlist from YouTube
+    suspend fun playlistImports() = get("/music/imports", PlaylistImports.serializer())
+    suspend fun importPlaylist(url: String, syncMode: String) =
+        post("/music/imports", PlaylistImport.serializer(), json.encodeToString(NewPlaylistImport.serializer(), NewPlaylistImport(url, syncMode)))
+    suspend fun setImportSync(id: String, syncMode: String) =
+        call("PUT", "/music/imports/$id", emptyMap(), json.encodeToString(SyncModeBody.serializer(), SyncModeBody(syncMode))) { json.decodeFromString(PlaylistImport.serializer(), it) }
+    suspend fun stopImport(id: String) = call("DELETE", "/music/imports/$id", emptyMap(), null) { }
     // picks for music and books libraries
     suspend fun musicPicks(library: String, genre: String? = null, pick: Int = 0) =
         get("/music/discover", MusicPicks.serializer(), mapOf("library" to library.ifEmpty { null }, "genre" to genre, "pick" to pick.takeIf { it > 0 }?.toString()))

@@ -234,3 +234,99 @@ namespace Tachyon.Core.Tests
         }
     }
 }
+
+namespace Tachyon.Core.Tests
+{
+    public class PlaylistImportTests
+    {
+        const string Imports = @"{""enabled"":true,""youtube"":true,""limit"":{""daily"":200,""used"":200,""remaining"":0},
+          ""imports"":[{""id"":""7"",""playlistId"":""3"",""title"":""Road trip"",""syncMode"":""mirror"",""state"":""working"",""maxTracks"":2000,
+            ""progress"":{""total"":800,""ready"":52,""requested"":148,""queued"":600,""finding"":0,""notFound"":1},
+            ""progressText"":""52 of 800 ready, 148 requested, 600 waiting for tomorrow"",
+            ""limitMessage"":""Today's limit of 200 songs is used up."",
+            ""unmatched"":[{""position"":4,""title"":""Song"",""artist"":""Band"",""reason"":""No match"",""status"":""not_found""}]}]}";
+
+        static PathStub Server() => new PathStub()
+            .On("GET", "/music/imports", Imports)
+            .On("POST", "/music/imports", @"{""id"":""8"",""state"":""fetching""}")
+            .On("PUT", "/music/imports/7", @"{""id"":""7""}")
+            .On("DELETE", "/music/imports/7", (string)null, System.Net.HttpStatusCode.NoContent);
+
+        [Fact]
+        public async Task Reads_the_imports_and_their_queue()
+        {
+            var vm = new PlaylistImportVm(Server().Api());
+            await vm.RefreshAsync();
+            var i = vm.Data.Imports.Single();
+            Assert.Equal(600, i.Progress.Queued);
+            Assert.Equal("52 of 800 ready, 148 requested, 600 waiting for tomorrow", i.ProgressText);
+            Assert.Equal("No match", i.Unmatched.Single().Reason);
+            Assert.Equal(200, vm.Data.Limit.Daily);
+            Assert.True(vm.AnyBusy);
+            Assert.Equal(52.0 / 800, i.Progress.Fraction, 4);
+        }
+
+        [Fact]
+        public async Task An_older_server_without_imports_leaves_the_section_empty()
+        {
+            var vm = new PlaylistImportVm(new PathStub().Api());
+            await vm.RefreshAsync();
+            Assert.Null(vm.Data);
+            Assert.True(vm.Available);
+        }
+
+        [Fact]
+        public async Task A_poll_that_changes_nothing_does_not_redraw()
+        {
+            var vm = new PlaylistImportVm(Server().Api());
+            await vm.RefreshAsync();
+            var changes = 0;
+            vm.PropertyChanged += (s, e) => changes++;
+            await vm.RefreshAsync();
+            Assert.Equal(0, changes);
+        }
+
+        [Fact]
+        public async Task Starting_sends_the_link_and_the_sync_choice()
+        {
+            var h = Server();
+            var vm = new PlaylistImportVm(h.Api()) { Url = "https://music.youtube.com/playlist?list=PLabc" };
+            vm.Mode = "add";
+            await vm.StartAsync();
+            var body = JObject.Parse(h.To("POST", "/music/imports").Single().Body);
+            Assert.Equal("https://music.youtube.com/playlist?list=PLabc", (string)body["url"]);
+            Assert.Equal("add", (string)body["syncMode"]);
+            Assert.Equal("", vm.Url);
+            Assert.False(vm.Starting);
+            // not a playlist link: nothing is sent
+            vm.Url = "https://example.com/?list=1";
+            await vm.StartAsync();
+            Assert.Single(h.To("POST", "/music/imports"));
+        }
+
+        [Fact]
+        public async Task Changing_sync_and_stopping_use_the_right_verbs()
+        {
+            var h = Server();
+            var vm = new PlaylistImportVm(h.Api());
+            await vm.RefreshAsync();
+            var i = vm.Data.Imports.Single();
+            await vm.SetSyncAsync(i, "off");
+            Assert.Equal("off", (string)JObject.Parse(h.To("PUT", "/music/imports/7").Single().Body)["syncMode"]);
+            await vm.StopAsync(i);
+            Assert.Single(h.To("DELETE", "/music/imports/7"));
+        }
+
+        [Fact]
+        public void Words_and_link_checks()
+        {
+            Assert.True(RqImportLogic.LooksLikePlaylistLink(" https://www.youtube.com/watch?v=x&list=PLabc "));
+            Assert.True(RqImportLogic.LooksLikePlaylistLink("music.youtube.com/playlist?list=PLabc"));
+            Assert.False(RqImportLogic.LooksLikePlaylistLink("https://www.youtube.com/watch?v=x"));
+            Assert.False(RqImportLogic.LooksLikePlaylistLink("https://example.com/?list=1"));
+            Assert.Equal("Reading the playlist…", RqImportLogic.Status(new RqPlaylistImport { State = "fetching" }));
+            Assert.Equal("It is private.", RqImportLogic.Status(new RqPlaylistImport { State = "failed", Error = "It is private." }));
+            Assert.Equal(new[] { "off", "add", "mirror" }, RqImportLogic.SyncChoices.Select(c => c.Mode));
+        }
+    }
+}

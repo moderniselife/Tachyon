@@ -28,6 +28,7 @@ const NAV = [
   { to: '/admin/duplicates', label: 'Duplicates', icon: <ILibrary /> },
   { to: '/admin/charts', label: 'Top 10 charts', icon: <IChart /> },
   { to: '/admin/requests', label: 'Requests', icon: <IUsers /> },
+  { to: '/admin/playlist-import', label: 'Playlist import', icon: <IPlay /> },
   { to: '/admin/notifications', label: 'Notifications', icon: <IUsers /> },
   { to: '/admin/trakt', label: 'Trakt', icon: <IChart /> },
   { to: '/admin/plex', label: 'Plex account', icon: <IServer /> },

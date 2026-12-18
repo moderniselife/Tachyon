@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
 
 /** Music on the Requests screen: MusicBrainz search, album and artist requests, your requests. */
 class MusicRequestsVm(private val app: AppContainer) : ViewModel() {
+    val importVm by lazy { PlaylistImportVm(app) }
     var results by mutableStateOf<Load<MusicSearch>?>(null); private set
     var mine by mutableStateOf<Load<MusicRequests>>(Load.Loading); private set
     var waiting by mutableStateOf<List<MusicRequest>>(emptyList()); private set
@@ -178,6 +179,7 @@ fun LazyListScope.musicRequestItems(vm: MusicRequestsVm, resultsOnly: Boolean = 
         }
     }
     if (resultsOnly) return
+    playlistImportItems(vm.importVm)
     val m = (vm.mine as? Load.Ok)?.value
     if (vm.waiting.isNotEmpty()) {
         item { Text("Music waiting for approval", style = androidx.compose.material3.MaterialTheme.typography.titleMedium) }

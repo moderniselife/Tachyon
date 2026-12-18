@@ -70,6 +70,22 @@ impl Tasks {
         );
     }
 
+    /// A pass of a loop that lives elsewhere finished: add the task if it isn't listed yet.
+    pub fn report(
+        &self,
+        id: &'static str,
+        name: &'static str,
+        description: &'static str,
+        every: Duration,
+        result: String,
+    ) {
+        if !self.inner.lock().unwrap().contains_key(id) {
+            self.register(id, name, description, "interval", Some(every), false);
+        }
+        self.start(id);
+        self.finish(id, result);
+    }
+
     pub fn start(&self, id: &str) {
         if let Some(t) = self.inner.lock().unwrap().get_mut(id) {
             t.running = true;
@@ -716,6 +732,17 @@ impl AdminHooks for ServerAdmin {
             ));
         }
         list
+    }
+
+    fn task_report(
+        &self,
+        id: &'static str,
+        name: &'static str,
+        description: &'static str,
+        every: Duration,
+        result: String,
+    ) {
+        self.tasks.report(id, name, description, every, result);
     }
 
     fn run_task(&self, id: &str) -> Result<(), String> {

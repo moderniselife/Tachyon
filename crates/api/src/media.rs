@@ -2175,7 +2175,13 @@ async fn mpl_detail(c: &Ctx, id: i64) -> Result<MusicPlaylistDetail, ApiError> {
         .await?
         .pop()
         .expect("one row in, one card out");
-    Ok(MusicPlaylistDetail { card, items })
+    let (import_id, waiting) = crate::playlist_import::waiting_in(&c.pool, id).await?;
+    Ok(MusicPlaylistDetail {
+        card,
+        items,
+        import_id: import_id.map(|i| i.to_string()),
+        waiting,
+    })
 }
 
 async fn mpl_get(

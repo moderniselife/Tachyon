@@ -29,7 +29,7 @@ const CAT_LOSSLESS: &str = "3040,3000";
 const CAT_MP3: &str = "3010,3000";
 /// A sent album gets this long to arrive before the next release is tried.
 const ARRIVAL_HOURS: i64 = 12;
-const MAX_ATTEMPTS: i32 = 8;
+pub(crate) const MAX_ATTEMPTS: i32 = 8;
 /// A watched artist is checked for new albums this often.
 const WATCH_EVERY_HOURS: i64 = 24;
 
@@ -250,7 +250,7 @@ fn album_json(a: &Album, have: bool, requested: Option<&String>) -> Value {
     })
 }
 
-async fn may_request_music(
+pub(crate) async fn may_request_music(
     state: &ApiState,
     a: &Authed,
 ) -> Result<crate::reqperm::Perms, ApiError> {

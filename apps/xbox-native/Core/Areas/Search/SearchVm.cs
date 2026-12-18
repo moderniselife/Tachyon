@@ -57,6 +57,10 @@ namespace Tachyon.Core
         /// <summary>Requests are on for this server: look for what the library doesn't have too.</summary>
         public bool OutsideEnabled { get => outsideEnabled; set => Set(ref outsideEnabled, value); }
 
+        /// <summary>The library's matches and the ones it doesn't have in one list, best match first.</summary>
+        public IReadOnlyList<SearchEntry> Mixed { get => mixed; private set => Set(ref mixed, value); }
+        IReadOnlyList<SearchEntry> mixed = new List<SearchEntry>();
+
         public bool HasNothing => State == SearchState.Done && Results.Count == 0 && Outside.Count == 0;
 
         // ---- search ----
@@ -76,6 +80,7 @@ namespace Tachyon.Core
             {
                 Results.Clear();
                 Outside = new List<OutsideHit>();
+                Mixed = new List<SearchEntry>();
                 Error = null;
                 State = SearchState.Idle;
                 return;
@@ -92,6 +97,7 @@ namespace Tachyon.Core
                 {
                     Results.Clear();
                     Outside = new List<OutsideHit>();
+                    Mixed = new List<SearchEntry>();
                     Error = Friendly.Message(e);
                     State = SearchState.Failed;
                     return;
@@ -100,6 +106,7 @@ namespace Tachyon.Core
                 Results.Clear();
                 foreach (var c in found) Results.Add(c);
                 Outside = new List<OutsideHit>();
+                Mixed = SearchMix.Titles(Results, Outside, q);
                 State = SearchState.Done;
                 // the library's matches are on screen already; what it doesn't have follows
                 if (OutsideEnabled)
@@ -109,6 +116,7 @@ namespace Tachyon.Core
                         var hits = await api.SearchOutsideAsync(q, ct);
                         if (ct.IsCancellationRequested) return;
                         Outside = hits.Where(h => h.TitleId == null).ToList();
+                        Mixed = SearchMix.Titles(Results, Outside, q);
                     }
                     catch (Exception)
                     {

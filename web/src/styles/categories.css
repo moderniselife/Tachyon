@@ -294,3 +294,14 @@ html.no-scroll { overflow: hidden; }
 [data-mode='tv'] .nhf-new-tag { left: 1rem; top: 1rem; padding: 0.4rem 1.2rem; border-radius: 1.2rem; font-size: 1.6rem; }
 [data-mode='tv'] .nhf-new-name { font-size: 2.2rem; }
 [data-mode='tv'] .nhf-act:focus-visible, [data-mode='tv'] .nhf-top-row:focus-visible, [data-mode='tv'] .nhf-new:focus-visible { transform: scale(1.04); }
+
+/* search results: Play / Request / Requested chip at the bottom-left of a poster */
+.poster-pill {
+  position: absolute; left: 8px; bottom: 8px; z-index: 2; display: inline-flex; align-items: center; gap: 0.3em; padding: 3px 9px; border-radius: 999px;
+  font-size: 11px; font-weight: 400; line-height: 1.4; color: #fff; white-space: nowrap;
+  background: rgba(14, 16, 28, 0.62); border: 1px solid rgba(255, 255, 255, 0.35); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+}
+.poster-pill.is-request, .poster-pill.is-requested { background: rgba(123, 131, 240, 0.6); border-color: rgba(200, 204, 255, 0.75); }
+.poster-pill-sign { font-size: 1.15em; line-height: 1; }
+[data-mode='desktop'] .poster-pill { font-size: 12.5px; left: 12px; bottom: 12px; padding: 3px 11px; }
+[data-mode='tv'] .poster-pill { left: 1.4rem; bottom: 1.4rem; padding: 0.4rem 1.2rem; font-size: 1.7rem; }

@@ -194,5 +194,41 @@ namespace Tachyon.Core.Tests
         {
             Assert.Equal("tv:1399", SearchRoutes.TmdbArg("tv", 1399));
         }
-    }
+    
+        [Fact]
+        public void Scores_exact_then_starts_with_then_contains()
+        {
+            Assert.Equal(0, SearchMix.Score("ted", "Ted"));
+            Assert.Equal(1, SearchMix.Score("ted", "Ted: The Animated Series"));
+            Assert.Equal(2, SearchMix.Score("ted", "Bill & Ted"));
+            Assert.Equal(3, SearchMix.Score("ted", "Something else"));
+            Assert.Equal(0, SearchMix.Score("amelie", "Am\u00E9lie"));
+        }
+
+        [Fact]
+        public void Mixes_library_and_not_in_library_titles_best_match_first_library_first_on_a_tie()
+        {
+            var library = new[] { new TitleCard { Id = "1", Title = "Ted Lasso" }, new TitleCard { Id = "2", Title = "Bill and Ted" } };
+            var outside = new[]
+            {
+                new OutsideHit { TmdbId = 1, MediaType = "tv", Title = "Ted: The Animated Series" },
+                new OutsideHit { TmdbId = 2, Title = "Ted" },
+                new OutsideHit { TmdbId = 3, Title = "Ted Lasso", TitleId = "1" },
+                new OutsideHit { TmdbId = 4, Title = "Ted Two", Status = "pending" },
+            };
+            var mixed = SearchMix.Titles(library, outside, "ted");
+            Assert.Equal(new[] { "Ted", "Ted Lasso", "Ted: The Animated Series", "Ted Two", "Bill and Ted" }, mixed.Select(e => e.Title).ToArray());
+            Assert.Equal(new[] { "request", "play", "request", "requested", "play" }, mixed.Select(e => e.Pill).ToArray());
+        }
+
+        [Fact]
+        public async Task The_search_mixes_what_the_library_found_with_what_it_does_not_have()
+        {
+            var h = new StubHandler().Json(Found).Json(Tmdb);
+            var vm = new SearchVm(Make.Api(h), NoWait) { OutsideEnabled = true };
+            await vm.SearchAsync("sev");
+            // Severance (exact "sev"? no: starts with), Sev (exact) first, then Severance, then Sevens
+            Assert.Equal(new[] { "Sev", "Severance", "Sevens" }, vm.Mixed.Select(e => e.Title).ToArray());
+        }
+}
 }

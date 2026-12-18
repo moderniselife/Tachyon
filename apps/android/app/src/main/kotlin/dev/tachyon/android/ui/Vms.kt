@@ -303,6 +303,20 @@ class SearchVm(val app: AppContainer) : ViewModel() {
     /** Audiobooks or E-books chip: the library's books of that form. */
     var books by mutableStateOf<Load<List<dev.tachyon.android.data.BookCard>>?>(null)
         private set
+    /** What the Music and book chips can request, mixed into the same grid as the library's. */
+    var askMusic by mutableStateOf<dev.tachyon.android.data.MusicSearch?>(null)
+        private set
+    var askBooks by mutableStateOf<List<dev.tachyon.android.data.BookHit>>(emptyList())
+        private set
+    /** Books asked for from the search grid: work id to status. */
+    var askedBooks by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
+    private var requestsStatus: dev.tachyon.android.data.RequestsStatus? = null
+    private suspend fun requests() = requestsStatus ?: runCatching { app.api.requestsStatus() }.getOrDefault(dev.tachyon.android.data.RequestsStatus()).also { requestsStatus = it }
+
+    fun requestBook(b: dev.tachyon.android.data.BookHit) {
+        viewModelScope.launch { runCatching { app.api.requestBook(kind, b.work) }.onSuccess { askedBooks = askedBooks + (b.work to it.status) } }
+    }
     /** Live TV channels matching the search. */
     var channels by mutableStateOf<List<dev.tachyon.android.data.Channel>>(emptyList())
         private set
@@ -346,13 +360,26 @@ class SearchVm(val app: AppContainer) : ViewModel() {
     fun onQuery(q: String) {
         query = q
         job?.cancel()
-        if (q.isBlank()) { results = null; channels = emptyList(); outside = emptyList(); music = null; books = null; return }
+        if (q.isBlank()) { results = null; channels = emptyList(); outside = emptyList(); music = null; books = null; askMusic = null; askBooks = emptyList(); return }
         if (kind == "music") {
-            job = viewModelScope.launch { delay(250); music = Load.Loading; music = loading { app.api.searchLibraryMusic(q.trim()) } }
+            job = viewModelScope.launch {
+                delay(250); music = Load.Loading
+                val ask = async { if (requests().music) runCatching { app.api.musicSearch(q.trim()) }.getOrNull() else null }
+                val lib = loading { app.api.searchLibraryMusic(q.trim()) }
+                askMusic = ask.await()
+                music = lib
+            }
             return
         }
         if (kind == "audiobook" || kind == "ebook") {
-            job = viewModelScope.launch { delay(250); books = Load.Loading; books = loading { app.api.books(null, kind, null, q.trim()).items } }
+            job = viewModelScope.launch {
+                delay(250); books = Load.Loading
+                val k = kind
+                val ask = async { if (requests().books) runCatching { app.api.bookSearch(q.trim(), k).books }.getOrNull() else null }
+                val lib = loading { app.api.books(null, kind, null, q.trim()).items }
+                askBooks = ask.await().orEmpty()
+                books = lib
+            }
             return
         }
         job = viewModelScope.launch {

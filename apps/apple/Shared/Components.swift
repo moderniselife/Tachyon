@@ -139,6 +139,8 @@ struct ProgressBar: View {
 
 struct PosterCard: View {
     let card: MediaCard
+    /// Set on search results: "Play" at the bottom-left of the poster.
+    var pill: SearchPill?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -150,6 +152,7 @@ struct PosterCard: View {
                 .overlay(alignment: .bottom) {
                     if let p = card.progress, p > 0 { ProgressBar(value: p) }
                 }
+                .searchPill(pill)
                 .clipShape(RoundedRectangle(cornerRadius: Radius.poster, style: .continuous))
             Text(card.title)
                 .bodyText(Metrics.pick(13, tv: 20), weight: 500, style: .footnote)
@@ -172,6 +175,7 @@ struct PosterCard: View {
         var parts = [card.title]
         if let b = card.badge, !b.label.isEmpty { parts.append(b.label) }
         if !card.meta.isEmpty { parts.append(card.meta) }
+        if pill != nil { parts.append("in the library") }
         return parts.joined(separator: ", ")
     }
 }

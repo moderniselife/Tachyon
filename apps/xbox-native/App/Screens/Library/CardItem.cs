@@ -22,6 +22,19 @@ namespace Tachyon.XboxNative.LibraryScreens
         /// <summary>Why it is suggested ("Because you liked Severance"), on Discover.</summary>
         public string Reason => Card.Reason;
         public string ImageUrl { get; set; }
+        /// <summary>Search: the label on the poster ("play", "request", "requested"); null elsewhere.</summary>
+        public string Pill { get; set; }
+        /// <summary>Search: set on a match the library doesn't have (open its request page, not a title).</summary>
+        public OutsideHit Outside { get; set; }
+
+        /// <summary>A search result, library or not, with its Play / Request / Requested label.</summary>
+        public static CardItem Search(SearchEntry e)
+        {
+            if (e.Library != null) return new CardItem { Card = e.Library, ImageUrl = Media(e.Library.Art?.Poster, 400), Pill = e.Pill };
+            var h = e.Outside;
+            var card = new TitleCard { Id = "", Title = h.Title, Year = h.Year, Meta = string.Join(" \u00B7 ", new[] { h.Year?.ToString(), h.MediaType == "tv" ? "Series" : "Film" }.Where(x => !string.IsNullOrEmpty(x))) };
+            return new CardItem { Card = card, ImageUrl = Media(h.Poster, 400), Pill = e.Pill, Outside = h };
+        }
 
         public static CardItem Poster(TitleCard c) =>
             new CardItem { Card = c, ImageUrl = Media(c.Art?.Poster, 400) };

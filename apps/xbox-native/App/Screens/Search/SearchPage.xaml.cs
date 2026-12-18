@@ -19,7 +19,7 @@ namespace Tachyon.XboxNative.SearchScreens
 {
     /// <summary>
     /// Search (SearchScreen in Android's LibraryScreens.kt, SearchView.swift): a box that works with a keyboard or the
-    /// on-screen one, the library's matches as posters, then what it doesn't have to request. Before anything is typed it
+    /// on-screen one, the library's matches and what it doesn't have (to request) mixed in one grid of posters, best match first. Before anything is typed it
     /// shows Discover: tonight's pick and rows built from the profile's taste (DiscoverSection in TasteScreens.kt,
     /// DiscoverView.swift). Films and shows only; Music, Audiobooks, E-books and Live TV matches belong to those areas.
     /// </summary>
@@ -38,7 +38,6 @@ namespace Tachyon.XboxNative.SearchScreens
             NavigationCacheMode = NavigationCacheMode.Enabled;
             Cards.ItemsSource = cards;
             GenreChips.Content = Chips.Scroller(genreRow);
-            vm.Results.CollectionChanged += OnResults;
             vm.PropertyChanged += OnVm;
             Problem.Retry += (s, e) => _ = vm.SearchAsync(vm.Query, true);
             DiscoverProblem.Retry += (s, e) => _ = vm.LoadDiscoverAsync();
@@ -70,15 +69,15 @@ namespace Tachyon.XboxNative.SearchScreens
 
         // ---- what's on screen ----
 
-        void OnResults(object sender, NotifyCollectionChangedEventArgs e)
+        void BuildCards()
         {
-            if (e.Action == NotifyCollectionChangedAction.Add) foreach (TitleCard c in e.NewItems) cards.Add(CardItem.Poster(c));
-            else if (e.Action == NotifyCollectionChangedAction.Reset) cards.Clear();
+            cards.Clear();
+            foreach (var e in vm.Mixed) cards.Add(CardItem.Search(e));
         }
 
         void OnVm(object sender, PropertyChangedEventArgs e)
         {
-            if (e.PropertyName == nameof(SearchVm.Outside)) BuildOutside();
+            if (e.PropertyName == nameof(SearchVm.Mixed)) BuildCards();
             Render();
         }
 
@@ -93,29 +92,18 @@ namespace Tachyon.XboxNative.SearchScreens
             NoResults.Visibility = typed && vm.HasNothing ? Visibility.Visible : Visibility.Collapsed;
             NoResultsText.Text = "No results for \"" + vm.Query.Trim() + "\".";
             RequestIt.Visibility = vm.OutsideEnabled ? Visibility.Visible : Visibility.Collapsed;
-            OutsideSection.Visibility = vm.Outside.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
             if (!typed) RenderDiscover();
         }
 
         void OnCardClick(object sender, RoutedEventArgs e)
         {
-            if (((FrameworkElement)sender).DataContext is CardItem item) Chips.OpenTitle(item.Id);
+            if (!(((FrameworkElement)sender).DataContext is CardItem item)) return;
+            if (item.Outside != null) OpenTmdb(item.Outside.MediaType, item.Outside.TmdbId);
+            else Chips.OpenTitle(item.Id);
         }
 
         void OpenTmdb(string mediaType, long tmdbId) => ShellPage.Current.Go(SearchRoutes.Tmdb, SearchRoutes.TmdbArg(mediaType, tmdbId));
-
-        void BuildOutside()
-        {
-            OutsideRow.Children.Clear();
-            foreach (var h in vm.Outside)
-            {
-                var hit = h;
-                var card = new OutsideCard(h.Title, h.Year, CardItem.Media(h.Poster, 400), h.Asked);
-                card.Click += (s, e) => OpenTmdb(hit.MediaType, hit.TmdbId);
-                OutsideRow.Children.Add(card);
-            }
-        }
 
         // ---- Discover ----
 

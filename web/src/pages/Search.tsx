@@ -3,8 +3,10 @@ import { useSearchParams } from 'react-router-dom';
 import { useAiSearch, useAiStatus } from '../api/ai';
 import { useLibraries, useSearch } from '../api/hooks';
 import { useMusicSearch } from '../api/media';
+import { useBookSearch, useMusicSearch as useMusicCatalog } from '../api/requests';
 import { useRequestsStatus, useTmdbSearch } from '../api/requests';
-import { NotInLibrary } from '../components/NotInLibrary';
+import { RequestBookTile, RequestPosterCard } from '../components/SearchTiles';
+import { fold, mixTitles, rankByMatch } from '../lib/searchMix';
 import { useYouTubeStatus } from '../api/youtube';
 import { notInLibrary } from '../lib/notInLibrary';
 import { Link } from 'react-router-dom';
@@ -12,8 +14,6 @@ import { MusicResults, musicHits } from './media/MusicResults';
 import { LiveSearchResults } from '../livetv/LiveSearchResults';
 import { PosterCard, PosterSkeleton } from '../components/Cards';
 import { Discover, SearchKinds, useSearchKinds, type DiscoverKind } from '../components/Discover';
-import { MusicToRequest } from '../components/MusicRequests';
-import { BooksToRequest } from '../components/BookRequests';
 import { BookTile } from './media/MediaCards';
 import { useBooks } from '../api/media';
 import { IconSearch } from '../components/Icons';
@@ -87,6 +87,22 @@ export default function Search() {
   const active = (ask ? asked : debounced).trim();
   const has = active.length > 0;
   const more = notInLibrary(tmdb.data?.items ?? [], items.map((t) => t.id));
+  // Library and not-in-library titles share one grid, best match first (the pill says which is which).
+  const mixed = ask ? [] : mixTitles(items, more, active);
+  const shown = ask ? items.length : mixed.length;
+  // Music and books the server can't play but can fetch, mixed in the same way.
+  const askMusic = useMusicCatalog(!ask && kind === 'music' && reqs?.music ? debounced.trim() : '', !!reqs?.music);
+  const askBooks = useBookSearch(!ask && bookKind && reqs?.books ? debounced.trim() : '', bookKind ?? 'audiobook');
+  const askBookItems = bookKind && reqs?.books && debounced.trim().length > 1 ? (askBooks.data?.books ?? []) : [];
+  const haveBook = new Set(bookItems.map((b) => fold(`${b.title} ${b.author ?? ''}`)));
+  const mixedBooks = rankByMatch<{ name: string; node: JSX.Element }>(
+    [
+      ...bookItems.map((b) => ({ name: b.title, node: <BookTile key={b.id} book={b} pill /> })),
+      ...askBookItems.filter((b) => !b.inLibrary && !haveBook.has(fold(`${b.title} ${b.author ?? ''}`))).map((b) => ({ name: b.title, node: <RequestBookTile key={b.work} b={b} kind={bookKind!} /> })),
+    ],
+    active,
+    (x) => x.name,
+  ).map((x) => x.node);
   const chips = ask && smart.data?.mode === 'ai' ? describeRules(smart.data.rules) : [];
 
   return (
@@ -113,9 +129,9 @@ export default function Search() {
         </div>
       )}
       <div aria-live="polite" className="search-status">
-        {has && video && q.data && `${items.length} result${items.length === 1 ? '' : 's'} for “${active}”`}
+        {has && video && q.data && `${shown} result${shown === 1 ? '' : 's'} for “${active}”`}
         {has && kind === 'music' && music.data && `${musicCount} result${musicCount === 1 ? '' : 's'} for “${active}”`}
-        {has && bookKind && books.data && `${bookItems.length} result${bookItems.length === 1 ? '' : 's'} for “${active}”`}
+        {has && bookKind && books.data && `${mixedBooks.length} result${mixedBooks.length === 1 ? '' : 's'} for “${active}”`}
         {ask && has && !q.data && !q.isError && 'Thinking…'}
       </div>
       {chips.length > 0 && (
@@ -130,27 +146,32 @@ export default function Search() {
       {!has && !ask && <Discover kind={kind} />}
       {video && <>
       {has && q.isError && <p className="empty" role="alert">Search failed. Check the connection and try again.</p>}
-      {(items.length > 0 || (has && !q.data && !q.isError)) && <div className="grid" aria-busy={q.isFetching}>
+      {(shown > 0 || (has && !q.data && !q.isError)) && <div className="grid" aria-busy={q.isFetching}>
         {has && !q.data && !q.isError && Array.from({ length: 12 }, (_, i) => <PosterSkeleton key={i} caption />)}
-        {items.map((t) => <PosterCard key={t.id} item={t} caption />)}
+        {ask
+          ? items.map((t) => <PosterCard key={t.id} item={t} caption />)
+          : mixed.map((m) => (m.type === 'library' ? <PosterCard key={m.item.id} item={m.item} caption pill="play" /> : <RequestPosterCard key={`${m.hit.mediaType}-${m.hit.tmdbId}`} h={m.hit} />))}
       </div>}
+      {has && !ask && reqs?.enabled && tmdb.isFetching && !tmdb.data && <p className="search-note" role="status">Looking for more…</p>}
+      {has && !ask && reqs?.enabled && tmdb.isError && <p className="search-note" role="status">Couldn’t reach TMDB.</p>}
       {has && !ask && <LiveSearchResults q={active} />}
-      {has && q.data && items.length === 0 && <p className="empty">No matches.</p>}
-      {has && !ask && reqs?.enabled && <NotInLibrary items={more} pending={tmdb.isFetching && !tmdb.data} failed={tmdb.isError} />}
+      {has && q.data && shown === 0 && !tmdb.isFetching && <p className="empty">No matches.</p>}
       {has && !ask && yt?.available && <p className="search-note"><Link className="focusable" to={`/youtube?q=${encodeURIComponent(active)}`}>Search YouTube for “{active}”</Link></p>}
       {has && !ask && q.data && reqs?.canRequest && more.length === 0 && !tmdb.isFetching && <p className="search-note">Not finding it? <Link className="focusable" to={`/requests?q=${encodeURIComponent(active)}`}>Request “{active}”</Link></p>}
       </>}
       {kind === 'music' && has && <>
         {music.isError && <p className="empty" role="alert">Search failed. Check the connection and try again.</p>}
-        {music.data && musicCount > 0 && <div className="search-music"><MusicResults data={music.data} heading="" /></div>}
-        {music.data && musicCount === 0 && <p className="empty">No music on the server matches.</p>}
-        {reqs?.music && <MusicToRequest q={active} />}
+        {music.data && (musicCount > 0 || askMusic.data) && <div className="search-music"><MusicResults data={music.data} heading="" query={active} askArtists={reqs?.music ? (askMusic.data?.artists ?? []) : undefined} askAlbums={reqs?.music ? (askMusic.data?.albums ?? []) : undefined} /></div>}
+        {reqs?.music && askMusic.isError && <p className="search-note" role="alert">Couldn’t search for music to request.</p>}
+        {reqs?.music && askMusic.isFetching && !askMusic.data && <p className="search-note" role="status">Looking for music to request…</p>}
+        {music.data && musicCount === 0 && !askMusic.isFetching && !(askMusic.data?.artists.length || askMusic.data?.albums.length) && <p className="empty">No music matches.</p>}
       </>}
       {bookKind && has && <>
         {books.isError && <p className="empty" role="alert">Search failed. Check the connection and try again.</p>}
-        {bookItems.length > 0 && <div className="grid" aria-busy={books.isFetching}>{bookItems.map((b) => <BookTile key={b.id} book={b} />)}</div>}
-        {books.data && bookItems.length === 0 && <p className="empty">No {bookKind === 'audiobook' ? 'audiobooks' : 'e-books'} on the server match.</p>}
-        {reqs?.books && <BooksToRequest q={active} kind={bookKind} />}
+        {mixedBooks.length > 0 && <div className="grid" aria-busy={books.isFetching}>{mixedBooks}</div>}
+        {reqs?.books && askBooks.isError && <p className="search-note" role="alert">Couldn’t search for books to request.</p>}
+        {reqs?.books && askBooks.isFetching && !askBooks.data && <p className="search-note" role="status">Looking for books to request…</p>}
+        {books.data && mixedBooks.length === 0 && !askBooks.isFetching && <p className="empty">No {bookKind === 'audiobook' ? 'audiobooks' : 'e-books'} match.</p>}
       </>}
     </div>
   );

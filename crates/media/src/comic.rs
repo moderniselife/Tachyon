@@ -89,7 +89,7 @@ fn parse_comic_info(xml: &str, m: &mut ComicMeta) {
                         "Number" => m.number = t.parse().ok(),
                         "Writer" => m.writer = Some(t),
                         "Year" => m.year = t.parse().ok().filter(|y| (1000..=2999).contains(y)),
-                        "Summary" => m.summary = Some(t),
+                        "Summary" => m.summary = crate::text::plain_description(&t),
                         "Publisher" => m.publisher = Some(t),
                         "LanguageISO" => m.language = Some(t),
                         _ => {}

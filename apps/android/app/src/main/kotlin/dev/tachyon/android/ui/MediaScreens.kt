@@ -149,7 +149,7 @@ fun BooksScreen(app: AppContainer, libraryId: String, onOpen: (BookCard) -> Unit
 }
 
 @Composable
-fun BookScreen(vm: BookVm, onListen: () -> Unit, onRead: () -> Unit) {
+fun BookScreen(vm: BookVm, onListen: () -> Unit, onRead: (BookDetail) -> Unit) {
     val tv = LocalIsTv.current
     val pad = screenPad()
     val focus = remember { FocusRequester() }
@@ -172,7 +172,7 @@ fun BookScreen(vm: BookVm, onListen: () -> Unit, onRead: () -> Unit) {
                     if (b.kind == "audiobook") {
                         val resumed = AudioQueueLogic.resumeMs(b) > 0
                         TButton(if (resumed) "Resume listening" else "Listen", { vm.listen(b); onListen() }, Modifier.focusRequester(focus), primary = true)
-                    } else TButton("Read", onRead, Modifier.focusRequester(focus), primary = true)
+                    } else TButton("Read", { onRead(b) }, Modifier.focusRequester(focus), primary = true)
                 }
             }
             b.progress?.takeIf { it > 0 }?.let { item { Text(if (b.finished) "Finished" else "${(it * 100).toInt()}% complete", color = TColors.Muted, fontSize = 13.sp) } }

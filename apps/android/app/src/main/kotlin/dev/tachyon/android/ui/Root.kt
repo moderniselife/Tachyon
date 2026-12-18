@@ -119,6 +119,7 @@ private object Routes {
     const val BOOKS = "books/{id}"
     const val BOOK = "book/{id}"
     const val READER = "reader/{id}"
+    const val EPUB = "epub/{id}"
     const val LIBRARY = "library/{id}"
     const val TITLE = "title/{id}"
     const val TMDB = "tmdb/{media}/{id}"
@@ -466,10 +467,16 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                 val id = e.arg("id")
                 val vm: BookVm = viewModel(key = "book-$id", factory = VmFactory { BookVm(app, id) })
                 LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
-                BackedScreen(app.audio, nav) { BookScreen(vm, onListen = { nav.navigate(Routes.NOWPLAYING) }, onRead = { nav.navigate(Routes.READER.replace("{id}", id)) }) }
+                BackedScreen(app.audio, nav) { BookScreen(vm, onListen = { nav.navigate(Routes.NOWPLAYING) }, onRead = { b ->
+                    // EPUBs open in the built-in reader; PDFs and comics still in the web reader
+                    nav.navigate((if (b.kind == "ebook" && b.format.equals("epub", true)) Routes.EPUB else Routes.READER).replace("{id}", id))
+                }) }
             }
             composable(Routes.READER, idArg) { e ->
                 ReaderWebScreen(settings.serverUrl.orEmpty(), settings.token, settings.profileId, e.arg("id")) { nav.popBackStack() }
+            }
+            composable(Routes.EPUB, idArg) { e ->
+                EpubReaderScreen(app, e.arg("id")) { nav.popBackStack() }
             }
             composable(
                 Routes.TMDB,

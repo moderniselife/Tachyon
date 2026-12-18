@@ -373,6 +373,54 @@ impl Catalog {
         Ok(album)
     }
 
+    /// The books library audiobooks found elsewhere (in a music library) are filed in.
+    pub async fn books_library(&self) -> Result<Option<i64>> {
+        Ok(
+            sqlx::query_scalar("SELECT id FROM libraries WHERE kind = 'books' ORDER BY id LIMIT 1")
+                .fetch_optional(self.pool())
+                .await?,
+        )
+    }
+
+    /// Take a file out of the music library (it turned out to be an audiobook): its track and
+    /// plays go, and so do the album and artist it leaves empty.
+    pub async fn drop_music_track(&self, file_id: i64) -> Result<()> {
+        let mut tx = self.pool().begin().await?;
+        let before: Option<(i64, i64)> = sqlx::query_as(
+            "DELETE FROM music_tracks WHERE file_id = $1 RETURNING album_id, artist_id",
+        )
+        .bind(file_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some((album, artist)) = before {
+            sqlx::query("DELETE FROM music_plays WHERE file_id = $1")
+                .bind(file_id)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM music_playlist_items WHERE file_id = $1")
+                .bind(file_id)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query(
+                "DELETE FROM music_albums a WHERE a.id = $1
+                   AND NOT EXISTS (SELECT 1 FROM music_tracks t WHERE t.album_id = a.id)",
+            )
+            .bind(album)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "DELETE FROM music_artists ar WHERE ar.id = $1
+                   AND NOT EXISTS (SELECT 1 FROM music_tracks t WHERE t.artist_id = ar.id)
+                   AND NOT EXISTS (SELECT 1 FROM music_albums a WHERE a.artist_id = ar.id)",
+            )
+            .bind(artist)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Albums without a cover that were never looked up online.
     pub async fn albums_wanting_art(&self, limit: i64) -> Result<Vec<CoverWanted>> {
         Ok(sqlx::query_as(

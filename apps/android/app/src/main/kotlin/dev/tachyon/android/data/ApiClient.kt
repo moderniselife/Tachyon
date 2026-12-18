@@ -450,6 +450,26 @@ class ApiClient(
     suspend fun book(id: String) = get("/books/$id", BookDetail.serializer())
     suspend fun saveBookProgress(id: String, positionMs: Long, percent: Double, finished: Boolean? = null) =
         call("PUT", "/books/$id/progress", body = json.encodeToString(BookProgressBody.serializer(), BookProgressBody(positionMs.toString(), percent, finished))) { }
+    /** Where a built-in reader is in a book (`position` is [EpubPosition] text). */
+    suspend fun saveReadProgress(id: String, position: String, percent: Double, finished: Boolean) =
+        call("PUT", "/books/$id/progress", body = json.encodeToString(BookProgressBody.serializer(), BookProgressBody(position, percent, finished))) { }
+
+    /** Downloads a book's file (`fileUrl` from [BookDetail], rooted at the server) into [dest]. */
+    suspend fun downloadBookFile(fileUrl: String, dest: java.io.File) {
+        val c = conn()
+        val req = Request.Builder().url(c.baseUrl.trimEnd('/') + fileUrl).apply {
+            c.token?.let { header("Authorization", "Bearer $it") }
+            c.profileId?.let { header("X-Tachyon-Profile", it) }
+        }.build()
+        val resp = http.newCall(req).await()
+        withContext(Dispatchers.IO) {
+            resp.use { r ->
+                if (!r.isSuccessful) throw ApiException(r.code, "http_${r.code}", "The book could not be downloaded.")
+                dest.parentFile?.mkdirs()
+                r.body!!.byteStream().use { input -> dest.outputStream().use { input.copyTo(it) } }
+            }
+        }
+    }
 
     companion object {
         private const val PLAY_TIMEOUT_SECS = 120L

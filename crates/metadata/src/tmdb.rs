@@ -94,6 +94,21 @@ pub fn parse_search(body: &[u8]) -> Result<Vec<SearchHit>, TmdbError> {
         .map_err(|e| TmdbError::Parse(e.to_string()))
 }
 
+#[derive(Debug, Deserialize, Default)]
+struct FindResults {
+    #[serde(default)]
+    movie_results: Vec<SearchHit>,
+    #[serde(default)]
+    tv_results: Vec<SearchHit>,
+}
+
+/// TMDB's `/find` answer: the films and the shows that carry the external id.
+pub fn parse_find(body: &[u8]) -> Result<(Vec<SearchHit>, Vec<SearchHit>), TmdbError> {
+    serde_json::from_slice::<FindResults>(body)
+        .map(|r| (r.movie_results, r.tv_results))
+        .map_err(|e| TmdbError::Parse(e.to_string()))
+}
+
 /// A language or country entry of a TMDB detail (`iso_639_1` / `iso_3166_1`).
 #[derive(Debug, Deserialize, Default, Clone)]
 pub struct IsoRef {
@@ -1066,6 +1081,16 @@ impl TmdbClient {
         parse_search(&self.get("/search/tv", &q).await?)
     }
 
+    /// Looks a title up by its IMDb id (`tt0133093`): `(films, shows)`.
+    pub async fn find_imdb(
+        &self,
+        imdb_id: &str,
+    ) -> Result<(Vec<SearchHit>, Vec<SearchHit>), TmdbError> {
+        let mut q = vec![("external_source", "imdb_id")];
+        self.with_lang(&mut q);
+        parse_find(&self.get(&format!("/find/{imdb_id}"), &q).await?)
+    }
+
     fn with_lang<'a>(&'a self, q: &mut Vec<(&'a str, &'a str)>) {
         if !self.language.is_empty() {
             q.push(("language", &self.language));
@@ -1156,6 +1181,18 @@ mod tests {
         assert_eq!(hits[0].id, 603);
         assert_eq!(hits[0].year(), Some(1999));
         assert!(hits[0].names().contains(&"The Matrix"));
+    }
+
+    #[test]
+    fn parses_find() {
+        let body = br#"{"movie_results":[],"person_results":[],"tv_results":[{"id":291074,"name":"Ted: The Animated Series","first_air_date":"2026-01-01","popularity":12.5}]}"#;
+        let (movies, shows) = parse_find(body).unwrap();
+        assert!(movies.is_empty());
+        assert_eq!(shows[0].id, 291074);
+        assert_eq!(shows[0].year(), Some(2026));
+        assert_eq!(shows[0].names(), ["Ted: The Animated Series"]);
+        assert!(parse_find(b"{}").unwrap().0.is_empty());
+        assert!(parse_find(b"nope").is_err());
     }
 
     #[test]

@@ -390,9 +390,22 @@ async fn search(
     if s.native() {
         return native_search(&state, &a, term).await;
     }
+    // An IMDb id or link: Seerr can't search by it, so TMDB names the title first and Seerr is asked
+    // for that, keeping only the hits TMDB named (so the request status is Seerr's).
+    let mut imdb_hits: Option<Vec<SearchHit>> = None;
+    let mut term = term.to_owned();
+    if let Some(imdb) = imdb_id_in(&term) {
+        if let Ok(found) = tmdb_imdb_hits(&state, &imdb).await {
+            match found.first() {
+                Some(f) => term = f.title.clone(),
+                None => return Ok(Json(json!({ "items": [] }))),
+            }
+            imdb_hits = Some(found);
+        }
+    }
     // Seerr wants the query percent-encoded beyond what URL builders do (it rejects raw `'`, `!` …).
-    let encoded =
-        percent_encoding::utf8_percent_encode(term, percent_encoding::NON_ALPHANUMERIC).to_string();
+    let encoded = percent_encoding::utf8_percent_encode(&term, percent_encoding::NON_ALPHANUMERIC)
+        .to_string();
     let res = seerr(
         &s,
         reqwest::Method::GET,
@@ -405,6 +418,19 @@ async fn search(
     )
     .await?;
     let mut hits = hits_from(&res);
+    if let Some(found) = imdb_hits {
+        let seerr_hits = std::mem::take(&mut hits);
+        hits = found
+            .into_iter()
+            .map(|f| {
+                seerr_hits
+                    .iter()
+                    .find(|h| h.media_type == f.media_type && h.tmdb_id == f.tmdb_id)
+                    .cloned()
+                    .unwrap_or(f)
+            })
+            .collect();
+    }
     mark_library(&state, &a, &mut hits).await?;
     Ok(Json(
         json!({ "items": hits, "page": res.get("page"), "totalPages": res.get("totalPages") }),
@@ -514,6 +540,61 @@ fn search_cache() -> &'static std::sync::Mutex<SearchCache> {
     })
 }
 
+/// The IMDb id (`tt` and 7 to 9 digits) in what someone typed or pasted: bare, or inside an
+/// imdb.com link (`/title/tt…/`, with or without a path or query, `m.imdb.com` too).
+fn imdb_id_in(text: &str) -> Option<String> {
+    let b = text.as_bytes();
+    let mut i = 0;
+    while i + 2 <= b.len() {
+        let tt = b[i].eq_ignore_ascii_case(&b't') && b[i + 1].eq_ignore_ascii_case(&b't');
+        if tt && (i == 0 || !b[i - 1].is_ascii_alphanumeric()) {
+            let digits = b[i + 2..].iter().take_while(|c| c.is_ascii_digit()).count();
+            let end = i + 2 + digits;
+            if (7..=9).contains(&digits) && (end == b.len() || !b[end].is_ascii_alphanumeric()) {
+                return Some(format!("tt{}", &text[i + 2..end]));
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// TMDB's answer for an IMDb id, in the same shape as a word search (cached like [`tmdb_hits`]).
+async fn tmdb_imdb_hits(state: &ApiState, imdb: &str) -> Result<Vec<SearchHit>, ApiError> {
+    let key = imdb.to_owned();
+    if let Some(h) = search_cache().lock().ok().and_then(|mut c| c.get(&key)) {
+        return Ok(h);
+    }
+    let tmdb = tmdb_of(state)?;
+    let (movies, shows) =
+        tokio::time::timeout(std::time::Duration::from_secs(5), tmdb.find_imdb(imdb))
+            .await
+            .map_err(|_| ApiError::timeout("TMDB took too long to answer"))?
+            .map_err(|e| ApiError::bad_gateway(&format!("TMDB: {e}")))?;
+    let mut hits = Vec::new();
+    for (mt, list) in [("movie", movies), ("tv", shows)] {
+        for h in list {
+            hits.push(SearchHit {
+                media_type: mt.into(),
+                tmdb_id: h.id,
+                title: match h.names().first() {
+                    Some(t) => t.to_string(),
+                    None => continue,
+                },
+                year: h.year(),
+                overview: h.overview.clone().filter(|o| !o.is_empty()),
+                poster: h.poster_path.as_deref().map(|p| format!("{TMDB_IMG}{p}")),
+                status: "none".into(),
+                title_id: None,
+            });
+        }
+    }
+    if let Ok(mut c) = search_cache().lock() {
+        c.put(key, hits.clone());
+    }
+    Ok(hits)
+}
+
 /// TMDB's own answer for a term (cached for a few minutes, never waits on TMDB for more than 5 s).
 async fn tmdb_hits(state: &ApiState, term: &str) -> Result<Vec<SearchHit>, ApiError> {
     let key = term.to_lowercase();
@@ -557,7 +638,10 @@ async fn tmdb_hits(state: &ApiState, term: &str) -> Result<Vec<SearchHit>, ApiEr
 
 /// TMDB search (movies and shows together, most popular first) for native requests.
 async fn native_search(state: &ApiState, a: &Authed, term: &str) -> Result<Json<Value>, ApiError> {
-    let mut hits = tmdb_hits(state, term).await?;
+    let mut hits = match imdb_id_in(term) {
+        Some(imdb) => tmdb_imdb_hits(state, &imdb).await?,
+        None => tmdb_hits(state, term).await?,
+    };
     // Anyone's request for the same title counts: it will arrive for everyone.
     let ids: Vec<i64> = hits.iter().map(|h| h.tmdb_id).collect();
     let reqs: Vec<(String, i64, String)> = sqlx::query_as("SELECT media_type, tmdb_id, status FROM media_requests WHERE tmdb_id = ANY($1) AND backend = 'native'")
@@ -2131,6 +2215,38 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn finds_imdb_ids_in_text_and_links() {
+        for t in [
+            "tt36881756",
+            "  TT36881756 ",
+            "https://www.imdb.com/title/tt36881756/",
+            "https://m.imdb.com/title/tt36881756",
+            "imdb.com/title/tt36881756/?ref_=fn_al_tt_1",
+            "https://www.imdb.com/title/tt36881756/reviews/?x=1#top",
+            "ted tt36881756 please",
+            "tt0133093,",
+        ] {
+            let got = imdb_id_in(t).unwrap_or_else(|| panic!("no id in {t}"));
+            assert!(t.to_lowercase().contains(&got), "{t} gave {got}");
+        }
+        assert_eq!(imdb_id_in("TT0133093").as_deref(), Some("tt0133093"));
+        assert_eq!(imdb_id_in("tt123456789").as_deref(), Some("tt123456789"));
+        for t in [
+            "",
+            "ted",
+            "tt123456",
+            "tt1234567890",
+            "att1234567",
+            "tt1234567x",
+            "tt",
+            "the matrix 1999",
+            "https://example.com/ttt1234567",
+        ] {
+            assert_eq!(imdb_id_in(t), None, "{t}");
+        }
+    }
 
     #[test]
     fn search_cache_expires_and_evicts_oldest() {

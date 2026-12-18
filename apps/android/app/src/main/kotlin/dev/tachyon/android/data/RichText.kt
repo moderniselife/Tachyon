@@ -1,5 +1,6 @@
 package dev.tachyon.android.data
 
+import kotlinx.serialization.builtins.nullable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -88,4 +89,20 @@ object Rich {
 
     /** The host of an address, for a button label. */
     fun host(url: String): String = url.substringAfter("://").substringBefore('/').substringBefore('?').substringBefore('#').removePrefix("www.")
+}
+
+/**
+ * Reads a rich-text field and drops it when it isn't a list of blocks, so a malformed one costs
+ * only the formatting (the plain text still shows), never the card or page it's in.
+ */
+object LenientRichBlocks : kotlinx.serialization.KSerializer<List<RichBlock>?> {
+    private val list = kotlinx.serialization.builtins.ListSerializer(RichBlock.serializer())
+    private val inner = list.nullable
+    override val descriptor = inner.descriptor
+    override fun deserialize(decoder: kotlinx.serialization.encoding.Decoder): List<RichBlock>? {
+        val json = decoder as? kotlinx.serialization.json.JsonDecoder ?: return inner.deserialize(decoder)
+        val element = json.decodeJsonElement()
+        return runCatching { json.json.decodeFromJsonElement(list, element) }.getOrNull()
+    }
+    override fun serialize(encoder: kotlinx.serialization.encoding.Encoder, value: List<RichBlock>?) = inner.serialize(encoder, value)
 }

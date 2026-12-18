@@ -14,6 +14,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RichTextTest {
+    @Test fun aMalformedRichFieldCostsOnlyTheFormatting() {
+        val json = dev.tachyon.android.data.TachyonJson
+        val card = { rich: String ->
+            json.decodeFromString(dev.tachyon.android.data.TitleCard.serializer(),
+                """{"id":"1","kind":"episode","title":"Pilot","art":{},"meta":"S01 E01","overview":"Plain.","overviewRich":$rich}""")
+        }
+        assertEquals("x", card("""[{"type":"paragraph","spans":[{"text":"x","bold":true}]}]""").overviewRich?.first()?.spans?.first()?.text)
+        for (bad in listOf("\"nope\"", "42", "{}", "null", "[1,2]")) {
+            val c = card(bad)
+            assertNull(bad, c.overviewRich)
+            assertEquals("Plain.", c.overview)
+        }
+    }
+
     @Test fun onlyHttpAndHttpsOpen() {
         for (ok in listOf("http://example.com", "https://example.com/a?b=c#d", "HTTPS://EXAMPLE.COM")) assertEquals(ok, Rich.safeLink(ok))
         for (bad in listOf("", "javascript:alert(1)", "java\tscript:x", "data:text/html,x", "file:///etc/passwd", "/relative", "//evil.example", "mailto:a@b.c", "https://", "https://u:p@example.com", "https://a b", "https://x.example/\"y")) {

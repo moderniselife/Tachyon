@@ -444,7 +444,7 @@ data class BookDetail(
     val progress: Double? = null,
     val finished: Boolean = false,
     val description: String? = null,
-    val descriptionRich: List<RichBlock>? = null,
+    @Serializable(with = LenientRichBlocks::class) val descriptionRich: List<RichBlock>? = null,
     val publisher: String? = null,
     val language: String? = null,
     val isbn: String? = null,

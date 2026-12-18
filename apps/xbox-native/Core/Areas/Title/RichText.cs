@@ -74,4 +74,23 @@ namespace Tachyon.Core
             return host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? host.Substring(4) : host;
         }
     }
+
+    /// <summary>
+    /// Reads a rich-text field and drops it when it isn't a list of blocks, so a malformed one costs
+    /// only the formatting (the plain text still shows), never the page it's in.
+    /// </summary>
+    public sealed class LenientRichConverter : Newtonsoft.Json.JsonConverter<List<RichBlock>>
+    {
+        public override List<RichBlock> ReadJson(Newtonsoft.Json.JsonReader reader, Type objectType, List<RichBlock> existingValue, bool hasExistingValue, Newtonsoft.Json.JsonSerializer serializer)
+        {
+            var token = Newtonsoft.Json.Linq.JToken.Load(reader);
+            if (token.Type != Newtonsoft.Json.Linq.JTokenType.Array) return null;
+            try { return token.ToObject<List<RichBlock>>(serializer); }
+            catch (Newtonsoft.Json.JsonException) { return null; }
+            catch (ArgumentException) { return null; }
+        }
+
+        public override void WriteJson(Newtonsoft.Json.JsonWriter writer, List<RichBlock> value, Newtonsoft.Json.JsonSerializer serializer)
+            => serializer.Serialize(writer, value);
+    }
 }

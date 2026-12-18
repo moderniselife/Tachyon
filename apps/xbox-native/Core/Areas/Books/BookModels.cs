@@ -70,6 +70,7 @@ namespace Tachyon.Core
         public bool Finished { get; set; }
         public string Description { get; set; }
         /// <summary>The description with its formatting (newer servers); null when plain.</summary>
+        [Newtonsoft.Json.JsonConverter(typeof(LenientRichConverter))]
         public List<RichBlock> DescriptionRich { get; set; }
         public string Publisher { get; set; }
         public string Language { get; set; }

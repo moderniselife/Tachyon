@@ -42,7 +42,7 @@ data class TitleCard(
     val ready: Boolean = false,
     val overview: String? = null,
     /** The overview with its formatting (newer servers). */
-    val overviewRich: List<RichBlock>? = null,
+    @Serializable(with = LenientRichBlocks::class) val overviewRich: List<RichBlock>? = null,
     /** TMDB's score for an episode, out of 10. */
     val rating: Double? = null,
     /** Directors, writers and guest stars of an episode. */
@@ -115,7 +115,7 @@ data class TitleDetail(
     val progress: Double? = null,
     val playable: Boolean = true,
     val overview: String? = null,
-    val overviewRich: List<RichBlock>? = null,
+    @Serializable(with = LenientRichBlocks::class) val overviewRich: List<RichBlock>? = null,
     val genres: List<String> = emptyList(),
     val runtimeMs: Long? = null,
     val firstAired: String? = null,

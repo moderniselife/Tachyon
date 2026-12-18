@@ -157,6 +157,43 @@ public struct EpisodeCard: Card, Decodable, Hashable, Identifiable, Sendable {
     public let credits: EpisodeCredits?
     /// Set on a play session's `next` card when the server skipped ahead ("Episode 6 isn't available...").
     public let note: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, title, year, badge, art, meta, progress, playable, number, showId, showTitle
+        case seasonNumber, episodeNumber, absoluteNumber, code, durationMs, positionMs, watched, ready
+        case overview, overviewRich, rating, credits, note
+    }
+
+    // Written out (rather than synthesized) only so a malformed `overviewRich` is dropped instead of
+    // failing the card, and with it the page or play session it's in.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        kind = try c.decode(Kind.self, forKey: .kind)
+        title = try c.decode(String.self, forKey: .title)
+        year = try c.decodeIfPresent(Int.self, forKey: .year)
+        badge = try c.decodeIfPresent(Badge.self, forKey: .badge)
+        art = try c.decode(Art.self, forKey: .art)
+        meta = try c.decode(String.self, forKey: .meta)
+        progress = try c.decodeIfPresent(Double.self, forKey: .progress)
+        playable = try c.decode(Bool.self, forKey: .playable)
+        number = try c.decodeIfPresent(Int.self, forKey: .number)
+        showId = try c.decode(String.self, forKey: .showId)
+        showTitle = try c.decode(String.self, forKey: .showTitle)
+        seasonNumber = try c.decodeIfPresent(Int.self, forKey: .seasonNumber)
+        episodeNumber = try c.decodeIfPresent(Int.self, forKey: .episodeNumber)
+        absoluteNumber = try c.decodeIfPresent(Int.self, forKey: .absoluteNumber)
+        code = try c.decode(String.self, forKey: .code)
+        durationMs = try c.decodeIfPresent(Int.self, forKey: .durationMs)
+        positionMs = try c.decodeIfPresent(Int.self, forKey: .positionMs)
+        watched = try c.decode(Bool.self, forKey: .watched)
+        ready = try c.decode(Bool.self, forKey: .ready)
+        overview = try c.decodeIfPresent(String.self, forKey: .overview)
+        overviewRich = (try? c.decodeIfPresent([RichBlock].self, forKey: .overviewRich)) ?? nil
+        rating = try c.decodeIfPresent(Double.self, forKey: .rating)
+        credits = try c.decodeIfPresent(EpisodeCredits.self, forKey: .credits)
+        note = try c.decodeIfPresent(String.self, forKey: .note)
+    }
 }
 
 /// A row item or play-session title: an `EpisodeCard` when it carries `showId`, else a `TitleCard`.

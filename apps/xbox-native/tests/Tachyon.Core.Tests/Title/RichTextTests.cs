@@ -8,6 +8,26 @@ namespace Tachyon.Core.Tests.Title
     public class RichTextTests
     {
         [Theory]
+        [InlineData("\"nope\"")]
+        [InlineData("42")]
+        [InlineData("{}")]
+        [InlineData("null")]
+        [InlineData("[1,2]")]
+        public void AMalformedRichFieldCostsOnlyTheFormatting(string rich)
+        {
+            var d = TachyonJson.Deserialize<TitleDetail>("{\"id\":\"1\",\"title\":\"Pilot\",\"overview\":\"Plain.\",\"overviewRich\":" + rich + "}");
+            Assert.Null(d.OverviewRich);
+            Assert.Equal("Plain.", d.Overview);
+        }
+
+        [Fact]
+        public void AWellFormedRichFieldIsRead()
+        {
+            var d = TachyonJson.Deserialize<TitleDetail>("{\"id\":\"1\",\"overview\":\"x\",\"overviewRich\":[{\"type\":\"paragraph\",\"spans\":[{\"text\":\"x\",\"bold\":true}]}]}");
+            Assert.True(d.OverviewRich.Single().Spans.Single().Bold);
+        }
+
+        [Theory]
         [InlineData("http://example.com")]
         [InlineData("https://example.com/a?b=c#d")]
         [InlineData("HTTPS://EXAMPLE.COM")]

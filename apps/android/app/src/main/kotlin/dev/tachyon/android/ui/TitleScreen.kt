@@ -253,6 +253,7 @@ internal fun TitleBody(
                         // Play and Mark watched; Watchlist, Favourite and Download as icons; the rest under More.
                         if (isMovie) TButton(if (watched) "Watched" else "Mark watched", { onToggleWatched(d.id, !watched) }, selected = watched)
                         else TButton("Mark all watched", { onToggleWatched(d.id, true) })
+                        if (onTrailer != null && (d.kind == "movie" || d.kind == "show")) TButton("Watch trailer", { onTrailer() })
                         val onList = inWatchlist == true
                         TIconButton(if (onList) TIcon.Check else TIcon.Plus, if (onList) "Remove from watchlist" else "Add to watchlist", { onToggleWatchlist() }, selected = onList)
                         TIconButton(if (favorite == true) TIcon.HeartFilled else TIcon.Heart, if (favorite == true) "Loved. Remove the heart" else "Love this", { onToggleFavorite() }, selected = favorite == true)
@@ -280,7 +281,6 @@ internal fun TitleBody(
                         }
                         TDialog("More", { more = false }) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (onTrailer != null && (d.kind == "movie" || d.kind == "show")) TButton("Watch trailer", { more = false; onTrailer() })
                                 if (chosen != null) TButton("Version: ${chosen.label}", { more = false; versionPicker = true })
                                 if (d.kind == "show") TButton("Shuffle", { more = false; onShuffle(d.id) })
                                 TButton("Add to playlist", { more = false; onAddToPlaylist(); picker = true })

@@ -371,6 +371,11 @@ export default function Title() {
             {isWatched && <IconCheck size={20} />}
             {isWatched ? 'Watched' : 'Mark watched'}
           </button>
+          {(isMovie || t.kind === 'show') && (
+            <button type="button" className="btn focusable" disabled={trailerLoading || trailerMissing} onClick={() => void openTrailer()}>
+              <IconPlay size={20} />{trailerLoading ? 'Finding trailer…' : trailerMissing ? 'No trailer found' : 'Trailer'}
+            </button>
+          )}
           <button type="button" className="btn btn-icon focusable" aria-pressed={!!t.inWatchlist} aria-label={t.inWatchlist ? 'On your watchlist' : 'Add to watchlist'} title={t.inWatchlist ? 'On your watchlist' : 'Watchlist'} onClick={() => watchlistMut.mutate({ id, on: !t.inWatchlist })}>
             {t.inWatchlist ? <IconCheck size={20} /> : <IconPlus size={20} />}
           </button>
@@ -403,11 +408,6 @@ export default function Title() {
             />
           )}
           <MoreActions>
-            {(isMovie || t.kind === 'show') && (
-              <button type="button" className="btn focusable" disabled={trailerLoading || trailerMissing} onClick={() => void openTrailer()}>
-                <IconPlay size={20} />{trailerLoading ? 'Finding trailer…' : trailerMissing ? 'No trailer found' : 'Trailer'}
-              </button>
-            )}
             {!isMovie && <button type="button" className="btn focusable" onClick={() => void shuffle()} disabled={epList.length === 0}><IconShuffle size={20} />Shuffle</button>}
             {multi && fileId && <VersionPicker versions={versions} value={fileId} onChange={setPickedFile} />}
             {t.playable && (isMovie || t.kind === 'episode') && <MoreWays titleId={t.id} versions={versions} more={t.moreVersions ?? []} />}

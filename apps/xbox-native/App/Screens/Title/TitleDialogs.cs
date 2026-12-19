@@ -84,13 +84,12 @@ namespace Tachyon.XboxNative.Titles
             VerticalScrollMode = ScrollMode.Enabled, HorizontalScrollMode = ScrollMode.Disabled, IsTabStop = false,
         };
 
-        /// <summary>The "More" menu. Returns the chosen key: trailer, version, shuffle, playlist, wrong:&lt;id&gt;|&lt;label&gt;, report; null when closed.</summary>
-        public static Task<string> MoreAsync(TitleDetail d, bool hasTrailer, TitleVersion chosen, IList<KeyValuePair<string, string>> targets)
+        /// <summary>The "More" menu. Returns the chosen key: version, shuffle, playlist, wrong:&lt;id&gt;|&lt;label&gt;, report; null when closed.</summary>
+        public static Task<string> MoreAsync(TitleDetail d, TitleVersion chosen, IList<KeyValuePair<string, string>> targets)
         {
             return ChooseAsync<string>("More", pick =>
             {
                 var list = new StackPanel { Spacing = 16, Width = 720 };
-                if (hasTrailer && (d.Kind == "movie" || d.Kind == "show")) list.Children.Add(Row("Watch trailer", () => pick("trailer")));
                 if (chosen != null) list.Children.Add(Row("Version: " + chosen.Label, () => pick("version")));
                 if (d.Kind == "show") list.Children.Add(Row("Shuffle", () => pick("shuffle")));
                 list.Children.Add(Row("Add to playlist", () => pick("playlist")));

@@ -390,6 +390,13 @@ struct TitleView: View {
             .buttonStyle(SecondaryButtonStyle())
             .accessibilityLabel(isWatched(d) ? "Watched. Mark as unwatched" : "Mark as watched")
 
+            if d.kind == .movie || d.kind == .show {
+                Button { Task { await playTrailer(d) } } label: {
+                    Label("Watch trailer", systemImage: "film")
+                }
+                .buttonStyle(SecondaryButtonStyle())
+            }
+
             let inList = model.watchlistOverride ?? d.inWatchlist
             Button {
                 Task { await model.toggleWatchlist(id: d.id, app: app) }
@@ -474,11 +481,6 @@ struct TitleView: View {
 
     private func moreMenu(_ d: TitleDetail) -> some View {
         Menu {
-            if d.kind == .movie || d.kind == .show {
-                Button { Task { await playTrailer(d) } } label: {
-                    Label("Watch trailer", systemImage: "film")
-                }
-            }
             if let chosen = chosenVersion(d) {
                 let groups = VersionPicker.groups(d.versions)
                 Menu("Version: \(chosen.label)") {

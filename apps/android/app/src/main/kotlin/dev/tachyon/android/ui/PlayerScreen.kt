@@ -461,7 +461,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     fun seekBy(d: Long) { seekTo(PlaybackLogic.seek(curPos(), d, duration)); poke() }
     fun togglePlay() {
         if (castSession != null) cast.togglePlay()
-        else if (player.isPlaying) player.pause() else { if (ended) player.seekTo(0); player.play() }
+        else if (PlaybackLogic.pauseOnToggle(player.playWhenReady, player.isPlaying, ended)) player.pause() else { if (ended) player.seekTo(0); player.play() }
         poke()
     }
 

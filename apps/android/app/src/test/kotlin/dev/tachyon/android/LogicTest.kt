@@ -42,6 +42,14 @@ class LogicTest {
         assertFalse(PlaybackLogic.shouldPromptNext(0, 0, true))
     }
 
+    @Test fun toggleDuringBufferingPauses() {
+        assertTrue(PlaybackLogic.pauseOnToggle(playWhenReady = true, isPlaying = true, ended = false))
+        // buffering after a seek or a stall: it will play on, so Select must pause straight away
+        assertTrue(PlaybackLogic.pauseOnToggle(playWhenReady = true, isPlaying = false, ended = false))
+        assertFalse(PlaybackLogic.pauseOnToggle(playWhenReady = false, isPlaying = false, ended = false))
+        assertFalse(PlaybackLogic.pauseOnToggle(playWhenReady = true, isPlaying = false, ended = true))
+    }
+
     @Test fun seekAndResume() {
         assertEquals(0L, PlaybackLogic.seek(5_000, -10_000, 100_000))
         assertEquals(100_000L, PlaybackLogic.seek(95_000, 10_000, 100_000))

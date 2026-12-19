@@ -67,6 +67,15 @@ object PlaybackLogic {
     fun shouldPromptNext(positionMs: Long, durationMs: Long, hasNext: Boolean): Boolean =
         hasNext && durationMs > 0 && durationMs - positionMs <= NEXT_PROMPT_BEFORE_END_MS
 
+    /**
+     * Play/pause (Select on the remote) pauses whenever playback is meant to be running, not only
+     * when frames are moving: while the player is buffering (a slow start, a seek, a stall)
+     * `isPlaying` is false even though it will play on, and treating that as "paused" made the
+     * first press a no-op that only showed the controls.
+     */
+    fun pauseOnToggle(playWhenReady: Boolean, isPlaying: Boolean, ended: Boolean): Boolean =
+        !ended && (isPlaying || playWhenReady)
+
     fun seek(positionMs: Long, deltaMs: Long, durationMs: Long): Long =
         max(0L, if (durationMs > 0) min(positionMs + deltaMs, durationMs) else positionMs + deltaMs)
 

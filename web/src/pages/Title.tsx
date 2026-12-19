@@ -25,6 +25,7 @@ import { TrailerModal } from '../components/TrailerModal';
 import { Skel } from '../components/Skeleton';
 import { useAuth } from '../lib/auth';
 import { fmtDuration, fmtLeft, fmtSeconds, plural, seasonNumberOf, yearRange } from '../lib/format';
+import { WatchedButton, useWatchedToggle } from '../components/WatchedButton';
 import { usePageTitle } from '../lib/usePageTitle';
 import { SCRIM_MAX, scrimForImage } from '../lib/artContrast';
 import { defaultVersion, editionName, groupByEdition, versionText } from '../lib/versions';
@@ -189,6 +190,8 @@ export default function Title() {
   const { data: t, isError, error } = useTitle(id);
   const { data: status } = useStatus();
   const watchedMut = useMarkWatched(id);
+  const { mutateAsync: sendWatched } = watchedMut;
+  const watchedUi = useWatchedToggle(!!t && (!!t.watched || (t.kind === 'movie' && (t.progress ?? 0) >= 0.95)), sendWatched);
   const watchlistMut = useToggleWatchlist();
   const favoriteMut = useToggleFavorite();
   const rateMut = useRate();
@@ -200,7 +203,6 @@ export default function Title() {
   const [seasonId, setSeasonId] = useState<string | null>(null);
   const [shown, setShown] = useState(PAGE);
   const [startOverride, setStartOverride] = useState<number | null>(null);
-  const [watched, setWatched] = useState<boolean | null>(null);
   const [pickedFile, setPickedFile] = useState<string | null>(null);
   const [trailer, setTrailer] = useState<Trailer | null>(null);
   const [trailerLoading, setTrailerLoading] = useState(false);
@@ -280,7 +282,6 @@ export default function Title() {
   const versions = t.versions ?? [];
   const multi = versions.length > 1;
   const fileId = multi ? (versions.some((v) => v.fileId === pickedFile) ? pickedFile : defaultVersion(versions)?.fileId) ?? null : null;
-  const isWatched = watched ?? (isMovie && (t.progress ?? 0) >= 0.95);
   const next = t.next;
   const playId = next?.id ?? t.id;
   const resumeLabel = next ? `${next.positionMs ? 'Resume' : 'Play'} ${next.code}` : (t.progress ?? 0) > 0 ? 'Resume' : 'Play';
@@ -289,11 +290,6 @@ export default function Title() {
     const q = await createQueue({ titleId: id, shuffle: true });
     const first = q.items[q.index];
     if (first) navigate(`/play/${first.id}?queue=${q.id}`, { state: { t0: performance.now() } });
-  };
-  const toggleWatched = () => {
-    const to = !isWatched;
-    setWatched(to);
-    watchedMut.mutate(to, { onError: () => setWatched(!to) });
   };
   const meta1 = [t.genres.slice(0, 3).join(', '), yearRange(t.firstAired, t.lastAired, t.year), t.seasonCount ? plural(t.seasonCount, 'season') : '', isMovie ? fmtDuration(t.runtimeMs) : '']
     .filter(Boolean)
@@ -363,14 +359,12 @@ export default function Title() {
         <CrewLine crew={t.crew ?? []} />
         {t.collection && <p className="tp-collection">Part of the <Link to={`/collections/${t.collection.id}`}>{t.collection.name}</Link></p>}
         {(t.kind === 'movie' || t.kind === 'show') && <LibraryRequestStrip titleId={t.id} enabled={!!reqStatus.data?.enabled} />}
+        <p className="tp-note" role="status" aria-live="polite">{watchedUi.note}</p>
         <div className="tp-actions">
           {t.playable && (
             <PlayLink id={playId} fileId={t.kind === 'show' ? null : fileId} className="btn btn-primary focusable"><IconPlay size={22} />{resumeLabel}</PlayLink>
           )}
-          <button type="button" className="btn focusable" onClick={toggleWatched} aria-pressed={isWatched}>
-            {isWatched && <IconCheck size={20} />}
-            {isWatched ? 'Watched' : 'Mark watched'}
-          </button>
+          <WatchedButton watched={watchedUi.watched} onClick={watchedUi.toggle} all={!isMovie} />
           <button type="button" className="btn btn-icon focusable" aria-pressed={!!t.inWatchlist} aria-label={t.inWatchlist ? 'On your watchlist' : 'Add to watchlist'} title={t.inWatchlist ? 'On your watchlist' : 'Watchlist'} onClick={() => watchlistMut.mutate({ id, on: !t.inWatchlist })}>
             {t.inWatchlist ? <IconCheck size={20} /> : <IconPlus size={20} />}
           </button>

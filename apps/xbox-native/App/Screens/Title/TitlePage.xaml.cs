@@ -125,7 +125,8 @@ namespace Tachyon.XboxNative.Titles
             }
             if (d.ReadyCount != null && d.EpisodeCount != null && d.ReadyCount > 0)
                 column.Children.Add(Parts.Text(d.ReadyCount + " ready to start instantly", 24, Parts.Accent));
-            if (!string.IsNullOrEmpty(actions.Message)) column.Children.Add(Parts.Text(actions.Message, 26, Parts.Accent));
+            var line = !string.IsNullOrEmpty(vm.Notice) ? vm.Notice : actions.Message;
+            if (!string.IsNullOrEmpty(line)) column.Children.Add(Parts.Text(line, 26, Parts.Accent));
             column.Children.Add(BuildButtons(d));
             if (d.Seasons.Count > 0) column.Children.Add(BuildSeasonChips(d));
             AddEpisodes(d);
@@ -197,13 +198,14 @@ namespace Tachyon.XboxNative.Titles
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 20, Padding = new Thickness(8, 20, 8, 20) };
             var playTarget = TitleLogic.PlayTarget(d);
             var movieLike = TitleLogic.IsMovieLike(d);
-            var watched = TitleLogic.IsWatched(d);
+            var watched = vm.WatchedOverride ?? TitleLogic.IsWatched(d);
 
             if (playTarget != null && d.Playable)
                 row.Children.Add(focus.Track(Parts.Primary(TitleLogic.HeroLabel(d.Next, "Play"), "Play", (s, e) => Play(playTarget, movieLike ? TitleLogic.FileToSend(d.Versions, pickedFile) : null), "play")));
 
-            if (movieLike) row.Children.Add(focus.Track(Parts.Toggle(watched ? "Watched" : "Mark watched", watched, (s, e) => { var _ = vm.ToggleWatchedAsync(d.Id, !watched); }, "watched")));
-            else row.Children.Add(focus.Track(Parts.Secondary("Mark all watched", (s, e) => { var _ = vm.ToggleWatchedAsync(d.Id, true); }, "watched")));
+            // Done at once, with a tick and a line above ("Marked as watched"); pressing again undoes it.
+            if (movieLike) row.Children.Add(focus.Track(Parts.Toggle(watched ? "✓ Watched" : "Mark watched", watched, (s, e) => { var _ = vm.ToggleWatchedAsync(d.Id, !watched); }, "watched")));
+            else row.Children.Add(focus.Track(Parts.Toggle(watched ? "✓ All watched" : "Mark all watched", watched, (s, e) => { var _ = vm.ToggleWatchedAsync(d.Id, !watched); }, "watched")));
 
             var onList = actions.InWatchlist == true;
             row.Children.Add(focus.Track(Parts.IconToggle(onList ? "Check" : "Plus", onList ? "Remove from watchlist" : "Add to watchlist", onList, (s, e) => { var _ = actions.ToggleWatchlistAsync(); }, "list")));
@@ -287,7 +289,7 @@ namespace Tachyon.XboxNative.Titles
             hit.Children.Add(words);
 
             var pills = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Margin = new Thickness(244, 4, 0, 0), Padding = new Thickness(0, 8, 0, 8) };
-            pills.Children.Add(focus.Track(Parts.Pill(ep.Watched ? "Watched" : "Mark watched", ep.Watched, (s, e) => { var _ = vm.ToggleWatchedAsync(ep.Id, !ep.Watched); }, "ep:" + ep.Id + ":watched")));
+            pills.Children.Add(focus.Track(Parts.Pill(ep.Watched ? "✓ Watched" : "Mark watched", ep.Watched, (s, e) => { var _ = vm.ToggleWatchedAsync(ep.Id, !ep.Watched); }, "ep:" + ep.Id + ":watched")));
             var loved = vm.Loved.Contains(ep.Id);
             pills.Children.Add(focus.Track(Parts.Pill(loved ? "♥ Loved" : "♡ Love", loved, (s, e) => { var _ = vm.ToggleLoveAsync(ep.Id); }, "ep:" + ep.Id + ":love")));
             vm.Ratings.TryGetValue(ep.Id, out var rating);

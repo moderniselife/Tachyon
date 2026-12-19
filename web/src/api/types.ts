@@ -116,6 +116,8 @@ export interface TitleDetail extends TitleCard {
   seasonCount: number | null;
   episodeCount: number | null;
   readyCount: number | null;
+  /** Watched by this profile: a film or episode played, a show or season with every episode. */
+  watched?: boolean;
   tags: string[];
   next: EpisodeCard | null;
   seasons: TitleCard[];

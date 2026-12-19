@@ -191,6 +191,10 @@ pub struct TitleDetail {
     /// On this profile's watchlist.
     #[serde(default)]
     pub in_watchlist: bool,
+    /// Watched by this profile: a film or episode that is marked played, a show or season whose
+    /// every episode is. (`progress` is empty once something is finished, so it can't say.)
+    #[serde(default)]
+    pub watched: bool,
     /// A favourite of this profile.
     #[serde(default)]
     pub favorite: bool,

@@ -296,6 +296,8 @@ namespace Tachyon.Core
         public TitleCard Next { get; set; }
         public List<TitleCard> Seasons { get; set; } = new List<TitleCard>();
         public bool InWatchlist { get; set; }
+        /// <summary>Watched by this profile: a film or episode played, a show or season with every episode (newer servers).</summary>
+        public bool Watched { get; set; }
         public bool Favorite { get; set; }
         public int? UserRating { get; set; }
         public double? Rating { get; set; }

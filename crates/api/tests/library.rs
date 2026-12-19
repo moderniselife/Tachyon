@@ -545,6 +545,28 @@ async fn smart_rules_are_evaluated_in_sql() {
         preview(&t, json!({"watched": "watched", "sort": "title"})).await,
         ["Breaking Bad", "Heat"]
     );
+    // the page itself says so, so the apps can show "Watched" with a tick after a reload
+    assert_eq!(
+        t.get(&format!("/titles/{}", w.heat.0)).await["watched"],
+        true
+    );
+    assert_eq!(t.get(&format!("/titles/{}", w.bb.0)).await["watched"], true);
+    assert_eq!(
+        t.get(&format!("/titles/{}", w.alien.0)).await["watched"],
+        false
+    );
+    t.send(
+        "DELETE",
+        &format!("/titles/{}/watched", w.bb_eps[0].0),
+        None,
+    )
+    .await;
+    assert_eq!(
+        t.get(&format!("/titles/{}", w.bb.0)).await["watched"],
+        false
+    );
+    t.send("POST", &format!("/titles/{}/watched", w.bb_eps[0].0), None)
+        .await;
     assert_eq!(
         preview(
             &t,

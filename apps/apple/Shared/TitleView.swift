@@ -17,6 +17,22 @@ final class TitleModel {
     var dislikeOverride: Bool?
     /// A one-line result to show (after marking the wrong language).
     var notice: String?
+    /// "Marked as watched": a short line above the buttons that goes by itself.
+    var watchedNote: String?
+    private var watchedNoteTask: Task<Void, Never>?
+
+    func say(_ text: String) {
+        watchedNote = text
+        watchedNoteTask?.cancel()
+        watchedNoteTask = Task {
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled { watchedNote = nil }
+        }
+    }
+
+    static func isWatched(_ d: TitleDetail, override: Bool?) -> Bool {
+        override ?? (d.watched || (d.kind == .movie && Format.clamp(d.card.progress) >= 0.95))
+    }
     /// The version picked on the title page; nil plays the server's default.
     var pickedFile: String?
     /// Seasons the library doesn't have (aired, or not out yet): requestable from the page.
@@ -234,14 +250,15 @@ final class TitleModel {
 
     func toggleWatched(id: String, app: AppModel) async {
         guard let client = app.client, let d = detail else { return }
-        let target = !(watchedOverride ?? (d.kind == .movie && Format.clamp(d.card.progress) >= 0.95))
+        let target = !Self.isWatched(d, override: watchedOverride)
         watchedOverride = target
+        say(target ? "Marked as watched" : "Marked as unwatched")
         do {
             try await client.setWatched(id: id, watched: target)
             app.refreshToken += 1
         } catch {
             watchedOverride = !target
-            self.error = error.localizedDescription
+            say("That didn't go through. Try again.")
         }
     }
 }
@@ -338,7 +355,7 @@ struct TitleView: View {
     }
 
     private func isWatched(_ d: TitleDetail) -> Bool {
-        model.watchedOverride ?? (d.kind == .movie && Format.clamp(d.card.progress) >= 0.95)
+        TitleModel.isWatched(d, override: model.watchedOverride)
     }
 
     private func factsLine(_ d: TitleDetail) -> String {
@@ -366,11 +383,21 @@ struct TitleView: View {
     }
 
     private func buttons(_ d: TitleDetail) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            buttonRow(d).padding(.vertical, 8).padding(.horizontal, 8)
+        VStack(alignment: .leading, spacing: 2) {
+            if let note = model.watchedNote {
+                Label(note, systemImage: "checkmark.circle.fill")
+                    .bodyText(Metrics.pick(14, tv: 24), weight: 600, style: .footnote)
+                    .foregroundStyle(Palette.soft)
+                    .transition(.opacity)
+                    .accessibilityAddTraits(.updatesFrequently)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                buttonRow(d).padding(.vertical, 8).padding(.horizontal, 8)
+            }
+            .scrollClipDisabled()
+            .padding(.horizontal, -8)
         }
-        .scrollClipDisabled()
-        .padding(.horizontal, -8)
+        .animation(.default, value: model.watchedNote)
     }
 
     /// Play and Mark watched; Watchlist, Favourite and Download as icons; the rest under More.
@@ -385,7 +412,7 @@ struct TitleView: View {
             Button {
                 Task { await model.toggleWatched(id: d.id, app: app) }
             } label: {
-                Label(isWatched(d) ? "Watched" : "Mark watched", systemImage: isWatched(d) ? "checkmark.circle.fill" : "checkmark")
+                Label(isWatched(d) ? (d.kind == .movie || d.kind == .episode ? "Watched" : "All watched") : (d.kind == .movie || d.kind == .episode ? "Mark watched" : "Mark all watched"), systemImage: isWatched(d) ? "checkmark.circle.fill" : "checkmark")
             }
             .buttonStyle(SecondaryButtonStyle())
             .accessibilityLabel(isWatched(d) ? "Watched. Mark as unwatched" : "Mark as watched")

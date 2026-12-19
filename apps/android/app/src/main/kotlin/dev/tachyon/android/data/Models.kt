@@ -114,6 +114,8 @@ data class TitleDetail(
     val meta: String = "",
     val progress: Double? = null,
     val playable: Boolean = true,
+    /** Watched by this profile (a film or episode played, a show or season with every episode). */
+    val watched: Boolean = false,
     val overview: String? = null,
     @Serializable(with = LenientRichBlocks::class) val overviewRich: List<RichBlock>? = null,
     val genres: List<String> = emptyList(),

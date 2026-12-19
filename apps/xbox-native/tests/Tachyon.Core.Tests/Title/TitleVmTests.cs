@@ -139,6 +139,33 @@ namespace Tachyon.Core.Tests.Title
         }
 
         [Fact]
+        public async Task Marking_watched_says_so_at_once_and_unmarking_too()
+        {
+            var server = Show().On("POST /titles/sh1/watched", "{}").On("DELETE /titles/sh1/watched", "{}");
+            var vm = new TitleVm(server.Api(), "sh1") { NoticeMs = 30 };
+            await vm.LoadAsync();
+            var seen = new List<string>();
+            vm.PropertyChanged += (s, a) => { if (a.PropertyName == nameof(TitleVm.Notice) && vm.Notice != null) seen.Add(vm.Notice); };
+            await vm.ToggleWatchedAsync("sh1", true);
+            Assert.Equal(new[] { "Marked as watched" }, seen);
+            await vm.ToggleWatchedAsync("sh1", false);
+            Assert.Equal(new[] { "Marked as watched", "Marked as unwatched" }, seen);
+            for (var i = 0; i < 50 && vm.Notice != null; i++) await Task.Delay(20);
+            Assert.Null(vm.Notice);
+        }
+
+        [Fact]
+        public async Task A_refused_mark_is_put_back_and_says_why()
+        {
+            var vm = new TitleVm(Show().Api(), "sh1") { NoticeMs = 30 }; // no route for the POST: refused
+            await vm.LoadAsync();
+            await vm.ToggleWatchedAsync("sh1", true);
+            Assert.Null(vm.WatchedOverride);
+            Assert.NotEqual("Marked as watched", vm.Notice);
+            Assert.False(string.IsNullOrEmpty(vm.Notice));
+        }
+
+        [Fact]
         public async Task Requesting_a_season_or_an_episode_sends_the_show_id_from_tmdb()
         {
             var server = Show().On("POST /requests", "{\"id\":\"r\",\"status\":\"pending\"}");

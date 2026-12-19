@@ -247,6 +247,7 @@ class TitleVm(private val app: AppContainer, val id: String) : ViewModel() {
         viewModelScope.launch {
             val d = loading { app.api.title(id) }
             detail = d
+            if (d is Load.Ok) watchedOverride = null
             if (d is Load.Ok) {
                 val t = d.value
                 when {
@@ -274,12 +275,40 @@ class TitleVm(private val app: AppContainer, val id: String) : ViewModel() {
         viewModelScope.launch { episodes = loading { app.api.children(s.id) } }
     }
 
+    /** What the Watched button shows until the page has been read again: it flips at once. */
+    var watchedOverride by mutableStateOf<Boolean?>(null)
+        private set
+    /** A short line under the title ("Marked as watched"); it goes by itself after a few seconds. */
+    var notice by mutableStateOf<String?>(null)
+        private set
+    private var noticeJob: Job? = null
+
+    private fun say(text: String) {
+        notice = text
+        noticeJob?.cancel()
+        noticeJob = viewModelScope.launch { delay(4000); notice = null }
+    }
+
+    private fun setEpisodes(target: String?, watched: Boolean) {
+        (episodes as? Load.Ok)?.let { ok -> episodes = Load.Ok(ok.value.map { if (target == null || it.id == target) it.copy(watched = watched) else it }) }
+    }
+
     fun toggleWatched(target: String, watched: Boolean) {
+        val wasOverride = watchedOverride
+        val before = episodes
+        // Show it first, then ask the server; put it back if the server says no.
+        if (target == id) { watchedOverride = watched; setEpisodes(null, watched) } else setEpisodes(target, watched)
+        say(if (watched) "Marked as watched" else "Marked as unwatched")
         viewModelScope.launch {
             watchedBusy = true
-            runCatching { app.api.setWatched(target, watched) }
+            val r = runCatching { app.api.setWatched(target, watched) }
             watchedBusy = false
-            refresh()
+            r.onFailure {
+                if (target == id) watchedOverride = wasOverride
+                episodes = before
+                say(friendly(it))
+            }
+            if (r.isSuccess) refresh()
         }
     }
 }

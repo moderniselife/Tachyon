@@ -47,7 +47,7 @@ namespace Tachyon.Core
 
         public static bool IsMovieLike(TitleDetail d) => d.Kind == "movie" || d.Kind == "episode";
 
-        public static bool IsWatched(TitleDetail d) => (d.Progress ?? 0.0) >= 0.9;
+        public static bool IsWatched(TitleDetail d) => d.Watched || (d.Progress ?? 0.0) >= 0.9;
 
         /// <summary>The season to show first: the one that has the next episode, else the first.</summary>
         public static TitleCard PickSeason(TitleDetail d, TitleCard current)

@@ -37,7 +37,7 @@ fun TitleScreen(app: dev.tachyon.android.AppContainer, vm: TitleVm, actions: Tit
     LoadView(vm.detail, onRetry = { vm.refresh() }) { d ->
         LaunchedEffect(d) { actions.sync(d) }
         TitleBody(
-            d, vm.episodes, vm.selectedSeason?.id, actions.inWatchlist, actions.favorite, actions.message,
+            vm.watchedOverride?.let { d.copy(watched = it) } ?: d, vm.episodes, vm.selectedSeason?.id, actions.inWatchlist, actions.favorite, vm.notice ?: actions.message,
             onPlay, onShuffle, onBack,
             onToggleWatched = vm::toggleWatched, onSelectSeason = vm::selectSeason,
             onToggleWatchlist = actions::toggleWatchlist, onToggleFavorite = actions::toggleFavorite,
@@ -190,7 +190,7 @@ internal fun TitleBody(
     LaunchedEffect(d.id) { if (tv) runCatching { focus.requestFocus() } }
     val playTarget = d.next?.id ?: d.id.takeIf { d.kind == "movie" || d.kind == "episode" }
     val isMovie = d.kind == "movie" || d.kind == "episode"
-    val watched = (d.progress ?: 0.0) >= 0.9
+    val watched = d.watched || (d.progress ?: 0.0) >= 0.9
 
     val screenH = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
     val inset = LocalTopInset.current
@@ -251,8 +251,10 @@ internal fun TitleBody(
                             TButton(TitleLogic.heroLabel(d.next, "Play"), { onPlay(playTarget, pickedFile) }, Modifier.focusRequester(focus), primary = true)
                         }
                         // Play and Mark watched; Watchlist, Favourite and Download as icons; the rest under More.
-                        if (isMovie) TButton(if (watched) "Watched" else "Mark watched", { onToggleWatched(d.id, !watched) }, selected = watched)
-                        else TButton("Mark all watched", { onToggleWatched(d.id, true) })
+                        // Done at once, with a tick and a line above ("Marked as watched"); pressing again undoes it.
+                        val tick: (@Composable () -> Unit)? = if (watched) ({ TIconGlyph(TIcon.Check, LocalAccent.current, 18.dp) }) else null
+                        if (isMovie) TButton(if (watched) "Watched" else "Mark watched", { onToggleWatched(d.id, !watched) }, selected = watched, leading = tick)
+                        else TButton(if (watched) "All watched" else "Mark all watched", { onToggleWatched(d.id, !watched) }, selected = watched, leading = tick)
                         val onList = inWatchlist == true
                         TIconButton(if (onList) TIcon.Check else TIcon.Plus, if (onList) "Remove from watchlist" else "Add to watchlist", { onToggleWatchlist() }, selected = onList)
                         TIconButton(if (favorite == true) TIcon.HeartFilled else TIcon.Heart, if (favorite == true) "Loved. Remove the heart" else "Love this", { onToggleFavorite() }, selected = favorite == true)
@@ -358,7 +360,7 @@ fun EpisodeRow(
     val pills: @Composable () -> Unit = {
         Row(Modifier.padding(top = if (tv) 2.dp else 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (onDownload != null) onDownload()
-            SmallPill(if (ep.watched) "Watched" else "Mark watched", ep.watched, onToggle)
+            SmallPill(if (ep.watched) "✓ Watched" else "Mark watched", ep.watched, onToggle)
             if (onLove != null) SmallPill(if (loved) "♥ Loved" else "♡ Love", loved, onLove)
             if (onRate != null) SmallPill(if (stars > 0) "★".repeat(stars) else "☆ Rate", stars > 0, onRate)
         }

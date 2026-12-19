@@ -51,7 +51,7 @@ fun PhotosScreen(vm: PagedListVm<PhotoCard>, onOpen: (Int) -> Unit) {
     val state = rememberGridPaging(vm::loadMore, vm.items.size)
     val headers = remember(vm.items) { PhotoLogic.headers(vm.items) }
     LazyVerticalGrid(
-        state = state, columns = GridCells.Adaptive(if (tv) 120.dp else 104.dp), modifier = Modifier.fillMaxSize(),
+        state = state, columns = GridCells.Adaptive(if (tv) 120.dp else 104.dp), modifier = Modifier.fillMaxSize().holdSides(),
         contentPadding = PaddingValues(start = pad, end = pad, top = 12.dp, bottom = 32.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -124,7 +124,7 @@ fun BooksScreen(app: AppContainer, libraryId: String, onOpen: (BookCard) -> Unit
     val picks: PicksVm = viewModel(key = "book-picks-$libraryId", factory = VmFactory { PicksVm(app, libraryId, books = true) })
     val state = rememberGridPaging(vm::loadMore, vm.items.size)
     LazyVerticalGrid(
-        state = state, columns = GridCells.Adaptive(if (tv) 110.dp else 108.dp), modifier = Modifier.fillMaxSize(),
+        state = state, columns = GridCells.Adaptive(if (tv) 110.dp else 108.dp), modifier = Modifier.fillMaxSize().holdSides(),
         contentPadding = PaddingValues(start = pad, end = pad, top = 12.dp, bottom = 32.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -137,7 +137,7 @@ fun BooksScreen(app: AppContainer, libraryId: String, onOpen: (BookCard) -> Unit
         if (kind == null) item(span = { GridItemSpan(maxLineSpan) }) { BookPicksSection(picks, onOpen) }
         itemsIndexed(vm.items, key = { _, b -> b.id }) { _, b ->
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                ArtBox(b.art, b.title, ArtKind.Poster, Modifier.fillMaxWidth().aspectRatio(2f / 3f).tvClickable(10f, tv) { onOpen(b) }, corner = 10.dp, titleSize = 14) {
+                ArtBox(b.art, b.title, ArtKind.Poster, Modifier.fillMaxWidth().aspectRatio(2f / 3f).rememberFocus(focusKey("book", b.id)).tvClickable(10f, tv) { onOpen(b) }, corner = 10.dp, titleSize = 14) {
                     b.progress?.takeIf { it > 0 && !b.finished }?.let { ProgressBar(it.toFloat(), Modifier.align(Alignment.BottomCenter)) }
                 }
                 Text(b.title, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -187,7 +187,7 @@ fun YouTubeScreen(vm: YouTubeVm, header: @Composable () -> Unit, onPlay: (String
     Column(Modifier.fillMaxSize()) {
     if (!tv) header()
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(if (tv) 260.dp else 300.dp), modifier = Modifier.fillMaxSize(),
+        columns = GridCells.Adaptive(if (tv) 260.dp else 300.dp), modifier = Modifier.fillMaxSize().holdSides(),
         contentPadding = PaddingValues(start = pad, end = pad, top = 0.dp, bottom = 32.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
@@ -231,7 +231,7 @@ fun YouTubeScreen(vm: YouTubeVm, header: @Composable () -> Unit, onPlay: (String
                     if (d.`continue`.isNotEmpty()) {
                         full { Text("Continue watching", fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 20.sp) }
                         full {
-                            LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(FocusRoom)) {
+                            LazyRow(Modifier.holdSides(), horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(FocusRoom)) {
                                 items(d.`continue`, key = { it.id }) { YouTubeCard(it, { onPlay(it.id) }, Modifier.width(if (tv) 240.dp else 240.dp)) }
                             }
                         }
@@ -270,7 +270,7 @@ fun YouTubeChannelScreen(vm: YouTubeChannelVm, onPlay: (String) -> Unit) {
     val pad = screenPad()
     LoadView(vm.page, vm::refresh) { p ->
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(if (tv) 260.dp else 300.dp), modifier = Modifier.fillMaxSize(),
+            columns = GridCells.Adaptive(if (tv) 260.dp else 300.dp), modifier = Modifier.fillMaxSize().holdSides(),
             contentPadding = PaddingValues(start = pad, end = pad, top = 16.dp, bottom = 32.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {

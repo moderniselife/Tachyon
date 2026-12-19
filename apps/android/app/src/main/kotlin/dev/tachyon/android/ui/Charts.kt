@@ -36,7 +36,7 @@ fun ChartRow(chart: Chart, actions: ChartActions, onSeeAll: (() -> Unit)? = null
     val tv = LocalIsTv.current
     val pad = if (tv) 48.dp else 20.dp
     Section(chart.name, onTitle = onSeeAll) {
-        LazyRow(Modifier.focusGroup(), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        LazyRow(Modifier.holdSides(), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             items(chart.items, key = { "${it.rank}-${it.mediaType}-${it.tmdbId}" }) { item ->
                 ChartCard(item) { if (item.titleId != null) actions.openTitle(item.titleId) else actions.openTmdb(item.mediaType, item.tmdbId) }
             }
@@ -68,7 +68,7 @@ private fun ChartCard(item: ChartItem, onClick: () -> Unit) {
     val h = w * 1.5f
     Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.height(h)) {
         RankNumeral(item.rank, h, Modifier.offset(x = 0.dp).padding(end = 0.dp))
-        Box(Modifier.offset(x = -(w * if (item.rank >= 10) 0.05f else 0.18f)).width(w).aspectRatio(2f / 3f).tvClickable(8f, tv, onClick).clip(RoundedCornerShape(8.dp)).background(TColors.Fill1)) {
+        Box(Modifier.offset(x = -(w * if (item.rank >= 10) 0.05f else 0.18f)).width(w).aspectRatio(2f / 3f).rememberFocus("chart/${item.rank}-${item.mediaType}-${item.tmdbId}").tvClickable(8f, tv, onClick).clip(RoundedCornerShape(8.dp)).background(TColors.Fill1)) {
             item.poster?.let { AsyncImage(model = it, contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
             if (item.titleId == null) {
                 Text(

@@ -227,7 +227,7 @@ private fun PeopleRow(title: String, people: List<TmdbPerson>) {
     val tv = LocalIsTv.current
     Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(title, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-        LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = FocusRoom, vertical = FocusRoom)) {
+        LazyRow(Modifier.holdSides(), horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = FocusRoom, vertical = FocusRoom)) {
             items(people) { p ->
                 val sub = listOfNotNull(p.character, p.job).firstOrNull { it.isNotBlank() }
                 // A TV can only scroll a row whose items take focus.
@@ -254,7 +254,7 @@ private fun MoreLikeThis(items: List<TmdbMore>, onOpenTitle: (String) -> Unit, o
     val w = if (tv) 110.dp else 104.dp
     Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("More like this", fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-        LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = FocusRoom, vertical = FocusRoom)) {
+        LazyRow(Modifier.holdSides(), horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = FocusRoom, vertical = FocusRoom)) {
             items(items, key = { "${it.mediaType}-${it.tmdbId}" }) { m ->
                 Column(Modifier.width(w), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     RemoteImage(

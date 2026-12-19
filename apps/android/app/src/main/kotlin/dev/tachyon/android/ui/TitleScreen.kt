@@ -313,7 +313,7 @@ internal fun TitleBody(
                         )
                     }
 
-                    if (d.seasons.isNotEmpty()) LazyRow(Modifier.focusGroup().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = FocusRoom, vertical = FocusRoom)) {
+                    if (d.seasons.isNotEmpty()) LazyRow(Modifier.holdSides().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = FocusRoom, vertical = FocusRoom)) {
                         items(d.seasons, key = { it.id }) { s -> Chip(s.title, selectedSeasonId == s.id) { onSelectSeason(s) } }
                     }
                     when (val eps = episodes) {

@@ -29,7 +29,8 @@ function overlap(a0: number, a1: number, b0: number, b1: number): number {
 /**
  * Pick the index of the best candidate in `dir` from `from`, or -1.
  * Candidates must lie in the half-plane of the direction (by centre, and not behind the
- * leading edge). Score = distance along the axis + a heavy penalty for cross-axis drift,
+ * leading edge). Left and Right only consider candidates that share part of the source's row.
+ * Score = distance along the axis + a heavy penalty for cross-axis drift,
  * with a bonus for candidates that overlap the source on the cross axis (same row/column).
  */
 export function pickNext(from: Box, dir: Dir, candidates: Box[]): number {
@@ -52,6 +53,9 @@ export function pickNext(from: Box, dir: Dir, candidates: Box[]): number {
         ahead = cy(c) < cy(from) && c.top < from.top + 1;
     }
     if (!ahead) return;
+    // Sideways stays in its row: a card with nothing beside it keeps focus (the end of a row must
+    // not jump to the profile icon at the top of the screen).
+    if (horizontal && overlap(from.top, from.bottom, c.top, c.bottom) <= 0) return;
     const primary = horizontal
       ? gap(from.left, from.right, c.left, c.right)
       : gap(from.top, from.bottom, c.top, c.bottom);

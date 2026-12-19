@@ -137,6 +137,9 @@ namespace Tachyon.XboxNative.Player
             KeyDown += OnKeyDown;
             PreviewKeyDown += (s, e) =>
             {
+                // remember whether this key found the controls hidden, and end a wind-back run on any key but Left/Right
+                keyFoundControlsHidden = !controls.Visible;
+                if (Horizontal(e.Key) == 0) seekRunAt = -1;
                 Poke();
                 // on a PC the Space bar plays and pauses whatever has the focus (a focused button would take it)
                 if (engine != null && !PlayerSheet.IsOpen && status.Visibility != Visibility.Visible && restarting.Visibility != Visibility.Visible && PcInput.SpaceTogglesPlayback(e))
@@ -636,6 +639,9 @@ namespace Tachyon.XboxNative.Player
                 || k == VirtualKey.GamepadLeftThumbstickUp || k == VirtualKey.GamepadLeftThumbstickDown;
         }
 
+        bool keyFoundControlsHidden;
+        long seekRunAt = -1;
+
         void OnKeyDown(object sender, KeyRoutedEventArgs e)
         {
             if (engine == null || PlayerSheet.IsOpen) return;
@@ -660,6 +666,16 @@ namespace Tachyon.XboxNative.Player
                 case VirtualKey.F:
                 case VirtualKey.F11:
                     ToggleFullScreen(); e.Handled = true; return;
+            }
+
+            // winding: after a Left/Right skip, every further Left/Right (tapped or held) keeps skipping while the bar
+            // shows, instead of moving focus between the buttons; Up/Down/Select and 3 s of quiet end it
+            var wind = Horizontal(k);
+            var nowMs = clock.ElapsedMilliseconds;
+            if (wind != 0 && (keyFoundControlsHidden || (seekRunAt >= 0 && nowMs - seekRunAt < 3000)))
+            {
+                seekRunAt = nowMs;
+                Seek(wind * 10_000); e.Handled = true; return;
             }
 
             if (onPage || !controls.Visible)

@@ -235,6 +235,9 @@ fun TButton(
     val surface = if (primary) Modifier.clip(shape).background(TColors.Text) else Modifier.glass(shape, if (selected) GlassWeight.Thin else GlassWeight.Regular)
     Row(
         modifier
+            // As tall as an icon button on a TV: a button in a row with shorter neighbours has the taller
+            // ones "below" it, and the D-pad's Down went sideways to them instead of down the page.
+            .then(if (tv) Modifier.heightIn(min = 52.dp) else Modifier)
             .tvClickable(999f, tv) { if (enabled) onClick() }
             .then(surface)
             .then(if (selected) Modifier.background(accent.copy(alpha = 0.22f), shape) else Modifier)

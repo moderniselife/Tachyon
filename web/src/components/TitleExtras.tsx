@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { mediaUrl } from '../api/client';
 import type { Credit, ExternalRatings, TitleCard, TitleFacts } from '../api/types';
+import { useSettings } from '../lib/settings';
 import { factRows } from '../lib/titleFacts';
 import { PosterCard, Row } from './Cards';
 
@@ -17,7 +18,9 @@ function CastCard({ c }: { c: Credit }) {
       {(c.character || c.job) && <span className="cast-role">{c.character ?? c.job}</span>}
     </>
   );
-  return c.personId ? <Link to={`/people/${c.personId}`} className="cast-card focusable">{body}</Link> : <div className="cast-card">{body}</div>;
+  const { mode } = useSettings();
+  // On a TV every card takes focus, so Down can always reach the row and the page scrolls to it.
+  return c.personId ? <Link to={`/people/${c.personId}`} className="cast-card focusable">{body}</Link> : <div className="cast-card focusable" tabIndex={mode === 'tv' ? 0 : undefined}>{body}</div>;
 }
 
 /** Billed cast, each linking to their page. */
@@ -80,14 +83,18 @@ export function RatingsBar({ ratings }: { ratings?: ExternalRatings }) {
 
 /** The "About" block: status, networks, studios, languages, countries and the IMDb link. */
 export function FactsBlock({ facts }: { facts?: TitleFacts }) {
+  const { mode } = useSettings();
   const rows = factRows(facts);
   if (rows.length === 0) return null;
+  // On a TV each line takes focus: Down with nothing focusable below the buttons went nowhere, so the
+  // page never scrolled to About. Elsewhere the page scrolls by itself and static text isn't a tab stop.
+  const stop = mode === 'tv' ? { tabIndex: 0, className: 'about-stop focusable' } : {};
   return (
     <section className="about" aria-labelledby="about-title">
       <h2 id="about-title" className="row-title">About</h2>
       <dl className="about-list">
         {rows.map((r) => (
-          <div key={r.label}>
+          <div key={r.label} {...stop}>
             <dt>{r.label}</dt>
             <dd>{r.href ? <a href={r.href} target="_blank" rel="noopener noreferrer" className="focusable">{r.value}</a> : r.value}</dd>
           </div>

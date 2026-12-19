@@ -303,6 +303,8 @@ namespace Tachyon.Core
         /// <summary>Every available copy of a movie or episode, best first.</summary>
         public List<TitleVersion> Versions { get; set; } = new List<TitleVersion>();
         public TitleFacts Facts { get; set; } = new TitleFacts();
+        /// <summary>Age rating per country (PG-13, TV-MA...); empty on an older server or when there is none.</summary>
+        public Dictionary<string, string> Certifications { get; set; } = new Dictionary<string, string>();
     }
 
     /// <summary>One page of a cursor-paged list; NextCursor is null on the last page.</summary>

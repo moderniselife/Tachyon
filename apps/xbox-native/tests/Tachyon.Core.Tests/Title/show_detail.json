@@ -4,5 +4,6 @@
  "next":{"id":"e3","kind":"episode","title":"In Perpetuity","seasonNumber":2,"episodeNumber":1,"code":"S02 E01","positionMs":120000,"durationMs":3000000,"art":{"bg":"#000000","ink":"#ffffff"}},
  "seasons":[{"id":"s1","kind":"season","title":"Season 1","number":1,"art":{"bg":"#111111","ink":"#ffffff"}},{"id":"s2","kind":"season","title":"Season 2","number":2,"art":{"bg":"#111111","ink":"#ffffff"}}],
  "ratings":{"tmdb":8.4,"rottenTomatoes":96},
+ "certifications":{"US":"TV-MA","GB":"15"},
  "facts":{"tagline":"Split your work and life.","status":"Returning Series","networks":["Apple TV+"],"originalLanguage":"en","spokenLanguages":["en","fr"],"countries":["US"],"imdbId":"tt11280740","tmdbId":95396},
  "futureField":{"x":1}}

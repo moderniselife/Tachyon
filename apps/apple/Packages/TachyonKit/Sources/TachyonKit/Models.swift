@@ -318,10 +318,12 @@ public struct TitleDetail: Decodable, Hashable, Sendable {
     public let versions: [Version]
     /// Status, networks, studios, languages, countries and IMDb id; nil on an older server.
     public let facts: TitleFacts?
+    /// Age rating per country (PG-13, TV-MA...); empty on an older server or when there is none.
+    public let certifications: [String: String]
 
     private enum Keys: String, CodingKey {
         case overview, overviewRich, genres, runtimeMs, firstAired, lastAired, seasonCount, episodeCount, readyCount, tags, next, seasons
-        case inWatchlist, favorite, userRating, rating, ratings, versions, facts
+        case inWatchlist, favorite, userRating, rating, ratings, versions, facts, certifications
     }
 
     public init(from decoder: Decoder) throws {
@@ -346,6 +348,12 @@ public struct TitleDetail: Decodable, Hashable, Sendable {
         ratings = (try? c.decodeIfPresent(ExternalRatings.self, forKey: .ratings)) ?? nil
         versions = ((try? c.decodeIfPresent([Version].self, forKey: .versions)) ?? nil) ?? []
         facts = (try? c.decodeIfPresent(TitleFacts.self, forKey: .facts)) ?? nil
+        certifications = ((try? c.decodeIfPresent([String: String].self, forKey: .certifications)) ?? nil) ?? [:]
+    }
+
+    /// The age rating to show: this person's country's, else the US one, else any.
+    public func certification(region: String?) -> String? {
+        Certification.pick(certifications, region: region)
     }
 
     public var id: String { card.id }

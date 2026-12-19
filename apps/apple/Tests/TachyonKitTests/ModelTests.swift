@@ -66,6 +66,17 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(d.next?.id, "e5")
     }
 
+    func testTitleDetailAgeRating() throws {
+        let plain = try decode(TitleDetail.self, Fixtures.titleDetail)
+        XCTAssertTrue(plain.certifications.isEmpty)
+        XCTAssertNil(plain.certification(region: "AU"))
+        let json = Fixtures.titleDetail.replacingOccurrences(of: "\"title\":\"The Office\"", with: "\"title\":\"The Office\",\"certifications\":{\"GB\":\"15\",\"US\":\"TV-14\",\"DE\":\"\"}")
+        let d = try decode(TitleDetail.self, json)
+        XCTAssertEqual(d.certification(region: "GB"), "15")
+        XCTAssertEqual(d.certification(region: "AU"), "TV-14")
+        XCTAssertEqual(d.certification(region: nil), "TV-14")
+    }
+
     func testChildrenMixedKinds() throws {
         let kids = try decode([MediaCard].self, Fixtures.children)
         XCTAssertNotNil(kids[0].episode)

@@ -47,6 +47,14 @@ class TmdbTest {
         assertEquals(TitleFacts(), t.facts)
     }
 
+    @Test fun aLibraryTitleDecodesItsAgeRatingAndWorksWithoutOne() {
+        val withCert = json.decodeFromString(dev.tachyon.android.data.TitleDetail.serializer(), """{"id":"1","title":"Heat","certifications":{"US":"R","GB":"18"}}""")
+        assertEquals("R", TmdbLogic.certification(withCert.certifications, "AU"))
+        assertEquals("18", TmdbLogic.certification(withCert.certifications, "GB"))
+        val without = json.decodeFromString(dev.tachyon.android.data.TitleDetail.serializer(), """{"id":"1","title":"Heat"}""")
+        assertNull(TmdbLogic.certification(without.certifications))
+    }
+
     @Test fun libraryHitCarriesTitleId() {
         val t = json.decodeFromString(TmdbTitle.serializer(), """{"mediaType":"movie","tmdbId":603,"titleId":"m77","title":"The Matrix"}""")
         assertEquals("m77", t.titleId)

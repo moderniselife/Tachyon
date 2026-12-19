@@ -118,11 +118,13 @@ namespace Tachyon.Core
         /// <summary>"10 episodes", "1 episode".</summary>
         public static string Episodes(int n) => n + (n == 1 ? " episode" : " episodes");
 
-        /// <summary>The line under the title: year, runtime, seasons, episodes, up to three genres.</summary>
+        /// <summary>The line under the title: year, age rating, runtime, seasons, episodes, up to three genres.</summary>
         public static string MetaLine(TitleDetail d)
         {
             var parts = new List<string>();
             if (d.Year != null) parts.Add(d.Year.Value.ToString(CultureInfo.InvariantCulture));
+            var cert = Certification(d.Certifications);
+            if (cert != null) parts.Add(cert);
             var rt = Runtime(d.RuntimeMs);
             if (rt != null) parts.Add(rt);
             if (d.SeasonCount != null) parts.Add(Seasons(d.SeasonCount.Value));

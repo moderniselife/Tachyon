@@ -284,6 +284,23 @@ struct PlayerScreen: View {
             }
             if !controller.subtitleOptions.isEmpty || !controller.externalSubtitles.isEmpty || controller.subtitlesEnabled {
                 Menu {
+                    if controller.selectedExternal != nil {
+                        // Subtitles out of step with the picture: move them (first, so they're right there after picking a track).
+                        Section("Timing: \(SubtitleTiming.label(controller.subtitleOffsetMs))") {
+                            Button { controller.nudgeSubtitles(by: -SubtitleTiming.step) } label: {
+                                Label("Show earlier", systemImage: "backward")
+                            }
+                            Button { controller.nudgeSubtitles(by: SubtitleTiming.step) } label: {
+                                Label("Show later", systemImage: "forward")
+                            }
+                            if controller.subtitleOffsetMs != 0 {
+                                Button { controller.nudgeSubtitles(by: 0) } label: {
+                                    Label("Reset timing", systemImage: "arrow.uturn.backward")
+                                }
+                            }
+                        }
+                        Divider()
+                    }
                     Button {
                         controller.selectSubtitle(nil)
                         controller.selectExternalSubtitle(nil)
@@ -304,22 +321,6 @@ struct PlayerScreen: View {
                                 controller.selectExternalSubtitle(i)
                             } label: {
                                 Label(track.displayName, systemImage: controller.selectedExternal == i ? "checkmark" : "")
-                            }
-                        }
-                    }
-                    if controller.selectedExternal != nil {
-                        // Subtitles out of step with the picture: move them.
-                        Section("Timing: \(SubtitleTiming.label(controller.subtitleOffsetMs))") {
-                            Button { controller.nudgeSubtitles(by: -SubtitleTiming.step) } label: {
-                                Label("Show earlier", systemImage: "backward")
-                            }
-                            Button { controller.nudgeSubtitles(by: SubtitleTiming.step) } label: {
-                                Label("Show later", systemImage: "forward")
-                            }
-                            if controller.subtitleOffsetMs != 0 {
-                                Button { controller.nudgeSubtitles(by: 0) } label: {
-                                    Label("Reset timing", systemImage: "arrow.uturn.backward")
-                                }
                             }
                         }
                     }

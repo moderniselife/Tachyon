@@ -91,7 +91,7 @@ private fun PlayerBody(vm: PlayerVm, onExit: () -> Unit) {
     }
 }
 
-private data class MenuOption(val label: String, val selected: Boolean, val onSelect: () -> Unit)
+private data class MenuOption(val label: String, val selected: Boolean, val keepOpen: Boolean = false, val onSelect: () -> Unit)
 
 private enum class Skip { None, Intro, Credits }
 
@@ -617,7 +617,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                             val o = opts[i]
                             Row(
                                 Modifier.fillMaxWidth().then(if (o.selected || (i == 0 && opts.none { it.selected })) Modifier.focusRequester(first) else Modifier)
-                                    .tvClickable(14f, tv) { menu = Menu.None; o.onSelect(); poke() }
+                                    .tvClickable(14f, tv) { if (!o.keepOpen) menu = Menu.None; o.onSelect(); poke() }
                                     .clip(RoundedCornerShape(14.dp)).background(if (o.selected) accent.copy(alpha = 0.25f) else TColors.Fill).padding(horizontal = 12.dp, vertical = 10.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
@@ -852,13 +852,17 @@ private fun subtitleOptions(
             vm.reload(subtitleIndex = t.index, startMs = player.currentPosition)
         }
     }
-    // a sideloaded WebVTT track is showing: its timing can be moved
+    // a sideloaded WebVTT track is showing: its timing can be moved. These sit at the top, so they're
+    // right there after picking a track instead of at the end of a long list.
     if (anySelected && session.subtitles.isNotEmpty()) {
-        out += MenuOption("Show subtitles earlier (now ${SubtitleTiming.label(offset)})", false) { onNudge(-SubtitleTiming.STEP) }
-        out += MenuOption("Show subtitles later", false) { onNudge(SubtitleTiming.STEP) }
-        if (offset != 0) out += MenuOption("Reset subtitle timing", false) { onNudge(0) }
+        val timing = mutableListOf(
+            MenuOption("Show subtitles earlier (now ${SubtitleTiming.label(offset)})", false, keepOpen = true) { onNudge(-SubtitleTiming.STEP) },
+            MenuOption("Show subtitles later", false, keepOpen = true) { onNudge(SubtitleTiming.STEP) },
+        )
+        if (offset != 0) timing += MenuOption("Reset subtitle timing", false) { onNudge(0) }
+        out.addAll(0, timing)
     }
-    if (vm.subtitlesEnabled) out += MenuOption("Find subtitles\u2026", false, onFind)
+    if (vm.subtitlesEnabled) out += MenuOption("Find subtitles\u2026", false) { onFind() }
     return out
 }
 

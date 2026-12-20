@@ -57,6 +57,9 @@
 .card-meta { display: flex; justify-content: space-between; gap: 8px; font-size: 13.5px; color: var(--ink-2); min-height: 20px; white-space: nowrap; }
 
 .card-poster { width: var(--poster-w); }
+/* Press and hold on a phone adds the title (lib/holdToAdd.ts): no browser link menu, no text selection, no image drag. */
+.card-poster, .card-poster * { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.card-poster img { -webkit-user-drag: none; }
 .card-poster .card-art { aspect-ratio: 2 / 3; border-radius: var(--r-poster); padding: 12px; }
 .card-poster .card-art-title { font-size: 18px; }
 .card-poster.has-caption { gap: 8px; }

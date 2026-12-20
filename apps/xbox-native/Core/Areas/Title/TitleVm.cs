@@ -27,6 +27,9 @@ namespace Tachyon.Core
         TitleEpisodeRef requestingEpisode;
         string requestError;
         bool watchedBusy;
+        bool? watchedOverride;
+        string notice;
+        int noticeVersion;
         int marksVersion, requestsVersion;
 
         public TitleVm(ApiClient api, string id)
@@ -65,6 +68,21 @@ namespace Tachyon.Core
         public int RequestsVersion { get => requestsVersion; private set => Set(ref requestsVersion, value, "Requests"); }
 
         public bool WatchedBusy { get => watchedBusy; private set => Set(ref watchedBusy, value); }
+        /// <summary>What the page's own Watched button shows until the page is read again: it flips at once.</summary>
+        public bool? WatchedOverride { get => watchedOverride; private set => Set(ref watchedOverride, value); }
+        /// <summary>A short line above the buttons ("Marked as watched"); it clears itself after a few seconds.</summary>
+        public string Notice { get => notice; private set => Set(ref notice, value); }
+
+        async Task SayAsync(string text)
+        {
+            var mine = ++noticeVersion;
+            Notice = text;
+            await Task.Delay(NoticeMs);
+            if (mine == noticeVersion) Notice = null;
+        }
+
+        /// <summary>How long the line stays (tests make it short).</summary>
+        public int NoticeMs { get; set; } = 4000;
 
         // ---- loading ----
 
@@ -249,11 +267,29 @@ namespace Tachyon.Core
 
         public async Task ToggleWatchedAsync(string target, bool watched)
         {
+            // Show it first, then ask the server; put it back if the server says no.
+            var before = Episodes.Select(e => e.Watched).ToList();
+            var wasOverride = WatchedOverride;
+            var all = target == Id;
+            if (all) WatchedOverride = watched;
+            var shown = Episodes.ToList();
+            foreach (var e in shown) if (all || e.Id == target) e.Watched = watched;
+            Episodes = shown;
+            var announced = SayAsync(watched ? "Marked as watched" : "Marked as unwatched");
             WatchedBusy = true;
+            var failed = false;
             try { await api.TitleSetWatchedAsync(target, watched); }
-            catch (Exception) { /* the refresh below shows what is true */ }
+            catch (Exception ex)
+            {
+                failed = true;
+                if (all) WatchedOverride = wasOverride;
+                var back = Episodes.ToList();
+                for (var i = 0; i < back.Count && i < before.Count; i++) back[i].Watched = before[i];
+                Episodes = back;
+                var ignored = SayAsync(Friendly.Message(ex));
+            }
             WatchedBusy = false;
-            await RefreshAsync();
+            if (!failed) { await RefreshAsync(); WatchedOverride = null; }
         }
     }
 }

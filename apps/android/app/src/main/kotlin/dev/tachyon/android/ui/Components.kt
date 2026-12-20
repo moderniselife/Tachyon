@@ -258,7 +258,7 @@ fun TButton(
 enum class TIcon { Plus, Check, Heart, HeartFilled, ThumbDown, ThumbDownFilled, Download, More }
 
 @Composable
-private fun TIconGlyph(icon: TIcon, color: Color, size: Dp) {
+internal fun TIconGlyph(icon: TIcon, color: Color, size: Dp) {
     androidx.compose.foundation.Canvas(Modifier.size(size)) {
         val w = this.size.width
         val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = w * 0.09f, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)

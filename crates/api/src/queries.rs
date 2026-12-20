@@ -865,6 +865,24 @@ impl Q<'_> {
             }
         };
         let (in_watchlist, favorite, user_rating) = self.user_state(id, profile).await?;
+        let watched = match card.kind {
+            Kind::Show | Kind::Season => {
+                // Every episode in the tree is played (and there is at least one).
+                let (total, played): (i64, i64) = sqlx::query_as(
+                    "WITH RECURSIVE d AS (SELECT id, kind FROM titles WHERE id = $1
+                                          UNION ALL SELECT t.id, t.kind FROM titles t JOIN d ON t.parent_id = d.id)
+                     SELECT count(*), count(*) FILTER (WHERE w.played)
+                     FROM d LEFT JOIN watch_state w ON w.profile_id = $2 AND w.title_id = d.id
+                     WHERE d.kind = 'episode'",
+                )
+                .bind(id.0)
+                .bind(profile.0)
+                .fetch_one(self.pool)
+                .await?;
+                total > 0 && played == total
+            }
+            _ => r.played == Some(true),
+        };
         let (versions, more_versions) = if matches!(card.kind, Kind::Movie | Kind::Episode) {
             VersionDto::split(
                 &tachyon_catalog::versions_with_hidden(self.pool, &[id.0])
@@ -901,6 +919,7 @@ impl Q<'_> {
             versions,
             more_versions,
             in_watchlist,
+            watched,
             favorite,
             user_rating,
             rating: meta.get("rating").and_then(Value::as_f64),

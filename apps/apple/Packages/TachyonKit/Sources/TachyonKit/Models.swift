@@ -309,6 +309,8 @@ public struct TitleDetail: Decodable, Hashable, Sendable {
     public let next: EpisodeCard?
     public let seasons: [TitleCard]
     public let inWatchlist: Bool
+    /// Watched by this profile: a film or episode played, a show or season with every episode.
+    public let watched: Bool
     public let favorite: Bool
     public let userRating: Int?
     public let rating: Double?
@@ -323,7 +325,7 @@ public struct TitleDetail: Decodable, Hashable, Sendable {
 
     private enum Keys: String, CodingKey {
         case overview, overviewRich, genres, runtimeMs, firstAired, lastAired, seasonCount, episodeCount, readyCount, tags, next, seasons
-        case inWatchlist, favorite, userRating, rating, ratings, versions, facts, certifications
+        case inWatchlist, watched, favorite, userRating, rating, ratings, versions, facts, certifications
     }
 
     public init(from decoder: Decoder) throws {
@@ -342,6 +344,7 @@ public struct TitleDetail: Decodable, Hashable, Sendable {
         next = try c.decodeIfPresent(EpisodeCard.self, forKey: .next)
         seasons = try c.decodeIfPresent([TitleCard].self, forKey: .seasons) ?? []
         inWatchlist = try c.decodeIfPresent(Bool.self, forKey: .inWatchlist) ?? false
+        watched = try c.decodeIfPresent(Bool.self, forKey: .watched) ?? false
         favorite = try c.decodeIfPresent(Bool.self, forKey: .favorite) ?? false
         userRating = try c.decodeIfPresent(Int.self, forKey: .userRating)
         rating = try c.decodeIfPresent(Double.self, forKey: .rating)

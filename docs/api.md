@@ -169,6 +169,7 @@ interface TitleDetail extends TitleCard {
   next: EpisodeCard | null;
   seasons: TitleCard[];          // for shows; [] otherwise
   inWatchlist: boolean;
+  watched: boolean;       // a film or episode that is played, a show or season with every episode played
   favorite: boolean;
   userRating: number | null;     // this profile's 1..10
   rating: number | null;         // community rating (TMDB)

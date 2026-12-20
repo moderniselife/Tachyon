@@ -64,6 +64,9 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(d.seasons.first?.number, 2)
         XCTAssertEqual(d.tags.count, 2)
         XCTAssertEqual(d.next?.id, "e5")
+        XCTAssertFalse(d.watched)
+        let done = try decode(TitleDetail.self, Fixtures.titleDetail.replacingOccurrences(of: "\"playable\":true,", with: "\"playable\":true,\"watched\":true,"))
+        XCTAssertTrue(done.watched)
     }
 
     func testTitleDetailAgeRating() throws {

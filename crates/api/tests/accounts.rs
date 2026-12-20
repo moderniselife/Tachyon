@@ -680,6 +680,9 @@ async fn no_route_opens_without_a_token_and_admin_routes_stay_admin_only() {
             || p.starts_with("/auth/invite/")
             || p.starts_with("/auth/login")
             || p.starts_with("/auth/backdrop")
+            || p == "/auth/pair/start"
+            || p == "/auth/email"
+            || p == "/auth/email/link"
             || p == "/status"
             || p == "/health"
             || p.starts_with("/art/")

@@ -247,7 +247,9 @@ export interface Invite {
 
 export interface NewUserInput {
   name: string;
-  password: string;
+  /** Left out when an email is given: the person then signs in by email only. */
+  password?: string;
+  email?: string;
   admin: boolean;
   libraries: string[] | null;
   maxRating?: string | null;

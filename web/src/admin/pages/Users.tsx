@@ -3,7 +3,7 @@ import { joinLink } from '../../lib/inviteLink';
 import { QrCode } from '../../components/QrCode';
 import { usePageTitle } from '../../lib/usePageTitle';
 import {
-  useAddProfile, useAdminLibraries, useAdminUsers, useCreateInvite, useCreateUser, useDeleteProfile, useDeleteUser, useInvites, useRenameProfile, useResetPassword,
+  useAddProfile, useClearUserEmail, useSetUserEmail, useUserEmail, useAdminLibraries, useAdminUsers, useCreateInvite, useCreateUser, useDeleteProfile, useDeleteUser, useInvites, useRenameProfile, useResetPassword,
   useRevokeInvite, useUpdateUser,
 } from '../api';
 import { fmtAccess, fmtDateTime, fmtRelative, initials } from '../format';
@@ -38,21 +38,24 @@ function CreateUser({ libraries, onClose }: { libraries: Lib[]; onClose: () => v
   const create = useCreateUser();
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
+  const [email, setEmail] = useState('');
   const [admin, setAdmin] = useState(false);
   const [access, setAccess] = useState<string[] | null>(null);
   const [shown, setShown] = useState(false);
   const nameErr = validateUsername(name);
-  const passErr = validatePassword(password);
+  const byEmail = !password && email.includes('@');
+  const passErr = byEmail ? null : validatePassword(password);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setShown(true);
     if (nameErr || passErr) return;
-    create.mutate({ name: name.trim(), password, admin, libraries: admin ? null : access }, { onSuccess: onClose });
+    create.mutate({ name: name.trim(), ...(password ? { password } : {}), ...(email.trim() ? { email: email.trim() } : {}), admin, libraries: admin ? null : access }, { onSuccess: onClose });
   };
   return (
     <Modal title="Add a user" onClose={onClose} onSubmit={submit} footer={<><button type="button" className="btn focusable" onClick={onClose}>Cancel</button><button type="submit" className="btn btn-primary focusable" disabled={create.isPending}>{create.isPending ? 'Creating…' : 'Create user'}</button></>}>
       <Field label="Username" error={shown ? nameErr : null}><input className="field ad-input" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" autoCapitalize="none" autoFocus maxLength={64} /></Field>
-      <Field label="Password" hint="At least 8 characters. They can ask you to change it later." error={shown ? passErr : null}><input className="field ad-input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" /></Field>
+      <Field label="Password" hint="At least 10 characters. Optional when you add an email: they then sign in by email only." error={shown ? passErr : null}><input className="field ad-input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" /></Field>
+      <Field label="Email (optional)" hint="We send a link to confirm it. It is used only once they open it."><input className="field ad-input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="off" /></Field>
       <Toggle checked={admin} onChange={setAdmin} label="Administrator" description="Can open this admin panel and change anything." />
       {!admin && <AccessPicker libraries={libraries} value={access} onChange={setAccess} />}
     </Modal>
@@ -85,6 +88,29 @@ function ProfileRow({ user, p, canDelete }: { user: AdminUser; p: { id: string; 
         <ITrash />
       </button>
     </li>
+  );
+}
+
+function UserEmailSection({ userId }: { userId: string }) {
+  const q = useUserEmail(userId);
+  const set = useSetUserEmail();
+  const clear = useClearUserEmail();
+  const [email, setEmail] = useState('');
+  const m = q.data;
+  return (
+    <section className="ad-subsection" aria-labelledby="em-h">
+      <h3 id="em-h">Email</h3>
+      <p className="ad-muted">
+        {m?.email ? `Confirmed: ${m.email}.` : 'No confirmed email.'}
+        {m?.pending ? ` Waiting for the link sent to ${m.pending} to be opened.` : ''}
+        {m && !m.signInEnabled ? ' Signing in by email is off (Settings > General).' : ''}
+      </p>
+      <div className="ad-inline">
+        <Field label="Email address"><input className="field ad-input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="off" /></Field>
+        <button type="button" className="btn focusable" disabled={!email.includes('@') || set.isPending} onClick={() => set.mutate({ id: userId, email: email.trim() }, { onSuccess: () => setEmail('') })}>Send confirmation link</button>
+        {m?.email && <button type="button" className="btn focusable" disabled={clear.isPending} onClick={() => clear.mutate(userId)}>Remove email</button>}
+      </div>
+    </section>
   );
 }
 
@@ -160,6 +186,7 @@ function EditUser({ user, libraries, me, onClose }: { user: AdminUser; libraries
           <button type="button" className="btn focusable" disabled={!password || reset.isPending} onClick={changePassword}>Set password</button>
         </div>
       </section>
+      <UserEmailSection userId={user.id} />
       <UserSessions userId={user.id} />
       <section className="ad-subsection" aria-labelledby="pr-h">
         <h3 id="pr-h">Profiles</h3>

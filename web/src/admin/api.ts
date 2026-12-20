@@ -112,6 +112,10 @@ const users = ['admin', 'users'];
 export const useCreateUser = () => useAct((u: NewUserInput) => api.post<AdminUser>('/admin/users', u), [users], (u) => `Created ${u.name}.`);
 export const useUpdateUser = () =>
   useAct(({ id, ...patch }: { id: string; name?: string; admin?: boolean; diagnostics?: boolean; libraries?: string[] | null; maxRating?: string | null; requests?: unknown }) => api.patch<AdminUser>(`/admin/users/${id}`, patch), [users, ['admin', 'invites']], 'User saved.');
+export interface UserEmail { email: string | null; confirmed: boolean; pending: string | null; signInEnabled: boolean }
+export const useUserEmail = (id: string) => useQuery({ queryKey: ['admin', 'user-email', id], queryFn: ({ signal }) => api.get<UserEmail>(`/admin/users/${id}/email`, undefined, signal) });
+export const useSetUserEmail = () => useAct(({ id, email }: { id: string; email: string }) => api.put<UserEmail>(`/admin/users/${id}/email`, { email }), [['admin', 'user-email']], 'A confirmation link was sent. The address counts once it is opened.');
+export const useClearUserEmail = () => useAct((id: string) => api.del(`/admin/users/${id}/email`), [['admin', 'user-email']], 'Email removed.');
 export const useResetPassword = () => useAct(({ id, password }: { id: string; password: string }) => api.post(`/admin/users/${id}/password`, { password }), [], 'Password changed.');
 export const useDeleteUser = () => useAct((id: string) => api.del(`/admin/users/${id}`), [users, dash], 'User deleted.');
 export const useAddProfile = () => useAct(({ userId, name }: { userId: string; name: string }) => api.post(`/admin/users/${userId}/profiles`, { name }), [users], 'Profile added.');

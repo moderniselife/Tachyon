@@ -24,6 +24,7 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 sqlx = { version = "0.8", default-features = false, features = ["postgres", "sqlite", "runtime-tokio", "tls-rustls", "json", "chrono"] }
 argon2 = { version = "0.5", features = ["std"] }
 hmac = "0.12"
+ring = "0.17"
 base64 = "0.22"
 rand = "0.8"
 sha1 = "0.10"

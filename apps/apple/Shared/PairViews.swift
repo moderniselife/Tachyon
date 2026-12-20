@@ -37,6 +37,7 @@ struct PairTVSection: View {
     @State private var open = Metrics.isTV
     @State private var code: String?
     @State private var failed = false
+    @State private var relayUrl: String?
     @State private var task: Task<Void, Never>?
 
     var body: some View {
@@ -63,6 +64,15 @@ struct PairTVSection: View {
                         .bodyText(Metrics.pick(13, tv: 22)).foregroundStyle(Palette.muted)
                         .fixedSize(horizontal: false, vertical: true)
                         .multilineTextAlignment(.center)
+                    if Metrics.isTV, let relayUrl {
+                        // no Tachyon app on the phone: its camera opens the sign-in relay's page, where the email is typed
+                        QRCodeView(text: relayTvLink(relayUrl: relayUrl, code: code))
+                            .frame(width: 200, height: 200)
+                            .accessibilityLabel("QR code to sign in with your email, for a phone without Tachyon")
+                        Text("No Tachyon app on your phone? Scan this one, type your email, and open the link we send.")
+                            .bodyText(22).foregroundStyle(Palette.muted)
+                            .multilineTextAlignment(.center)
+                    }
                 } else {
                     ProgressView()
                 }
@@ -71,6 +81,7 @@ struct PairTVSection: View {
         }
         .onChange(of: open, initial: true) { _, now in now ? begin() : stop() }
         .onChange(of: code) { _, now in app.tvPairCode = now }
+        .task { if Metrics.isTV { relayUrl = await app.client?.emailRelayUrl() } }
         .onDisappear { stop() }
     }
 

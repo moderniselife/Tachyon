@@ -59,3 +59,8 @@ export function sameServer(target: PairTarget, here: string): boolean {
     return false;
   }
 }
+
+/** The relay's page for a TV (a phone types an email there). The code is after the "#", which no server is sent. */
+export function relayTvLink(relayUrl: string, code: string): string {
+  return `${relayUrl.replace(/\/+$/, '')}/tv#c=${normaliseCode(code)}`;
+}

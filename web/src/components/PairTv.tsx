@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
+import { emailStatus } from '../api/email';
+import { hostInfo } from '../lib/hostBridge';
 import { pollPairing, startPairing, type PairStart } from '../api/pairing';
 import { useAuth } from '../lib/auth';
-import { pairLink } from '../lib/pairLink';
+import { pairLink, relayTvLink } from '../lib/pairLink';
 import { QrCode } from './QrCode';
 
 /** "Sign in with your phone" on the sign-in screen: a QR code and a short code. A phone that is already
@@ -11,6 +13,12 @@ export function PairTv({ onDone, onCode }: { onDone: (profiles: number) => void;
   const [open, setOpen] = useState(false);
   const [pair, setPair] = useState<PairStart | null>(null);
   const [failed, setFailed] = useState(false);
+  // On a TV (the Xbox app): a second QR code for the sign-in relay's page, where a phone types an email
+  const [relayUrl, setRelayUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (hostInfo()?.platform !== 'xbox') return;
+    void emailStatus().then((s) => setRelayUrl(s.enabled && s.relayUrl ? s.relayUrl : null));
+  }, []);
 
   useEffect(() => { onCode?.(open && pair ? pair.code : null); }, [open, pair, onCode]);
 
@@ -59,6 +67,12 @@ export function PairTv({ onDone, onCode }: { onDone: (profiles: number) => void;
           <QrCode text={pairLink(window.location.origin, pair.code)} label="Scan with Tachyon on your phone to sign in here" className="pair-qr" />
           <p className="set-code" aria-label={`Code ${pair.code.split('').join(' ')}`}>{pair.code}</p>
           <p className="auth-sub">On your phone, open Tachyon, then Settings, Sign in a TV. Scan this code or type it there.</p>
+          {relayUrl && (
+            <>
+              <QrCode text={relayTvLink(relayUrl, pair.code)} label="No Tachyon app on your phone? Scan this, type your email, and open the link we send" className="pair-qr" />
+              <p className="auth-sub">No Tachyon app on your phone? Scan this one, type your email, and open the link we send.</p>
+            </>
+          )}
         </>
       )}
       <button type="button" className="btn focusable" onClick={() => setOpen(false)}>Cancel</button>

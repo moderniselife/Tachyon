@@ -53,7 +53,9 @@ namespace Tachyon.XboxNative.SettingsScreens
         static async System.Threading.Tasks.Task StartAsync(SettingsVm v)
         {
             var hide = v.LoadHideAsync();
+            var email = v.LoadEmailAsync();
             await v.StartAsync();
+            await email;
             await hide;
         }
 
@@ -98,6 +100,8 @@ namespace Tachyon.XboxNative.SettingsScreens
                     s.Children.Add(Note("The genres, shows and movies this profile loves. Discover on the Search page is built from them, on every device."));
                     s.Children.Add(Button("taste", "Change your picks", () => ShellPage.Current.Go(SearchRoutes.Taste, SearchRoutes.TasteEdit), true));
                 });
+
+                if (vm.Email != null) Section("Email", BuildEmail);
 
                 if (vm.Discord != null) Section("Discord", BuildDiscord);
 
@@ -234,6 +238,38 @@ namespace Tachyon.XboxNative.SettingsScreens
                 }
             }
             finally { rendering = false; }
+        }
+
+        readonly TextBox emailBox = new TextBox
+        {
+            PlaceholderText = "Email", FontSize = 30, MinHeight = 72, Width = 900, HorizontalAlignment = HorizontalAlignment.Left,
+            IsSpellCheckEnabled = false, IsTextPredictionEnabled = false, InputScope = new Windows.UI.Xaml.Input.InputScope { Names = { new Windows.UI.Xaml.Input.InputScopeName(Windows.UI.Xaml.Input.InputScopeNameValue.EmailSmtpAddress) } },
+            VerticalContentAlignment = VerticalAlignment.Center,
+        };
+
+        void BuildEmail(StackPanel s)
+        {
+            var m = vm.Email;
+            s.Children.Add(Note(m.Email != null
+                ? "Sign-in links go to " + m.Email + (m.SignInEnabled ? "." : ", once the person who runs this server turns that on.")
+                : "Add an email to sign in on a new device without typing a password: we send a link that works once, for 15 minutes."));
+            if (m.Pending != null && !m.Confirmed) s.Children.Add(Note("Waiting for you to open the link sent to " + m.Pending + "."));
+            if (vm.EmailEditing || m.Email == null)
+            {
+                (emailBox.Parent as Panel)?.Children.Remove(emailBox);
+                emailBox.Margin = new Thickness(RequestUi.Gutter, 0, RequestUi.Gutter, 0);
+                s.Children.Add(emailBox);
+                s.Children.Add(Pad(Button("emailsend", vm.EmailBusy ? "Please wait..." : "Send the link", () => _ = vm.SaveEmailAsync(emailBox.Text), true)));
+                if (m.Email != null) s.Children.Add(Pad(Button("emailcancel", "Cancel", () => vm.EmailEditing = false, false)));
+            }
+            else
+            {
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Margin = new Thickness(RequestUi.Gutter, 0, RequestUi.Gutter, 0) };
+                row.Children.Add(Button("emailchange", "Change", () => vm.EmailEditing = true, false));
+                row.Children.Add(Button("emailremove", "Remove", () => _ = vm.RemoveEmailAsync(), false));
+                s.Children.Add(row);
+            }
+            if (vm.EmailNote != null) s.Children.Add(Note(vm.EmailNote));
         }
 
         void BuildDiscord(StackPanel s)

@@ -62,6 +62,7 @@ fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings,
         if (youtube != null) item {
             Group("YouTube") { YouTubeSignInRows(youtube) }
         }
+        item { Group("Email") { EmailSettingsRows(vm.email) } }
         if (!tv) item {
             Group("Sign in a TV") { PairPhoneRows(vm.pair, settings.serverUrl, settings.profile?.name ?: settings.user?.name ?: "you") }
         }

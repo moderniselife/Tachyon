@@ -61,6 +61,7 @@ pub mod plexsync;
 mod preview;
 mod queries;
 mod recs_eval;
+pub mod relay;
 pub mod releases;
 pub mod reqperm;
 pub mod requests;

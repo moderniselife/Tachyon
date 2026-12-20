@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
@@ -45,6 +46,27 @@ namespace Tachyon.Core
             catch (Exception) { return false; }
         }
 
+        /// <summary>The sign-in relay's address when the server offers email sign-in through one (for a second QR code), else null.</summary>
+        public async Task<string> EmailRelayUrlAsync(string baseUrl)
+        {
+            try
+            {
+                var r = await GetAsync<Newtonsoft.Json.Linq.JObject>("/auth/email", baseOverride: baseUrl, timeout: ProbeTimeout).ConfigureAwait(false);
+                var url = r != null && (bool?)r["enabled"] == true ? (string)r["relayUrl"] : null;
+                return string.IsNullOrWhiteSpace(url) ? null : url;
+            }
+            catch (Exception) { return null; }
+        }
+
+        /// <summary>Settings > Email: this account's address (confirmed, or waiting for its link).</summary>
+        public Task<MyEmail> MyEmailAsync(CancellationToken ct = default(CancellationToken)) => GetAsync<MyEmail>("/me/email", ct: ct);
+
+        /// <summary>Mails a confirmation link to the address; it counts once the link is opened.</summary>
+        public Task<MyEmail> SetMyEmailAsync(string email, CancellationToken ct = default(CancellationToken))
+            => PutAsync<MyEmail>("/me/email", new { email = (email ?? "").Trim() }, ct);
+
+        public Task ClearMyEmailAsync() => DeleteAsync("/me/email");
+
         /// <summary>
         /// Asks the server to mail a sign-in link. <paramref name="pairCode"/> is the code on this TV's screen: opening the link on
         /// a phone then signs this TV in as well. The answer is the same whether or not the address has an account.
@@ -57,6 +79,15 @@ namespace Tachyon.Core
         }
     }
 
+    /// <summary>GET /me/email.</summary>
+    public sealed class MyEmail
+    {
+        public string Email { get; set; }
+        public bool Confirmed { get; set; }
+        public string Pending { get; set; }
+        public bool SignInEnabled { get; set; }
+    }
+
     /// <summary>
     /// "Sign in with your phone" on the TV's sign-in screen: gets a code, shows it (QR code and letters), and asks every
     /// two seconds whether a phone said yes. The answer is a session the server made for this TV.
@@ -64,6 +95,13 @@ namespace Tachyon.Core
     public static class PairTv
     {
         /// <summary>What the QR code holds: tachyon://pair?s=&lt;server URL&gt;&amp;c=&lt;code&gt;.</summary>
+        /// <summary>The sign-in relay's page for a TV (a phone with no Tachyon app types an email there). The code is after the "#", which no server is sent.</summary>
+        public static string RelayLink(string relayUrl, string code)
+        {
+            var clean = new string(((code ?? "").ToCharArray()).Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
+            return (relayUrl ?? "").TrimEnd('/') + "/tv#c=" + clean;
+        }
+
         public static string Link(string server, string code) => "tachyon://pair?s=" + Uri.EscapeDataString(server) + "&c=" + code;
 
         /// <summary>

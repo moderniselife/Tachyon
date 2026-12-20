@@ -1,0 +1,7 @@
+{
+  "seedHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "time": 1767225600000,
+  "body": "{\"email\":\"amy@example.com\",\"server\":\"https://media.example.org\"}",
+  "publicKey": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+  "signature": "hu9YMOi6nfKPue5+CHRLH1q9SN5UOMrqwq1hM3mKOzGnvwAb/cNpgSHTkeGjSV2diC9kS3m9tx+KMmlxAw3tBQ=="
+}

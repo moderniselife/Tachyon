@@ -110,3 +110,80 @@ struct EmailSignInSheet: View {
         }
     }
 }
+
+/// Settings > Email: add, confirm or remove the address used to sign in with a link. It counts once its link is opened.
+struct EmailSettingsRows: View {
+    @Environment(AppModel.self) private var app
+    @State private var mine: MyEmail?
+    @State private var text = ""
+    @State private var editing = false
+    @State private var busy = false
+    @State private var note: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.pick(10, tv: 16)) {
+            if let m = mine {
+                if let email = m.email {
+                    Text("Sign-in links go to \(email)" + (m.signInEnabled ? "." : ", once the person who runs this server turns that on."))
+                        .bodyText(Metrics.pick(13, tv: 22)).foregroundStyle(Palette.muted)
+                } else {
+                    Text("Add an email to sign in on a new device without typing a password: we send a link that works once, for 15 minutes.")
+                        .bodyText(Metrics.pick(13, tv: 22)).foregroundStyle(Palette.muted)
+                }
+                if let pending = m.pending, !m.confirmed {
+                    Text("Waiting for you to open the link sent to \(pending).")
+                        .bodyText(Metrics.pick(13, tv: 22)).foregroundStyle(Palette.muted)
+                }
+                if editing || m.email == nil {
+                    TextField("Email", text: $text)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.emailAddress)
+                        .textContentType(.emailAddress)
+                        #endif
+                        .autocorrectionDisabled()
+                        .onSubmit(save)
+                    Button(busy ? "Please wait..." : "Send the link", action: save)
+                        .buttonStyle(PrimaryButtonStyle())
+                        .disabled(busy || !text.contains("@"))
+                    if m.email != nil { Button("Cancel") { editing = false }.buttonStyle(SecondaryButtonStyle()) }
+                } else {
+                    Button("Change") { editing = true }.buttonStyle(SecondaryButtonStyle())
+                    Button("Remove") { remove() }.buttonStyle(SecondaryButtonStyle()).disabled(busy)
+                }
+            }
+            if let note { Text(note).bodyText(Metrics.pick(13, tv: 22)).foregroundStyle(Palette.muted) }
+        }
+        .task { await load() }
+    }
+
+    private func load() async { mine = try? await app.client?.myEmail() }
+
+    private func save() {
+        guard !busy, text.contains("@"), let client = app.client else { return }
+        busy = true; note = nil
+        Task {
+            defer { busy = false }
+            do {
+                let r = try await client.setMyEmail(text)
+                mine = r; editing = false; text = ""
+                note = "We sent a link to \(r.pending ?? "that address"). Open it to confirm; until then it is not used."
+            } catch let e as ApiError {
+                note = e.message
+            } catch {
+                note = "Couldn't reach the server. Check the connection and try again."
+            }
+        }
+    }
+
+    private func remove() {
+        guard !busy, let client = app.client else { return }
+        busy = true; note = nil
+        Task {
+            defer { busy = false }
+            do { try await client.clearMyEmail(); await load() }
+            catch let e as ApiError { note = e.message }
+            catch { note = "Couldn't reach the server. Check the connection and try again." }
+        }
+    }
+}

@@ -230,6 +230,13 @@ async fn set_my_email(
 }
 
 async fn clear(st: &ApiState, user: i64) -> Result<(), ApiError> {
+    let old: Option<String> = sqlx::query_scalar(
+        "SELECT lower(email) FROM users WHERE id = $1 AND email_confirmed_at IS NOT NULL",
+    )
+    .bind(user)
+    .fetch_optional(st.catalog.pool())
+    .await?
+    .flatten();
     sqlx::query("UPDATE users SET email = NULL, email_confirmed_at = NULL WHERE id = $1")
         .bind(user)
         .execute(st.catalog.pool())
@@ -238,6 +245,9 @@ async fn clear(st: &ApiState, user: i64) -> Result<(), ApiError> {
         .bind(user)
         .execute(st.catalog.pool())
         .await?;
+    if let Some(old) = old {
+        crate::relay::removed(st, &old).await;
+    }
     Ok(())
 }
 
@@ -297,7 +307,13 @@ async fn exists(st: &ApiState, id: i64) -> Result<(), ApiError> {
 
 /// Public: is email sign-in on? (The apps show "Email me a sign-in link" only when it is.)
 async fn status(State(st): State<ApiState>) -> Json<Value> {
-    Json(json!({ "enabled": enabled(&st).await }))
+    // relayUrl: where a TV's QR code can send a phone to type an email (only once this server is registered there)
+    let relay = if enabled(&st).await {
+        crate::relay::public_url(&st).await
+    } else {
+        None
+    };
+    Json(json!({ "enabled": enabled(&st).await, "relayUrl": relay }))
 }
 
 #[derive(Deserialize)]
@@ -324,6 +340,13 @@ async fn confirm(
             "this link has already been used or has expired: ask for a new one",
         ));
     };
+    let old: Option<String> = sqlx::query_scalar(
+        "SELECT lower(email) FROM users WHERE id = $1 AND email_confirmed_at IS NOT NULL",
+    )
+    .bind(user)
+    .fetch_optional(st.catalog.pool())
+    .await?
+    .flatten();
     sqlx::query("UPDATE users SET email = $2, email_confirmed_at = now() WHERE id = $1")
         .bind(user)
         .bind(&email)
@@ -335,6 +358,10 @@ async fn confirm(
             }
             _ => e.into(),
         })?;
+    if let Some(old) = old.filter(|o| *o != email) {
+        crate::relay::removed(&st, &old).await;
+    }
+    crate::relay::registered(&st, &email);
     log_event(
         st.catalog.pool(),
         Some(user),
@@ -370,6 +397,7 @@ fn strike(st: &ApiState, ci: &ClientInfo, what: &str) {
 async fn send_link(
     State(st): State<ApiState>,
     ci: ClientInfo,
+    headers: axum::http::HeaderMap,
     Json(b): Json<LinkBody>,
 ) -> Result<Json<Value>, ApiError> {
     let same = || {
@@ -378,6 +406,17 @@ async fn send_link(
         )
     };
     let email = normalise(&b.email)?;
+    // Asks the relay passes on all come from the relay's address, which the relay already limits per person: count them
+    // per email here instead, or one busy hour would lock everyone out. (The header can be faked; then the per-email
+    // limits below still hold, and nothing is sent to an address that has no confirmed account.)
+    let ci = if headers.contains_key("x-tachyon-relay") {
+        ClientInfo {
+            ip: Some(format!("relay:{}", sha256_hex(&email))),
+            ..ci
+        }
+    } else {
+        ci
+    };
     // every ask counts, per address and per email, so this can't be used to fill an inbox
     limit(&st, &ci, "email-link")?;
     strike(&st, &ci, "email-link");

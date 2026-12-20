@@ -22,3 +22,9 @@ class EmailSignInTest {
         assertNull(EmailSignInLink.parse("tachyon://signin?s=https%3A%2F%2Fx.org&t=$token%26x"))
     }
 }
+
+class RelayLinkTest {
+    @org.junit.Test fun `the relay page for a TV keeps the code after the hash`() {
+        assertEquals("https://relay.example.org/tv#c=AB2C3D", dev.tachyon.android.data.relayTvLink("https://relay.example.org/", "ab2-c3d"))
+    }
+}

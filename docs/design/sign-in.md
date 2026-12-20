@@ -155,7 +155,15 @@ A Cloudflare Worker with one Workers KV namespace (`tachyon-relay`), in this rep
 - **Registering:** a server posts `{email, server}` to `/v1/register` (and `/v1/unregister`), signed with its own Ed25519 key (`X-Relay-Key`, `X-Relay-Time`, `X-Relay-Sig` over `time.body`, five minutes of slack). The first key a server address registers with is the one it keeps. Server addresses must be `https` names (no IPs, no local names, no ports): they are fetched from the internet.
 - **Signing in:** `POST /v1/signin {email, pairCode?}` always answers the same, known email or not, limited or not. Limits: 5 an hour per email, 20 per address (best effort: KV is not atomic).
 - **The TV page:** `GET /tv#c=<code>` is a page where the person types an email; the TV's code is in the part of the address after `#`, which no server sees.
-- **Not built yet:** the Tachyon server's side of registering (a key, a setting for the relay's address, registering a user's email when it is confirmed and removing it when it is removed, and registering all of them again when the relay comes back).
+
+#### As built: the server's side of the relay (`crates/api/src/relay.rs`)
+
+- **Setting `email_relay_url`** (admin, empty = off): the relay's address (`https`, or `http` on the same machine for tests). Needs `public_url` to be a plain `https://name` (no port), because that is what the relay will call.
+- **Key:** an Ed25519 key made the first time it is needed, kept in the `relay_key` table (migration 1660), never in a setting, never returned by a route or written to a log. Each call signs `<time ms>.<body>` as `relay/src/index.ts` verifies it. `relay/test/vector.json` pins one signature that both the Rust test and the relay's own tests check.
+- **When:** an email is registered as soon as it is confirmed; the one it replaces, or one that is removed (by the person or an admin), is unregistered (the removal is kept in `relay_removals` until the relay has been told, so a relay that was down still hears of it). Every day, and a minute after the server starts, every confirmed email is registered again (this is also how emails confirmed before the relay was set reach it), and if the setting is cleared or changed, everything is taken off the old relay.
+- **The relay's ask:** the relay calls `POST /auth/email/link` like an app does, with `X-Tachyon-Relay: 1`; those asks are limited per email here instead of per address (they all come from the relay's one address). The server makes and sends its own link.
+- **`GET /auth/email`** also says `relayUrl` once this server is registered with a relay, so a TV can show the relay's page as a second QR code (`<relayUrl>/tv#c=<the TV's code>`). Apple TV, Android TV and Fire TV, the Xbox app (native and web) do.
+- **One email on several servers:** each server sends its own link, so there is one email per server. Opening each adds that server to the device's list of servers (stage 1) and keeps the others signed in. A single tap cannot sign in to all of them: that would need the relay to hold something that signs in, which it deliberately never does.
 
 ### What the relay never has
 

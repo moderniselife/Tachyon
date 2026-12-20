@@ -221,5 +221,48 @@ namespace Tachyon.Core.Tests
             Assert.Equal("{\"ids\":[\"anime\",\"dark\"]}", sent.Body.Replace(" ", "").Replace("\r", "").Replace("\n", ""));
             Assert.True(CategoryPills.HiddenVersion > before, "cached screens read again");
         }
+
+        [Fact]
+        public async Task Adding_an_email_sends_it_and_says_to_open_the_link()
+        {
+            var h = new StubHandler().Json("{\"email\":null,\"confirmed\":false,\"signInEnabled\":true}")
+                .Json("{\"email\":null,\"confirmed\":false,\"pending\":\"amy@example.org\",\"signInEnabled\":true}");
+            var vm = Vm(h, out _);
+            await vm.LoadEmailAsync();
+            Assert.Null(vm.Email.Email);
+            await vm.SaveEmailAsync(" amy@example.org ");
+            var sent = h.Requests.Last();
+            Assert.Equal(System.Net.Http.HttpMethod.Put, sent.Method);
+            Assert.Equal("/api/v1/me/email", sent.Uri.AbsolutePath);
+            Assert.Contains("amy@example.org", sent.Body);
+            Assert.Contains("amy@example.org", vm.EmailNote);
+        }
+
+        [Fact]
+        public async Task Something_that_is_not_an_address_is_not_sent()
+        {
+            var h = new StubHandler();
+            var vm = Vm(h, out _);
+            await vm.SaveEmailAsync("nope");
+            Assert.Empty(h.Requests);
+            Assert.Equal("Type your email address.", vm.EmailNote);
+        }
+
+        [Fact]
+        public async Task Removing_an_email_deletes_it_and_looks_again()
+        {
+            var h = new StubHandler().Json("", HttpStatusCode.NoContent).Json("{\"email\":null,\"confirmed\":false}");
+            var vm = Vm(h, out _);
+            await vm.RemoveEmailAsync();
+            Assert.Equal(System.Net.Http.HttpMethod.Delete, h.Requests[0].Method);
+            Assert.Equal("/api/v1/me/email", h.Requests[0].Uri.AbsolutePath);
+            Assert.Null(vm.Email.Email);
+        }
+
+        [Fact]
+        public void The_relay_page_for_a_TV_keeps_the_code_after_the_hash()
+        {
+            Assert.Equal("https://relay.example.org/tv#c=AB2C3D", PairTv.RelayLink("https://relay.example.org/", "ab2-c3d"));
+        }
     }
 }

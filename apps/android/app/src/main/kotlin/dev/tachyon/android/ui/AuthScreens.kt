@@ -226,6 +226,7 @@ fun LoginScreen(vm: AuthVm, server: String, app: dev.tachyon.android.AppContaine
         val pairVm: PairTvVm = androidx.lifecycle.viewmodel.compose.viewModel(key = "pair-$server", factory = VmFactory { PairTvVm(app, server) })
         EmailLinkPanel(app, server, if (tv) pairVm.code else null)
         PairTvPanel(app, server)
+        if (tv) RelayQr(app, server, pairVm.code)
     }
     val form: @Composable ColumnScope.() -> Unit = {
         Logo()

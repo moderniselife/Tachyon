@@ -71,23 +71,32 @@ namespace Tachyon.XboxNative.SignIn
             EmailSend.IsEnabled = true;
         }
 
+        static Canvas QrCanvas(string text)
+        {
+            var m = QrMatrix.Encode(text);
+            var canvas = new Canvas { Width = m.Length, Height = m.Length };
+            var black = new Windows.UI.Xaml.Media.SolidColorBrush(Windows.UI.Colors.Black);
+            for (var y = 0; y < m.Length; y++)
+                for (var x = 0; x < m.Length; x++)
+                    if (m[y][x])
+                    {
+                        var r = new Windows.UI.Xaml.Shapes.Rectangle { Width = 1.02, Height = 1.02, Fill = black };
+                        Canvas.SetLeft(r, x); Canvas.SetTop(r, y);
+                        canvas.Children.Add(r);
+                    }
+            return canvas;
+        }
+
+        string relayUrl;
+
         void ShowPairCode(string code)
         {
             pairCode = code;
             var _ = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () =>
             {
-                var m = QrMatrix.Encode(PairTv.Link(server, code));
-                var canvas = new Canvas { Width = m.Length, Height = m.Length };
-                var black = new Windows.UI.Xaml.Media.SolidColorBrush(Windows.UI.Colors.Black);
-                for (var y = 0; y < m.Length; y++)
-                    for (var x = 0; x < m.Length; x++)
-                        if (m[y][x])
-                        {
-                            var r = new Windows.UI.Xaml.Shapes.Rectangle { Width = 1.02, Height = 1.02, Fill = black };
-                            Canvas.SetLeft(r, x); Canvas.SetTop(r, y);
-                            canvas.Children.Add(r);
-                        }
-                PairQr.Child = canvas;
+                PairQr.Child = QrCanvas(PairTv.Link(server, code));
+                // a second code, for a phone with no Tachyon app: the sign-in relay's page, where the email is typed
+                if (relayUrl != null) { RelayQr.Child = QrCanvas(PairTv.RelayLink(relayUrl, code)); RelayPanel.Visibility = Visibility.Visible; }
                 PairCode.Text = code;
                 PairPanel.Visibility = Visibility.Visible;
             });
@@ -102,6 +111,7 @@ namespace Tachyon.XboxNative.SignIn
             AuthNav.FillPosterWall(Wall, posters);
             await load;
             Refresh();
+            relayUrl = Setup ? null : await AppSession.Api.EmailRelayUrlAsync(server);
             StartPairing();
             if (!Setup && await AppSession.Api.EmailEnabledAsync(server)) EmailPanel.Visibility = Visibility.Visible;
         }

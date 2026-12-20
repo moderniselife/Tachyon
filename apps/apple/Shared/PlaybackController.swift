@@ -60,6 +60,7 @@ final class PlaybackController {
     var subtitleOffsetMs = 0
     /// Playback speed (voices keep their pitch). Kept when the stream restarts.
     var speed: Float = 1
+    @ObservationIgnored private var diagnosticsHDR = "?"
     static let speeds: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 2]
 
     let player = AVPlayer()
@@ -110,6 +111,7 @@ final class PlaybackController {
     /// `fileId` plays one specific version; `startMs` resumes there (switching version mid-playback).
     func start(titleId: String, app: AppModel, queue: QueueCursor? = nil, fileId: String? = nil, startMs: Int? = nil) async {
         self.app = app
+        PlaybackDiagnostics.shared.event("player-start")
         if currentTitleId != titleId { stallReloads = 0 }
         currentTitleId = titleId
         guard let client = app.client else { return }
@@ -242,6 +244,8 @@ final class PlaybackController {
 
     private func begin(session s: PlaySession, client: TachyonClient) {
         session = s
+        PlaybackDiagnostics.shared.episodeBegan()
+        PlaybackDiagnostics.shared.startSampling(owner: self) { [weak self] in self?.diagnosticsSnapshot() }
         next = queue == nil ? s.next : nil
         externalSubtitles = (s.subtitles ?? []).filter { ($0.url ?? "").isEmpty == false }
         // A subtitle was just downloaded: select the track it added.
@@ -522,8 +526,26 @@ final class PlaybackController {
 
     // MARK: Audio and subtitles
 
+    /// What the diagnostics file notes about the stream every 15 s (no titles).
+    func diagnosticsSnapshot() -> PlaybackSnapshot {
+        let item = player.currentItem
+        let size = item?.presentationSize
+        let indicated = item?.accessLog()?.events.last?.indicatedBitrate ?? 0
+        return PlaybackSnapshot(
+            width: size.map { Int($0.width) }, height: size.map { Int($0.height) },
+            codec: session?.video?.codec, hdr: diagnosticsHDR, mode: modeLabel,
+            bitrateKbps: indicated > 0 ? Int(indicated / 1000) : session?.video?.bitrateKbps,
+            subtitlesOn: selectedSubtitle != nil || selectedExternal != nil,
+            playing: isPlaying
+        )
+    }
+
     private func loadMediaOptions(item: AVPlayerItem) async {
         let asset = item.asset
+        if let tracks = try? await asset.load(.tracks) {
+            let video = tracks.filter { $0.mediaType == .video }
+            diagnosticsHDR = video.isEmpty ? "?" : (video.contains { $0.hasMediaCharacteristic(.containsHDRVideo) } ? "yes" : "no")
+        }
         let audio = try? await asset.loadMediaSelectionGroup(for: .audible)
         let legible = try? await asset.loadMediaSelectionGroup(for: .legible)
         audioGroup = audio
@@ -685,6 +707,7 @@ final class PlaybackController {
             Task.detached { try? await client.stop(sessionId: id, positionMs: pos) }
         }
         teardownPlayback()
+        PlaybackDiagnostics.shared.stopSampling(owner: self)
         #if os(iOS)
         if nowPlayingInstalled {
             NowPlayingCenter.clear()

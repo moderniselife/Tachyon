@@ -10,6 +10,7 @@ struct TachyonApp: App {
 
     init() {
         FontRegistrar.registerBundled()
+        PlaybackDiagnostics.shared.start()
         let m = AppModel()
         AppModel.current = m
         #if os(iOS)

@@ -230,7 +230,9 @@ final class TitleModel {
     func report(id: String, problem: IssueProblem, message: String?, app: AppModel) async {
         guard let client = app.client else { return }
         do {
-            try await client.reportIssue(titleId: id, problem: problem.key, message: message)
+            // the device's recent memory and playback notes go with it (no titles or names)
+            let full = DiagnosticsLog.shared.attaching(to: message)
+            try await client.reportIssue(titleId: id, problem: problem.key, message: full)
             reportNotice = "Thanks. Your report (\(problem.label.lowercased())) was sent."
         } catch {
             reportNotice = error.localizedDescription

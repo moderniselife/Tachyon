@@ -141,6 +141,18 @@ struct SettingsView: View {
                         .buttonStyle(SecondaryButtonStyle())
                 }
 
+                #if !os(tvOS)
+                group("Diagnostics") {
+                    Text("Tachyon keeps a small log on this device while a video plays: memory, temperature and how the stream is playing. No titles, names or addresses. It is added to problem reports, and you can send it by hand.")
+                        .bodyText(Metrics.pick(12, tv: 18), style: .caption1)
+                        .foregroundStyle(Palette.muted)
+                    ShareLink(item: DiagnosticsReport(), preview: SharePreview("Tachyon diagnostics")) {
+                        Text("Share diagnostics")
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+                }
+                #endif
+
                 Text("Tachyon for Apple \u{00B7} \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0") (build \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"))")
                     .bodyText(Metrics.pick(12, tv: 18), style: .caption1)
                     .foregroundStyle(Palette.muted)

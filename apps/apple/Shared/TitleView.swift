@@ -11,6 +11,8 @@ final class TitleModel {
     var error: String?
     var loadingEpisodes = false
     var watchedOverride: Bool?
+    /// Episodes marked or unmarked on this page, ahead of the next load (id to watched).
+    var episodeWatched: [String: Bool] = [:]
     var watchlistOverride: Bool?
     var favoriteOverride: Bool?
     /// "Not for me" (one star, 2 of 10) set or cleared on this page, ahead of the next load.
@@ -89,6 +91,7 @@ final class TitleModel {
             let kids = try await client.children(id: source)
             if Task.isCancelled { return }
             episodes = kids.compactMap(\.episode)
+            episodeWatched = [:]
         } catch {
             if Task.isCancelled { return }
             self.error = error.localizedDescription
@@ -245,6 +248,23 @@ final class TitleModel {
             app.refreshToken += 1
         } catch {
             notice = error.localizedDescription
+        }
+    }
+
+    func isEpisodeWatched(_ ep: EpisodeCard) -> Bool { episodeWatched[ep.id] ?? ep.watched }
+
+    /// Marks one episode watched, or takes it back (the same routes as the whole title's button).
+    func toggleEpisodeWatched(_ ep: EpisodeCard, app: AppModel) async {
+        guard let client = app.client else { return }
+        let target = !isEpisodeWatched(ep)
+        episodeWatched[ep.id] = target
+        say(target ? "Marked \(ep.code) as watched" : "Marked \(ep.code) as unwatched")
+        do {
+            try await client.setWatched(id: ep.id, watched: target)
+            app.refreshToken += 1
+        } catch {
+            episodeWatched[ep.id] = !target
+            say("That didn't go through. Try again.")
         }
     }
 
@@ -722,6 +742,8 @@ struct TitleView: View {
                                     isNext: ep.id == d.next?.id,
                                     loved: model.loved.contains(ep.id),
                                     stars: ((model.ratings[ep.id] ?? 0) + 1) / 2,
+                                    watched: model.isEpisodeWatched(ep),
+                                    onWatched: { Task { await model.toggleEpisodeWatched(ep, app: app) } },
                                     onLove: { Task { await model.toggleLove(ep.id, app: app) } },
                                     onRate: { stars in Task { await model.rate(ep.id, stars: stars, app: app) } }
                                 )
@@ -1024,6 +1046,9 @@ struct EpisodeRow: View {
     var loved = false
     /// The profile's 1-5 stars; 0 = not rated.
     var stars = 0
+    /// Whether this profile has watched it (the page's own change shows at once), and the tap that flips it.
+    var watched = false
+    var onWatched: (() -> Void)?
     var onLove: (() -> Void)?
     var onRate: ((Int?) -> Void)?
 
@@ -1049,6 +1074,9 @@ struct EpisodeRow: View {
 
     @ViewBuilder
     private var rateMenu: some View {
+        Button { onWatched?() } label: {
+            Label(watched ? "Mark as unwatched" : "Mark as watched", systemImage: watched ? "eye.slash" : "checkmark.circle")
+        }
         Button { onLove?() } label: {
             Label(loved ? "Remove the heart" : "Love this episode", systemImage: loved ? "heart.slash" : "heart")
         }
@@ -1068,7 +1096,7 @@ struct EpisodeRow: View {
     }
 
     private var state: (text: String, accent: Bool) {
-        if episode.watched { return ("Watched", false) }
+        if watched { return ("Watched", false) }
         if let left = Format.left(positionMs: episode.positionMs, durationMs: episode.durationMs) { return (left, false) }
         if !episode.playable { return ("Unavailable", false) }
         return (episode.ready ? "Ready" : "", true)
@@ -1081,7 +1109,7 @@ struct EpisodeRow: View {
                     .frame(width: Metrics.pick(120, pad: 160, tv: 172), height: Metrics.pick(68, pad: 90, tv: 96))
                     .overlay(alignment: .bottom) {
                         if let p = episode.progress, p > 0 { ProgressBar(value: p) }
-                        else if episode.watched { ProgressBar(value: 1) }
+                        else if watched { ProgressBar(value: 1) }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: Radius.poster - 4, style: .continuous))
                 VStack(alignment: .leading, spacing: 3) {
@@ -1116,7 +1144,7 @@ struct EpisodeRow: View {
                 }
                 #if os(iOS)
                 // Room for the heart and download buttons drawn over the row's trailing edge.
-                Color.clear.frame(width: onLove != nil ? 72 : 36, height: 1)
+                Color.clear.frame(width: (onLove != nil ? 72 : 36) + (onWatched != nil ? 36 : 0), height: 1)
                 #endif
             }
             .padding(Metrics.pick(6, tv: 14))
@@ -1129,10 +1157,20 @@ struct EpisodeRow: View {
         .accessibilityLabel("\(episode.code), \(episode.title). \(state.text)" + (loved ? ". Loved" : "") + (stars > 0 ? ". You rated it \(stars) of 5" : ""))
         .accessibilityHint("Plays this episode")
         // Love and rate: a long press on the phone, iPad and Apple TV remote.
-        .contextMenu { if onLove != nil { rateMenu } }
+        .contextMenu { if onLove != nil || onWatched != nil { rateMenu } }
         #if os(iOS)
         .overlay(alignment: .trailing) {
             HStack(spacing: 0) {
+                if onWatched != nil {
+                    Button { onWatched?() } label: {
+                        Image(systemName: watched ? "checkmark.circle.fill" : "checkmark.circle")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(watched ? app.accentColor : Palette.muted)
+                            .frame(width: 36, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(watched ? "Watched \(episode.code). Mark as unwatched" : "Mark \(episode.code) as watched")
+                }
                 if onLove != nil {
                     Button { onLove?() } label: {
                         Image(systemName: loved ? "heart.fill" : "heart")

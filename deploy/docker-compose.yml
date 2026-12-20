@@ -60,6 +60,8 @@ services:
         condition: service_healthy
     ports:
       - "8790:8790"
+    # For apps to find this server on your network by themselves, replace "ports:" above with
+    # network_mode: host. Docker's own network doesn't pass on mDNS or broadcasts.
     volumes:
       - ./config:/config:ro
       - tachyon-cache:/cache

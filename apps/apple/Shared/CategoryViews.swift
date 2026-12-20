@@ -98,21 +98,31 @@ struct HomeChips: View {
     }
 }
 
-/// Every way into the library, grouped, with a box to find one.
+/// Every way into the library, grouped, with a box to find a category at any level. A category with a chevron has
+/// sub-categories under it (four levels down); the chevron goes in and the breadcrumb comes back. On Home a tap opens the
+/// category's page. With `selected` (Films, Shows and Search) a tap ticks it instead, several at once, and a parent includes
+/// everything under it.
 struct CategorySheet: View {
     @Environment(AppModel.self) private var app
     let onClose: () -> Void
-    @State private var kind = "all"
+    var selected: Binding<[String]>? = nil
+    @State private var kind: String
     @State private var find = ""
     @State private var groups = Loadable<[CategoryGroup]>()
+    @State private var trail: [(id: String, name: String)] = []
+    @State private var level: [TreeNode] = []
+    @State private var levelParent: TreeParent?
+    @State private var levelNext: String?
+    @State private var levelState = Loadable<TreeLevel>()
+    @State private var found: [TreeNode]?
 
-    private var shown: [CategoryGroup] {
-        let q = find.trimmingCharacters(in: .whitespaces).lowercased()
-        return (groups.value ?? []).compactMap { g in
-            let items = q.isEmpty ? g.items : g.items.filter { $0.name.lowercased().contains(q) }
-            return items.isEmpty ? nil : CategoryGroup(id: g.id, name: g.name, items: items)
-        }
+    init(kind: String = "all", selected: Binding<[String]>? = nil, onClose: @escaping () -> Void) {
+        self.onClose = onClose
+        self.selected = selected
+        _kind = State(initialValue: kind)
     }
+
+    private var query: String { find.trimmingCharacters(in: .whitespaces) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.pick(14, tv: 24)) {
@@ -123,11 +133,10 @@ struct CategorySheet: View {
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 #if !os(tvOS)
-                Button(action: onClose) {
-                    Image(systemName: "xmark").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
-                }
-                .foregroundStyle(Palette.ink2)
-                .accessibilityLabel("Close")
+                Button(selected == nil ? "Close" : "Done", action: onClose)
+                    .bodyText(15, weight: 600)
+                    .foregroundStyle(Palette.ink)
+                    .frame(minHeight: 44)
                 #endif
             }
             TextField("Find a category: heist, '90s, Korean\u{2026}", text: $find)
@@ -144,47 +153,10 @@ struct CategorySheet: View {
                 Text("Movies").tag("movies")
             }
             .pickerStyle(.segmented)
+            if !trail.isEmpty && query.count < 2 { breadcrumb }
             ScrollView {
                 VStack(alignment: .leading, spacing: Metrics.pick(20, tv: 32)) {
-                    if let e = groups.error {
-                        ErrorBanner(message: e) { Task { await load() } }
-                    } else if groups.value == nil {
-                        Spinner()
-                    } else if shown.isEmpty {
-                        Text(find.isEmpty ? "Nothing here yet." : "No category matches \u{201C}\(find)\u{201D}.")
-                            .bodyText(Metrics.pick(14, tv: 22)).foregroundStyle(Palette.ink2)
-                    }
-                    ForEach(shown) { g in
-                        VStack(alignment: .leading, spacing: Metrics.pick(10, tv: 16)) {
-                            Text(g.name)
-                                .bodyText(Metrics.pick(13, tv: 22), weight: 600)
-                                .foregroundStyle(Palette.ink.opacity(0.62))
-                                .accessibilityAddTraits(.isHeader)
-                            WrapLayout(spacing: Metrics.pick(8, tv: 12)) {
-                                ForEach(g.items) { c in
-                                    Button {
-                                        onClose()
-                                        app.pushRoute = .category(c.id)
-                                    } label: {
-                                        HStack(spacing: Metrics.pick(6, tv: 10)) {
-                                            Text(c.name).bodyText(Metrics.pick(14, tv: 22), weight: 550).foregroundStyle(Palette.ink)
-                                            if g.id != "moods" {
-                                                Text(CategoryText.shortCount(c.count))
-                                                    .bodyText(Metrics.pick(12, tv: 18), weight: 500)
-                                                    .foregroundStyle(Palette.ink.opacity(0.55))
-                                            }
-                                        }
-                                        .padding(.horizontal, Metrics.pick(13, tv: 22))
-                                        .frame(minHeight: Metrics.pick(36, tv: 60))
-                                        .background(Color.white.opacity(0.08), in: Capsule())
-                                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
-                                    }
-                                    .buttonStyle(FocusRingStyle(radius: Metrics.pick(18, tv: 30)))
-                                    .accessibilityLabel(g.id == "moods" ? c.name : "\(c.name), \(c.count) titles")
-                                }
-                            }
-                        }
-                    }
+                    if query.count >= 2 { searchResults } else if !trail.isEmpty { levelView } else { topLevel }
                 }
                 .padding(.vertical, Metrics.pick(6, tv: 16))
             }
@@ -194,11 +166,181 @@ struct CategorySheet: View {
         .padding(.top, Metrics.pick(18, tv: 60))
         .background(Color(hex: "#15161C").ignoresSafeArea())
         .task(id: kind) { await load() }
+        .task(id: "\(trail.last?.id ?? "")|\(kind)") { await loadLevel() }
+        .task(id: "\(query)|\(kind)") { await search() }
+        #if os(tvOS)
+        .onExitCommand { if !trail.isEmpty { trail.removeLast() } else { onClose() } }
+        #endif
     }
+
+    // MARK: Parts
+
+    private var breadcrumb: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                Button("All categories") { trail = [] }
+                    .buttonStyle(FocusRingStyle(radius: 10))
+                ForEach(Array(trail.enumerated()), id: \.offset) { i, c in
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.ink.opacity(0.5))
+                    Button(c.name) { trail = Array(trail.prefix(i + 1)) }
+                        .buttonStyle(FocusRingStyle(radius: 10))
+                        .accessibilityAddTraits(i == trail.count - 1 ? [.isButton, .isSelected] : [.isButton])
+                }
+            }
+            .bodyText(Metrics.pick(13, tv: 22), weight: 600)
+            .foregroundStyle(Palette.ink)
+            .padding(.vertical, 4)
+        }
+    }
+
+    @ViewBuilder private var topLevel: some View {
+        if let e = groups.error {
+            ErrorBanner(message: e) { Task { await load() } }
+        } else if groups.value == nil {
+            Spinner()
+        } else if (groups.value ?? []).isEmpty {
+            Text("Nothing here yet.").bodyText(Metrics.pick(14, tv: 22)).foregroundStyle(Palette.ink2)
+        }
+        ForEach(groups.value ?? []) { g in
+            VStack(alignment: .leading, spacing: Metrics.pick(10, tv: 16)) {
+                HStack {
+                    Text(g.name)
+                        .bodyText(Metrics.pick(13, tv: 22), weight: 600)
+                        .foregroundStyle(Palette.ink.opacity(0.62))
+                        .accessibilityAddTraits(.isHeader)
+                    if g.id == "topics" || g.id == "decades" {
+                        Button("See all") { trail = [(g.id, g.name)] }
+                            .bodyText(Metrics.pick(12, tv: 20))
+                            .buttonStyle(FocusRingStyle(radius: 10))
+                            .foregroundStyle(Palette.ink.opacity(0.7))
+                    }
+                }
+                WrapLayout(spacing: Metrics.pick(8, tv: 12)) {
+                    ForEach(g.items) { c in item(c, plain: g.id == "moods") }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var levelView: some View {
+        if let e = levelState.error {
+            ErrorBanner(message: e) { Task { await loadLevel() } }
+        } else if levelState.value == nil {
+            Spinner()
+        } else {
+            WrapLayout(spacing: Metrics.pick(8, tv: 12)) {
+                if let here = trail.last {
+                    item(CategoryRef(id: here.id, name: "All of \(here.name)", count: levelParent?.count ?? 0), plain: false)
+                }
+                ForEach(level) { n in item(n.ref, plain: false) }
+            }
+            if level.isEmpty {
+                Text("Nothing narrower than this yet.").bodyText(Metrics.pick(14, tv: 22)).foregroundStyle(Palette.ink2)
+            }
+            if levelNext != nil {
+                Button("Show more") { Task { await loadMore() } }
+                    .buttonStyle(SecondaryButtonStyle())
+            }
+        }
+    }
+
+    @ViewBuilder private var searchResults: some View {
+        if let found {
+            if found.isEmpty {
+                Text("No category matches \u{201C}\(find)\u{201D}.").bodyText(Metrics.pick(14, tv: 22)).foregroundStyle(Palette.ink2)
+            }
+            WrapLayout(spacing: Metrics.pick(8, tv: 12)) {
+                ForEach(found) { n in item(n.ref, plain: false, path: n.path) }
+            }
+        } else {
+            Spinner()
+        }
+    }
+
+    /// A category: its chip (opens the page, or ticks it) and, when it has sub-categories, a chevron that goes in.
+    private func item(_ c: CategoryRef, plain: Bool, path: [String] = []) -> some View {
+        let on = selected?.wrappedValue.contains(c.id) == true
+        return HStack(spacing: 2) {
+            Button {
+                if let selected {
+                    selected.wrappedValue = CategoryPills.toggled(selected.wrappedValue, c.id)
+                } else {
+                    onClose()
+                    app.pushRoute = .category(c.id)
+                }
+            } label: {
+                HStack(spacing: Metrics.pick(6, tv: 10)) {
+                    if !path.isEmpty {
+                        Text(path.joined(separator: " \u{203A} ") + " \u{203A}")
+                            .bodyText(Metrics.pick(12, tv: 18), weight: 500)
+                            .foregroundStyle((on ? Palette.bg : Palette.ink).opacity(0.55))
+                    }
+                    Text(c.name).bodyText(Metrics.pick(14, tv: 22), weight: 550).foregroundStyle(on ? Palette.bg : Palette.ink)
+                    if !plain {
+                        Text(CategoryText.shortCount(c.count))
+                            .bodyText(Metrics.pick(12, tv: 18), weight: 500)
+                            .foregroundStyle((on ? Palette.bg : Palette.ink).opacity(0.55))
+                    }
+                }
+                .padding(.horizontal, Metrics.pick(13, tv: 22))
+                .frame(minHeight: Metrics.pick(36, tv: 60))
+                .background(on ? Palette.ink : Color.white.opacity(0.08), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
+            }
+            .buttonStyle(FocusRingStyle(radius: Metrics.pick(18, tv: 30)))
+            .accessibilityLabel(plain ? c.name : (path + [c.name]).joined(separator: ", ") + ", \(c.count) titles")
+            .accessibilityAddTraits(on ? [.isButton, .isSelected] : [.isButton])
+            if c.hasChildren {
+                Button {
+                    find = ""
+                    trail.append((c.id, c.name))
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: Metrics.pick(12, tv: 18), weight: .bold))
+                        .foregroundStyle(Palette.ink)
+                        .padding(.horizontal, Metrics.pick(10, tv: 16))
+                        .frame(minHeight: Metrics.pick(36, tv: 60))
+                        .background(Color.white.opacity(0.08), in: Capsule())
+                }
+                .buttonStyle(FocusRingStyle(radius: Metrics.pick(18, tv: 30)))
+                .accessibilityLabel("Sub-categories of \(c.name)")
+            }
+        }
+    }
+
+    // MARK: Loading
 
     private func load() async {
         let k = kind
         await groups.run(app: app) { try await $0.categories(kind: k) }
+    }
+
+    private func loadLevel() async {
+        guard let here = trail.last else { level = []; levelNext = nil; levelParent = nil; return }
+        let k = kind
+        levelState = Loadable<TreeLevel>()
+        await levelState.run(app: app) { try await $0.categoryTree(parent: here.id, kind: k) }
+        if let l = levelState.value {
+            level = l.items
+            levelNext = l.nextCursor
+            levelParent = l.parent
+        }
+    }
+
+    private func loadMore() async {
+        guard let here = trail.last, let cursor = levelNext, let client = app.client else { return }
+        if let l = try? await client.categoryTree(parent: here.id, kind: kind, cursor: cursor) {
+            level += l.items
+            levelNext = l.nextCursor
+        }
+    }
+
+    private func search() async {
+        let q = query
+        guard q.count >= 2 else { found = nil; return }
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        guard !Task.isCancelled, let client = app.client else { return }
+        found = (try? await client.categorySearch(q, kind: kind)) ?? []
     }
 }
 

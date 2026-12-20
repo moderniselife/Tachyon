@@ -13,7 +13,7 @@ const GROUPS = [
   { id: 'madeIn', name: 'Made in', items: [['australia', 'Australia', 142], ['britain', 'Britain', 388], ['korea', 'Korea', 61], ['japan', 'Japan', 118], ['spain', 'Spain', 47], ['france', 'France', 73], ['scandinavia', 'Scandinavia', 39], ['india', 'India', 52]] },
   { id: 'length', name: 'How long you have', items: [['under-90', 'Movies under 90 minutes', 96], ['over-2-hours', 'Over 2 hours', 180], ['30-minute-laughs', '30-minute laughs', 77], ['one-night', 'Watch in one night', 24], ['one-weekend', 'Watch in one weekend', 58], ['limited-series', 'Limited series', 66]] },
   { id: 'collections', name: 'Collections', items: [['80s', "Totally awesome '80s", 210], ['90s', "Nostalgic '90s", 340], ['book-adaptations', 'Book adaptations', 280], ['true-crime', 'True crime', 64], ['stand-up', 'Stand-up', 31], ['acclaimed', 'Award winners', 150], ['superheroes', 'Superheroes', 72], ['hidden-gems', 'Hidden gems', 118]] },
-].map((g) => ({ id: g.id, name: g.name, items: g.items.map(([id, name, count]) => ({ id: String(id), name: String(name), count: Number(count) })) }));
+].map((g) => ({ id: g.id, name: g.name, items: g.items.map(([id, name, count]) => ({ id: String(id), name: String(name), count: Number(count), hasChildren: g.id === 'genres' || g.id === 'moods' })) }));
 
 const NAMES: Record<string, string> = Object.fromEntries(GROUPS.flatMap((g) => g.items.map((c) => [String(c.id), String(c.name)])).concat([
   ['gritty-crime-dramas', 'Gritty crime dramas'],
@@ -67,6 +67,14 @@ export function handleCategories(method: string, path: string, q: URLSearchParam
   if (path === '/categories') {
     const kind = q.get('kind');
     return json({ groups: kind === 'movies' ? GROUPS.map((g) => ({ ...g, items: g.items.filter((c) => !['30-minute-laughs', 'one-night', 'one-weekend', 'limited-series', 'reality'].includes(c.id)) })) : GROUPS });
+  }
+  if (path === '/categories/tree') {
+    const parent = q.get('parent');
+    if (q.get('q')) return json({ items: [{ id: 'thrillers.kw-heist', name: 'Heist', count: 9, path: ['Thrillers'], hasChildren: false }] });
+    if (!parent) return json({ groups: GROUPS });
+    const name = NAMES[parent.split('.').pop() ?? ''] ?? parent.split('.').pop()!.replace(/^kw-/, '');
+    const kids = ['Heist', 'Prison break', 'Undercover'].map((n, i) => ({ id: `${parent}.kw-${n.toLowerCase().replace(' ', '-')}`, name: n, count: 30 - i * 8, hasChildren: parent.split('.').length < 3 }));
+    return json({ parent: { id: parent, name, count: 120 }, items: parent.split('.').length >= 4 ? [] : kids, nextCursor: null });
   }
   const m = /^\/categories\/([^/]+)$/.exec(path);
   if (m) {

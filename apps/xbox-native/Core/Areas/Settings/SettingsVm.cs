@@ -68,6 +68,45 @@ namespace Tachyon.Core
             try { HideRows = await api.HiddenCategoriesAsync().ConfigureAwait(false); } catch (Exception e) { HideError = Friendly.Message(e); }
         }
 
+        /// <summary>Hiding part of a category: where in its tree the screen is (outermost first), empty when closed.</summary>
+        public List<KeyValuePair<string, string>> HideTrail { get; } = new List<KeyValuePair<string, string>>();
+        public IReadOnlyList<TreeNode> HideLevel { get => hideLevel; private set => Set(ref hideLevel, value); }
+        IReadOnlyList<TreeNode> hideLevel = new List<TreeNode>();
+        int hideGeneration;
+
+        /// <summary>Goes into a category's sub-categories (or one level deeper).</summary>
+        public Task OpenHideAsync(string id, string name)
+        {
+            HideTrail.Add(new KeyValuePair<string, string>(id, name));
+            return LoadHideLevelAsync();
+        }
+
+        /// <summary>Back up to a depth (0 closes it).</summary>
+        public Task HideToAsync(int depth)
+        {
+            while (HideTrail.Count > depth) HideTrail.RemoveAt(HideTrail.Count - 1);
+            return LoadHideLevelAsync();
+        }
+
+        async Task LoadHideLevelAsync()
+        {
+            var mine = ++hideGeneration;
+            if (HideTrail.Count == 0) { HideLevel = new List<TreeNode>(); return; }
+            try
+            {
+                var all = new List<TreeNode>();
+                string cursor = null;
+                do
+                {
+                    var l = await api.CategoryTreeAsync(HideTrail[HideTrail.Count - 1].Key, "all", cursor, 200).ConfigureAwait(false);
+                    all.AddRange(l.Items);
+                    cursor = l.NextCursor;
+                } while (cursor != null && all.Count < 1000);
+                if (mine == hideGeneration) HideLevel = all;
+            }
+            catch (Exception e) { if (mine == hideGeneration) { HideError = Friendly.Message(e); HideLevel = new List<TreeNode>(); } }
+        }
+
         public Task ToggleHiddenAsync(string id) => SaveHiddenAsync(CategoryPills.Toggled(HideRows.Where(r => r.Hidden).Select(r => r.Id), id));
 
         public Task ShowEverythingAsync() => SaveHiddenAsync(new List<string>());
@@ -80,6 +119,7 @@ namespace Tachyon.Core
             {
                 HideRows = await api.SetHiddenCategoriesAsync(ids).ConfigureAwait(false);
                 CategoryPills.HiddenChanged();
+                if (HideTrail.Count > 0) await LoadHideLevelAsync().ConfigureAwait(false);
             }
             catch (Exception e) { HideError = Friendly.Message(e); }
             HideSaving = false;

@@ -863,3 +863,222 @@ async fn new_hot_for_you_coming_and_arrived() {
         .all(|a| a["card"]["id"] != film.0.to_string().as_str()));
     t.finish().await;
 }
+
+/// The category tree, with rows: thrillers that share keywords, drilled two levels down. Every node is a library
+/// filter and a page, a parent holds all that is under it, hiding a parent hides what is under it, and search finds
+/// names at every level.
+#[tokio::test]
+async fn categories_drill_down_filter_hide_and_search_at_every_level() {
+    let Some(t) = T::new().await else { return };
+    let lib = t
+        .cat
+        .upsert_library("Movies", LibraryKind::Movies, &json!({}))
+        .await
+        .unwrap();
+    // 12 thrillers: all "heist"; 7 of them "bank robbery"; 5 of those "vault". 3 comedies with "heist" too.
+    for i in 0..12 {
+        let mut m = meta(&["Thriller"], &[], 7.5);
+        let mut kw = vec!["heist"];
+        if i < 7 {
+            kw.push("bank robbery");
+        }
+        if i < 5 {
+            kw.push("vault");
+        }
+        m["keywords"] = json!(kw);
+        movie(&t, lib, &format!("Job {i}"), 1990 + i, 500 + i as i64, m).await;
+    }
+    for i in 0..3 {
+        let mut m = meta(&["Comedy"], &[], 7.0);
+        m["keywords"] = json!(["heist"]);
+        movie(&t, lib, &format!("Caper {i}"), 2005 + i, 600 + i as i64, m).await;
+    }
+    let lib_path = |q: &str| format!("/libraries/{}/titles{q}", lib.0);
+    let n = |v: &Value| v["items"].as_array().unwrap().len();
+    let node = |v: &Value, id: &str| -> Option<Value> {
+        v["items"]
+            .as_array()?
+            .iter()
+            .find(|c| c["id"] == id)
+            .cloned()
+    };
+
+    // the groups: Topics lists the keywords, Decades the decades
+    let (s, v) = t.call("GET", "/categories/tree", None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let group = |id: &str| {
+        v["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["id"] == id)
+            .cloned()
+    };
+    let topics = group("topics").expect("topics group");
+    let heist = topics["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "kw-heist")
+        .unwrap();
+    assert_eq!(heist["count"], 15, "{topics}");
+    assert!(group("decades").is_some());
+    // the Home sheet carries the same groups
+    let (_, sheet) = t.call("GET", "/categories", None).await;
+    assert!(sheet["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|g| g["id"] == "topics"));
+
+    // level two: what the thrillers share (heist is in all of them, so it doesn't narrow anything)
+    let (s, l1) = t
+        .call("GET", "/categories/tree?parent=thrillers", None)
+        .await;
+    assert_eq!(s, StatusCode::OK, "{l1}");
+    assert_eq!(l1["parent"]["name"], "Thrillers");
+    let bank = node(&l1, "thrillers.kw-bank-robbery").expect("bank robbery");
+    assert_eq!(
+        (bank["count"].as_i64(), bank["hasChildren"].as_bool()),
+        (Some(7), Some(false))
+    );
+    assert!(node(&l1, "thrillers.kw-heist").is_none(), "{l1}");
+    // level three, and the breadcrumb
+    let (_, l2) = t
+        .call(
+            "GET",
+            "/categories/tree?parent=thrillers.kw-bank-robbery",
+            None,
+        )
+        .await;
+    assert_eq!(
+        node(&l2, "thrillers.kw-bank-robbery.kw-vault").unwrap()["count"],
+        5,
+        "{l2}"
+    );
+    assert_eq!(l2["parent"]["path"][0]["name"], "Thrillers");
+    let (s, _) = t
+        .call("GET", "/categories/tree?parent=thrillers.kw-nope", None)
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    // a group lists everything in it
+    let (_, g) = t.call("GET", "/categories/tree?parent=topics", None).await;
+    assert!(
+        node(&g, "kw-vault").is_some() && node(&g, "kw-bank-robbery").is_some(),
+        "{g}"
+    );
+
+    // every node narrows a library and a search, a parent holds what is under it
+    for (id, want) in [
+        ("thrillers", 12),
+        ("thrillers.kw-bank-robbery", 7),
+        ("thrillers.kw-bank-robbery.kw-vault", 5),
+        ("kw-heist", 15),
+        ("kw-vault", 5),
+        ("comedies.kw-heist", 3),
+    ] {
+        let (s, v) = t
+            .call("GET", &lib_path(&format!("?categories={id}")), None)
+            .await;
+        assert_eq!(s, StatusCode::OK, "{id}: {v}");
+        assert_eq!(n(&v), want, "{id}");
+    }
+    let (_, v) = t
+        .call(
+            "GET",
+            &lib_path("?categories=thrillers.kw-bank-robbery,kw-vault"),
+            None,
+        )
+        .await;
+    assert_eq!(n(&v), 5, "all of several");
+    let (s, _) = t
+        .call("GET", &lib_path("?categories=thrillers.kw-nope"), None)
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (_, v) = t
+        .call(
+            "GET",
+            "/search?q=Job&categories=thrillers.kw-bank-robbery.kw-vault",
+            None,
+        )
+        .await;
+    assert_eq!(n(&v), 5, "{v}");
+    let (s, p) = t
+        .call("GET", "/categories/thrillers.kw-bank-robbery", None)
+        .await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    assert_eq!(p["libraryCount"], 7);
+    assert_eq!(p["description"], "Thrillers > Bank robbery");
+
+    // search across levels
+    let (_, f) = t.call("GET", "/categories/tree?q=vault", None).await;
+    assert!(node(&f, "kw-vault").is_some(), "{f}");
+    let deep = node(&f, "thrillers.kw-vault").expect("under Thrillers too");
+    assert_eq!(deep["path"][0], "Thrillers");
+
+    // hide a node three levels down: its titles go from every list, the ones above it stay
+    let (s, h) = t
+        .call(
+            "PUT",
+            "/categories/hidden",
+            Some(json!({"ids": ["thrillers.kw-bank-robbery"]})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{h}");
+    let row = h["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "thrillers.kw-bank-robbery")
+        .expect("listed so it can be brought back");
+    assert_eq!(row["name"], "Thrillers > Bank robbery");
+    assert_eq!(row["hidden"], true);
+    let (_, v) = t.call("GET", &lib_path(""), None).await;
+    assert_eq!(n(&v), 8, "15 less the 7 bank robberies {v}");
+    let (_, v) = t.call("GET", &lib_path("?categories=kw-vault"), None).await;
+    assert_eq!(n(&v), 0, "the vault titles are bank robberies too");
+    let (_, below) = t
+        .call(
+            "GET",
+            "/categories/tree?parent=thrillers.kw-bank-robbery",
+            None,
+        )
+        .await;
+    assert_eq!(below["parent"]["hidden"], true, "{below}");
+    assert!(
+        node(&below, "thrillers.kw-bank-robbery.kw-vault").is_none(),
+        "nothing visible is left under a hidden category: {below}"
+    );
+    // hiding a parent hides everything under it; an old hidden id still works
+    let (_, h) = t
+        .call(
+            "PUT",
+            "/categories/hidden",
+            Some(json!({"ids": ["thrillers", "kw-heist"]})),
+        )
+        .await;
+    assert_eq!(
+        h["categories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["hidden"] == true)
+            .count(),
+        2
+    );
+    let (_, v) = t.call("GET", &lib_path(""), None).await;
+    assert_eq!(n(&v), 0, "every title here has the heist keyword {v}");
+    let (s, _) = t
+        .call(
+            "PUT",
+            "/categories/hidden",
+            Some(json!({"ids": ["thrillers.kw-nope"]})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    t.call("PUT", "/categories/hidden", Some(json!({"ids": []})))
+        .await;
+    let (_, v) = t.call("GET", &lib_path(""), None).await;
+    assert_eq!(n(&v), 15);
+    t.finish().await;
+}

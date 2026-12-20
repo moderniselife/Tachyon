@@ -19,7 +19,7 @@ import { useBooks } from '../api/media';
 import { IconSearch } from '../components/Icons';
 import { describeRules } from '../lib/ai';
 import { usePageTitle } from '../lib/usePageTitle';
-import { CategoryPills, parseCats } from '../components/CategoryPills';
+import { CategoryPicker, parseCats } from '../components/CategoryPills';
 
 export default function Search() {
   const [params, setParams] = useSearchParams();
@@ -135,7 +135,7 @@ export default function Search() {
         />
       </form>
       {!ask && <SearchKinds kinds={kinds} kind={kind} onKind={setKind} />}
-      {!ask && video && <CategoryPills kind="all" selected={cats} onChange={setCats} />}
+      {!ask && video && <CategoryPicker kind="all" selected={cats} onChange={setCats} />}
       {canAsk && video && (
         <div className="search-modes" role="group" aria-label="Search mode">
           <button type="button" className={`chip focusable ${!ask ? 'is-on' : ''}`} aria-pressed={!ask} onClick={() => setMode('text')}>Titles</button>

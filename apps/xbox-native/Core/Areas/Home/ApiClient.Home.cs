@@ -1,5 +1,6 @@
 using System;
 using System.Threading;
+using System.Linq;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 
@@ -17,6 +18,26 @@ namespace Tachyon.Core
         {
             var res = await GetAsync<CategoryGroups>("/categories", Query("kind", kind), null, null, ct).ConfigureAwait(false);
             return res?.Groups ?? new System.Collections.Generic.List<CategoryGroup>();
+        }
+
+        /// <summary>A group (topics, decades...) or a node of the category tree: what is under it, a page at a time.</summary>
+        public Task<TreeLevel> CategoryTreeAsync(string parent, string kind = "all", string cursor = null, int limit = 60, CancellationToken ct = default(CancellationToken))
+            => GetAsync<TreeLevel>("/categories/tree", Query("parent", parent, "kind", kind, "cursor", cursor, "limit", limit.ToString(System.Globalization.CultureInfo.InvariantCulture)), null, null, ct);
+
+        /// <summary>Names containing the text at every level of the tree.</summary>
+        public async Task<System.Collections.Generic.List<TreeNode>> CategorySearchAsync(string q, string kind = "all", CancellationToken ct = default(CancellationToken))
+        {
+            var r = await GetAsync<TreeLevel>("/categories/tree", Query("q", q, "kind", kind, "limit", "40"), null, null, ct).ConfigureAwait(false);
+            return r?.Items ?? new System.Collections.Generic.List<TreeNode>();
+        }
+
+        /// <summary>What a picked category id is called, with what it sits under: "Thrillers > Heist".</summary>
+        public async Task<string> CategoryNameAsync(string id, CancellationToken ct = default(CancellationToken))
+        {
+            var r = await CategoryTreeAsync(id, "all", null, 1, ct).ConfigureAwait(false);
+            var p = r?.Parent;
+            if (p == null) return id;
+            return string.Join(" > ", p.Path.Select(x => x.Name).Concat(new[] { p.Name }));
         }
 
         /// <summary>One category's page. with: a narrowing chip's id; sort: see <see cref="CategorySorts"/>.</summary>

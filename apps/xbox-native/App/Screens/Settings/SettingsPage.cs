@@ -145,8 +145,33 @@ namespace Tachyon.XboxNative.SettingsScreens
                         {
                             var id = r.Id;
                             wrap.Children.Add(Chip("hide:" + id, r.Name, r.Hidden, () => _ = vm.ToggleHiddenAsync(id), !vm.HideSaving));
+                            if (g.Key != "Narrower")
+                            {
+                                var name = r.Name;
+                                wrap.Children.Add(Chip("hidein:" + id, "›", vm.HideTrail.Count > 0 && vm.HideTrail[0].Key == id, () => _ = vm.HideToAsync(0).ContinueWith(t => vm.OpenHideAsync(id, name)), true));
+                            }
                         }
                         s.Children.Add(Scroller(wrap));
+                    }
+                    if (vm.HideTrail.Count > 0)
+                    {
+                        var crumbs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
+                        for (var i = 0; i < vm.HideTrail.Count; i++)
+                        {
+                            var depth = i + 1;
+                            crumbs.Children.Add(Chip("hidecrumb:" + i, vm.HideTrail[i].Value, i == vm.HideTrail.Count - 1, () => _ = vm.HideToAsync(depth), true));
+                        }
+                        crumbs.Children.Add(Chip("hideclose", "Close", false, () => _ = vm.HideToAsync(0), true));
+                        s.Children.Add(Label("Hide part of " + vm.HideTrail[0].Value));
+                        s.Children.Add(Scroller(crumbs));
+                        var parts = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
+                        foreach (var n in vm.HideLevel)
+                        {
+                            var nid = n.Id; var nname = n.Name;
+                            parts.Children.Add(Chip("hide:" + nid, nname, n.Hidden || n.HiddenAbove, () => _ = vm.ToggleHiddenAsync(nid), !vm.HideSaving && !n.HiddenAbove));
+                            if (n.HasChildren) parts.Children.Add(Chip("hidein:" + nid, "›", false, () => _ = vm.OpenHideAsync(nid, nname), true));
+                        }
+                        s.Children.Add(Scroller(parts));
                     }
                     if (vm.HideRows.Any(r => r.Hidden)) s.Children.Add(Pad(Button("showall", "Show everything again", () => _ = vm.ShowEverythingAsync(), false)));
                     if (vm.HideError != null) s.Children.Add(Note(vm.HideError, true));

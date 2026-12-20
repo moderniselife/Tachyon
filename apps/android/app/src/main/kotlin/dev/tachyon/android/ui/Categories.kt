@@ -57,7 +57,11 @@ import androidx.lifecycle.viewModelScope
 import coil3.compose.AsyncImage
 import dev.tachyon.android.AppContainer
 import dev.tachyon.android.data.Art
+import androidx.activity.compose.BackHandler
 import dev.tachyon.android.data.Band
+import dev.tachyon.android.data.CategoryRef
+import dev.tachyon.android.data.TreeNode
+import dev.tachyon.android.data.TreeParent
 import dev.tachyon.android.data.CategoryGroup
 import dev.tachyon.android.data.CategoryPage
 import dev.tachyon.android.data.CategoryText
@@ -101,22 +105,83 @@ fun HomeChips(onShows: (() -> Unit)?, onMovies: (() -> Unit)?, onCategories: () 
     }
 }
 
-/** Every way into the library, grouped, with a box to find one. */
+/**
+ * Every way into the library, grouped, with a box to find a category at any level. A category with a › has sub-categories
+ * under it (four levels down); tap › to go in, and the breadcrumb to go back. On Home a tap opens the category's page. With
+ * [selected] (Films, Shows and Search) a tap ticks it instead, several at once, and a parent includes everything under it.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun CategorySheet(app: AppContainer, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+fun CategorySheet(app: AppContainer, onPick: (String) -> Unit, onDismiss: () -> Unit, selected: List<String>? = null, startKind: String = "all") {
     val tv = LocalIsTv.current
-    var kind by remember { mutableStateOf("all") }
+    val pick = selected != null
+    var kind by remember { mutableStateOf(startKind) }
     var find by remember { mutableStateOf("") }
     var state by remember { mutableStateOf<Load<List<CategoryGroup>>>(Load.Loading) }
     var attempt by remember { mutableIntStateOf(0) }
+    val trail = remember { mutableStateListOf<Pair<String, String>>() }
+    var level by remember { mutableStateOf<Load<List<TreeNode>>>(Load.Loading) }
+    var levelParent by remember { mutableStateOf<TreeParent?>(null) }
+    var next by remember { mutableStateOf<String?>(null) }
+    var moreTick by remember { mutableIntStateOf(0) }
+    var found by remember { mutableStateOf<List<TreeNode>?>(null) }
     LaunchedEffect(kind, attempt) { state = loading { app.api.categories(kind) } }
-    val q = find.trim().lowercase()
+    val here = trail.lastOrNull()
+    // a level: the first page, then "Show more" adds the next
+    LaunchedEffect(here?.first, kind, attempt) {
+        if (here == null) return@LaunchedEffect
+        level = Load.Loading; next = null
+        level = loading { app.api.categoryTree(here.first, kind).also { levelParent = it.parent; next = it.nextCursor }.items }
+    }
+    LaunchedEffect(moreTick) {
+        val cursor = next
+        if (moreTick == 0 || here == null || cursor == null) return@LaunchedEffect
+        runCatching { app.api.categoryTree(here.first, kind, cursor) }.onSuccess { page ->
+            next = page.nextCursor
+            (level as? Load.Ok)?.let { level = Load.Ok(it.value + page.items) }
+        }
+    }
+    val q = find.trim()
+    LaunchedEffect(q, kind) {
+        if (q.length < 2) { found = null; return@LaunchedEffect }
+        kotlinx.coroutines.delay(250)
+        found = runCatching { app.api.categorySearch(q, kind) }.getOrDefault(emptyList())
+    }
     val pad = if (tv) 64.dp else 20.dp
+    @Composable
+    fun Item(c: CategoryRef, plain: Boolean, path: List<String> = emptyList()) {
+        val on = selected?.contains(c.id) == true
+        Row(Modifier.semantics(mergeDescendants = false) {}, horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.tvClickable(999f, tv) { onPick(c.id) }
+                    .background(if (on) TColors.Text else Color(0x14FFFFFF), CircleShape).border(0.5.dp, Color(0x1AFFFFFF), CircleShape)
+                    .padding(horizontal = if (tv) 18.dp else 13.dp, vertical = if (tv) 10.dp else 8.dp)
+                    .semantics(mergeDescendants = true) {
+                        if (!plain) contentDescription = "${(path + c.name).joinToString(", ")}, ${c.count} titles"
+                        if (pick) this.selected = on
+                    },
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (path.isNotEmpty()) Text(path.joinToString(" › ") + " › ", color = (if (on) TColors.Ground else TColors.Text).copy(alpha = 0.55f), fontSize = if (tv) 13.sp else 12.sp)
+                Text(c.name, color = if (on) TColors.Ground else TColors.Text, fontSize = if (tv) 16.sp else 14.sp, fontWeight = FontWeight.Medium)
+                if (!plain) Text(CategoryText.shortCount(c.count), color = (if (on) TColors.Ground else TColors.Text).copy(alpha = 0.55f), fontSize = if (tv) 13.sp else 12.sp)
+            }
+            if (c.hasChildren) {
+                Box(
+                    Modifier.tvClickable(999f, tv) { find = ""; trail.add(c.id to c.name) }
+                        .background(Color(0x14FFFFFF), CircleShape)
+                        .padding(horizontal = if (tv) 12.dp else 9.dp, vertical = if (tv) 10.dp else 8.dp)
+                        .semantics { contentDescription = "Sub-categories of ${c.name}" },
+                ) { Text("›", color = TColors.Text, fontSize = if (tv) 18.sp else 16.sp, fontWeight = FontWeight.Bold) }
+            }
+        }
+    }
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
         Column(Modifier.fillMaxSize().background(Color(0xFF15161C)).statusBarsPadding().padding(top = if (tv) 40.dp else 12.dp)) {
+            BackHandler(enabled = trail.isNotEmpty()) { trail.removeAt(trail.lastIndex) }
             Row(Modifier.padding(horizontal = pad).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Categories", fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = if (tv) 34.sp else 24.sp, color = TColors.Text, modifier = Modifier.weight(1f).semantics { heading() })
-                if (!tv) Text("Done", color = TColors.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.tvClickable(8f, false, onDismiss).padding(12.dp))
+                Text("Done", color = TColors.Text, fontSize = if (tv) 18.sp else 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.tvClickable(8f, tv, onDismiss).padding(12.dp))
             }
             Column(Modifier.padding(horizontal = pad, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (!tv) TTextField(find, { find = it }, "Find a category: heist, '90s, Korean…")
@@ -125,41 +190,78 @@ fun CategorySheet(app: AppContainer, onPick: (String) -> Unit, onDismiss: () -> 
                         GlassPill(label, selected = kind == k) { kind = k }
                     }
                 }
-            }
-            when (val s = state) {
-                is Load.Ok -> {
-                    val groups = s.value.mapNotNull { g ->
-                        val items = if (q.isEmpty()) g.items else g.items.filter { q in it.name.lowercase() }
-                        if (items.isEmpty()) null else g.copy(items = items)
+                if (trail.isNotEmpty() && q.length < 2) {
+                    FlowRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("All categories", color = TColors.Text.copy(alpha = 0.85f), fontSize = if (tv) 16.sp else 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.tvClickable(8f, tv) { trail.clear() }.padding(6.dp))
+                        trail.forEachIndexed { i, c ->
+                            Text("›", color = TColors.Text.copy(alpha = 0.5f), fontSize = if (tv) 16.sp else 13.sp)
+                            Text(c.second, color = if (i == trail.lastIndex) TColors.Text else TColors.Text.copy(alpha = 0.85f), fontSize = if (tv) 16.sp else 13.sp, fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.tvClickable(8f, tv) { while (trail.size > i + 1) trail.removeAt(trail.lastIndex) }.padding(6.dp))
+                        }
                     }
-                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = pad, end = pad, bottom = 40.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(if (tv) 26.dp else 20.dp)) {
-                        if (groups.isEmpty()) item { Text(if (q.isEmpty()) "Nothing here yet." else "No category matches “$find”.", color = TColors.Ink2) }
-                        items(groups, key = { it.id }) { g ->
+                }
+            }
+            val results = found
+            when {
+                q.length >= 2 -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = pad, end = pad, bottom = 40.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (results == null) item { Spinner() }
+                    else if (results.isEmpty()) item { Text("No category matches “$find”.", color = TColors.Ink2) }
+                    else item { FlowRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { results.forEach { n -> Item(n.ref(), false, n.path) } } }
+                }
+                here != null -> when (val l = level) {
+                    is Load.Ok -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = pad, end = pad, bottom = 40.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        item { FlowRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Item(CategoryRef(here.first, "All of ${here.second}", levelParent?.count ?: 0), false)
+                            l.value.forEach { n -> Item(n.ref(), false) }
+                        } }
+                        if (l.value.isEmpty()) item { Text("Nothing narrower than this yet.", color = TColors.Ink2) }
+                        if (next != null) item { TButton("Show more", { moreTick++ }) }
+                    }
+                    is Load.Err -> ErrorView(l.message, { attempt++ })
+                    Load.Loading -> Spinner()
+                }
+                else -> when (val s = state) {
+                    is Load.Ok -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = pad, end = pad, bottom = 40.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(if (tv) 26.dp else 20.dp)) {
+                        if (s.value.isEmpty()) item { Text("Nothing here yet.", color = TColors.Ink2) }
+                        items(s.value, key = { it.id }) { g ->
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(g.name, color = TColors.Text.copy(alpha = 0.62f), fontSize = if (tv) 16.sp else 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
-                                FlowRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    g.items.forEach { c ->
-                                        Row(
-                                            Modifier.tvClickable(999f, tv) { onPick(c.id) }
-                                                .background(Color(0x14FFFFFF), CircleShape).border(0.5.dp, Color(0x1AFFFFFF), CircleShape)
-                                                .padding(horizontal = if (tv) 18.dp else 13.dp, vertical = if (tv) 10.dp else 8.dp)
-                                                .semantics(mergeDescendants = true) { if (g.id != "moods") contentDescription = "${c.name}, ${c.count} titles" },
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(c.name, color = TColors.Text, fontSize = if (tv) 16.sp else 14.sp, fontWeight = FontWeight.Medium)
-                                            if (g.id != "moods") Text(CategoryText.shortCount(c.count), color = TColors.Text.copy(alpha = 0.55f), fontSize = if (tv) 13.sp else 12.sp)
-                                        }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(g.name, color = TColors.Text.copy(alpha = 0.62f), fontSize = if (tv) 16.sp else 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
+                                    if (g.id == "topics" || g.id == "decades") {
+                                        Text("See all", color = TColors.Text.copy(alpha = 0.7f), fontSize = if (tv) 15.sp else 12.sp, modifier = Modifier.tvClickable(8f, tv) { trail.add(g.id to g.name) }.padding(horizontal = 10.dp, vertical = 4.dp))
                                     }
+                                }
+                                FlowRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    g.items.forEach { c -> Item(c, g.id == "moods") }
                                 }
                             }
                         }
                     }
+                    is Load.Err -> ErrorView(s.message, { attempt++ })
+                    Load.Loading -> Spinner()
                 }
-                is Load.Err -> ErrorView(s.message, { attempt++ })
-                Load.Loading -> Spinner()
             }
         }
     }
+}
+
+/**
+ * Films, Shows and Search: a Categories button that opens the same sheet as Home's (so the same categories, with the same
+ * sub-categories to drill into), and what is picked as chips you can take off. A title must be in all of them.
+ */
+@Composable
+fun CategoryPickerRow(app: AppContainer, kind: String, selected: List<String>, pad: androidx.compose.ui.unit.Dp, onToggle: (String) -> Unit, onClear: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val names = remember { mutableStateMapOf<String, String>() }
+    LaunchedEffect(selected.toList()) {
+        selected.filter { it !in names }.forEach { id -> names[id] = runCatching { app.api.categoryName(id) }.getOrDefault(id) }
+    }
+    LazyRow(Modifier.holdSides().focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom), verticalAlignment = Alignment.CenterVertically) {
+        item(key = "button") { GlassPill(if (selected.isEmpty()) "Categories" else "Categories (${selected.size})", chevron = true) { open = true } }
+        items(selected, key = { it }) { id -> Chip((names[id] ?: id) + "  ✕", true) { onToggle(id) } }
+        if (selected.size > 1) item(key = "clear") { Chip("Clear", false, onClear) }
+    }
+    if (open) CategorySheet(app, onPick = onToggle, onDismiss = { open = false }, selected = selected, startKind = kind)
 }
 
 /** "In the mood for something…": a tile per mood. Two columns on a phone, one row on a TV. */
@@ -590,30 +692,63 @@ private fun Modifier.bleedEnd(pad: androidx.compose.ui.unit.Dp) = layout { m, c 
     layout(c.maxWidth, p.height) { p.place(0, 0) }
 }
 
-/** Category pills for Films, Shows and Search: several can be on (a title must be in all of them); the picked come first. */
+/** Inside one hideable category, a level at a time: hide any sub-category, or go deeper. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun CategoryPillsRow(pills: List<dev.tachyon.android.data.CategoryRef>, selected: List<String>, pad: androidx.compose.ui.unit.Dp, onToggle: (String) -> Unit, onClear: () -> Unit) {
-    val shown = dev.tachyon.android.data.CategoryPills.ordered(pills, selected)
-    if (shown.isEmpty()) return
-    LazyRow(Modifier.holdSides().focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom)) {
-        if (selected.isNotEmpty()) item(key = "clear") { Chip("Clear", false, onClear) }
-        items(shown, key = { it.id }) { c -> Chip(c.name, c.id in selected) { onToggle(c.id) } }
+private fun HideDrill(vm: SettingsVm, root: dev.tachyon.android.data.HideRow) {
+    val trail = remember(root.id) { mutableStateListOf(root.id to root.name) }
+    var items by remember(root.id) { mutableStateOf<List<TreeNode>?>(null) }
+    var next by remember(root.id) { mutableStateOf<String?>(null) }
+    var more by remember(root.id) { mutableIntStateOf(0) }
+    val here = trail.last()
+    LaunchedEffect(here.first, vm.hideRows) {
+        items = null; next = null
+        runCatching { vm.hideTree(here.first) }.onSuccess { items = it.items; next = it.nextCursor }.onFailure { items = emptyList() }
+    }
+    LaunchedEffect(more) {
+        val c = next ?: return@LaunchedEffect
+        if (more == 0) return@LaunchedEffect
+        runCatching { vm.hideTree(here.first, c) }.onSuccess { items = items.orEmpty() + it.items; next = it.nextCursor }
+    }
+    Column(Modifier.padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            trail.forEachIndexed { i, c ->
+                if (i > 0) Text("›", color = TColors.Muted2)
+                Text(c.second, color = TColors.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.tvClickable(8f, LocalIsTv.current) { while (trail.size > i + 1) trail.removeAt(trail.lastIndex) }.padding(6.dp))
+            }
+        }
+        val list = items
+        if (list == null) Text("Loading…", color = TColors.Muted2, fontSize = 13.sp)
+        else if (list.isEmpty()) Text("Nothing narrower than this.", color = TColors.Muted2, fontSize = 13.sp)
+        FlowRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            list.orEmpty().forEach { n ->
+                Chip(n.name, n.hidden || n.hiddenAbove) { if (!vm.hideSaving && !n.hiddenAbove) vm.toggleHidden(n.id) }
+                if (n.hasChildren) Chip("›", false) { trail.add(n.id to n.name) }
+            }
+        }
+        if (next != null) TButton("Show more", { more++ })
     }
 }
 
-/** Settings > Hide categories: titles in a picked category stay out of Home, Films, Shows and Search for this profile. */
+/** Settings > Hide categories: titles in a picked category (at any level) stay out of Home, Films, Shows and Search for this profile. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HideCategoriesRows(vm: SettingsVm, profileName: String?) {
     Text(
-        "Anything in a category you pick here stays out of Home, Movies, Shows and Search for ${profileName ?: "this profile"}. Other profiles aren't affected, and you can bring a category back any time.",
+        "Anything in a category you pick here stays out of Home, Movies, Shows and Search for ${profileName ?: "this profile"}. Tap › to hide just part of one, like a single topic inside Thrillers. Other profiles aren't affected, and you can bring a category back any time.",
         color = TColors.Muted2, fontSize = 13.sp,
     )
+    var open by remember { mutableStateOf<String?>(null) }
     val groups = vm.hideRows.groupBy { it.group }
     groups.forEach { (name, rows) ->
         Text(name, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
         FlowRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            rows.forEach { r -> Chip(r.name, r.hidden) { if (!vm.hideSaving) vm.toggleHidden(r.id) } }
+            rows.forEach { r ->
+                Chip(r.name, r.hidden) { if (!vm.hideSaving) vm.toggleHidden(r.id) }
+                if (name != "Narrower") Chip("›", open == r.id) { open = if (open == r.id) null else r.id }
+            }
         }
+        rows.firstOrNull { it.id == open }?.let { HideDrill(vm, it) }
     }
     if (vm.hideRows.any { it.hidden }) TButton("Show everything again", vm::showEverything)
     vm.hideError?.let { Text(it, color = TColors.Muted2, fontSize = 13.sp) }

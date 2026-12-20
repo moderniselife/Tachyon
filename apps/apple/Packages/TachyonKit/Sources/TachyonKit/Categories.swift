@@ -9,11 +9,91 @@ public struct CategoryRef: Decodable, Hashable, Identifiable, Sendable {
     public let id: String
     public let name: String
     public let count: Int
+    /// There may be sub-categories to drill into (`categoryTree`). Older servers leave it out.
+    public let hasChildren: Bool
 
-    public init(id: String, name: String, count: Int) {
+    public init(id: String, name: String, count: Int, hasChildren: Bool = false) {
         self.id = id
         self.name = name
         self.count = count
+        self.hasChildren = hasChildren
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, name, count, hasChildren }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        count = try c.decodeIfPresent(Int.self, forKey: .count) ?? 0
+        hasChildren = try c.decodeIfPresent(Bool.self, forKey: .hasChildren) ?? false
+    }
+}
+
+/// One node of the category tree (`GET /categories/tree`). Ids are dotted paths (`thrillers.kw-heist`): a node's
+/// titles are the ones in all of its parts, so ticking a parent includes everything under it.
+public struct TreeNode: Decodable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let count: Int
+    public let hasChildren: Bool
+    /// What it sits under, outermost first (search results).
+    public let path: [String]
+    public let hidden: Bool
+    /// Something above it is hidden, so it is too.
+    public let hiddenAbove: Bool
+
+    public var ref: CategoryRef { CategoryRef(id: id, name: name, count: count, hasChildren: hasChildren) }
+
+    private enum CodingKeys: String, CodingKey { case id, name, count, hasChildren, path, hidden, hiddenAbove }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        count = try c.decodeIfPresent(Int.self, forKey: .count) ?? 0
+        hasChildren = try c.decodeIfPresent(Bool.self, forKey: .hasChildren) ?? false
+        path = try c.decodeIfPresent([String].self, forKey: .path) ?? []
+        hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
+        hiddenAbove = try c.decodeIfPresent(Bool.self, forKey: .hiddenAbove) ?? false
+    }
+}
+
+public struct TreeCrumb: Decodable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+}
+
+public struct TreeParent: Decodable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+    public let count: Int
+    public let path: [TreeCrumb]
+
+    private enum CodingKeys: String, CodingKey { case id, name, count, path }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        count = try c.decodeIfPresent(Int.self, forKey: .count) ?? 0
+        path = try c.decodeIfPresent([TreeCrumb].self, forKey: .path) ?? []
+    }
+}
+
+/// A level of the tree: what is under a group or a node, a page at a time.
+public struct TreeLevel: Decodable, Sendable {
+    public let parent: TreeParent?
+    public let items: [TreeNode]
+    public let nextCursor: String?
+
+    private enum CodingKeys: String, CodingKey { case parent, items, nextCursor }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        parent = try c.decodeIfPresent(TreeParent.self, forKey: .parent)
+        items = try c.decodeIfPresent([TreeNode].self, forKey: .items) ?? []
+        nextCursor = try c.decodeIfPresent(String.self, forKey: .nextCursor)
     }
 }
 
@@ -254,6 +334,24 @@ public extension TachyonClient {
     func categories(kind: String = "all") async throws -> [CategoryGroup] {
         let r: CategoryGroups = try await get("/categories", query: ["kind": kind])
         return r.groups
+    }
+
+    /// A group (`topics`, `decades`...) or a node of the category tree: what is under it.
+    func categoryTree(parent: String, kind: String = "all", cursor: String? = nil, limit: Int = 60) async throws -> TreeLevel {
+        try await get("/categories/tree", query: ["parent": parent, "kind": kind, "cursor": cursor, "limit": String(limit)])
+    }
+
+    /// Names containing `q` at every level of the tree.
+    func categorySearch(_ q: String, kind: String = "all") async throws -> [TreeNode] {
+        let l: TreeLevel = try await get("/categories/tree", query: ["q": q, "kind": kind, "limit": "40"])
+        return l.items
+    }
+
+    /// What a picked category id is called, with what it sits under: "Thrillers > Heist".
+    func categoryName(_ id: String) async throws -> String {
+        let l = try await categoryTree(parent: id, limit: 1)
+        guard let p = l.parent else { return id }
+        return (p.path.map(\.name) + [p.name]).joined(separator: " > ")
     }
 
     func hiddenCategories() async throws -> [HideRow] {

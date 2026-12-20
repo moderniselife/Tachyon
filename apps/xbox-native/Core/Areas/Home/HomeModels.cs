@@ -12,6 +12,49 @@ namespace Tachyon.Core
         public string Id { get; set; } = "";
         public string Name { get; set; } = "";
         public int Count { get; set; }
+        /// <summary>There may be sub-categories to drill into (GET /categories/tree).</summary>
+        public bool HasChildren { get; set; }
+    }
+
+    /// <summary>
+    /// One node of the category tree. Ids are dotted paths (<c>thrillers.kw-heist</c>): a node's titles are the ones in all of
+    /// its parts, so ticking a parent includes everything under it.
+    /// </summary>
+    public sealed class TreeNode
+    {
+        public string Id { get; set; } = "";
+        public string Name { get; set; } = "";
+        public int Count { get; set; }
+        public bool HasChildren { get; set; }
+        /// <summary>What it sits under, outermost first (search results).</summary>
+        public List<string> Path { get; set; } = new List<string>();
+        public bool Hidden { get; set; }
+        /// <summary>Something above it is hidden, so it is too.</summary>
+        public bool HiddenAbove { get; set; }
+
+        public CategoryRef Ref() => new CategoryRef { Id = Id, Name = Name, Count = Count, HasChildren = HasChildren };
+    }
+
+    public sealed class TreeCrumb
+    {
+        public string Id { get; set; } = "";
+        public string Name { get; set; } = "";
+    }
+
+    public sealed class TreeParent
+    {
+        public string Id { get; set; } = "";
+        public string Name { get; set; } = "";
+        public int Count { get; set; }
+        public List<TreeCrumb> Path { get; set; } = new List<TreeCrumb>();
+    }
+
+    /// <summary>A level of the tree: what is under a group or a node, a page at a time.</summary>
+    public sealed class TreeLevel
+    {
+        public TreeParent Parent { get; set; }
+        public List<TreeNode> Items { get; set; } = new List<TreeNode>();
+        public string NextCursor { get; set; }
     }
 
     public sealed class CategoryGroup

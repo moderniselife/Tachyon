@@ -131,6 +131,17 @@ public final class TachyonClient: @unchecked Sendable {
         return s.needed
     }
 
+    /// `GET /auth/invite/{code}`: is the invite usable, and what is the server called. Make the client
+    /// with the invite's server address and no token, so nothing of another server's sign-in is sent.
+    public func inviteInfo(code: String) async throws -> InviteInfo {
+        try await get("/auth/invite/\(Self.segment(code))")
+    }
+
+    /// `POST /auth/invite/{code}`: the account an invite makes, signed in.
+    public func inviteSignup(code: String, username: String, password: String) async throws -> LoginResponse {
+        try await post("/auth/invite/\(Self.segment(code))", body: Credentials(username: username, password: password))
+    }
+
     public struct Credentials: Encodable, Sendable {
         public let username: String
         public let password: String

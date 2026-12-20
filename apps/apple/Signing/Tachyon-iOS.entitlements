@@ -8,5 +8,11 @@
 <dict>
 	<key>com.apple.developer.carplay-audio</key>
 	<true/>
+	<!-- Invite links open the app: https://<landing host>/join#... (the host is InviteLink.landingHost; Associated Domains
+	     must be enabled on the App ID first, and the landing page serves .well-known/apple-app-site-association) -->
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>applinks:join.tachyon.mojolayers.com</string>
+	</array>
 </dict>
 </plist>

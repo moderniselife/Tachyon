@@ -73,6 +73,52 @@ class ConnectVm(private val app: AppContainer) : ViewModel() {
     }
 }
 
+/** "Join <server>": pick a username and password for an invite. The server is the invite's, not the one the app is signed in to. */
+class JoinVm(private val app: AppContainer, val invite: dev.tachyon.android.data.InviteLink) : ViewModel() {
+    var serverName by mutableStateOf(invite.name)
+    /** null while checking, then whether the server says the invite can still be used. */
+    var usable by mutableStateOf<Boolean?>(null)
+    var busy by mutableStateOf(false)
+    var error by mutableStateOf<String?>(null)
+
+    init {
+        viewModelScope.launch {
+            try {
+                val info = app.api.inviteInfo(invite.server, invite.code)
+                info.serverName?.takeIf { it.isNotBlank() }?.let { serverName = it }
+                usable = info.valid
+            } catch (e: ApiException) {
+                usable = false
+                error = if (e.status == 404) "This invite is invalid, expired or already used. Ask for a new one." else friendly(e)
+            } catch (e: Exception) {
+                usable = null
+                error = "Couldn't reach ${invite.server.removePrefix("http://").removePrefix("https://")}. If you are away from home, ask whoever invited you whether this server is open to the internet."
+            }
+        }
+    }
+
+    fun join(username: String, password: String, onDone: () -> Unit) {
+        if (username.isBlank() || password.isEmpty()) { error = "Pick a username and a password"; return }
+        viewModelScope.launch {
+            busy = true; error = null
+            try {
+                val res = app.api.inviteSignup(invite.server, invite.code, username.trim(), password)
+                app.store.clearServer()
+                app.store.setServer(invite.server)
+                app.store.setLogin(res)
+                onDone()
+            } catch (e: ApiException) {
+                error = when (e.status) {
+                    404 -> "This invite is invalid, expired or already used. Ask for a new one."
+                    409 -> "That username is taken. Pick another."
+                    429 -> "Too many attempts. Wait a few minutes and try again."
+                    else -> e.message ?: friendly(e)
+                }
+            } catch (e: Exception) { error = friendly(e) } finally { busy = false }
+        }
+    }
+}
+
 class AuthVm(private val app: AppContainer) : ViewModel() {
     /** Posters for the sign-in screen's backdrop. */
     suspend fun backdrop(server: String): List<String> = app.api.backdropPosters(server)

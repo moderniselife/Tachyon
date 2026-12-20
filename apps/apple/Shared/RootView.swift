@@ -31,6 +31,12 @@ struct RootView: View {
                 await app.loadTaste()
             }
         }
+        .sheet(item: $bindable.pendingInvite) { invite in
+            JoinView(invite: invite)
+                .environment(app)
+                .environment(\.accent, app.accentColor)
+                .preferredColorScheme(.dark)
+        }
         .coverScreen(isPresented: $bindable.showTaste) {
             TasteView(editing: app.tasteEditing)
                 .environment(app)

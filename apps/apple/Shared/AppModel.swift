@@ -576,8 +576,39 @@ final class AppModel {
 
     /// `tachyon://` links: the Apple TV top shelf, watch parties and live channels.
     func open(url: URL) {
+        if let invite = InviteLink.parse(url.absoluteString) { pendingInvite = invite; return }
         guard let link = TopShelfLink(url: url) else { return }
         pendingLink = link
+    }
+
+    /// An invite link the app was opened with (or the person chose to use from the clipboard): the Join screen shows it.
+    var pendingInvite: InviteLink?
+
+    /// Makes the account an invite offers on the inviting server and opens it, leaving whatever this device was signed in to.
+    /// Returns an error message, or nil.
+    func join(_ invite: InviteLink, username: String, password: String) async -> String? {
+        guard let url = ServerAddress.normalize(invite.server) else { return ApiError.invalidServer.message }
+        let c = TachyonClient(baseURL: url)
+        do {
+            let resp = try await c.inviteSignup(code: invite.code, username: username.trimmingCharacters(in: .whitespaces), password: password)
+            signOut()
+            client = c
+            settings.serverURL = url.absoluteString
+            serverText = url.absoluteString
+            needsTwoFactorCode = false
+            apply(resp, keepToken: false)
+            return nil
+        } catch let e as ApiError where e.status == 404 {
+            return "This invite is invalid, expired or already used. Ask for a new one."
+        } catch let e as ApiError where e.status == 409 {
+            return "That username is taken. Pick another."
+        } catch let e as ApiError where e.status == 429 {
+            return "Too many attempts. Wait a few minutes and try again."
+        } catch let e as ApiError {
+            return e.message
+        } catch {
+            return "Couldn't reach \(url.host ?? url.absoluteString). If you are away from home, ask whoever invited you whether this server is open to the internet."
+        }
     }
 
     /// Hands the session to the Apple TV top shelf extension, or takes it away after signing out,

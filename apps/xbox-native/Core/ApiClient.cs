@@ -87,9 +87,9 @@ namespace Tachyon.Core
         }
 
         /// <summary>body: a model (written as JSON, nulls left out), a JObject, or a string that already is JSON.</summary>
-        internal async Task<T> PostAsync<T>(string path, object body = null, CancellationToken ct = default(CancellationToken))
+        internal async Task<T> PostAsync<T>(string path, object body = null, CancellationToken ct = default(CancellationToken), string baseOverride = null)
         {
-            var text = await SendAsync(HttpMethod.Post, path, null, BodyText(body), null, null, ct).ConfigureAwait(false);
+            var text = await SendAsync(HttpMethod.Post, path, null, BodyText(body), baseOverride, null, ct).ConfigureAwait(false);
             return Decode<T>(text);
         }
 
@@ -160,8 +160,10 @@ namespace Tachyon.Core
 
             using (var req = new HttpRequestMessage(method, url))
             {
-                if (!string.IsNullOrEmpty(c.Token)) req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", c.Token);
-                if (!string.IsNullOrEmpty(c.ProfileId)) req.Headers.TryAddWithoutValidation("X-Tachyon-Profile", c.ProfileId);
+                // a request to another server (an address being tried, an invite) carries none of this server's sign-in
+                var own = baseOverride == null;
+                if (own && !string.IsNullOrEmpty(c.Token)) req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", c.Token);
+                if (own && !string.IsNullOrEmpty(c.ProfileId)) req.Headers.TryAddWithoutValidation("X-Tachyon-Profile", c.ProfileId);
                 req.Headers.TryAddWithoutValidation("X-Tachyon-Tz-Offset", TzOffsetMinutes().ToString(System.Globalization.CultureInfo.InvariantCulture));
                 req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
                 if (method == HttpMethod.Post || method == HttpMethod.Put || method == PatchMethod)

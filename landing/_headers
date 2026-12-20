@@ -1,0 +1,5 @@
+# Cloudflare Pages: the files the phones fetch to trust this domain must be served as JSON.
+/.well-known/apple-app-site-association
+  Content-Type: application/json
+/.well-known/assetlinks.json
+  Content-Type: application/json

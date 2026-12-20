@@ -240,6 +240,9 @@ export interface Invite {
   status: 'active' | 'used' | 'expired';
   path: string;
   url: string | null;
+  /** The link that opens the app (null until a public URL is set). */
+  joinLink?: string | null;
+  publicUrlSet?: boolean;
 }
 
 export interface NewUserInput {

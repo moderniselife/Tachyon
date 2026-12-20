@@ -71,3 +71,47 @@ namespace Tachyon.Core.Tests
         }
     }
 }
+
+namespace Tachyon.Core.Tests
+{
+    public class InviteLinkTests
+    {
+        [Fact]
+        public void The_address_shown_is_host_and_port_only()
+        {
+            var l = InviteLink.Parse("tachyon://join?s=https%3A%2F%2Fu%3Apw%40tv.example.com%3A8443%2Fx&c=ABCD2345");
+            Assert.Equal("tv.example.com:8443", l.Address);
+        }
+
+        [Fact]
+        public void The_landing_page_link_gives_server_code_and_name()
+        {
+            var l = InviteLink.Parse("https://" + InviteLink.LandingHost + "/join#s=https%3A%2F%2Ftv%2Eexample%2Ecom%3A8443&c=abcd2345&n=Home%20%26%20Co");
+            Assert.Equal("https://tv.example.com:8443", l.Server);
+            Assert.Equal("ABCD2345", l.Code);
+            Assert.Equal("Home & Co", l.Name);
+        }
+
+        [Fact]
+        public void The_app_link_gives_the_same_and_anything_else_is_not_an_invite()
+        {
+            var l = InviteLink.Parse("tachyon://join?s=http%3A%2F%2F10.0.0.2%3A8790&c=ABCD2345");
+            Assert.Equal("http://10.0.0.2:8790", l.Server);
+            Assert.Equal("a Tachyon server", l.Name);
+            foreach (var t in new[] { null, "", "hello", "https://example.com/join#s=http%3A%2F%2Fa%3A1&c=ABCD2345", "tachyon://join?s=javascript%3Aalert(1)&c=ABCD2345", "tachyon://join?s=http%3A%2F%2Fa%3A1&c=x", "tachyon://party/ABCDEF" })
+                Assert.Null(InviteLink.Parse(t));
+        }
+
+        [Fact]
+        public async System.Threading.Tasks.Task An_invite_request_to_another_server_carries_no_sign_in()
+        {
+            var h = new StubHandler().Json("{\"valid\":true,\"serverName\":\"Friends\"}");
+            var info = await Make.Api(h).InviteInfoAsync("http://10.0.0.9:8790", "ABCD2345");
+            Assert.True(info.Valid);
+            Assert.Equal("Friends", info.ServerName);
+            Assert.Equal("http://10.0.0.9:8790/api/v1/auth/invite/ABCD2345", h.Requests[0].Uri.ToString());
+            Assert.Null(h.Requests[0].Header("Authorization"));
+            Assert.Null(h.Requests[0].Header("X-Tachyon-Profile"));
+        }
+    }
+}

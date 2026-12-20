@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Join a Tachyon server</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<main>
+  <h1>Tachyon</h1>
+  <section id="good" hidden>
+    <h2>You're invited to <span id="name"></span></h2>
+    <p class="dim small">Server: <span id="address"></span></p>
+    <p>Open the Tachyon app to pick a username and password.</p>
+    <p><a id="open" class="btn primary" href="#">Open in the Tachyon app</a></p>
+    <p class="dim">Don't have the app yet?</p>
+    <p><a id="appstore" class="btn" href="#">App Store</a> <a id="play" class="btn" href="#">Google Play</a></p>
+    <p class="dim">Install it, then come back to this page, or tap "Copy invite" now and the app will offer to use it the first time it opens.</p>
+    <p><button id="copy" class="btn" type="button">Copy invite</button> <span id="copied" hidden>Copied.</span></p>
+    <p><a id="browser" href="#">Continue in the browser instead</a></p>
+  </section>
+  <section id="bad" hidden>
+    <h2>This invite link doesn't look right</h2>
+    <p>Ask the person who invited you to send it again.</p>
+  </section>
+  <noscript><p>This page needs JavaScript to read your invite.</p></noscript>
+</main>
+<script src="join.js"></script>
+</body>
+</html>

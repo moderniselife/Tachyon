@@ -28,7 +28,7 @@ struct Wordmark: View {
     }
 }
 
-private struct Field: View {
+struct Field: View {
     let title: String
     @Binding var text: String
     var secure = false
@@ -105,7 +105,7 @@ struct PosterWall: View {
 
 /// A sign-in or setup screen: the poster wall and one glass card. On a phone the posters run sharp
 /// across the top and the form sits under them.
-private struct OnboardingFrame<Content: View>: View {
+struct OnboardingFrame<Content: View>: View {
     @Environment(AppModel.self) private var app
     let heading: String
     let subheading: String
@@ -171,7 +171,7 @@ private struct OnboardingFrame<Content: View>: View {
 }
 
 /// An error under a form: a red-tinted box with an icon, wrapping onto as many lines as it needs.
-private struct ErrorBox: View {
+struct ErrorBox: View {
     let message: String
 
     var body: some View {
@@ -197,6 +197,7 @@ struct ServerEntryView: View {
     @Environment(AppModel.self) private var app
     @State private var text = ""
     @State private var finder = ServerFinder()
+    @State private var noInvite = false
 
     var body: some View {
         OnboardingFrame(heading: "Connect to your server", subheading: "Pick your server if it is listed, or type the address you open Tachyon at in a browser. A bare address like 192.168.1.20 uses port 8790.") {
@@ -243,6 +244,24 @@ struct ServerEntryView: View {
                 Button("Search the network again") { finder.scan() }
                     .buttonStyle(SecondaryButtonStyle())
             }
+            #if !os(tvOS)
+            // Someone sent an invite link and the app was installed from it. The clipboard is read only after the tap,
+            // so iOS shows its paste prompt only then. (Apple TV has no clipboard.)
+            Text("Got an invite link?").bodyText(Metrics.pick(13, tv: 22)).foregroundStyle(Palette.muted)
+            Button("Use the invite you copied") {
+                #if os(macOS)
+                let copied = NSPasteboard.general.string(forType: .string)
+                #else
+                let copied = UIPasteboard.general.string
+                #endif
+                if let invite = InviteLink.parse(copied) { app.pendingInvite = invite; noInvite = false } else { noInvite = true }
+            }
+            .buttonStyle(SecondaryButtonStyle())
+            if noInvite {
+                Text("There's no Tachyon invite on the clipboard. Open the link you were sent, or copy it first.")
+                    .bodyText(Metrics.pick(13, tv: 22)).foregroundStyle(Palette.muted)
+            }
+            #endif
         }
     }
 }

@@ -48,6 +48,15 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="tachyon" android:host="party" />
                 <data android:scheme="tachyon" android:host="live" />
+                <data android:scheme="tachyon" android:host="join" />
+            </intent-filter>
+            <!-- Invite links as Android App Links: https://<landing host>/join#s=..&c=..&n=.. (the host is InviteLink.LANDING_HOST;
+                 verified through the landing page's .well-known/assetlinks.json) -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="join.tachyon.mojolayers.com" android:pathPrefix="/join" />
             </intent-filter>
         </activity>
 

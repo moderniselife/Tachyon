@@ -1,4 +1,6 @@
 import { useState, type FormEvent } from 'react';
+import { joinLink } from '../../lib/inviteLink';
+import { QrCode } from '../../components/QrCode';
 import { usePageTitle } from '../../lib/usePageTitle';
 import {
   useAddProfile, useAdminLibraries, useAdminUsers, useCreateInvite, useCreateUser, useDeleteProfile, useDeleteUser, useInvites, useRenameProfile, useResetPassword,
@@ -180,8 +182,9 @@ const EXPIRY: { hours: number; label: string }[] = [
   { hours: 720, label: '30 days' },
 ];
 
+/** The link to send: the one that opens the app. Without a public URL it uses the address this page was opened at, which only works at home. */
 export function inviteLink(i: Invite): string {
-  return i.url ?? `${window.location.origin}${i.path}`;
+  return i.joinLink ?? joinLink(window.location.origin, i.code);
 }
 
 function CreateInvite({ libraries, onClose }: { libraries: Lib[]; onClose: () => void }) {
@@ -207,6 +210,10 @@ function CreateInvite({ libraries, onClose }: { libraries: Lib[]; onClose: () =>
     return (
       <Modal title="Invite created" onClose={onClose} footer={<button type="button" className="btn btn-primary focusable" onClick={onClose}>Done</button>}>
         <p>Send this link. It works {made.maxUses === 1 ? 'once' : `${made.maxUses} times`} and expires {fmtRelative(made.expiresAt)}.</p>
+        {made.publicUrlSet === false && (
+          <p className="ad-warn" role="note">No public address is set, so friends outside your home network can't reach this server with this link. It uses the address you are on now, which works at home only. Set one in Settings, Remote access, Public URL.</p>
+        )}
+        <div className="ad-qr"><QrCode text={link} label="QR code of the invite link" className="ad-qr-img" /></div>
         <div className="ad-link-box">
           <input className="field ad-input ad-mono" readOnly value={link} aria-label="Invite link" onFocus={(e) => e.currentTarget.select()} />
           <button type="button" className="btn focusable" onClick={() => copy(link, () => toast.success('Link copied.'), () => toast.error('Could not copy. Select the link and copy it by hand.'))}><ICopy size={18} />Copy</button>

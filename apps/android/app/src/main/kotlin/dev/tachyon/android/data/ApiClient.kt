@@ -56,6 +56,8 @@ class ApiClient(
         query: Map<String, String?> = emptyMap(),
         body: String? = null,
         baseOverride: String? = null,
+        /** Send no token or profile: for a server the session does not belong to (an invite to another server). */
+        anonymous: Boolean = false,
         decode: (String) -> T,
     ): T {
         val c = conn()
@@ -67,8 +69,10 @@ class ApiClient(
             query.forEach { (k, v) -> if (!v.isNullOrEmpty()) addQueryParameter(k, v) }
         }.build()
         val req = Request.Builder().url(url).apply {
-            c.token?.let { header("Authorization", "Bearer $it") }
-            c.profileId?.let { header("X-Tachyon-Profile", it) }
+            if (!anonymous) {
+                c.token?.let { header("Authorization", "Bearer $it") }
+                c.profileId?.let { header("X-Tachyon-Profile", it) }
+            }
             // the time zone, so recommendations know what time of day it is here
             header("X-Tachyon-Tz-Offset", (java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000).toString())
             header("Accept", "application/json")
@@ -112,6 +116,14 @@ class ApiClient(
     suspend fun reportImpressions(body: String) = postUnit("/events/impressions", body)
 
     // ---- auth ----
+    /** `GET /auth/invite/{code}` on another server: is the invite usable, and what is the server called. Sends no sign-in. */
+    suspend fun inviteInfo(baseUrl: String, code: String): InviteInfo =
+        call("GET", "/auth/invite/${java.net.URLEncoder.encode(code, "UTF-8")}", emptyMap(), null, baseUrl, anonymous = true) { json.decodeFromString(InviteInfo.serializer(), it) }
+
+    /** `POST /auth/invite/{code}`: the account an invite makes (username and password), signed in. */
+    suspend fun inviteSignup(baseUrl: String, code: String, username: String, password: String): LoginResponse =
+        call("POST", "/auth/invite/${java.net.URLEncoder.encode(code, "UTF-8")}", emptyMap(), json.encodeToString(Credentials.serializer(), Credentials(username, password)), baseUrl, anonymous = true) { json.decodeFromString(LoginResponse.serializer(), it) }
+
     /** Posters for the sign-in screens (public, `GET /auth/backdrop`): absolute addresses, or none. */
     suspend fun backdropPosters(baseUrl: String): List<String> =
         runCatching { get("/auth/backdrop", BackdropPosters.serializer(), base = baseUrl).posters }.getOrDefault(emptyList())

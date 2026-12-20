@@ -29,6 +29,14 @@ namespace Tachyon.Core
             }
         }
 
+        /// <summary>GET /auth/invite/{code} on the inviting server: is the invite usable, and what is the server called. Sends no sign-in.</summary>
+        public Task<InviteInfo> InviteInfoAsync(string baseUrl, string code)
+            => GetAsync<InviteInfo>("/auth/invite/" + Uri.EscapeDataString(code), baseOverride: baseUrl);
+
+        /// <summary>POST /auth/invite/{code}: the account an invite makes (username and password), signed in.</summary>
+        public Task<LoginResponse> InviteSignupAsync(string baseUrl, string code, string username, string password)
+            => PostAsync<LoginResponse>("/auth/invite/" + Uri.EscapeDataString(code), new { username, password }, default(System.Threading.CancellationToken), baseUrl);
+
         /// <summary>True on a brand-new server that has no account yet. With a baseUrl it also checks that a Tachyon server answers there.</summary>
         public async Task<bool> SetupNeededAsync(string baseUrl = null)
         {

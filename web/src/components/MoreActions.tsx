@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 
 /** Three dots. */
 export function IconMoreDots({ size = 20 }: { size?: number }) {
@@ -25,12 +26,47 @@ export function MoreActions({ children, label = 'More actions' }: { children: Re
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const id = useId();
+
+  // The panel is drawn in a portal on <body>. The title page sheet is a frosted-glass panel
+  // (backdrop-filter), and inside one a "position: fixed" child is placed against the sheet, not
+  // the screen: on a phone the panel ended up far below the visible page, so the button seemed to
+  // do nothing. On <body> it sits where it should; on wider screens it hangs under the button.
+  const [pos, setPos] = useState<CSSProperties | null>(null);
+  useLayoutEffect(() => {
+    if (!open) {
+      setPos(null);
+      return;
+    }
+    const place = () => {
+      const r = button.current?.getBoundingClientRect();
+      if (!r) return;
+      const mobile = document.documentElement.dataset.mode === 'mobile';
+      if (mobile) setPos({});
+      else setPos({ position: 'fixed', top: r.bottom + 10, left: Math.max(8, Math.min(r.left, window.innerWidth - 8 - (panel.current?.offsetWidth ?? 280))) });
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [open]);
+
+  // Once drawn, pull it back inside the screen if it would run off the right edge.
+  useLayoutEffect(() => {
+    const el = panel.current;
+    if (!open || !pos || pos.position !== 'fixed' || !el) return;
+    const over = el.getBoundingClientRect().right - (window.innerWidth - 8);
+    if (over > 0) el.style.left = `${Math.max(8, (pos.left as number) - over)}px`;
+  }, [open, pos]);
 
   useEffect(() => {
     if (!open) return;
     const down = (e: MouseEvent | TouchEvent) => {
-      if (root.current?.contains(e.target as Node) || inOwnedLayer(e.target)) return;
+      if (root.current?.contains(e.target as Node) || panel.current?.contains(e.target as Node) || inOwnedLayer(e.target)) return;
       setOpen(false);
     };
     const key = (e: KeyboardEvent) => {
@@ -62,10 +98,11 @@ export function MoreActions({ children, label = 'More actions' }: { children: Re
       >
         <IconMoreDots />
       </button>
-      {open && (
-        <div id={id} className="more-panel glass-thick" role="group" aria-label={label}>
+      {open && pos && createPortal(
+        <div id={id} ref={panel} className="more-panel glass-thick" role="group" aria-label={label} style={pos}>
           {children}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

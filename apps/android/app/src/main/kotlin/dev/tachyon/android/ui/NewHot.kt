@@ -118,6 +118,8 @@ fun NewHotScreen(app: AppContainer, vm: NewHotVm, actions: ChartActions, onOpenT
     val forYouActions = ForYouActions(onOpenTitle, actions.openTmdb, vm::act)
     var service by rememberSaveable { mutableStateOf<String?>(null) }
     var films by rememberSaveable { mutableStateOf(false) }
+    // Home's Top 10 row opens this tab on its own service and kind
+    LaunchedEffect(Unit) { app.newHotTop?.let { (s, f) -> app.newHotTop = null; tab = 0; service = s; films = f } }
     var regionMenu by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val requestsOn = (vm.requests as? Load.Ok)?.value != null
@@ -187,7 +189,6 @@ fun NewHotScreen(app: AppContainer, vm: NewHotVm, actions: ChartActions, onOpenT
                 tv -> {
                     item { ChartRow(chart, actions) }
                     if (chart.related.isNotEmpty()) item { RelatedRow("Because ${chart.items.first().title} is #1: like it, and already here", chart.related, onOpenTitle) }
-                    items(charts.filter { it.id != chart.id }, key = { "c-${it.id}" }) { ChartRow(it, actions) }
                 }
                 else -> {
                     itemsIndexed(chart.items, key = { _, it -> "${it.rank}-${it.mediaType}-${it.tmdbId}" }) { i, it ->

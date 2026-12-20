@@ -13,7 +13,10 @@ struct ChartRow: View {
         VStack(alignment: .leading, spacing: Metrics.pick(10, tv: 18)) {
             Group {
                 if seeAll {
-                    Button { app.requestedSection = .newHot } label: { RowTitleLink(title: chart.name) }
+                    Button {
+                        app.newHotTop = (chart.service ?? chart.id, chart.id.hasSuffix("-films"))
+                        app.requestedSection = .newHot
+                    } label: { RowTitleLink(title: chart.name) }
                         .buttonStyle(FocusRingStyle(radius: 8))
                 } else {
                     SectionTitle(chart.name)

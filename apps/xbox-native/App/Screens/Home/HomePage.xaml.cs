@@ -115,7 +115,7 @@ namespace Tachyon.XboxNative.Home
                 switch (block.Kind)
                 {
                     case HomeBlockKind.Row: Blocks.Children.Add(HomeBlocks.Row(block)); break;
-                    case HomeBlockKind.Chart: Blocks.Children.Add(HomeBlocks.ChartRow(block.Chart, SeeAllCharts)); break;
+                    case HomeBlockKind.Chart: Blocks.Children.Add(HomeBlocks.ChartRow(block.Chart, () => SeeAllCharts(block.Chart))); break;
                     case HomeBlockKind.Moods: Blocks.Children.Add(HomeBlocks.MoodsRow(block.Moods)); break;
                     case HomeBlockKind.Band: Blocks.Children.Add(HomeBlocks.BandView(block.Band)); break;
                 }
@@ -148,7 +148,10 @@ namespace Tachyon.XboxNative.Home
 
         void ShellPage_SetAmbient(Art art) => Tachyon.XboxNative.Shell.ShellPage.Current?.SetAmbient(HomeNav.Backdrop(art, 960));
 
-        static void SeeAllCharts() => Tachyon.XboxNative.Shell.ShellPage.Current?.GoTop(Tachyon.XboxNative.Shell.RouteTable.NewHot);
+        /// <summary>New & Hot on the Top 10 tab, at this chart's service and kind: "top|service|films".</summary>
+        static void SeeAllCharts(Chart chart) =>
+            Tachyon.XboxNative.Shell.ShellPage.Current?.GoTop(Tachyon.XboxNative.Shell.RouteTable.NewHot,
+                "top|" + (chart.Service ?? chart.Id) + "|" + (chart.Id.EndsWith("-films", System.StringComparison.Ordinal) ? "films" : "shows"));
 
         // ---- the billboard ----
 

@@ -53,11 +53,19 @@ namespace Tachyon.XboxNative.NewHotScreens
 
         protected override void OnNavigatedTo(NavigationEventArgs e)
         {
-            if (vm != null) return; // coming back: everything is as it was
+            var target = (e.Parameter as string)?.Split('|');
+            if (vm != null)
+            {
+                // coming back: everything is as it was, unless Home's Top 10 row sent us to one chart
+                if (target != null && target.Length == 3 && target[0] == "top") { service = target[1]; films = target[2] == "films"; _ = vm.ShowAsync(NewHotTab.Top10); Render(); }
+                return;
+            }
+            if (target != null && target.Length == 3 && target[0] == "top") { service = target[1]; films = target[2] == "films"; }
             vm = new NewHotVm(AppSession.Api);
             vm.PropertyChanged += OnVm;
             Render();
             _ = vm.StartAsync();
+            if (target != null && target.Length == 3 && target[0] == "top") _ = vm.ShowAsync(NewHotTab.Top10);
         }
 
         void OnVm(object sender, PropertyChangedEventArgs e) => Render();
@@ -393,7 +401,6 @@ namespace Tachyon.XboxNative.NewHotScreens
             var chart = NewHotLogic.Pick(ofService, films);
             content.Children.Add(HomeBlocks.ChartRow(chart, null));
             if (chart.Related.Count > 0) content.Children.Add(Related(chart));
-            foreach (var other in filled.Where(c => c.Id != chart.Id)) content.Children.Add(HomeBlocks.ChartRow(other, null));
         }
 
         UIElement Related(Chart chart)

@@ -175,6 +175,8 @@ final class PlaybackController {
 
     @ObservationIgnored private var waitTask: Task<Void, Never>?
     @ObservationIgnored private var stallTask: Task<Void, Never>?
+    @ObservationIgnored private var resumeTask: Task<Void, Never>?
+    @ObservationIgnored private var lastControlStatus: AVPlayer.TimeControlStatus = .paused
     /// Times this play was reopened after the stream stopped coming (see the stall watch).
     @ObservationIgnored private var stallReloads = 0
 
@@ -283,6 +285,36 @@ final class PlaybackController {
         }
     }
 
+    /// After play is pressed on a paused player, checks every second that the picture moves. Not moving after 5 s:
+    /// ask the player to play right now; after 12 s: open the stream again from here (a new session, like the
+    /// stall watch below, at most twice a play).
+    private func watchResume() {
+        resumeTask?.cancel()
+        let from = player.currentTime().seconds
+        resumeTask = Task { [weak self] in
+            var nudged = false
+            var elapsed = 0.0
+            while elapsed < 40 {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                elapsed += 1
+                guard let self, !Task.isCancelled, self.player.timeControlStatus != .paused else { return }
+                let now = self.player.currentTime().seconds
+                let moved = self.player.timeControlStatus == .playing && abs(now - from) > 0.4
+                switch ResumeWatch.next(elapsed: elapsed, moved: moved, nudged: nudged) {
+                case .wait: if moved { return }
+                case .nudge:
+                    nudged = true
+                    self.player.playImmediately(atRate: self.speed)
+                case .reopen:
+                    guard self.stallReloads < 2, let app = self.app, let id = self.currentTitleId else { return }
+                    self.stallReloads += 1
+                    await self.start(titleId: id, app: app, queue: self.queue, fileId: self.currentFileId, startMs: Int(now * 1000))
+                    return
+                }
+            }
+        }
+    }
+
     func setSpeed(_ r: Float) {
         speed = r
         player.defaultRate = r
@@ -312,6 +344,10 @@ final class PlaybackController {
                     guard let self else { return }
                     self.isPlaying = status == .playing
                     self.isBuffering = status == .waitingToPlayAtSpecifiedRate
+                    // play pressed after a pause: make sure it starts (see ResumeWatch)
+                    if status == .paused { self.resumeTask?.cancel() }
+                    else if self.lastControlStatus == .paused, self.currentSeconds > 0 { self.watchResume() }
+                    self.lastControlStatus = status
                     // stuck loading mid-play for a while: if the server has gone, that's why
                     self.stallTask?.cancel()
                     if self.isBuffering, self.currentSeconds > 0 {
@@ -640,6 +676,7 @@ final class PlaybackController {
         party.leave()
         waitTask?.cancel()
         stallTask?.cancel()
+        resumeTask?.cancel()
         if let client, let s = session {
             let pos = finished ? (s.durationMs ?? positionMs) : positionMs
             let id = s.id

@@ -284,6 +284,29 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         delay(15_000)
         if (buffering && player.playWhenReady) vm.reopenAfterStall(player.currentPosition)
     }
+    // play pressed after a pause and nothing starts (dead connections after a long pause): see ResumeWatch
+    var wantsPlay by remember { mutableStateOf(player.playWhenReady) }
+    LaunchedEffect(wantsPlay) {
+        if (!wantsPlay || player.currentPosition <= 0 || player.isPlaying) return@LaunchedEffect
+        val from = player.currentPosition
+        var nudged = false
+        var elapsed = 0
+        while (elapsed < 40) {
+            delay(1_000)
+            elapsed++
+            if (!player.playWhenReady) return@LaunchedEffect
+            val moved = player.isPlaying && kotlin.math.abs(player.currentPosition - from) > 400
+            when (dev.tachyon.android.util.ResumeWatch.next(elapsed, moved, nudged)) {
+                dev.tachyon.android.util.ResumeWatch.Action.WAIT -> if (moved) return@LaunchedEffect
+                dev.tachyon.android.util.ResumeWatch.Action.NUDGE -> {
+                    nudged = true
+                    player.prepare()
+                    player.seekTo(player.currentPosition)
+                }
+                dev.tachyon.android.util.ResumeWatch.Action.REOPEN -> { vm.reopenAfterStall(player.currentPosition); return@LaunchedEffect }
+            }
+        }
+    }
     var ended by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var tracks by remember { mutableStateOf(Tracks.EMPTY) }
@@ -330,6 +353,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             }
             // watch together: the viewer's own play / pause / seek go to the party
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                wantsPlay = playWhenReady
                 if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST && castSession == null) vm.party.local(if (playWhenReady) "play" else "pause", playWhenReady, player.currentPosition)
             }
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {

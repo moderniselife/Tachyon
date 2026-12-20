@@ -29,6 +29,7 @@ pub mod discover_wanted;
 pub mod downloads;
 pub mod dto;
 mod edit;
+pub mod emailauth;
 mod error;
 pub mod fulfil;
 mod history_import;
@@ -220,6 +221,8 @@ pub struct ApiState {
     pub friends: Option<Arc<tachyon_plexfriends::PlexFriends>>,
     /// YouTube (`/youtube/*`); the routes answer 404 without it.
     pub youtube: Option<Arc<tachyon_youtube::YouTube>>,
+    /// Sends the emails (confirmations and sign-in links); the stand-in sends nothing.
+    pub mailer: Arc<dyn emailauth::Mailer>,
 }
 
 impl ApiState {
@@ -244,7 +247,14 @@ impl ApiState {
             downloads: Default::default(),
             friends: None,
             youtube: None,
+            mailer: emailauth::default_mailer(),
         }
+    }
+
+    /// Plug in the sender of confirmation and sign-in emails.
+    pub fn with_mailer(mut self, m: Arc<dyn emailauth::Mailer>) -> Self {
+        self.mailer = m;
+        self
     }
 
     pub fn with_art(mut self, art: ArtStore) -> Self {
@@ -409,6 +419,7 @@ where
         .merge(backdrop::router())
         .merge(parental::router())
         .merge(pairing::router())
+        .merge(emailauth::router())
         .route("/home", get(home))
         .route("/libraries", get(libraries))
         .route("/libraries/:id/titles", get(library_titles))

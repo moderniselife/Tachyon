@@ -375,7 +375,7 @@ pub fn totp_check(secret: &str, code: &str, now: i64, last: Option<i64>) -> Opti
         .find(|s| totp_code(secret, *s).is_some_and(|c| constant_eq(&c, &code)))
 }
 
-fn constant_eq(a: &str, b: &str) -> bool {
+pub(crate) fn constant_eq(a: &str, b: &str) -> bool {
     a.len() == b.len()
         && a.bytes()
             .zip(b.bytes())
@@ -383,7 +383,7 @@ fn constant_eq(a: &str, b: &str) -> bool {
             == 0
 }
 
-fn sha256_hex(s: &str) -> String {
+pub(crate) fn sha256_hex(s: &str) -> String {
     hex::encode(Sha256::digest(s.as_bytes()))
 }
 

@@ -12,6 +12,8 @@ import LiveTv from './pages/LiveTv';
 import LiveNetwork from './pages/LiveNetwork';
 import Login from './pages/Login';
 import Pair from './pages/Pair';
+import ConfirmEmail from './pages/ConfirmEmail';
+import EmailSignIn from './pages/EmailSignIn';
 import Player from './pages/Player';
 import Playlist from './pages/Playlist';
 import Playlists from './pages/Playlists';
@@ -67,6 +69,8 @@ export default function App() {
     <Routes>
       <Route path="/login" element={<Login />} />
       <Route path="/setup" element={<Suspense fallback={null}><Setup /></Suspense>} />
+      <Route path="/confirm-email" element={<ConfirmEmail />} />
+      <Route path="/email-sign-in" element={<EmailSignIn />} />
       <Route path="/invite/:code" element={<Suspense fallback={null}><Invite /></Suspense>} />
       <Route element={<RequireAuth />}>
         <Route path="/profiles" element={<Profiles />} />

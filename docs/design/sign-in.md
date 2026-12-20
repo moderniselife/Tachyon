@@ -118,6 +118,10 @@ page that opens, and tap the link in the email. The TV signs itself in.
 - Passwords become optional: someone can sign in by email only.
 - If someone loses access to their email, an admin changes or removes it.
 
+#### As built: the server
+
+An address is added in Settings (every app that has settings; the web app and admin panel for now) or by an admin, and counts only after its link is opened. Passwords are optional (an account made with an email and no password signs in by email only). `email_signin_enabled` (off by default) turns sign-in links on. Links hold a random token (only its hash is stored), work once, expire after 15 minutes, only the newest works, and the server's answer to "email me a link" is the same for every address. Sending goes through a `Mailer` trait; the stand-in sends nothing until Joe picks and sets up a sender. See docs/api.md, "Email sign-in".
+
 ### The relay
 
 A Cloudflare Worker with Workers KV, in its own repo, deployed from GitHub.

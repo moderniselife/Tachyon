@@ -764,6 +764,7 @@ fn defs() -> Vec<Def> {
         d("server_name", "Server name", "general", Ty::String, json!("Tachyon"), false, "Shown in clients and on the dashboard."),
         Def { min: Some(0.0), max: Some(32.0), ..d("index_workers", "Index workers", "general", Ty::Int, json!(4), true, "Open indexes built at once (0 turns the priority indexer off). Applied at the next start.") },
         Def { min: Some(0.0), max: Some(720.0), ..d("reconcile_hours", "Re-sync every (hours)", "general", Ty::Number, json!(12), true, "Hours between full re-syncs of every source (0 = off). Applied at the next start.") },
+        d("email_signin_enabled", "Allow signing in by email", "general", Ty::Bool, json!(false), false, "When on, people whose email is confirmed can sign in with a link sent to it. Needs the server's public address (public_url) so the link can be made."),
         d("invites_enabled", "Allow invite sign-ups", "general", Ty::Bool, json!(true), false, "When off, invite links stop working until it is turned back on."),
         d("transcode_enabled", "Allow transcoding", "playback", Ty::Bool, json!(true), false, "When off, clients that cannot direct play or remux get an error instead."),
         Def { min: Some(0.0), max: Some(64.0), ..d("transcode_max_sessions", "Simultaneous transcodes", "playback", Ty::Int, json!(2), false, "Most video transcodes running at once (0 = none).") },
@@ -1629,7 +1630,11 @@ async fn check_libraries(pool: &sqlx::PgPool, v: &Value) -> Result<Option<Vec<i6
 #[serde(rename_all = "camelCase")]
 struct NewUser {
     name: String,
+    /// Optional when an email is given: the person then signs in by email only.
+    #[serde(default)]
     password: String,
+    #[serde(default)]
+    email: Option<String>,
     #[serde(default)]
     admin: bool,
     #[serde(default)]
@@ -1644,15 +1649,33 @@ async fn create_user(
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let pool = st.catalog.pool();
     let name = check_username(&b.name)?;
-    crate::accounts::check_password(&b.password, &name)?;
+    let no_password =
+        b.password.is_empty() && b.email.as_deref().is_some_and(|e| !e.trim().is_empty());
+    if let Some(e) = b.email.as_deref().filter(|e| !e.trim().is_empty()) {
+        crate::emailauth::normalise(e)?;
+    }
+    if !no_password {
+        crate::accounts::check_password(&b.password, &name)?;
+    }
     if aq::name_taken(pool, &name, None).await? {
         return Err(ApiError::conflict("that username is taken"));
     }
     let libs = check_libraries(pool, &b.libraries).await?;
-    let hash =
-        crate::auth::hash_password(&b.password).map_err(|e| ApiError::internal(&e.to_string()))?;
+    // '!' matches no password: the account signs in by email only
+    let hash = if no_password {
+        "!".to_owned()
+    } else {
+        crate::auth::hash_password(&b.password).map_err(|e| ApiError::internal(&e.to_string()))?
+    };
     let perms = permissions_json(b.admin, libs.as_deref(), b.max_rating.as_deref());
     let (id, _) = aq::insert_user(pool, &name, &hash, &perms).await?;
+    if let Some(e) = b.email.as_deref().filter(|e| !e.trim().is_empty()) {
+        // the address counts once its link is opened; if the mail can't go (no public address yet) the
+        // account is still made and the admin can add the email again
+        if let Err(err) = crate::emailauth::ask_to_confirm(&st, id, e).await {
+            tracing::warn!(error = ?err, "the new account's confirmation email was not sent");
+        }
+    }
     let u = aq::users(pool)
         .await?
         .into_iter()

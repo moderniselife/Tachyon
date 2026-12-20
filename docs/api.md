@@ -847,7 +847,20 @@ The TV asks for a code, shows it (with a QR code holding the server address and 
 - `GET /auth/pair/{code}/info` (signed in, the phone): `{valid: true, device}` ("Apple TV"), or `404`. Wrong codes are slowed like sign-in.
 - `POST /auth/pair` (signed in) with `{code}`: approves; `{ok: true, device}`. `404` for a wrong or old code, `409` when already answered.
 
-The QR holds `tachyon://pair?s=<server URL>&c=<code>`.
+The QR holds `tachyon://pair?s=<server URL>&c=<code>`. The TV's session is on the profile the phone is using.
+
+### Email sign-in
+
+An email on an account is used only once its link has been opened. Passwords stay optional: an admin can create an account with an `email` and no `password` (its hash is `!`, which matches nothing), and that person signs in by email only. The `email_signin_enabled` setting (off by default) turns sign-in links on or off; the server's `public_url` must be set, because the links point at it. Mail goes through the `Mailer` trait (`ApiState::with_mailer`); until a real sender is plugged in, nothing is sent.
+
+- `GET /me/email` (signed in): `{email, confirmed, pending, signInEnabled}`. `PUT /me/email {email}` mails a confirmation link (`202`, same body); five a hour at most. `DELETE /me/email` removes it (`409` for an account with no password: it would lock them out).
+- `GET /admin/users/{id}/email`, `PUT` and `DELETE`: the same for an admin on someone else's account (admins only).
+- `GET /auth/email` (no token): `{enabled}`, so apps know whether to show "Email me a sign-in link".
+- `POST /auth/email/confirm {token}` (no token): opens a confirmation link. Single use, 24 hours. `409` if another account has the address.
+- `POST /auth/email/link {email, pairCode?}` (no token): `pairCode` is a TV's sign-in code; the link then ends `&pair=CODE` and the web page also approves that TV once it has signed in. Always `200 {ok, message}` whether or not the address has an account or the setting is on, so addresses can't be probed. Rate limited per address and per email; only the newest link works; it works once, for 15 minutes.
+- `POST /auth/email/redeem {token, code?}` (no token): the same body as `POST /auth/login`; a session of its own that shows under the person's devices. An account with two-factor answers `two_factor_required` (the link is not used up) until `code` is sent.
+
+The links in the mail are `<public_url>/confirm-email?token=...` and `<public_url>/email-sign-in?token=...` (web pages that call the two routes above; the sign-in page needs a button press so mail scanners that open links do not use it up). Only the SHA-256 of a token is stored.
 
 Clients may send `X-Tachyon-Client: <name>` on play and progress requests; it is shown in Now Playing and history (otherwise the `User-Agent` is summarised).
 

@@ -368,21 +368,25 @@ struct RestartNoticeBanner: View {
     @State private var at: Date?
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+        // The once-a-second clock only exists while there is a notice to show: an always-on
+        // TimelineView re-rendered this banner every second of every film and episode for nothing.
+        Group {
             if let at {
-                let left = max(0, Int(at.timeIntervalSince(ctx.date).rounded()))
-                Text(left > 0
-                     ? "Tachyon restarts for an update in \(left) s. You'll carry on right where you are."
-                     : "Tachyon is restarting for an update. You'll carry on right where you are.")
-                    .bodyText(Metrics.pick(14, tv: 24))
-                    .foregroundStyle(Palette.text)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, Metrics.pick(16, tv: 28))
-                    .padding(.vertical, Metrics.pick(10, tv: 16))
-                    .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .frame(maxWidth: Metrics.isTV ? 900 : 560)
-                    .padding(.top, Metrics.pick(16, tv: 40))
-                    .accessibilityAddTraits(.updatesFrequently)
+                TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                    let left = max(0, Int(at.timeIntervalSince(ctx.date).rounded()))
+                    Text(left > 0
+                         ? "Tachyon restarts for an update in \(left) s. You'll carry on right where you are."
+                         : "Tachyon is restarting for an update. You'll carry on right where you are.")
+                        .bodyText(Metrics.pick(14, tv: 24))
+                        .foregroundStyle(Palette.text)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, Metrics.pick(16, tv: 28))
+                        .padding(.vertical, Metrics.pick(10, tv: 16))
+                        .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .frame(maxWidth: Metrics.isTV ? 900 : 560)
+                        .padding(.top, Metrics.pick(16, tv: 40))
+                        .accessibilityAddTraits(.updatesFrequently)
+                }
             }
         }
         .allowsHitTesting(false)

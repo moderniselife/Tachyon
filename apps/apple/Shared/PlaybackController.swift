@@ -450,10 +450,11 @@ final class PlaybackController {
         if abs(seconds - nowPlayingAt) >= 10 { refreshNowPlaying() }
         if let item = player.currentItem {
             let d = item.duration.seconds
-            if d.isFinite, d > 0 { durationSeconds = d }
+            if d.isFinite, d > 0, d != durationSeconds { durationSeconds = d }
         }
         if next != nil, durationSeconds > 0 {
-            showNextCard = durationSeconds - seconds <= 30
+            let show = durationSeconds - seconds <= 30
+            if show != showNextCard { showNextCard = show }
         }
         let ms = Int(seconds * 1000)
         let duration = durationSeconds > 0 ? Int(durationSeconds * 1000) : session?.durationMs

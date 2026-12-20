@@ -695,8 +695,11 @@ final class PiPHolder: NSObject, AVPictureInPictureControllerDelegate {
     @ObservationIgnored private var possible: NSKeyValueObservation?
 
     func attach(_ layer: AVPlayerLayer) {
-        guard AVPictureInPictureController.isPictureInPictureSupported(), controller?.playerLayer !== layer,
-              let c = AVPictureInPictureController(playerLayer: layer) else { return }
+        guard AVPictureInPictureController.isPictureInPictureSupported(), controller?.playerLayer !== layer else { return }
+        // A new video surface (the next episode, a reopened stream): let go of the controller made for
+        // the old one first, or it lingers, still set to start Picture in Picture on its own.
+        if controller != nil { detach() }
+        guard let c = AVPictureInPictureController(playerLayer: layer) else { return }
         c.delegate = self
         #if os(iOS)
         c.canStartPictureInPictureAutomaticallyFromInline = true

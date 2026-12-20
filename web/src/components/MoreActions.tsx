@@ -17,7 +17,7 @@ function inOwnedLayer(t: EventTarget | null): boolean {
 }
 
 /**
- * "More" on a title page: the less-used actions (trailer, versions, playlists, rating, wrong
+ * "More" on a title page: the less-used actions (versions, playlists, rating, wrong
  * language, reporting a problem, admin tools) in a panel that opens under a "…" button, so the
  * row itself keeps only what people use every day.
  */

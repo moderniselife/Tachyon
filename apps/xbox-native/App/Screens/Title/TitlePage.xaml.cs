@@ -204,6 +204,7 @@ namespace Tachyon.XboxNative.Titles
 
             if (movieLike) row.Children.Add(focus.Track(Parts.Toggle(watched ? "Watched" : "Mark watched", watched, (s, e) => { var _ = vm.ToggleWatchedAsync(d.Id, !watched); }, "watched")));
             else row.Children.Add(focus.Track(Parts.Secondary("Mark all watched", (s, e) => { var _ = vm.ToggleWatchedAsync(d.Id, true); }, "watched")));
+            if (d.Kind == "movie" || d.Kind == "show") row.Children.Add(focus.Track(Parts.Secondary("Watch trailer", (s, e) => OnTrailer(), "trailer")));
 
             var onList = actions.InWatchlist == true;
             row.Children.Add(focus.Track(Parts.IconToggle(onList ? "Check" : "Plus", onList ? "Remove from watchlist" : "Add to watchlist", onList, (s, e) => { var _ = actions.ToggleWatchlistAsync(); }, "list")));
@@ -356,21 +357,22 @@ namespace Tachyon.XboxNative.Titles
             await vm.RateAsync(ep.Id, answer.Value == 0 ? (int?)null : answer.Value);
         }
 
+        async void OnTrailer()
+        {
+            var key = await actions.TrailerKeyAsync();
+            if (key != null) ShellPage.Current.Go(RouteTable.Player, PlayerArgs.ForYouTube(key));
+        }
+
         async void OnMore()
         {
             var d = vm.Detail;
             if (d == null) return;
             var chosen = d.Versions.Count > 1 ? TitleLogic.ResolveVersion(d.Versions, pickedFile) : null;
             var targets = TitleLogic.Targets(d, vm.SelectedSeason?.Id);
-            var choice = await TitleDialogs.MoreAsync(d, true, chosen, targets);
+            var choice = await TitleDialogs.MoreAsync(d, chosen, targets);
             if (choice == null) return;
 
-            if (choice == "trailer")
-            {
-                var key = await actions.TrailerKeyAsync();
-                if (key != null) ShellPage.Current.Go(RouteTable.Player, PlayerArgs.ForYouTube(key));
-            }
-            else if (choice == "version")
+            if (choice == "version")
             {
                 var file = await TitleDialogs.VersionAsync(d.Versions, chosen?.FileId);
                 if (file != null) { pickedFile = file; QueueRender(); }

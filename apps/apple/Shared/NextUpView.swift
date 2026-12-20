@@ -88,6 +88,8 @@ struct PlayerStatusView: View {
             case .loading, .playing:
                 ProgressView().controlSize(Metrics.isTV ? .large : .regular).tint(.white)
                 if !title.isEmpty { Text(title).bodyText(Metrics.pick(15, tv: 24)).foregroundStyle(Palette.soft) }
+                // never a dead end: a way out while it loads
+                if case .loading = phase { Button("Close", action: onClose).buttonStyle(SecondaryButtonStyle()) }
             case .unsupported(let message):
                 Image(systemName: "film.stack").font(.system(size: Metrics.pick(34, tv: 64))).foregroundStyle(Palette.muted)
                 Text("This file can't be played here")

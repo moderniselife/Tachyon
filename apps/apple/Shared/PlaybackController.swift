@@ -81,6 +81,11 @@ final class PlaybackController {
     @ObservationIgnored private var didSeekToStart = false
     @ObservationIgnored private var requestedAt = Date()
     @ObservationIgnored private var finished = false
+    /// Counts stop() calls: a start that was asked for before one (the person left the player while
+    /// the play request was out) must not begin playing after it.
+    @ObservationIgnored private var stopCount = 0
+    /// A start that gets no answer never leaves a spinner on screen: see startWatchdog.
+    @ObservationIgnored private var startWatchdog: Task<Void, Never>?
     @ObservationIgnored private var cues: [VTTCue] = []
     @ObservationIgnored private var cueTask: Task<Void, Never>?
     @ObservationIgnored private var currentTitleId: String?
@@ -116,17 +121,26 @@ final class PlaybackController {
         self.queue = queue
         requestedAt = Date()
         configureAudioSession()
+        let stopsBefore = stopCount
+        armStartWatchdog(for: titleId)
         do {
             // Always send the Apple capability profile: AVPlayer cannot open MKV, so the server must
             // answer with an HLS remux (hlsUrl) for those files.
             let s = try await client.play(id: titleId, profile: .apple, fileId: fileId, startMs: startMs)
-            if Task.isCancelled {
+            if Task.isCancelled || stopsBefore != stopCount {
                 try? await client.stop(sessionId: s.id, positionMs: 0)
                 return
             }
             begin(session: s, client: client)
         } catch {
-            if Task.isCancelled { return }
+            // left the player meanwhile: nothing to show
+            if stopsBefore != stopCount { return }
+            if Task.isCancelled {
+                // Cancelled without leaving (it used to happen on the next episode: the countdown's own
+                // task was cancelled by the stop() before it): don't sit on the spinner.
+                phase = .failed("Couldn't start. Try again.")
+                return
+            }
             // nothing answering: the server is restarting, so wait for it instead of failing
             if !(await client.serverUp()) {
                 serverGone(atMs: startMs ?? positionMs)
@@ -135,6 +149,26 @@ final class PlaybackController {
             app.handle(error)
             phase = .failed(error.localizedDescription)
         }
+    }
+
+    // MARK: A start that never answers
+
+    /// 30 seconds with no answer from the play request (nothing arrived, nothing failed): say so, with
+    /// Try again and Close, instead of an endless spinner. If the answer comes later it still plays.
+    private func armStartWatchdog(for titleId: String) {
+        startWatchdog?.cancel()
+        startWatchdog = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 30_000_000_000)
+            guard !Task.isCancelled, let self, self.currentTitleId == titleId, case .loading = self.phase else { return }
+            self.phase = .failed("Tachyon didn't answer in time. Check your connection and try again.")
+        }
+    }
+
+    /// Try again after a failure: the episode that is current now (the next one after an autoplay),
+    /// not the one the player was first opened on.
+    func retry(app: AppModel, fallbackTitleId: String, queue: QueueCursor?, fileId: String?) async {
+        if let id = currentTitleId { await start(titleId: id, app: app, queue: self.queue ?? queue, fileId: nil) }
+        else { await start(titleId: fallbackTitleId, app: app, queue: queue, fileId: fileId) }
     }
 
     // MARK: Server restarts
@@ -600,6 +634,9 @@ final class PlaybackController {
     /// Reports the final position and releases the player. Safe to call more than once.
     /// Leaving the player leaves the watch party.
     func stop() {
+        stopCount += 1
+        startWatchdog?.cancel()
+        startWatchdog = nil
         party.leave()
         waitTask?.cancel()
         stallTask?.cancel()
@@ -683,6 +720,10 @@ final class PlaybackController {
                 left -= 1
                 await MainActor.run { self?.countdown = left }
             }
+            // playNext() stops the player, which cancels countdownTask: this very task. Cancelled, the
+            // next episode's play request failed at once and the screen stayed on its spinner (no request
+            // ever reached the server). So let go of it first.
+            await MainActor.run { self?.countdownTask = nil }
             await self?.playNext()
         }
     }
@@ -721,7 +762,8 @@ final class PlaybackController {
         let id = next.id
         let note = next.note
         stop()
-        await start(titleId: id, app: app)
+        // Its own task, so nothing that cancels the caller (the countdown) can cancel the start.
+        await Task { @MainActor in await self.start(titleId: id, app: app) }.value
         showEpisodeNote(note)
     }
 

@@ -14,7 +14,7 @@ export interface Env {
 
 export const SAME_REPLY = { ok: true, message: 'If that email has an account, a link is on its way.' };
 /** Asks to the relay per email and per address an hour. */
-export const LIMITS = { perEmail: 5, perIp: 20, registerPerIp: 60 };
+export const LIMITS = { perEmail: 5, perIp: 20, registerPerIp: 600 };
 const MAX_SERVERS_PER_EMAIL = 20;
 const MAX_SKEW_MS = 5 * 60 * 1000;
 
@@ -91,7 +91,7 @@ async function signIn(req: Request, env: Env, ctx: { waitUntil(p: Promise<unknow
     ctx.waitUntil(
       fetch(`${target}/api/v1/auth/email/link`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', 'x-tachyon-relay': '1' },
         body: JSON.stringify(pair.length === 6 ? { email, pairCode: pair } : { email }),
         signal: AbortSignal.timeout(8000),
       }).catch(() => undefined),
@@ -101,7 +101,7 @@ async function signIn(req: Request, env: Env, ctx: { waitUntil(p: Promise<unknow
 }
 
 /** Checks that a registration was signed by the key it names, within the last few minutes. */
-async function verified(req: Request, raw: string): Promise<string | null> {
+export async function verified(req: Request, raw: string): Promise<string | null> {
   const key = req.headers.get('x-relay-key');
   const sig = req.headers.get('x-relay-sig');
   const time = Number(req.headers.get('x-relay-time'));

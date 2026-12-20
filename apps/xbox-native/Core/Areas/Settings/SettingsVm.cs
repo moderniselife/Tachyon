@@ -36,6 +36,9 @@ namespace Tachyon.Core
         IReadOnlyList<HideRow> hideRows = new List<HideRow>();
         bool hideSaving;
         string hideError;
+        MyEmail myEmail;
+        string emailNote;
+        bool emailBusy, emailEditing;
 
         public SettingsVm(ApiClient api, SessionStore store, Func<int, CancellationToken, Task> delay = null)
         {
@@ -123,6 +126,44 @@ namespace Tachyon.Core
             }
             catch (Exception e) { HideError = Friendly.Message(e); }
             HideSaving = false;
+        }
+
+        // ---- Email ----
+
+        /// <summary>Null until loaded (or when the server has no email addresses: the section is left out).</summary>
+        public MyEmail Email { get => myEmail; private set => Set(ref myEmail, value); }
+        public string EmailNote { get => emailNote; private set => Set(ref emailNote, value); }
+        public bool EmailBusy { get => emailBusy; private set => Set(ref emailBusy, value); }
+        public bool EmailEditing { get => emailEditing; set => Set(ref emailEditing, value); }
+
+        public async Task LoadEmailAsync()
+        {
+            try { Email = await api.MyEmailAsync().ConfigureAwait(false); } catch (Exception) { /* no Email section */ }
+        }
+
+        /// <summary>Mails a confirmation link; the address is not used until it is opened.</summary>
+        public async Task SaveEmailAsync(string address)
+        {
+            if (EmailBusy) return;
+            if (string.IsNullOrWhiteSpace(address) || !address.Contains("@")) { EmailNote = "Type your email address."; return; }
+            EmailBusy = true; EmailNote = null;
+            try
+            {
+                var r = await api.SetMyEmailAsync(address).ConfigureAwait(false);
+                Email = r; EmailEditing = false;
+                EmailNote = "We sent a link to " + (r?.Pending ?? "that address") + ". Open it to confirm; until then it is not used.";
+            }
+            catch (Exception e) { EmailNote = Friendly.Message(e); }
+            EmailBusy = false;
+        }
+
+        public async Task RemoveEmailAsync()
+        {
+            if (EmailBusy) return;
+            EmailBusy = true; EmailNote = null;
+            try { await api.ClearMyEmailAsync().ConfigureAwait(false); await LoadEmailAsync().ConfigureAwait(false); }
+            catch (Exception e) { EmailNote = Friendly.Message(e); }
+            EmailBusy = false;
         }
 
         public string SubtitleLanguage => Prefs?.SubtitleLanguage ?? "";

@@ -549,6 +549,8 @@ class SearchVm(val app: AppContainer) : ViewModel() {
 class SettingsVm(private val app: AppContainer) : ViewModel() {
     /** Settings > Sign in a TV (phones). */
     val pair = PairPhoneVm(app, viewModelScope)
+    /** Settings > Email. */
+    val email = EmailSettingsVm(app, viewModelScope)
     suspend fun hideTree(parent: String, cursor: String? = null) = app.api.categoryTree(parent, "all", cursor)
     val store get() = app.store
     var status by mutableStateOf<Load<ServerStatus>>(Load.Loading)

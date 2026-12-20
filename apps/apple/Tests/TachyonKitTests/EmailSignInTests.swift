@@ -43,4 +43,14 @@ final class EmailSignInTests: XCTestCase {
         req = try XCTUnwrap(MockURLProtocol.requests.last)
         XCTAssertEqual(req.url?.path, "/api/v1/auth/email/redeem")
     }
+
+    func testTheRelayPageForATVKeepsTheCodeAfterTheHash() {
+        XCTAssertEqual(relayTvLink(relayUrl: "https://relay.example.org/", code: "ab2-c3d"), "https://relay.example.org/tv#c=AB2C3D")
+    }
+
+    func testMyEmailReadsOlderAnswers() throws {
+        let m = try JSONDecoder().decode(MyEmail.self, from: Data(#"{"email":"a@b.org"}"#.utf8))
+        XCTAssertEqual(m.email, "a@b.org")
+        XCTAssertFalse(m.confirmed)
+    }
 }

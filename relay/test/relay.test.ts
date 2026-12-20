@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import relay, { cleanServerUrl, LIMITS, SAME_REPLY, type Env } from '../src/index';
+import relay, { cleanServerUrl, LIMITS, SAME_REPLY, verified, type Env } from '../src/index';
+import vector from './vector.json';
 import { b64, emailKey, normaliseEmail, NotConfigured, open, requirePepper, seal } from '../src/crypto';
 
 const PEPPER = 'p'.repeat(40);
@@ -165,5 +166,24 @@ describe('the relay', () => {
     const html = await res.text();
     expect(res.headers.get('referrer-policy')).toBe('no-referrer');
     expect(html).toContain('location.hash');
+  });
+});
+
+describe('the signature the Tachyon server makes', () => {
+  // test/vector.json is also read by the server's own test (crates/api/src/relay.rs): the same seed, time and body
+  // give the same public key and signature on both sides, and the relay accepts it.
+  it('is accepted by the relay exactly as the Rust side makes it', async () => {
+    const req = new Request('https://relay.test/v1/register', {
+      method: 'POST',
+      headers: { 'x-relay-key': vector.publicKey, 'x-relay-sig': vector.signature, 'x-relay-time': String(vector.time) },
+    });
+    vi.useFakeTimers();
+    vi.setSystemTime(vector.time + 1000);
+    try {
+      expect(await verified(req, vector.body)).toBe(vector.publicKey);
+      expect(await verified(req, vector.body + ' ')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

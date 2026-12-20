@@ -340,6 +340,7 @@ pub fn routes<S: Clone + Send + Sync + 'static>(
     tachyon_api::charts::spawn_worker(state.clone());
     tachyon_api::automation::spawn_reaper(state.clone());
     tachyon_api::playlist_import::spawn_worker(state.clone());
+    tachyon_api::relay::spawn_worker(state.clone());
     tachyon_api::discover::warm(state.catalog.pool().clone());
     let jellyfin =
         tachyon_jellyfin_server::JfState::new(catalog, tokens, hooks, server_id, server_name)

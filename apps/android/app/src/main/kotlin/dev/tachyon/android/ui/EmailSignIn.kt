@@ -94,3 +94,70 @@ fun EmailSignInRunner(app: AppContainer) {
         TButton("Close", { PendingEmailSignIn.link = null })
     }
 }
+
+/** Settings > Email: add, confirm or remove the address used to sign in with a link. It counts once its link is opened. */
+class EmailSettingsVm(private val app: AppContainer, private val scope: kotlinx.coroutines.CoroutineScope) {
+    var mine by mutableStateOf<dev.tachyon.android.data.MyEmail?>(null); private set
+    var text by mutableStateOf("")
+    var editing by mutableStateOf(false)
+    var note by mutableStateOf<String?>(null); private set
+    var busy by mutableStateOf(false); private set
+
+    fun load() { scope.launch { runCatching { app.api.myEmail() }.onSuccess { mine = it } } }
+
+    fun save() {
+        if (busy || !text.contains('@')) return
+        busy = true; note = null
+        scope.launch {
+            try {
+                val r = app.api.setMyEmail(text)
+                mine = r; editing = false; text = ""
+                note = "We sent a link to ${r.pending ?: "that address"}. Open it to confirm; until then it is not used."
+            } catch (e: ApiException) { note = friendly(e) } catch (e: Exception) { note = "Could not reach the server. Try again." }
+            busy = false
+        }
+    }
+
+    fun remove() {
+        if (busy) return
+        busy = true; note = null
+        scope.launch {
+            try { app.api.clearMyEmail(); load() } catch (e: ApiException) { note = friendly(e) } catch (e: Exception) { note = "Could not reach the server. Try again." }
+            busy = false
+        }
+    }
+}
+
+@Composable
+fun EmailSettingsRows(vm: EmailSettingsVm) {
+    LaunchedEffect(Unit) { vm.load() }
+    val m = vm.mine ?: return
+    if (m.email != null) Text("Sign-in links go to ${m.email}" + (if (m.signInEnabled) "." else ", once the person who runs this server turns that on."), color = TColors.Muted, fontSize = 13.sp)
+    else Text("Add an email to sign in on a new device without typing a password: we send a link that works once, for 15 minutes.", color = TColors.Muted, fontSize = 13.sp)
+    if (m.pending != null && !m.confirmed) Text("Waiting for you to open the link sent to ${m.pending}.", color = TColors.Muted, fontSize = 13.sp)
+    if (vm.editing || m.email == null) {
+        TTextField(vm.text, { vm.text = it }, "Email", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { vm.save() }))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            TButton(if (vm.busy) "Please wait..." else "Send the link", { vm.save() }, primary = true, enabled = !vm.busy && vm.text.contains('@'))
+            if (m.email != null) TButton("Cancel", { vm.editing = false })
+        }
+    } else {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            TButton("Change", { vm.editing = true })
+            TButton("Remove", { vm.remove() }, enabled = !vm.busy)
+        }
+    }
+    vm.note?.let { Text(it, color = TColors.Muted, fontSize = 13.sp) }
+}
+
+/** On a TV, next to the "sign in with your phone" code: a QR code for the sign-in relay's page, for a phone with no Tachyon app. */
+@Composable
+fun RelayQr(app: AppContainer, server: String, pairCode: String?) {
+    val relay by produceState<String?>(null, server) { value = app.api.emailRelayUrl(server) }
+    val r = relay
+    if (r == null || pairCode == null) return
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        QrImage(dev.tachyon.android.data.relayTvLink(r, pairCode), Modifier.size(140.dp))
+        Text("No Tachyon app on your phone? Scan this, type your email, and open the link we send.", color = TColors.Muted, fontSize = 13.sp)
+    }
+}

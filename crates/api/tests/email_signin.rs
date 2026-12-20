@@ -44,6 +44,7 @@ impl Mailer for Outbox {
 }
 
 struct T {
+    state: ApiState,
     mail: Arc<Outbox>,
     app: Router,
     cat: Catalog,
@@ -51,6 +52,8 @@ struct T {
     name: String,
 }
 
+/// Requests from this address are the relay's (they carry its header).
+const RELAY_IP: &str = "198.51.100.200";
 const PW: &str = "correct horse battery";
 
 impl T {
@@ -95,11 +98,12 @@ impl T {
         let mail = Arc::new(Outbox::default());
         let state = ApiState::new(cat.clone(), tokens.clone(), Arc::new(Hooks))
             .with_remote(RemoteConfig {
-                public_url: Some("https://tachyon.example".into()),
+                public_url: Some("https://tachyon.example.org".into()),
                 ..Default::default()
             })
             .with_mailer(mail.clone());
         Some(Self {
+            state: state.clone(),
             mail,
             app: Router::new().nest("/api/v1", router(state)),
             cat,
@@ -144,6 +148,9 @@ impl T {
             req = req.header("authorization", format!("Bearer {t}"));
         }
         req = req.header("x-forwarded-for", ip);
+        if ip == RELAY_IP {
+            req = req.header("x-tachyon-relay", "1");
+        }
         let req = match body {
             Some(b) => req
                 .header("content-type", "application/json")
@@ -650,5 +657,230 @@ async fn asking_for_links_over_and_over_is_slowed_down() {
     assert!(limited, "no limit after 40 asks from one address");
     // and no more than a handful of mails ever went out
     assert!(t.mail.0.lock().unwrap().len() <= 1 + 5);
+    t.finish().await;
+}
+
+// ---- the sign-in relay (crates/api/src/relay.rs), against a relay that only writes down what it is sent ----
+
+type Seen = Arc<std::sync::Mutex<Vec<(String, Value)>>>;
+
+/// A stand-in relay on this machine: checks every call's signature the way the real one does (the key it names, over
+/// "<time>.<body>") and keeps (path, body). `fail` makes it answer 500.
+async fn mock_relay(fail: Arc<std::sync::atomic::AtomicBool>) -> (String, Seen) {
+    use axum::extract::State as St;
+    use axum::http::HeaderMap;
+    let seen: Seen = Default::default();
+    async fn handle(
+        St((seen, fail)): St<(Seen, Arc<std::sync::atomic::AtomicBool>)>,
+        uri: axum::http::Uri,
+        h: HeaderMap,
+        body: String,
+    ) -> StatusCode {
+        use base64::Engine;
+        if fail.load(Ordering::SeqCst) {
+            return StatusCode::INTERNAL_SERVER_ERROR;
+        }
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let get = |n: &str| h.get(n).unwrap().to_str().unwrap().to_owned();
+        let (pk, sig, time) = (
+            b64.decode(get("x-relay-key")).unwrap(),
+            b64.decode(get("x-relay-sig")).unwrap(),
+            get("x-relay-time"),
+        );
+        let ok = ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &pk)
+            .verify(format!("{time}.{body}").as_bytes(), &sig)
+            .is_ok();
+        if !ok {
+            return StatusCode::UNAUTHORIZED;
+        }
+        seen.lock()
+            .unwrap()
+            .push((uri.path().to_owned(), serde_json::from_str(&body).unwrap()));
+        StatusCode::OK
+    }
+    let app = Router::new()
+        .route("/v1/register", axum::routing::post(handle))
+        .route("/v1/unregister", axum::routing::post(handle))
+        .with_state((seen.clone(), fail));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (url, seen)
+}
+
+async fn until(what: &str, mut f: impl FnMut() -> bool) {
+    for _ in 0..100 {
+        if f() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("never happened: {what}");
+}
+
+fn calls(seen: &Seen) -> Vec<(String, String)> {
+    seen.lock()
+        .unwrap()
+        .iter()
+        .map(|(p, b)| (p.clone(), b["email"].as_str().unwrap().to_owned()))
+        .collect()
+}
+
+impl T {
+    async fn point_at(&self, admin: &str, relay: &str) {
+        let (s, v) = self
+            .call(
+                "PUT",
+                "/admin/settings",
+                Some(admin),
+                Some(json!({ "email_relay_url": relay })),
+            )
+            .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+    }
+}
+
+#[tokio::test]
+async fn emails_are_told_to_the_relay_as_they_are_confirmed_changed_and_removed() {
+    let Some(t) = T::new().await else { return };
+    let admin = t.setup().await;
+    let (url, seen) = mock_relay(Default::default()).await;
+    // an address confirmed before the relay was set is registered when the first sync runs
+    t.add_email(&admin, "joe@example.com").await;
+    t.point_at(&admin, &url).await;
+    assert_eq!(tachyon_api::relay::sync(&t.state).await.unwrap(), 1);
+    assert_eq!(
+        calls(&seen),
+        vec![("/v1/register".to_string(), "joe@example.com".to_string())]
+    );
+    assert_eq!(
+        seen.lock().unwrap()[0].1["server"],
+        "https://tachyon.example.org"
+    );
+    let (_, v) = t.call("GET", "/auth/email", None, None).await;
+    assert_eq!(v["relayUrl"], Value::Null, "email sign-in is still off");
+    t.turn_on(&admin).await;
+    let (_, v) = t.call("GET", "/auth/email", None, None).await;
+    assert_eq!(v["relayUrl"], url);
+
+    // a new confirmed address is registered at once; the one it replaces is removed
+    t.add_email(&admin, "joe2@example.com").await;
+    until("register joe2", || {
+        calls(&seen).contains(&("/v1/register".into(), "joe2@example.com".into()))
+    })
+    .await;
+    until("unregister joe", || {
+        calls(&seen).contains(&("/v1/unregister".into(), "joe@example.com".into()))
+    })
+    .await;
+    // an admin or the person removing it
+    let (s, _) = t.call("DELETE", "/me/email", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    until("unregister joe2", || {
+        calls(&seen).contains(&("/v1/unregister".into(), "joe2@example.com".into()))
+    })
+    .await;
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM relay_removals")
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn a_removal_the_relay_missed_is_sent_later_and_turning_it_off_removes_everything() {
+    let Some(t) = T::new().await else { return };
+    let admin = t.setup().await;
+    let fail = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (url, seen) = mock_relay(fail.clone()).await;
+    t.add_email(&admin, "joe@example.com").await;
+    let (_, amy) = t.make_user(&admin, "amy").await;
+    t.add_email(&amy, "amy@example.com").await;
+    t.point_at(&admin, &url).await;
+    assert_eq!(tachyon_api::relay::sync(&t.state).await.unwrap(), 2);
+
+    // the relay is down when amy's address goes: it stays on the list to tell it
+    fail.store(true, Ordering::SeqCst);
+    let (s, _) = t.call("DELETE", "/me/email", Some(&amy), None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let queued: Vec<String> = sqlx::query_scalar("SELECT email FROM relay_removals")
+        .fetch_all(t.cat.pool())
+        .await
+        .unwrap();
+    assert_eq!(queued, vec!["amy@example.com".to_string()]);
+    fail.store(false, Ordering::SeqCst);
+    tachyon_api::relay::sync(&t.state).await.unwrap();
+    assert!(calls(&seen).contains(&("/v1/unregister".into(), "amy@example.com".into())));
+    let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM relay_removals")
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+    assert_eq!(queued, 0);
+
+    // cleared: everything still confirmed is taken off the relay, and it is no longer offered to the apps
+    seen.lock().unwrap().clear();
+    t.turn_on(&admin).await;
+    t.point_at(&admin, "").await;
+    tachyon_api::relay::sync(&t.state).await.unwrap();
+    assert_eq!(
+        calls(&seen),
+        vec![("/v1/unregister".to_string(), "joe@example.com".to_string())]
+    );
+    let reg: Option<String> = sqlx::query_scalar("SELECT registered_url FROM relay_key")
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+    assert_eq!(reg, None);
+    let (_, v) = t.call("GET", "/auth/email", None, None).await;
+    assert_eq!(v["relayUrl"], Value::Null);
+    // the key is made once and never shown
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM relay_key")
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+    assert_eq!(n, 1);
+    let (_, all) = t.call("GET", "/admin/settings", Some(&admin), None).await;
+    assert!(!all.to_string().contains("seed"));
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn asks_passed_on_by_the_relay_do_not_lock_each_other_out() {
+    let Some(t) = T::new().await else { return };
+    let admin = t.setup().await;
+    t.turn_on(&admin).await;
+    // twelve different people ask through the relay, which is one address to this server
+    for i in 0..12 {
+        let (s, _) = t
+            .call_from(
+                "POST",
+                "/auth/email/link",
+                None,
+                Some(json!({ "email": format!("p{i}@example.com") })),
+                RELAY_IP,
+            )
+            .await;
+        assert_eq!(s, StatusCode::OK, "ask {i}");
+    }
+    // while one person asking over and over through it is still slowed
+    let mut limited = false;
+    for _ in 0..40 {
+        let (s, _) = t
+            .call_from(
+                "POST",
+                "/auth/email/link",
+                None,
+                Some(json!({ "email": "same@example.com" })),
+                RELAY_IP,
+            )
+            .await;
+        if s == StatusCode::TOO_MANY_REQUESTS {
+            limited = true;
+            break;
+        }
+    }
+    assert!(limited);
     t.finish().await;
 }

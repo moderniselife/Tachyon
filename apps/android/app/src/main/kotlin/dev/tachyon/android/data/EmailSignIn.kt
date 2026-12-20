@@ -7,7 +7,14 @@ import kotlinx.serialization.Serializable
 
 /** `GET /auth/email`: does this server offer "Email me a sign-in link"? */
 @Serializable
-data class EmailStatus(val enabled: Boolean = false)
+data class EmailStatus(val enabled: Boolean = false, val relayUrl: String? = null)
+
+/** `GET /me/email`: this account's email (see Settings > Email). */
+@Serializable
+data class MyEmail(val email: String? = null, val confirmed: Boolean = false, val pending: String? = null, val signInEnabled: Boolean = false)
+
+/** The sign-in relay's page for a TV: a phone types an email there. The code is after the #, which no server is sent. */
+fun relayTvLink(relayUrl: String, code: String): String = relayUrl.trimEnd('/') + "/tv#c=" + PairLink.normalise(code)
 
 /** The same answer to every ask, whether or not the address has an account. */
 @Serializable

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isPairCode, normaliseCode, pairLink, parsePairInput, sameServer } from './pairLink';
+import { isPairCode, normaliseCode, pairLink, parsePairInput, relayTvLink, sameServer } from './pairLink';
 
 describe('pair links', () => {
   it('reads a typed code loosely', () => {
@@ -29,5 +29,11 @@ describe('pair links', () => {
     expect(sameServer({ code: 'AB2C3D', server: null }, 'http://a:1')).toBe(true);
     expect(sameServer({ code: 'AB2C3D', server: 'http://a:1' }, 'http://a:1/')).toBe(true);
     expect(sameServer({ code: 'AB2C3D', server: 'http://b:1' }, 'http://a:1')).toBe(false);
+  });
+});
+
+describe('relayTvLink', () => {
+  it('puts the code after the # so no server is sent it', () => {
+    expect(relayTvLink('https://relay.example.org/', 'ab2-c3d')).toBe('https://relay.example.org/tv#c=AB2C3D');
   });
 });

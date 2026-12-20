@@ -149,6 +149,20 @@ class ApiClient(
     suspend fun emailEnabled(baseUrl: String): Boolean =
         runCatching { call("GET", "/auth/email", emptyMap(), null, baseUrl, anonymous = true) { json.decodeFromString(EmailStatus.serializer(), it) }.enabled }.getOrDefault(false)
 
+    /** The sign-in relay's address when [baseUrl] offers email sign-in through one (for a TV's second QR code), else null. */
+    suspend fun emailRelayUrl(baseUrl: String): String? =
+        runCatching { call("GET", "/auth/email", emptyMap(), null, baseUrl, anonymous = true) { json.decodeFromString(EmailStatus.serializer(), it) } }
+            .getOrNull()?.takeIf { it.enabled }?.relayUrl?.takeIf { it.isNotBlank() }
+
+    /** Settings > Email: this account's address (confirmed or waiting for its link). */
+    suspend fun myEmail(): MyEmail = get("/me/email", MyEmail.serializer())
+
+    /** Mails a confirmation link to [email]; it counts once the link is opened. */
+    suspend fun setMyEmail(email: String): MyEmail =
+        call("PUT", "/me/email", emptyMap(), kotlinx.serialization.json.buildJsonObject { put("email", kotlinx.serialization.json.JsonPrimitive(email.trim())) }.toString()) { json.decodeFromString(MyEmail.serializer(), it) }
+
+    suspend fun clearMyEmail() = call("DELETE", "/me/email") { }
+
     /** Asks [baseUrl] to mail a sign-in link. [pairCode]: a TV's code, so opening the link signs the TV in as well. */
     suspend fun emailLink(baseUrl: String, email: String, pairCode: String? = null): EmailLinkReply {
         val body = kotlinx.serialization.json.buildJsonObject {

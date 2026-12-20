@@ -46,6 +46,12 @@
                         </Border>
                         <TextBlock x:Name="PairCode" FontSize="40" FontWeight="SemiBold" FontFamily="Consolas" CharacterSpacing="200" Foreground="#F2F3F5" HorizontalAlignment="Center" />
                         <TextBlock Text="On your phone, open Tachyon, then Settings, Sign in a TV. Scan this or type the code there." FontSize="16" Foreground="#ADF2F3F5" TextWrapping="Wrap" TextAlignment="Center" />
+                        <StackPanel x:Name="RelayPanel" Visibility="Collapsed" Spacing="8" HorizontalAlignment="Center" Margin="0,12,0,0">
+                            <Border Background="White" CornerRadius="12" Padding="10" Width="160" Height="160" HorizontalAlignment="Center">
+                                <Viewbox x:Name="RelayQr" />
+                            </Border>
+                            <TextBlock Text="No Tachyon app on your phone? Scan this one, type your email, and open the link we send." FontSize="16" Foreground="#ADF2F3F5" TextWrapping="Wrap" TextAlignment="Center" />
+                        </StackPanel>
                     </StackPanel>
                 </StackPanel>
             </design:GlassPanel>

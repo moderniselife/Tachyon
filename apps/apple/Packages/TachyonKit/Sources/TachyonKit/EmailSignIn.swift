@@ -33,7 +33,49 @@ public struct EmailSignInLink: Hashable, Identifiable, Sendable {
     }
 }
 
+/// This account's email (Settings > Email): `GET /me/email`.
+public struct MyEmail: Decodable, Equatable, Sendable {
+    public let email: String?
+    public let confirmed: Bool
+    public let pending: String?
+    public let signInEnabled: Bool
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        email = try c.decodeIfPresent(String.self, forKey: .email)
+        confirmed = try c.decodeIfPresent(Bool.self, forKey: .confirmed) ?? false
+        pending = try c.decodeIfPresent(String.self, forKey: .pending)
+        signInEnabled = try c.decodeIfPresent(Bool.self, forKey: .signInEnabled) ?? false
+    }
+    private enum CodingKeys: String, CodingKey { case email, confirmed, pending, signInEnabled }
+}
+
+/// The sign-in relay's page for a TV: a phone with no Tachyon app types an email there. The TV's code goes after the "#",
+/// which no server is ever sent.
+public func relayTvLink(relayUrl: String, code: String) -> String {
+    var base = relayUrl
+    while base.hasSuffix("/") { base.removeLast() }
+    return base + "/tv#c=" + PairLink.normalise(code)
+}
+
 public extension TachyonClient {
+    /// The relay's address when this server offers email sign-in through one (for a TV's second QR code).
+    func emailRelayUrl() async -> String? {
+        struct Status: Decodable { let enabled: Bool; let relayUrl: String? }
+        guard let s = try? await get("/auth/email") as Status, s.enabled, let r = s.relayUrl, !r.isEmpty else { return nil }
+        return r
+    }
+
+    func myEmail() async throws -> MyEmail { try await get("/me/email") }
+
+    /// Mails a confirmation link to `email`; it counts once the link is opened.
+    func setMyEmail(_ email: String) async throws -> MyEmail {
+        struct Body: Encodable { let email: String }
+        return try decode(try await send("PUT", "/me/email", body: try JSONEncoder().encode(Body(email: email.trimmingCharacters(in: .whitespaces)))))
+    }
+
+    func clearMyEmail() async throws { _ = try await send("DELETE", "/me/email") }
+
     /// Does this server offer "Email me a sign-in link"? False when it does not answer.
     func emailEnabled() async -> Bool {
         struct Status: Decodable { let enabled: Bool }

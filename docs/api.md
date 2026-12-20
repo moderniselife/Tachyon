@@ -855,7 +855,7 @@ An email on an account is used only once its link has been opened. Passwords sta
 
 - `GET /me/email` (signed in): `{email, confirmed, pending, signInEnabled}`. `PUT /me/email {email}` mails a confirmation link (`202`, same body); five a hour at most. `DELETE /me/email` removes it (`409` for an account with no password: it would lock them out).
 - `GET /admin/users/{id}/email`, `PUT` and `DELETE`: the same for an admin on someone else's account (admins only).
-- `GET /auth/email` (no token): `{enabled}`, so apps know whether to show "Email me a sign-in link".
+- `GET /auth/email` (no token): `{enabled, relayUrl}`, so apps know whether to show "Email me a sign-in link". `relayUrl` is the sign-in relay this server is registered with (else null): a TV shows a QR code for `<relayUrl>/tv#c=<pair code>`. Setting `email_relay_url` (admin) turns the relay on; the server then registers its confirmed emails with it, signed with its own key (see docs/design/sign-in.md).
 - `POST /auth/email/confirm {token}` (no token): opens a confirmation link. Single use, 24 hours. `409` if another account has the address.
 - `POST /auth/email/link {email, pairCode?}` (no token): `pairCode` is a TV's sign-in code; the link then ends `&pair=CODE` and the web page also approves that TV once it has signed in. Always `200 {ok, message}` whether or not the address has an account or the setting is on, so addresses can't be probed. Rate limited per address and per email; only the newest link works; it works once, for 15 minutes.
 - `POST /auth/email/redeem {token, code?}` (no token): the same body as `POST /auth/login`; a session of its own that shows under the person's devices. An account with two-factor answers `two_factor_required` (the link is not used up) until `code` is sent.

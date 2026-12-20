@@ -22,6 +22,7 @@ import './styles/youtube.css';
 import './styles/categories.css';
 import App from './App';
 import { trackInputModality } from './lib/inputModality';
+import { installHoldToAdd } from './lib/holdToAdd';
 import { AmbientProvider } from './components/Ambient';
 import { ApiError } from './api/client';
 import { AuthProvider } from './lib/auth';
@@ -76,3 +77,4 @@ async function boot() {
 
 void boot();
 trackInputModality();
+installHoldToAdd();

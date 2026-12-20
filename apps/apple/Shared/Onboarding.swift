@@ -328,7 +328,10 @@ struct LoginView: View {
                     .foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if !app.setupNeeded { PairTVSection() }
+            if !app.setupNeeded {
+                EmailLinkSection(pairCode: Metrics.isTV ? app.tvPairCode : nil)
+                PairTVSection()
+            }
             Button("Use a different server") { app.changeServer() }
                 .buttonStyle(SecondaryButtonStyle())
         }

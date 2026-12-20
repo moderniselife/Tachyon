@@ -69,7 +69,7 @@ class PairTvVm(private val app: AppContainer, private val server: String) : View
             while (isActive) {
                 failed = false; code = null
                 try {
-                    val start = app.api.pairStart(server)
+                    val start = app.api.pairStart(server, if (dev.tachyon.android.BuildConfig.FIRE_TV) "Fire TV" else if (app.isTv) "Android TV" else "Android")
                     code = start.code
                     val ends = System.currentTimeMillis() + (start.expiresIn - 5) * 1000L
                     while (isActive && System.currentTimeMillis() < ends) {

@@ -2,7 +2,9 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { api, ApiError } from '../api/client';
 import { Logo } from '../components/Icons';
+import { EmailLink } from '../components/EmailLink';
 import { PairTv } from '../components/PairTv';
+import { hostInfo } from '../lib/hostBridge';
 import { PosterWall } from '../components/PosterWall';
 import { useAuth } from '../lib/auth';
 import { usePageTitle } from '../lib/usePageTitle';
@@ -21,6 +23,7 @@ export default function Login() {
   // Two-factor accounts: after the password, the code from the authenticator (or a recovery code).
   const [needsCode, setNeedsCode] = useState(false);
   const [code, setCode] = useState('');
+  const [tvCode, setTvCode] = useState<string | null>(null);
   usePageTitle(needsSetup ? 'Set up' : 'Sign in');
 
   // First run: the server has no admin yet.
@@ -90,7 +93,8 @@ export default function Login() {
           {error && <p className="auth-error" role="alert">{error}</p>}
           <button type="submit" className="btn btn-primary focusable" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
         </form>
-        {!needsSetup && !MOCK && <PairTv onDone={(n) => navigate(n > 1 ? '/profiles' : '/', { replace: true })} />}
+        {!needsSetup && !MOCK && <EmailLink pairCode={hostInfo()?.platform === 'xbox' ? tvCode : null} />}
+        {!needsSetup && !MOCK && <PairTv onCode={setTvCode} onDone={(n) => navigate(n > 1 ? '/profiles' : '/', { replace: true })} />}
         {!needsSetup && <p className="auth-help">Forgot your password? The person who runs this server can reset it from Settings.</p>}
         {MOCK && <p className="auth-note">Mock API enabled: any username and password works.</p>}
       </div>

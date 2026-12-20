@@ -43,8 +43,37 @@ namespace Tachyon.XboxNative.SignIn
             }
         }
 
+        string pairCode;
+
+        void OnEmailOpen(object sender, RoutedEventArgs e)
+        {
+            EmailOpen.Visibility = Visibility.Collapsed;
+            EmailForm.Visibility = Visibility.Visible;
+            EmailBox.Focus(FocusState.Programmatic);
+        }
+
+        void OnEmailKeyDown(object sender, KeyRoutedEventArgs e)
+        {
+            if (e.Key == VirtualKey.Enter) { e.Handled = true; OnEmailSend(sender, null); }
+        }
+
+        async void OnEmailSend(object sender, RoutedEventArgs e)
+        {
+            if (!EmailBox.Text.Contains("@")) { EmailNote.Text = "Type your email address."; return; }
+            EmailSend.IsEnabled = false;
+            try
+            {
+                await AppSession.Api.PostEmailLinkAsync(server, EmailBox.Text, pairCode);
+                EmailNote.Text = "If that email has an account, a link is on its way. Open it on your phone and this TV signs in.";
+            }
+            catch (ApiException ex) { EmailNote.Text = ex.Status == 429 ? "Too many tries. Wait a few minutes and try again." : ex.Message; }
+            catch (Exception) { EmailNote.Text = "Could not reach the server. Check the connection and try again."; }
+            EmailSend.IsEnabled = true;
+        }
+
         void ShowPairCode(string code)
         {
+            pairCode = code;
             var _ = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () =>
             {
                 var m = QrMatrix.Encode(PairTv.Link(server, code));
@@ -74,6 +103,7 @@ namespace Tachyon.XboxNative.SignIn
             await load;
             Refresh();
             StartPairing();
+            if (!Setup && await AppSession.Api.EmailEnabledAsync(server)) EmailPanel.Visibility = Visibility.Visible;
         }
 
         bool Setup => vm.NeedsSetup == true;

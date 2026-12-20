@@ -58,6 +58,8 @@ class ApiClient(
         baseOverride: String? = null,
         /** Send no token or profile: for a server the session does not belong to (an invite to another server). */
         anonymous: Boolean = false,
+        /** What this device calls itself (`X-Tachyon-Client`), where the server shows it: a TV waiting to be signed in by a phone. */
+        clientName: String? = null,
         decode: (String) -> T,
     ): T {
         val c = conn()
@@ -76,6 +78,7 @@ class ApiClient(
             // the time zone, so recommendations know what time of day it is here
             header("X-Tachyon-Tz-Offset", (java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000).toString())
             header("Accept", "application/json")
+            clientName?.let { header("X-Tachyon-Client", it) }
             when (method) {
                 "GET" -> get()
                 "DELETE" -> delete()
@@ -126,8 +129,8 @@ class ApiClient(
 
     // ---- a phone signs in the TV (docs/api.md, "Signing in a TV from a phone") ----
     /** The TV: asks [baseUrl] for a short code to show. Sends no sign-in. */
-    suspend fun pairStart(baseUrl: String): PairStart =
-        call("POST", "/auth/pair/start", emptyMap(), "{}", baseUrl, anonymous = true) { json.decodeFromString(PairStart.serializer(), it) }
+    suspend fun pairStart(baseUrl: String, clientName: String): PairStart =
+        call("POST", "/auth/pair/start", emptyMap(), "{}", baseUrl, anonymous = true, clientName = clientName) { json.decodeFromString(PairStart.serializer(), it) }
 
     /** The TV: has a phone said yes? Answered once with the sign-in made for this TV. A 404 means the code ran out. */
     suspend fun pairPoll(baseUrl: String, code: String, secret: String): PairPoll =
@@ -140,6 +143,29 @@ class ApiClient(
     /** The phone says yes: the server makes a session of its own for the TV. */
     suspend fun pairApprove(code: String): PairApproved =
         call("POST", "/auth/pair", emptyMap(), kotlinx.serialization.json.buildJsonObject { put("code", kotlinx.serialization.json.JsonPrimitive(code)) }.toString()) { json.decodeFromString(PairApproved.serializer(), it) }
+
+    // ---- email sign-in (docs/api.md, "Email sign-in") ----
+    /** Does [baseUrl] offer "Email me a sign-in link"? False when it does not answer. */
+    suspend fun emailEnabled(baseUrl: String): Boolean =
+        runCatching { call("GET", "/auth/email", emptyMap(), null, baseUrl, anonymous = true) { json.decodeFromString(EmailStatus.serializer(), it) }.enabled }.getOrDefault(false)
+
+    /** Asks [baseUrl] to mail a sign-in link. [pairCode]: a TV's code, so opening the link signs the TV in as well. */
+    suspend fun emailLink(baseUrl: String, email: String, pairCode: String? = null): EmailLinkReply {
+        val body = kotlinx.serialization.json.buildJsonObject {
+            put("email", kotlinx.serialization.json.JsonPrimitive(email.trim()))
+            if (pairCode != null) put("pairCode", kotlinx.serialization.json.JsonPrimitive(pairCode))
+        }.toString()
+        return call("POST", "/auth/email/link", emptyMap(), body, baseUrl, anonymous = true) { json.decodeFromString(EmailLinkReply.serializer(), it) }
+    }
+
+    /** Uses a sign-in link's token (once). [code]: the authenticator code, when the account has two-step sign-in. */
+    suspend fun emailRedeem(baseUrl: String, token: String, code: String? = null): LoginResponse {
+        val body = kotlinx.serialization.json.buildJsonObject {
+            put("token", kotlinx.serialization.json.JsonPrimitive(token))
+            if (!code.isNullOrBlank()) put("code", kotlinx.serialization.json.JsonPrimitive(code.trim()))
+        }.toString()
+        return call("POST", "/auth/email/redeem", emptyMap(), body, baseUrl, anonymous = true) { json.decodeFromString(LoginResponse.serializer(), it) }
+    }
 
     /** Posters for the sign-in screens (public, `GET /auth/backdrop`): absolute addresses, or none. */
     suspend fun backdropPosters(baseUrl: String): List<String> =

@@ -97,10 +97,11 @@ public struct PairLink: Hashable, Identifiable, Sendable {
 }
 
 public extension TachyonClient {
-    /// The TV: a code to show. Make the client with the server's address and no token.
-    func pairStart() async throws -> PairStart {
+    /// The TV: a code to show. Make the client with the server's address and no token. `clientName` is what the phone
+    /// is asked about ("Sign in Apple TV as ...?") and what the session is called under the person's devices.
+    func pairStart(clientName: String) async throws -> PairStart {
         struct Empty: Encodable {}
-        return try await post("/auth/pair/start", body: Empty())
+        return try await post("/auth/pair/start", body: Empty(), headers: ["X-Tachyon-Client": clientName])
     }
 
     /// The TV: has a phone said yes? Answered once; a 404 means the code ran out.

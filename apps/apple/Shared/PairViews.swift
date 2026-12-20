@@ -70,10 +70,11 @@ struct PairTVSection: View {
             }
         }
         .onChange(of: open, initial: true) { _, now in now ? begin() : stop() }
+        .onChange(of: code) { _, now in app.tvPairCode = now }
         .onDisappear { stop() }
     }
 
-    private func stop() { task?.cancel(); task = nil; code = nil }
+    private func stop() { task?.cancel(); task = nil; code = nil; app.tvPairCode = nil }
 
     private func begin() {
         task?.cancel()
@@ -82,7 +83,7 @@ struct PairTVSection: View {
             while !Task.isCancelled {
                 failed = false; code = nil
                 do {
-                    let start = try await client.pairStart()
+                    let start = try await client.pairStart(clientName: Metrics.isTV ? "Apple TV" : "iPhone")
                     code = start.code
                     let ends = Date().addingTimeInterval(TimeInterval(start.expiresIn - 5))
                     while !Task.isCancelled, Date() < ends {

@@ -82,7 +82,7 @@ fun PosterWall(posters: List<String>, blurred: Boolean, modifier: Modifier = Mod
 /** A sign-in or setup screen: posters across the top and the form under them on a phone; on a TV
  *  or tablet the posters fill the screen, blurred, behind one glass card. */
 @Composable
-private fun CenteredForm(posters: List<String> = emptyList(), content: @Composable ColumnScope.() -> Unit) {
+private fun CenteredForm(posters: List<String> = emptyList(), twoColumns: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val tv = LocalIsTv.current
     val wide = tv || androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
     Box(Modifier.fillMaxSize().background(TColors.Ground).imePadding(), contentAlignment = if (wide) Alignment.Center else Alignment.BottomCenter) {
@@ -96,7 +96,7 @@ private fun CenteredForm(posters: List<String> = emptyList(), content: @Composab
             }
         }
         Column(
-            Modifier.widthIn(max = if (tv) 520.dp else if (wide) 440.dp else 560.dp).fillMaxWidth()
+            Modifier.widthIn(max = if (tv && twoColumns) 880.dp else if (tv) 520.dp else if (wide) 440.dp else 560.dp).fillMaxWidth()
                 .then(if (wide) Modifier.clip(RoundedCornerShape(32.dp)).background(Color(0xD905060A)).border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(32.dp)).padding(16.dp) else Modifier)
                 .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -219,7 +219,15 @@ fun LoginScreen(vm: AuthVm, server: String, app: dev.tachyon.android.AppContaine
     val focus = remember { FocusRequester() }
     LaunchedEffect(vm.needsSetup) { runCatching { focus.requestFocus() } }
     val setup = vm.needsSetup == true
-    CenteredForm(posters) {
+    val tv = LocalIsTv.current
+    // On a TV the sign-in by phone or email sits beside the form: below it, the code would run off the screen and nothing there takes focus.
+    val sideBySide = tv && !setup
+    val extras: @Composable ColumnScope.() -> Unit = {
+        val pairVm: PairTvVm = androidx.lifecycle.viewmodel.compose.viewModel(key = "pair-$server", factory = VmFactory { PairTvVm(app, server) })
+        EmailLinkPanel(app, server, if (tv) pairVm.code else null)
+        PairTvPanel(app, server)
+    }
+    val form: @Composable ColumnScope.() -> Unit = {
         Logo()
         Spacer(Modifier.height(8.dp))
         Text(if (setup) "Create your account" else "Sign in", style = MaterialTheme.typography.headlineMedium)
@@ -244,7 +252,17 @@ fun LoginScreen(vm: AuthVm, server: String, app: dev.tachyon.android.AppContaine
             TButton(if (vm.busy) "Please wait..." else if (setup) "Create account" else "Sign in", { vm.submit(user, pass, code) }, primary = true, enabled = !vm.busy && vm.needsSetup != null)
             TButton("Change server", onChangeServer)
         }
-        if (!setup) PairTvPanel(app, server)
+    }
+    CenteredForm(posters, twoColumns = sideBySide) {
+        if (sideBySide) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(40.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp), content = form)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally, content = extras)
+            }
+        } else {
+            form()
+            if (!setup) extras()
+        }
     }
 }
 

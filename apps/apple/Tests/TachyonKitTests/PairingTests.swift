@@ -37,12 +37,13 @@ final class PairingTests: XCTestCase {
         let phone = TachyonClient(baseURL: URL(string: "http://nas.local:8080")!, token: "phone-token", session: URLSession(configuration: cfg))
 
         MockURLProtocol.handler = { _ in (200, #"{"code":"AB2C3D","secret":"s3","expiresIn":600}"#) }
-        let start = try await tv.pairStart()
+        let start = try await tv.pairStart(clientName: "Apple TV")
         XCTAssertEqual(start.code, "AB2C3D")
         var req = try XCTUnwrap(MockURLProtocol.requests.last)
         XCTAssertEqual(req.httpMethod, "POST")
         XCTAssertEqual(req.url?.path, "/api/v1/auth/pair/start")
         XCTAssertNil(req.value(forHTTPHeaderField: "Authorization"))
+        XCTAssertEqual(req.value(forHTTPHeaderField: "X-Tachyon-Client"), "Apple TV")
 
         MockURLProtocol.handler = { _ in (200, #"{"status":"pending"}"#) }
         let poll = try await tv.pairPoll(code: "AB2C3D", secret: "s3")

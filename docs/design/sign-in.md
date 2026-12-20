@@ -122,6 +122,10 @@ page that opens, and tap the link in the email. The TV signs itself in.
 
 An address is added in Settings (every app that has settings; the web app and admin panel for now) or by an admin, and counts only after its link is opened. Passwords are optional (an account made with an email and no password signs in by email only). `email_signin_enabled` (off by default) turns sign-in links on. Links hold a random token (only its hash is stored), work once, expire after 15 minutes, only the newest works, and the server's answer to "email me a link" is the same for every address. Sending goes through a `Mailer` trait; the stand-in sends nothing until Joe picks and sets up a sender. See docs/api.md, "Email sign-in".
 
+#### As built: the apps
+
+Every app's sign-in screen has "Email me a sign-in link" when the server says it is on (`GET /auth/email`): web (and so the Xbox and desktop wrappers), iPhone, iPad, Mac, Apple TV, Android phone, Android TV, Fire TV, native Xbox. Type the email, get the link. Opening it on a phone shows the server's page with a button: sign in in the browser, or "Open the Tachyon app instead" (`tachyon://signin?s=<server>&t=<token>`, which the Android and Apple apps use). **On a TV** the app sends the code it is showing for "Sign in with your phone" along with the email (`pairCode`): opening the link on a phone signs the phone's browser in and approves that TV, so the TV signs itself in without a password typed on a remote. The relay's own TV page (`/tv#c=CODE`) is built (`relay/`), but the TV apps do not show a QR code for it yet, because nothing registers servers with the relay yet (see below).
+
 ### The relay
 
 A Cloudflare Worker with Workers KV, in its own repo, deployed from GitHub.

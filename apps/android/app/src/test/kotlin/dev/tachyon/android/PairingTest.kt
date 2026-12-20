@@ -46,7 +46,7 @@ class PairingTest {
         fun ok(b: String) = MockResponse().setBody(b).setHeader("Content-Type", "application/json")
 
         server.enqueue(ok("""{"code":"AB2C3D","secret":"s3","expiresIn":600}"""))
-        val start = api.pairStart(base)
+        val start = api.pairStart(base, "Android TV")
         assertEquals("AB2C3D", start.code)
         val r1 = server.takeRequest()
         assertEquals("POST /api/v1/auth/pair/start", "${r1.method} ${r1.path}")

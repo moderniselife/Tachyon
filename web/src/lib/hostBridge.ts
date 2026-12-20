@@ -42,7 +42,9 @@ export type HostEvent =
   | { type: 'state'; state: 'playing' | 'paused' | 'buffering' }
   | { type: 'ended' }
   | { type: 'closed'; positionMs: number }
-  | { type: 'error'; message: string };
+  | { type: 'error'; message: string }
+  /** The last run of the app ended without warning while playing (the host's note of what it was playing). */
+  | { type: 'previousRun'; text: string };
 
 interface WebViewHost {
   postMessage(message: unknown): void;
@@ -96,6 +98,8 @@ export function parseHostEvent(data: unknown): HostEvent | null {
       return { type: 'closed', positionMs: num(o.positionMs) };
     case 'error':
       return { type: 'error', message: typeof o.message === 'string' ? o.message : 'Playback failed' };
+    case 'previousRun':
+      return typeof o.text === 'string' && o.text ? { type: 'previousRun', text: o.text.slice(0, 2000) } : null;
     default:
       return null;
   }

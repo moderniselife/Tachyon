@@ -43,6 +43,8 @@ namespace Tachyon.Xbox
                 _live = req.GetNamedBoolean("live", false);
                 _start = TimeSpan.FromMilliseconds(req.GetNamedNumber("startMs", 0));
 
+                // If the console ends the app now there is no error to catch: leave a note for the next start (RunMarker). No query: it carries the token.
+                RunMarker.Note(RunMarker.PlayingPrefix + " hls=" + req.GetNamedBoolean("hls", false) + " live=" + _live + " from=" + (long)_start.TotalSeconds + "s " + uri.GetLeftPart(UriPartial.Path).Split('/')[uri.GetLeftPart(UriPartial.Path).Split('/').Length - 1] + " at=" + DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"));
                 MediaSource source;
                 if (req.GetNamedBoolean("hls", false))
                 {
@@ -153,6 +155,7 @@ namespace Tachyon.Xbox
             _tick.Stop();
             var mp = _mp;
             if (mp == null) return;
+            RunMarker.Note("running");
             var pos = mp.PlaybackSession.Position.TotalMilliseconds;
             _mp = null;
             _view.SetMediaPlayer(null);

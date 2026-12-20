@@ -74,9 +74,16 @@ namespace Tachyon.XboxNative.SignIn
             FoundList.Children.Clear();
             vm.PropertyChanged -= OnVmChanged;
             vm.PropertyChanged += OnVmChanged;
-            var task = vm.ScanAsync();
-            Refresh();
-            await task;
+            try
+            {
+                var task = vm.ScanAsync();
+                Refresh();
+                await task;
+            }
+            catch (Exception)
+            {
+                // Looking is a convenience: whatever the network or the console says, the typed address still works.
+            }
             Refresh();
             ShowFound();
         }

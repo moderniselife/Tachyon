@@ -105,19 +105,23 @@ namespace Tachyon.Core
                         await Task.Delay(1000).ConfigureAwait(false);
                     }
                 });
+                Task<UdpReceiveResult> receive = null;
                 while (!ct.IsCancellationRequested)
                 {
                     var left = end - DateTime.UtcNow;
                     if (left <= TimeSpan.Zero) break;
-                    var receive = udp.ReceiveAsync();
+                    receive = udp.ReceiveAsync();
                     var done = await Task.WhenAny(receive, Task.Delay(left)).ConfigureAwait(false);
                     if (done != receive) break;
                     UdpReceiveResult r;
-                    try { r = await receive.ConfigureAwait(false); } catch (Exception) { break; }
+                    try { r = await receive.ConfigureAwait(false); receive = null; } catch (Exception) { receive = null; break; }
                     var s = ParseProbeReply(Encoding.UTF8.GetString(r.Buffer), r.RemoteEndPoint.Address.ToString());
                     if (s != null) onFound(s);
                 }
                 try { udp.Close(); } catch (Exception) { }
+                // The receive still waiting when time ran out fails with "disposed" once the socket closes. Nobody
+                // awaited it, which the platform reports as a crash ("a background task failed"): look at it here.
+                if (receive != null) { try { await receive.ConfigureAwait(false); } catch (Exception) { } }
                 try { await sender.ConfigureAwait(false); } catch (Exception) { }
             }
         }

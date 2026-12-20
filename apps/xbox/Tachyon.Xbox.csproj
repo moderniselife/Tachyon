@@ -79,6 +79,7 @@
     <Compile Include="ServerStore.cs" />
     <Compile Include="HostScript.cs" />
     <Compile Include="AppLog.cs" />
+    <Compile Include="RunMarker.cs" />
   </ItemGroup>
   <ItemGroup>
     <AppxManifest Include="Package.appxmanifest"><SubType>Designer</SubType></AppxManifest>

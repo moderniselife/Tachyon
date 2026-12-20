@@ -12,7 +12,9 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Tachyon.Core;
+using Tachyon.Core.Diagnostics;
 using Tachyon.Core.Playback;
+using Tachyon.XboxNative.Services;
 using Tachyon.Core.PlayerUi;
 using Windows.Media.Core;
 using Windows.Media.Playback;
@@ -228,6 +230,8 @@ namespace Tachyon.XboxNative.Player.Engine
             var plan = PlaybackPlanner.Plan(session, _api.BaseUrl, _api.PlaybackToken);
             if (!plan.Ok) { _session = session; Fail(plan.Unsupported); Quietly(_api.PlaybackStopAsync(session.Id, 0)); return; }
 
+            // If the console ends the app now there is no error to catch: leave a note for the next start (RunMarker).
+            RunMarker.Note(PlayBreadcrumb.Describe(session, plan.IsHls, options.StartMs ?? session.StartMs, DateTime.UtcNow));
             MediaSource source;
             var uri = new Uri(plan.Url);
             if (plan.IsHls)
@@ -905,6 +909,7 @@ namespace Tachyon.XboxNative.Player.Engine
             _session = null;
             _offlinePath = null;
             _nextUp.Clear();
+            RunMarker.Note("running");
             TearDownPlayer();
             _lastSkip = SkipAction.None;
             if (final) { _titleId = null; _queueId = null; _audioIndex = null; _burnedSubtitleIndex = null; _activeSubtitle = null; _cues = new List<Cue>(); SetSubtitleText(""); SubtitleOffsetMs = 0; }

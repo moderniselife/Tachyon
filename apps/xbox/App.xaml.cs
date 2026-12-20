@@ -9,12 +9,20 @@ namespace Tachyon.Xbox
 {
     sealed partial class App : Application
     {
+        /// <summary>What the last run was playing when it ended with no error (null: it ended well); sent to the web app once.</summary>
+        public static string PreviousRunNote;
+
         public App()
         {
             InitializeComponent();
             // The gamepad drives everything: no mouse cursor, no "mouse mode" prompts.
             if (ServerStore.IsXbox) RequiresPointerMode = ApplicationRequiresPointerMode.WhenRequested;
-            Suspending += (s, e) => e.SuspendingOperation.GetDeferral().Complete();
+            Suspending += (s, e) => { RunMarker.Clean(); e.SuspendingOperation.GetDeferral().Complete(); };
+            Resuming += (s, e) => RunMarker.Note("running");
+            // the last run ended with no error and no goodbye while playing: nothing else can record that
+            PreviousRunNote = RunMarker.TakeUnexpectedEnd();
+            if (PreviousRunNote != null) AppLog.Write("last run ended while playing, with no error: " + PreviousRunNote);
+            RunMarker.Note("running");
             UnhandledException += (s, e) => AppLog.Crash(e.Message + Environment.NewLine + e.Exception + Environment.NewLine + e.Exception?.StackTrace);
             System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (s, e) => AppLog.Write("unobserved task error: " + e.Exception);
             // Before any web view starts (as Microsoft's Xbox WebView2 samples do): the remote's media

@@ -1,3 +1,4 @@
+import { watchHostCrashNotes } from '../lib/hostCrash';
 import { useMemo, createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Link, Navigate, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useLibraries } from '../api/hooks';
@@ -177,6 +178,7 @@ function TabBar({ libraries }: { libraries: Library[] | undefined }) {
 }
 
 export function Shell() {
+  useEffect(() => watchHostCrashNotes(), []);
   const { mode } = useSettings();
   const { data: allLibraries } = useLibraries();
   // Empty libraries (an unused DVR "Recordings" library, one still scanning for the first time)

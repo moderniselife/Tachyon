@@ -82,6 +82,20 @@ namespace Tachyon.Xbox
                 if (!a.IsSuccess && a.WebErrorStatus != Microsoft.Web.WebView2.Core.CoreWebView2WebErrorStatus.OperationCanceled)
                     Frame.Navigate(typeof(SetupPage), "Could not load " + ServerStore.Url + ". Check the address and your network.");
             };
+            // Tell the web app (which is signed in and can reach the server) that the last run ended while playing; once, a little after it loads.
+            if (App.PreviousRunNote != null)
+            {
+                var note = App.PreviousRunNote;
+                App.PreviousRunNote = null;
+                core.NavigationCompleted += async (s, a) =>
+                {
+                    if (!a.IsSuccess || note == null) return;
+                    var text = note;
+                    note = null;
+                    await System.Threading.Tasks.Task.Delay(4000);
+                    Post(new JsonObject { ["type"] = JsonValue.CreateStringValue("previousRun"), ["text"] = JsonValue.CreateStringValue(text) });
+                };
+            }
             Web.Source = ServerStore.StartUri(ServerStore.Url);
             Web.Focus(FocusState.Programmatic);
         }

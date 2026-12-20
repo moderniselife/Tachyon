@@ -15,7 +15,14 @@ struct CategoryPillsRow: View {
     }
 
     var body: some View {
-        Group {
+        // The load hangs off a view that is always there. It used to hang off a Group that was empty until
+        // the pills had loaded, and SwiftUI never starts a task attached to an empty view: the row stayed empty.
+        VStack(spacing: 0) {
+            Color.clear.frame(height: 0)
+                .accessibilityHidden(true)
+                .task(id: "\(kind)|\(app.refreshToken)") {
+                    await groups.run(app: app) { try await $0.categories(kind: kind) }
+                }
             if !pills.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: Metrics.pick(8, tv: 12)) {
@@ -37,9 +44,6 @@ struct CategoryPillsRow: View {
                 .scrollClipDisabled()
                 .accessibilityLabel("Categories")
             }
-        }
-        .task(id: "\(kind)|\(app.refreshToken)") {
-            await groups.run(app: app) { try await $0.categories(kind: kind) }
         }
     }
 }

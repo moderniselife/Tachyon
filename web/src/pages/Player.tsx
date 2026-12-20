@@ -2,6 +2,7 @@ import { SUB_STEP_MS, applyTiming, nudge, timingLabel } from '../lib/subtitleTim
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { preferNativeHls } from '../lib/nativeHls';
+import { nextResumeAction } from '../lib/resumeWatch';
 import { useWatchParty } from '../player/useWatchParty';
 import { ServerRestarting } from '../player/ServerRestarting';
 import { serverUp, waitForServer } from '../lib/serverUp';
@@ -208,6 +209,7 @@ function PlayerInner({ id }: { id: string }) {
   /** Times this play was reopened after the stream stopped coming. */
   const stallReloads = useRef(0);
   const jsHls = useRef(false);
+  const hlsRef = useRef<{ startLoad(position?: number): void } | null>(null);
   // Casting: a second play session (Chromecast profile) feeds the remote player; the local video stays paused.
   const cast = useCast();
   const castSess = useRef<PlaySession | null>(null);
@@ -346,6 +348,41 @@ function PlayerInner({ id }: { id: string }) {
     stallReloads.current = 0;
   }, [id]);
 
+  // Play pressed after a pause and the picture doesn't move (dead connections after a long pause): after 5 s ask
+  // the player to load again from here, after 12 s open the stream again (a fresh session, at most twice a play).
+  useEffect(() => {
+    if (paused || startedIn === null || restarting !== null || castingRef.current) return;
+    const v = videoRef.current;
+    if (!v || v.currentTime <= 0) return;
+    const from = v.currentTime;
+    let elapsed = 0;
+    let nudged = false;
+    const tick = window.setInterval(() => {
+      elapsed += 1;
+      const cur = videoRef.current;
+      if (!cur || cur.paused && elapsed < 2) return;
+      const moved = !cur.paused && Math.abs(cur.currentTime - from) > 0.4;
+      const action = nextResumeAction(elapsed, moved, nudged);
+      if (moved || elapsed > 40) window.clearInterval(tick);
+      if (action === 'nudge') {
+        nudged = true;
+        if (hlsRef.current) hlsRef.current.startLoad(cur.currentTime);
+        else {
+          const at = cur.currentTime;
+          cur.load();
+          cur.currentTime = at;
+        }
+        void cur.play().catch(() => undefined);
+      } else if (action === 'reopen') {
+        window.clearInterval(tick);
+        if (stallReloads.current >= 2) return;
+        stallReloads.current += 1;
+        switchTo(wanted.current.audio, wanted.current.sub);
+      }
+    }, 1000);
+    return () => window.clearInterval(tick);
+  }, [paused, startedIn, restarting, switchTo]);
+
   // Stuck loading mid-play for a while: if the server has gone, that's why.
   useEffect(() => {
     if (!waiting || paused || startedIn === null || restarting !== null || castingRef.current) return;
@@ -434,9 +471,11 @@ function PlayerInner({ id }: { id: string }) {
       h.loadSource(url);
       h.attachMedia(v);
       hls = h;
+      hlsRef.current = h;
     });
     return () => {
       gone = true;
+      hlsRef.current = null;
       hls?.destroy();
     };
   }, [session]);
@@ -529,8 +568,9 @@ function PlayerInner({ id }: { id: string }) {
   }, []);
 
   useEffect(() => {
-    if (paused || !session || noMedia) return;
-    const t = window.setInterval(() => report(false), REPORT_MS);
+    if (!session || noMedia) return;
+    // a paused player keeps reporting (paused): the server keeps its stream ready instead of dropping it as abandoned
+    const t = window.setInterval(() => report(paused), REPORT_MS);
     return () => window.clearInterval(t);
   }, [paused, session, noMedia, report]);
 

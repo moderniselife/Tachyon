@@ -1376,6 +1376,9 @@ async fn progress(
     if let Some(f) = &state.friends {
         f.touch(&id);
     }
+    if let Some(pb) = state.hooks.playback() {
+        pb.note_paused(&id, p.paused);
+    }
     let done = finished(p.position_ms, s.duration_ms);
     if !barely_started(p.position_ms, s.furthest_ms) {
         state

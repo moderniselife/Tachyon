@@ -247,6 +247,9 @@ struct Session {
     subs: Vec<SubtitleEntry>,
     start_segment: usize,
     last_seen: Mutex<Instant>,
+    /// When the player last said it is paused (its progress report carries that). A paused
+    /// player stops fetching, which is not the same as having gone away.
+    paused_report: Mutex<Option<Instant>>,
     last_segment: AtomicUsize,
     /// Bumped by every media segment request. Only the newest request may restart ffmpeg: an
     /// older one still waiting (the segment before a seek, a cancelled prefetch) would otherwise
@@ -272,6 +275,13 @@ impl Session {
     }
     fn idle(&self) -> Duration {
         self.last_seen.lock().unwrap().elapsed()
+    }
+    /// The player reported a pause a moment ago (it reports every ten seconds or so).
+    fn client_paused(&self) -> bool {
+        self.paused_report
+            .lock()
+            .unwrap()
+            .is_some_and(|t| t.elapsed() < PAUSE_REPORT_FRESH)
     }
     fn current(&self) -> Current {
         self.cur.lock().unwrap().clone()
@@ -352,6 +362,21 @@ fn read_dir_max_index(dir: &Path) -> Option<usize> {
                 .ok()
         })
         .max()
+}
+
+/// A pause report this fresh means the player is still there, just paused.
+const PAUSE_REPORT_FRESH: Duration = Duration::from_secs(45);
+
+/// How long a quiet player's ffmpeg is kept. A player that said it is paused is waiting for a
+/// press of play, not gone: the ffmpeg is kept as long as one that was stopped for being far
+/// ahead, because starting a new one means opening the source and seeking it again (nine
+/// seconds on a good source, far more on a slow one) before the first segment after the press.
+fn idle_limit(idle_secs: u64, ffmpeg_paused: bool, client_paused: bool) -> u64 {
+    if ffmpeg_paused || client_paused {
+        idle_secs.saturating_mul(10)
+    } else {
+        idle_secs
+    }
 }
 
 /// How far ffmpeg's output runs ahead of the player: from the later of the segment the player
@@ -484,6 +509,14 @@ impl PlaybackService {
     /// The `(source, path)` of the file a session plays.
     pub fn session_file(&self, id: &str) -> Option<(String, String)> {
         self.session(id).map(|s| (s.source.clone(), s.path.clone()))
+    }
+
+    /// The player's progress report: whether it is paused. Not activity (a paused player fetches
+    /// nothing), but it keeps the session and its ffmpeg from being dropped as abandoned.
+    pub fn note_paused(&self, id: &str, paused: bool) {
+        if let Some(s) = self.session(id) {
+            *s.paused_report.lock().unwrap() = paused.then(Instant::now);
+        }
     }
 
     pub fn has_session(&self, id: &str) -> bool {
@@ -726,6 +759,7 @@ impl PlaybackService {
             },
             decision: decision.clone(),
             last_seen: Mutex::new(Instant::now()),
+            paused_report: Mutex::new(None),
             // Where the player starts: until it fetches something, that is where it "is". (From
             // 0, a session starting mid-file looked hundreds of segments ahead, so its ffmpeg was
             // paused before making the init the player was waiting for, and neither moved.)
@@ -796,7 +830,7 @@ impl PlaybackService {
     async fn reap(&self) {
         let sessions: Vec<Arc<Session>> = self.sessions.lock().unwrap().values().cloned().collect();
         for s in sessions {
-            if s.idle() > Duration::from_secs(self.cfg.session_ttl_secs) {
+            if s.idle() > Duration::from_secs(self.cfg.session_ttl_secs) && !s.client_paused() {
                 self.sessions.lock().unwrap().remove(&s.id);
                 self.close(&s).await;
                 continue;
@@ -823,11 +857,7 @@ impl PlaybackService {
                 // was; killing it means the next segment waits for a fresh ffmpeg to reopen and
                 // seek the file, which on a slow source stalls playback. So a paused one is
                 // kept ten times as long.
-                let idle_limit = if run.paused {
-                    self.cfg.idle_secs.saturating_mul(10)
-                } else {
-                    self.cfg.idle_secs
-                };
+                let idle_limit = idle_limit(self.cfg.idle_secs, run.paused, s.client_paused());
                 if s.idle() > Duration::from_secs(idle_limit) {
                     tracing::info!(session = %s.id, paused = run.paused, "client stopped fetching: stopping ffmpeg");
                     self.kill_run(&mut run).await;
@@ -1755,7 +1785,14 @@ fn holds_media(path: &std::path::Path) -> bool {
 
 #[cfg(test)]
 mod ahead_tests {
-    use super::segments_ahead;
+    use super::{idle_limit, segments_ahead};
+
+    #[test]
+    fn a_paused_player_keeps_its_ffmpeg_ten_times_as_long() {
+        assert_eq!(idle_limit(60, false, false), 60);
+        assert_eq!(idle_limit(60, true, false), 600);
+        assert_eq!(idle_limit(60, false, true), 600);
+    }
 
     #[test]
     fn a_run_starting_mid_file_is_not_ahead_of_itself() {

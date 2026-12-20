@@ -467,12 +467,49 @@ namespace Tachyon.XboxNative.Player.Engine
         void OnPlaybackState(MediaPlaybackState s)
         {
             if (_mp == null || State == PlayerState.Failed || State == PlayerState.Ended) return;
+            var wasPaused = State == PlayerState.Paused;
             switch (s)
             {
                 case MediaPlaybackState.Playing: SetState(PlayerState.Playing); break;
-                case MediaPlaybackState.Paused: SetState(PlayerState.Paused); SendProgress(true); break;
+                case MediaPlaybackState.Paused: SetState(PlayerState.Paused); SendProgress(true); _resumeSince = 0; break;
                 case MediaPlaybackState.Opening:
                 case MediaPlaybackState.Buffering: SetState(PlayerState.Buffering); break;
+            }
+            // play pressed after a pause: make sure it starts (see ResumeWatch)
+            if (wasPaused && s != MediaPlaybackState.Paused && PositionMs > 0 && Remote(_session) && !_ytLive && _externalKind == null && _offlinePath == null)
+            {
+                _resumeSince = Environment.TickCount == 0 ? 1 : Environment.TickCount;
+                _resumeFrom = PositionMs;
+                _resumeNudged = false;
+                if (_resumeTitle != _titleId) { _resumeTitle = _titleId; _resumeReopens = 0; }
+            }
+        }
+
+        // The resume watch: set when play is pressed after a pause, checked by the clock.
+        int _resumeSince;
+        long _resumeFrom;
+        bool _resumeNudged;
+        int _resumeReopens;
+        string _resumeTitle;
+
+        void CheckResume()
+        {
+            if (_resumeSince == 0) return;
+            if (State == PlayerState.Paused) { _resumeSince = 0; return; }
+            var elapsed = (Environment.TickCount - _resumeSince) / 1000.0;
+            var moved = State == PlayerState.Playing && Math.Abs(PositionMs - _resumeFrom) > 400;
+            if (moved) { _resumeSince = 0; return; }
+            switch (ResumeWatch.Next(elapsed, false, _resumeNudged))
+            {
+                case ResumeAction.Nudge:
+                    _resumeNudged = true;
+                    _mp.PlaybackSession.Position = TimeSpan.FromMilliseconds(PositionMs);
+                    _mp.Play();
+                    break;
+                case ResumeAction.Reopen:
+                    _resumeSince = 0;
+                    if (_resumeReopens < 2) { _resumeReopens++; var _ = ReloadAsync(); }
+                    break;
             }
         }
 
@@ -772,7 +809,14 @@ namespace Tachyon.XboxNative.Player.Engine
             var pos = PositionMs;
             var dur = DurationMs;
             PositionChanged?.Invoke(pos, dur);
+            CheckResume();
             UpdateCuesAndSkip();
+            if (State == PlayerState.Paused && _externalKind == null && Environment.TickCount - _lastProgressAt >= 10_000)
+            {
+                // a paused player keeps reporting (paused): the server keeps its stream ready instead of dropping it as abandoned
+                _lastProgressAt = Environment.TickCount == 0 ? 1 : Environment.TickCount;
+                SendProgress(true);
+            }
             if (State == PlayerState.Playing)
             {
                 if (_externalKind != null)

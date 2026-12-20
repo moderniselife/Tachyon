@@ -231,3 +231,20 @@ final class ServerListTests: XCTestCase {
         XCTAssertEqual(ServerList.label("https://tv.example.com/"), "tv.example.com")
     }
 }
+
+final class ResumeWatchTests: XCTestCase {
+    func testAPlayerThatMovesIsLeftAlone() {
+        XCTAssertEqual(ResumeWatch.next(elapsed: 30, moved: true, nudged: false), .wait)
+    }
+
+    func testFiveSecondsWithoutMovingNudgesOnce() {
+        XCTAssertEqual(ResumeWatch.next(elapsed: 4, moved: false, nudged: false), .wait)
+        XCTAssertEqual(ResumeWatch.next(elapsed: 5, moved: false, nudged: false), .nudge)
+        XCTAssertEqual(ResumeWatch.next(elapsed: 6, moved: false, nudged: true), .wait)
+    }
+
+    func testTwelveSecondsWithoutMovingOpensTheStreamAgain() {
+        XCTAssertEqual(ResumeWatch.next(elapsed: 12, moved: false, nudged: true), .reopen)
+        XCTAssertEqual(ResumeWatch.next(elapsed: 12, moved: false, nudged: false), .reopen)
+    }
+}

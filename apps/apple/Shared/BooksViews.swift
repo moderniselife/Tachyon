@@ -105,7 +105,7 @@ struct BooksView: View {
             .padding(.bottom, 40)
         }
         .ambientPage()
-        .task(id: "\(filter)-\(app.refreshToken)") { await reload() }
+        .loadTask(id: "\(filter)-\(app.refreshToken)") { await reload() }
         #if os(iOS)
         .refreshable { await reload() }
         #endif

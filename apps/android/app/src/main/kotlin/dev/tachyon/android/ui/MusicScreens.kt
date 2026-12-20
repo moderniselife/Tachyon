@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,7 +63,7 @@ fun MusicScreen(albums: PagedListVm<AlbumCard>, artists: PagedListVm<ArtistCard>
     val tv = LocalIsTv.current
     val pad = screenPad()
     // -1: For you (picks), 0: albums, 1: artists, 2: playlists
-    var tab by remember { mutableStateOf(if (picks != null) -1 else 0) }
+    var tab by rememberSaveable { mutableStateOf(if (picks != null) -1 else 0) }
     LaunchedEffect(tab) { if (tab == 2) playlists?.refresh() }
     val albumsState = rememberGridPaging(albums::loadMore, albums.items.size)
     val artistsState = rememberGridPaging(artists::loadMore, artists.items.size)

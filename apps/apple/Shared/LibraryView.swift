@@ -105,7 +105,7 @@ struct LibraryView: View {
             .padding(.bottom, 40)
         }
         .background { if ambient { AmbientBackdrop(art: app.ambient) } }
-        .task(id: key) {
+        .loadTask(id: key) {
             pager.reset()
             await loadMore()
         }

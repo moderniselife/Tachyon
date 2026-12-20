@@ -1,5 +1,5 @@
 import '../styles/missing.css';
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { createQueue, useChildren, useMarkWatched, useMarks, usePlaylistActions, usePlaylists, useRate, useStatus, useTitle, useToggleFavorite, useToggleWatchlist } from '../api/hooks';
 import { api, mediaUrl } from '../api/client';
@@ -30,6 +30,7 @@ import { WatchedButton, useWatchedToggle } from '../components/WatchedButton';
 import { usePageTitle } from '../lib/usePageTitle';
 import { SCRIM_MAX, scrimForImage } from '../lib/artContrast';
 import { defaultVersion, editionName, groupByEdition, versionText } from '../lib/versions';
+import { usePageState } from '../lib/pageState';
 
 const PAGE = 100;
 
@@ -201,10 +202,10 @@ export default function Title() {
   usePageTitle(t?.title);
 
   const seasons: TitleCard[] = useMemo(() => t?.seasons ?? [], [t]);
-  const [seasonId, setSeasonId] = useState<string | null>(null);
-  const [shown, setShown] = useState(PAGE);
+  const [seasonId, setSeasonId] = usePageState<string | null>('season', null);
+  const [shown, setShown] = usePageState('shown', PAGE);
   const [startOverride, setStartOverride] = useState<number | null>(null);
-  const [pickedFile, setPickedFile] = useState<string | null>(null);
+  const [pickedFile, setPickedFile] = usePageState<string | null>('file', null);
   const [trailer, setTrailer] = useState<Trailer | null>(null);
   const [trailerLoading, setTrailerLoading] = useState(false);
   const [trailerMissing, setTrailerMissing] = useState(false);
@@ -244,10 +245,15 @@ export default function Title() {
   useEffect(() => {
     if (id) api.post(`/titles/${id}/warm`).catch(() => {});
   }, [id]);
+  // Another season starts from its first page of episodes. Not on the first draw, so coming Back
+  // to a page keeps how many episodes were showing.
+  const shownFor = useRef(episodesOf);
   useEffect(() => {
+    if (shownFor.current === episodesOf) return;
+    shownFor.current = episodesOf;
     setShown(PAGE);
     setStartOverride(null);
-  }, [episodesOf]);
+  }, [episodesOf, setShown]);
   useEffect(() => {
     if (location.hash === '#episodes' && eps.data) document.getElementById('episodes')?.scrollIntoView({ block: 'start' });
   }, [location.hash, eps.data]);

@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { mediaUrl } from '../api/client';
 import { pageLine, useCategoryPage, type CategoryKind, type CategorySort } from '../api/categories';
@@ -11,6 +10,7 @@ import { IconBack, IconChevronDown } from '../components/Icons';
 import { Menu } from '../components/Menu';
 import { useSettings, type Mode } from '../lib/settings';
 import { usePageTitle } from '../lib/usePageTitle';
+import { usePageState } from '../lib/pageState';
 
 const SORTS: { id: CategorySort; label: string }[] = [
   { id: 'best', label: 'Best rated' },
@@ -56,7 +56,7 @@ export default function Category() {
   const q = useCategoryPage(id, kind, withChip, sort);
   const { mode } = useSettings();
   // a new filter or sort starts folded again
-  const [openFor, setOpenFor] = useState<string | null>(null);
+  const [openFor, setOpenFor] = usePageState<string | null>('openFor', null);
   const showAll = openFor === `${id}|${kind}|${withChip ?? ''}|${sort}`;
   const first = q.data?.pages[0];
   usePageTitle(first?.name ?? 'Category');

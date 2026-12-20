@@ -343,11 +343,19 @@ struct TitleView: View {
 
     private func factsLine(_ d: TitleDetail) -> String {
         var line = Format.facts(genres: d.genres, firstAired: d.firstAired, lastAired: d.lastAired, seasonCount: d.seasonCount)
+        let cert = d.certification(region: Locale.current.region?.identifier)
         if d.kind == .movie {
             var parts: [String] = []
             if let y = d.year { parts.append(String(y)) }
+            if let c = cert { parts.append(c) }
             if let r = d.runtimeMs { parts.append(Format.duration(ms: r)) }
             if let g = d.genres.first { parts.insert(g, at: 0) }
+            line = parts.joined(separator: " \u{00B7} ")
+        } else if let c = cert {
+            // Shows: after the years (genre, years, rating, seasons), as on the TMDB page.
+            var parts = line.isEmpty ? [] : line.components(separatedBy: " \u{00B7} ")
+            let at = min(parts.count, (d.genres.isEmpty ? 0 : 1) + (Format.year(of: d.firstAired) == nil ? 0 : 1))
+            parts.insert(c, at: at)
             line = parts.joined(separator: " \u{00B7} ")
         }
         return line

@@ -25,6 +25,7 @@ import { TrailerModal } from '../components/TrailerModal';
 import { Skel } from '../components/Skeleton';
 import { useAuth } from '../lib/auth';
 import { fmtDuration, fmtLeft, fmtSeconds, plural, seasonNumberOf, yearRange } from '../lib/format';
+import { browserRegion, pickCertification } from '../lib/titleFacts';
 import { usePageTitle } from '../lib/usePageTitle';
 import { SCRIM_MAX, scrimForImage } from '../lib/artContrast';
 import { defaultVersion, editionName, groupByEdition, versionText } from '../lib/versions';
@@ -295,7 +296,8 @@ export default function Title() {
     setWatched(to);
     watchedMut.mutate(to, { onError: () => setWatched(!to) });
   };
-  const meta1 = [t.genres.slice(0, 3).join(', '), yearRange(t.firstAired, t.lastAired, t.year), t.seasonCount ? plural(t.seasonCount, 'season') : '', isMovie ? fmtDuration(t.runtimeMs) : '']
+  const certification = pickCertification(t.certifications, browserRegion());
+  const meta1 = [t.genres.slice(0, 3).join(', '), yearRange(t.firstAired, t.lastAired, t.year), certification, t.seasonCount ? plural(t.seasonCount, 'season') : '', isMovie ? fmtDuration(t.runtimeMs) : '']
     .filter(Boolean)
     .join(' · ');
   // "Indexed" is server housekeeping, not something viewers need to read.

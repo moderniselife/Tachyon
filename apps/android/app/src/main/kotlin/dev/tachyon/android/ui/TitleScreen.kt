@@ -28,6 +28,7 @@ import dev.tachyon.android.data.Load
 import dev.tachyon.android.data.TitleCard
 import dev.tachyon.android.data.TitleDetail
 import dev.tachyon.android.data.TitleLogic
+import dev.tachyon.android.data.TmdbLogic
 import dev.tachyon.android.data.Version
 import dev.tachyon.android.util.Format
 import dev.tachyon.android.util.Versions
@@ -226,7 +227,7 @@ internal fun TitleBody(
                             BadgePill(d.badge)
                             Text(d.title, fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = if (tv) 44.sp else 30.sp, lineHeight = if (tv) 46.sp else 32.sp, letterSpacing = (-0.9).sp)
                             val meta = listOfNotNull(
-                                d.year?.toString(), Format.runtime(d.runtimeMs),
+                                d.year?.toString(), TmdbLogic.certification(d.certifications), Format.runtime(d.runtimeMs),
                                 d.seasonCount?.let { "$it season${if (it == 1) "" else "s"}" },
                                 d.episodeCount?.let { "$it episodes" },
                                 d.genres.take(3).joinToString(", ").takeIf { it.isNotBlank() },

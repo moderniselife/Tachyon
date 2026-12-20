@@ -136,6 +136,8 @@ data class TitleDetail(
     val versions: List<Version> = emptyList(),
     /** Tagline, status, networks, studios, languages, countries and the IMDb id; empty on older servers. */
     val facts: TitleFacts = TitleFacts(),
+    /** Age rating per country (PG-13, TV-MA...); empty on an older server or when there is none. */
+    val certifications: Map<String, String> = emptyMap(),
 )
 
 /** One playable copy (file) of a title; see "Versions, editions and picking" in docs/api.md. */

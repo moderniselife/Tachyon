@@ -216,10 +216,7 @@ public struct TmdbTitle: Decodable, Hashable, Sendable {
 
     /// The rating for this person's country when there is one, else the US one, else any.
     public func certification(region: String?) -> String? {
-        for key in [region?.uppercased(), "US"] {
-            if let k = key, let v = certifications[k], !v.isEmpty { return v }
-        }
-        return certifications.sorted { $0.key < $1.key }.first { !$0.value.isEmpty }?.value
+        Certification.pick(certifications, region: region)
     }
 
     /// "2021 · 15 · 2h 11m · ★ 8.1" (a show: the years it ran instead of the run time).
@@ -321,5 +318,15 @@ public extension TachyonClient {
         let r: TitleRequestsResponse = try await get("/requests/for/\(Self.segment(mediaType))/\(tmdbId)")
         let whole = r.items.filter { $0.status != "declined" && $0.seasons == nil && ($0.episodes ?? []).isEmpty }
         return (whole.first(where: \.mine) ?? whole.first)?.status
+    }
+}
+
+/// Which age rating to show out of the per-country list: this country's, else the US one, else any.
+public enum Certification {
+    public static func pick(_ certifications: [String: String], region: String?) -> String? {
+        for key in [region?.uppercased(), "US"] {
+            if let k = key, let v = certifications[k], !v.isEmpty { return v }
+        }
+        return certifications.sorted { $0.key < $1.key }.first { !$0.value.isEmpty }?.value
     }
 }

@@ -23,7 +23,7 @@ namespace Tachyon.Core.Tests.Title
             Assert.Equal("Resume S02 E01", TitleLogic.HeroLabel(d.Next, "Play"));
             Assert.Equal(2, d.Seasons.Count);
             Assert.True(d.InWatchlist);
-            Assert.Equal("2022 · 2 seasons · 19 episodes · Drama, Mystery, Sci-Fi", TitleLogic.MetaLine(d));
+            Assert.Equal("2022 · TV-MA · 2 seasons · 19 episodes · Drama, Mystery, Sci-Fi", TitleLogic.MetaLine(d));
             Assert.Equal("TMDB 8.4 · Rotten Tomatoes 96%", d.Ratings.Line);
             Assert.Equal("tt11280740", d.Facts.ImdbId);
         }

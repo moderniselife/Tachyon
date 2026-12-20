@@ -127,6 +127,21 @@ impl TitleFacts {
     }
 }
 
+/// A title with no per-country list (imported, or edited by hand) still has its one stored
+/// `contentRating`: show it under "XX" (country unknown), which every app falls back to.
+fn add_stored_rating(certs: &mut std::collections::BTreeMap<String, String>, meta: &Value) {
+    if !certs.values().any(|v| !v.is_empty()) {
+        if let Some(r) = meta
+            .get("contentRating")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            certs.insert("XX".into(), r.to_owned());
+        }
+    }
+}
+
 /// Everything extra on a movie's or show's detail.
 #[derive(Debug, Default)]
 pub(crate) struct DetailExtras {
@@ -206,6 +221,7 @@ impl Q<'_> {
             .get("certifications")
             .and_then(|c| serde_json::from_value(c.clone()).ok())
             .unwrap_or_default();
+        add_stored_rating(&mut x.certifications, meta);
         x.trailers = meta
             .get("videos")
             .and_then(Value::as_array)
@@ -556,6 +572,19 @@ pub(crate) fn router() -> Router<ApiState> {
 mod facts_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_stored_rating_fills_in_when_there_is_no_country_list() {
+        let mut c = std::collections::BTreeMap::new();
+        add_stored_rating(&mut c, &serde_json::json!({ "contentRating": " PG-13 " }));
+        assert_eq!(c.get("XX").map(String::as_str), Some("PG-13"));
+        let mut c = std::collections::BTreeMap::from([("GB".to_string(), "15".to_string())]);
+        add_stored_rating(&mut c, &serde_json::json!({ "contentRating": "R" }));
+        assert_eq!(c.len(), 1);
+        let mut c = std::collections::BTreeMap::new();
+        add_stored_rating(&mut c, &serde_json::json!({ "contentRating": "" }));
+        assert!(c.is_empty());
+    }
 
     #[test]
     fn facts_come_from_the_stored_metadata() {

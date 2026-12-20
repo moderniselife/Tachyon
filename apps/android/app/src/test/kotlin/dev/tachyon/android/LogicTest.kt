@@ -35,6 +35,13 @@ class LogicTest {
         assertEquals(Load.Err("no such title"), e)
     }
 
+    @Test fun keepSeekingWhileWinding() {
+        assertTrue(PlaybackLogic.keepSeeking(false, 0, 10_000))
+        assertTrue(PlaybackLogic.keepSeeking(true, 9_000, 10_000))
+        assertFalse(PlaybackLogic.keepSeeking(true, 0, 10_000))
+        assertFalse(PlaybackLogic.keepSeeking(true, 6_000, 10_000))
+    }
+
     @Test fun nextEpisodePrompt() {
         assertTrue(PlaybackLogic.shouldPromptNext(1_490_000, 1_500_000, true))
         assertFalse(PlaybackLogic.shouldPromptNext(1_000_000, 1_500_000, true))

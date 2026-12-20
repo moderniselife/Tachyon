@@ -289,6 +289,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     var tracks by remember { mutableStateOf(Tracks.EMPTY) }
     var controls by remember { mutableStateOf(true) }
     var lastInteraction by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var seekBurstAt by remember { mutableLongStateOf(0L) } // last Left/Right skip on a TV remote; 0 = not winding
     var menu by remember { mutableStateOf(Menu.None) }
     var countdown by remember { mutableIntStateOf(-1) }
     var nextDismissed by remember { mutableStateOf(false) }
@@ -487,13 +488,21 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                     Key.MediaFastForward, Key.MediaStepForward -> { seekBy(30_000); true }
                     Key.MediaRewind, Key.MediaStepBackward -> { seekBy(-10_000); true }
                     else -> {
-                        if (menu == Menu.None && !controls) when (e.key) {
-                            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { togglePlay(); true }
-                            Key.DirectionLeft -> { seekBy(-10_000); true }
-                            Key.DirectionRight -> { seekBy(10_000); true }
-                            Key.DirectionUp, Key.DirectionDown -> { poke(); true }
-                            else -> false
-                        } else { lastInteraction = System.currentTimeMillis(); false }
+                        val now = System.currentTimeMillis()
+                        val dir = when (e.key) { Key.DirectionLeft -> -1; Key.DirectionRight -> 1; else -> 0 }
+                        if (menu == Menu.None && dir != 0 && PlaybackLogic.keepSeeking(controls, seekBurstAt, now)) {
+                            // winding back and forth: every Left/Right keeps skipping while the bar shows
+                            seekBurstAt = now; seekBy(dir * 10_000L); true
+                        } else {
+                            if (dir == 0 || !controls) seekBurstAt = 0L
+                            if (menu == Menu.None && !controls) when (e.key) {
+                                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { togglePlay(); true }
+                                Key.DirectionLeft -> { seekBurstAt = now; seekBy(-10_000); true }
+                                Key.DirectionRight -> { seekBurstAt = now; seekBy(10_000); true }
+                                Key.DirectionUp, Key.DirectionDown -> { poke(); true }
+                                else -> false
+                            } else { lastInteraction = now; false }
+                        }
                     }
                 }
             }

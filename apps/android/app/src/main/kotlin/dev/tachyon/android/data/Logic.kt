@@ -79,6 +79,13 @@ object PlaybackLogic {
     fun seek(positionMs: Long, deltaMs: Long, durationMs: Long): Long =
         max(0L, if (durationMs > 0) min(positionMs + deltaMs, durationMs) else positionMs + deltaMs)
 
+    const val SEEK_BURST_MS = 3_000L
+
+    /** On a remote, Left/Right keep skipping (even with the controls showing) while the last skip was
+     *  under [SEEK_BURST_MS] ago. Any other key, or a pause of 3 s, hands Left/Right back to the buttons. */
+    fun keepSeeking(controlsShown: Boolean, lastSeekAtMs: Long, nowMs: Long): Boolean =
+        !controlsShown || (lastSeekAtMs > 0 && nowMs - lastSeekAtMs < SEEK_BURST_MS)
+
     /** Resume position: ignore tiny leftovers at the start and the last seconds of an item. */
     fun resumeAt(startMs: Long, durationMs: Long?): Long = when {
         startMs < 5_000 -> 0

@@ -28,7 +28,7 @@ concurrency:
 jobs:
   upload:
     name: ${{ matrix.platform }} to TestFlight
-    runs-on: macos-latest
+    runs-on: xcode-27
     # the App Store Connect key lives in the "release" environment (main and v* tags only)
     environment: release
     timeout-minutes: 110

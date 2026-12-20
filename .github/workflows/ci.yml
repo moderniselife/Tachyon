@@ -197,7 +197,7 @@ jobs:
     name: Apple (iOS and tvOS simulator builds, unit tests)
     needs: detect
     if: needs.detect.outputs.apple == 'true'
-    runs-on: macos-latest
+    runs-on: xcode-27
     env:
       # Schemes to build. Set the APPLE_SCHEME / APPLE_TV_SCHEME repository variables if they differ.
       APPLE_SCHEME: ${{ vars.APPLE_SCHEME || 'Tachyon' }}

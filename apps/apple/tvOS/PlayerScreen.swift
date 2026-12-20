@@ -49,7 +49,7 @@ struct PlayerScreen: View {
                 PlayerStatusView(
                     phase: controller.phase,
                     title: controller.title,
-                    onRetry: { Task { await controller.start(titleId: titleId, app: app, queue: queue, fileId: fileId) } },
+                    onRetry: { Task { await controller.retry(app: app, fallbackTitleId: titleId, queue: queue, fileId: fileId) } },
                     onClose: { app.playbackEnded() }
                 )
             }

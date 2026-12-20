@@ -62,7 +62,7 @@ struct PlayerScreen: View {
                 PlayerStatusView(
                     phase: controller.phase,
                     title: controller.title,
-                    onRetry: { Task { await controller.start(titleId: titleId, app: app, queue: queue, fileId: fileId) } },
+                    onRetry: { Task { await controller.retry(app: app, fallbackTitleId: titleId, queue: queue, fileId: fileId) } },
                     onClose: { app.playbackEnded() }
                 )
             }
@@ -96,7 +96,7 @@ struct PlayerScreen: View {
             // more go on its own before the error stays up.
             if !autoRetried {
                 autoRetried = true
-                Task { await controller.start(titleId: titleId, app: app, queue: queue, fileId: fileId) }
+                Task { await controller.retry(app: app, fallbackTitleId: titleId, queue: queue, fileId: fileId) }
             }
         }
         .onChange(of: controller.isPlaying) { _, playing in

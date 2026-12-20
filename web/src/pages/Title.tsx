@@ -55,15 +55,22 @@ function BackLink() {
 const DISLIKE_RATING = 2;
 
 /** The heart and a 1-5 star rating for one episode: how Discover tells a great episode from a dud. */
-function EpisodeMarks({ ep }: { ep: EpisodeCard }) {
+export function EpisodeMarks({ ep }: { ep: EpisodeCard }) {
   const { data: marks } = useMarks();
   const fav = useToggleFavorite();
   const rate = useRate();
   const loved = marks?.favorites.includes(ep.id) ?? false;
   const mine = marks?.ratings[ep.id];
   const stars = mine ? Math.round(mine / 2) : 0;
+  // Mark this one episode watched, and tap again to take it back (the same routes as the whole show's button)
+  const { mutateAsync: sendWatched } = useMarkWatched(ep.id);
+  const seen = useWatchedToggle(!!ep.watched, sendWatched);
   return (
     <div className="ep-marks">
+      <button type="button" className={`ep-mark focusable ${seen.watched ? 'is-on' : ''}`} aria-pressed={seen.watched} aria-label={seen.watched ? `Watched ${ep.code}. Tap to mark unwatched` : `Mark ${ep.code} watched`} title={seen.watched ? 'Watched (tap to undo)' : 'Mark watched'} onClick={seen.toggle}>
+        <IconCheck size={18} />
+      </button>
+      {seen.note && <span className="ep-note" role="status" aria-live="polite">{seen.note}</span>}
       <button type="button" className={`ep-mark focusable ${loved ? 'is-on' : ''}`} aria-pressed={loved} aria-label={loved ? `Loved ${ep.code}` : `Love ${ep.code}`} title={loved ? 'Loved' : 'Love this episode'} onClick={() => fav.mutate({ id: ep.id, on: !loved })}>
         <IconHeart size={18} />
       </button>

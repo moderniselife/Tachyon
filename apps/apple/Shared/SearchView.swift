@@ -44,9 +44,13 @@ struct SearchView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Metrics.pick(14, tv: 28)) {
                 SearchKindChips(kinds: kinds, kind: $kind)
+                    .searchFocusSection()
                 if let requestError {
                     Text(requestError).bodyText(Metrics.pick(13, tv: 20)).foregroundStyle(Palette.muted).padding(.horizontal, Metrics.gutter).accessibilityAddTraits(.isStaticText)
                 }
+                // One focus section for everything under the chips: Down from any chip (not only the first,
+                // which sits above the first card) lands on the nearest card instead of going nowhere.
+                VStack(alignment: .leading, spacing: Metrics.pick(14, tv: 28)) {
                 if let error {
                     ErrorBanner(message: error)
                 } else if query.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -105,6 +109,9 @@ struct SearchView: View {
                     .padding(.vertical, 12)
                     if !channels.isEmpty { liveResults }
                 }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .searchFocusSection()
             }
             .padding(.bottom, 40)
         }
@@ -520,5 +527,16 @@ struct RequestCoverTile: View {
             }
         }
         .frame(width: width, alignment: .leading)
+    }
+}
+
+private extension View {
+    /// A focus section on Apple TV (see the Search page); iPhone and iPad have no focus engine.
+    @ViewBuilder func searchFocusSection() -> some View {
+        #if os(tvOS)
+        focusSection()
+        #else
+        self
+        #endif
     }
 }

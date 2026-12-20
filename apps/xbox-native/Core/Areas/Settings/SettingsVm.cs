@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -32,6 +33,9 @@ namespace Tachyon.Core
         bool statusLoading = true;
         DiscordStatus discord;
         DiscordCode code;
+        IReadOnlyList<HideRow> hideRows = new List<HideRow>();
+        bool hideSaving;
+        string hideError;
 
         public SettingsVm(ApiClient api, SessionStore store, Func<int, CancellationToken, Task> delay = null)
         {
@@ -52,6 +56,34 @@ namespace Tachyon.Core
         /// <summary>The code being shown while someone links.</summary>
         public DiscordCode Code { get => code; private set => Set(ref code, value); }
         public string DiscordError { get => discordError; private set => Set(ref discordError, value); }
+
+        /// <summary>Every category this profile may hide, and which it has (Settings > Hide categories); empty until the server answers.</summary>
+        public IReadOnlyList<HideRow> HideRows { get => hideRows; private set => Set(ref hideRows, value); }
+        public bool HideSaving { get => hideSaving; private set => Set(ref hideSaving, value); }
+        public string HideError { get => hideError; private set => Set(ref hideError, value); }
+
+        /// <summary>Reads what this profile may hide and has hidden; the screen calls it after <see cref="StartAsync"/>.</summary>
+        public async Task LoadHideAsync()
+        {
+            try { HideRows = await api.HiddenCategoriesAsync().ConfigureAwait(false); } catch (Exception e) { HideError = Friendly.Message(e); }
+        }
+
+        public Task ToggleHiddenAsync(string id) => SaveHiddenAsync(CategoryPills.Toggled(HideRows.Where(r => r.Hidden).Select(r => r.Id), id));
+
+        public Task ShowEverythingAsync() => SaveHiddenAsync(new List<string>());
+
+        async Task SaveHiddenAsync(List<string> ids)
+        {
+            if (HideSaving) return;
+            HideSaving = true; HideError = null;
+            try
+            {
+                HideRows = await api.SetHiddenCategoriesAsync(ids).ConfigureAwait(false);
+                CategoryPills.HiddenChanged();
+            }
+            catch (Exception e) { HideError = Friendly.Message(e); }
+            HideSaving = false;
+        }
 
         public string SubtitleLanguage => Prefs?.SubtitleLanguage ?? "";
 

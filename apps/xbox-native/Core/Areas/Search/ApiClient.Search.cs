@@ -8,9 +8,9 @@ namespace Tachyon.Core
     public partial class ApiClient
     {
         /// <summary>GET /search: what the library has that matches.</summary>
-        public async Task<List<TitleCard>> SearchTitlesAsync(string text, CancellationToken ct = default(CancellationToken))
+        public async Task<List<TitleCard>> SearchTitlesAsync(string text, CancellationToken ct = default(CancellationToken), IEnumerable<string> categories = null)
         {
-            var r = await GetAsync<SearchResult>("/search", Query("q", text), ct: ct).ConfigureAwait(false);
+            var r = await GetAsync<SearchResult>("/search", Query("q", text, "categories", CategoryPills.Join(categories)), ct: ct).ConfigureAwait(false);
             return r?.Items ?? new List<TitleCard>();
         }
 

@@ -19,6 +19,7 @@ import { useBooks } from '../api/media';
 import { IconSearch } from '../components/Icons';
 import { describeRules } from '../lib/ai';
 import { usePageTitle } from '../lib/usePageTitle';
+import { CategoryPills, parseCats } from '../components/CategoryPills';
 
 export default function Search() {
   const [params, setParams] = useSearchParams();
@@ -37,7 +38,13 @@ export default function Search() {
     if (ask) return;
     const t = setTimeout(() => {
       setDebounced(value);
-      if (value !== urlQ) setParams(value ? { q: value } : {}, { replace: true });
+      if (value !== urlQ) {
+        // keep the pills and the kind in the address while typing
+        const next = new URLSearchParams(params);
+        if (value) next.set('q', value);
+        else next.delete('q');
+        setParams(next, { replace: true });
+      }
     }, 300);
     return () => clearTimeout(t);
   }, [value, ask]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -70,7 +77,14 @@ export default function Search() {
   const video = kind === 'video';
   const bookKind = kind === 'audiobook' || kind === 'ebook' ? kind : null;
 
-  const text = useSearch(ask || !video ? '' : debounced);
+  const cats = parseCats(params.get('cat'));
+  const setCats = (ids: string[]) => {
+    const next = new URLSearchParams(params);
+    if (ids.length) next.set('cat', ids.join(','));
+    else next.delete('cat');
+    setParams(next, { replace: true });
+  };
+  const text = useSearch(ask || !video ? '' : debounced, cats);
   const { data: libraries } = useLibraries();
   const { data: reqs } = useRequestsStatus();
   const { data: yt } = useYouTubeStatus();
@@ -80,7 +94,7 @@ export default function Search() {
   const books = useBooks('', bookKind ?? '', '', 'title', !ask && bookKind ? debounced.trim() : '');
   const bookItems = bookKind && debounced.trim() ? (books.data?.pages.flatMap((p) => p.items) ?? []) : [];
   // TMDB runs beside the library search, never in front of it.
-  const tmdb = useTmdbSearch(!ask && video && reqs?.enabled ? debounced.trim() : '', !!reqs?.enabled && video);
+  const tmdb = useTmdbSearch(!ask && video && reqs?.enabled && cats.length === 0 ? debounced.trim() : '', !!reqs?.enabled && video && cats.length === 0);
   const smart = useAiSearch(asked, ask);
   const q = ask ? smart : text;
   const items = (ask ? smart.data?.items : text.data?.items) ?? [];
@@ -121,6 +135,7 @@ export default function Search() {
         />
       </form>
       {!ask && <SearchKinds kinds={kinds} kind={kind} onKind={setKind} />}
+      {!ask && video && <CategoryPills kind="all" selected={cats} onChange={setCats} />}
       {canAsk && video && (
         <div className="search-modes" role="group" aria-label="Search mode">
           <button type="button" className={`chip focusable ${!ask ? 'is-on' : ''}`} aria-pressed={!ask} onClick={() => setMode('text')}>Titles</button>

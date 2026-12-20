@@ -452,7 +452,7 @@ async fn mark_library(
     .await?;
     let q = state.qa(a).await?;
     let visible: std::collections::HashSet<i64> = q
-        .visible(rows.iter().map(|r| r.2).collect())
+        .visible_unhidden(rows.iter().map(|r| r.2).collect())
         .await?
         .into_iter()
         .collect();

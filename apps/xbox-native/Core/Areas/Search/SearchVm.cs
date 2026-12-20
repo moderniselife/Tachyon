@@ -40,6 +40,8 @@ namespace Tachyon.Core
         bool musicEnabled, booksEnabled, musicRequestable, booksRequestable, canRequest = true;
         string busyKey;
         string requestError;
+        IReadOnlyList<string> categories = new List<string>();
+        IReadOnlyList<CategoryRef> pills = new List<CategoryRef>();
 
         /// <param name="delay">Waits before searching (tests pass one that returns at once).</param>
         /// <param name="random">Answers a number below its argument (for "Surprise me").</param>
@@ -49,6 +51,30 @@ namespace Tachyon.Core
             this.delay = delay ?? ((ms, ct) => Task.Delay(ms, ct));
             var rng = new Random();
             this.random = random ?? (n => rng.Next(n));
+        }
+
+        /// <summary>Category pills under the chips: only titles in all of them (the library's, not TMDB's).</summary>
+        public IReadOnlyList<string> Categories { get => categories; private set => Set(ref categories, value); }
+        public IReadOnlyList<CategoryRef> Pills { get => pills; private set => Set(ref pills, value); }
+
+        /// <summary>Reads the pills this profile gets (call when the page opens; hidden categories are left out by the server).</summary>
+        public async Task LoadPillsAsync()
+        {
+            try { Pills = CategoryPills.Pills(await api.CategoriesAsync("all").ConfigureAwait(false)); }
+            catch (Exception) { /* no pills */ }
+        }
+
+        public Task ToggleCategoryAsync(string id)
+        {
+            Categories = CategoryPills.Toggled(Categories, id);
+            return SearchAsync(Query, true);
+        }
+
+        public Task ClearCategoriesAsync()
+        {
+            if (Categories.Count == 0) return Task.CompletedTask;
+            Categories = new List<string>();
+            return SearchAsync(Query, true);
         }
 
         public string Query { get => query; private set => Set(ref query, value); }
@@ -224,7 +250,7 @@ namespace Tachyon.Core
                     return;
                 }
                 List<TitleCard> found;
-                try { found = await api.SearchTitlesAsync(q, ct); }
+                try { found = await api.SearchTitlesAsync(q, ct, Categories); }
                 catch (Exception e) when (!ct.IsCancellationRequested)
                 {
                     Results.Clear();
@@ -241,7 +267,8 @@ namespace Tachyon.Core
                 Mixed = SearchMix.Titles(Results, Outside, q);
                 State = SearchState.Done;
                 // the library's matches are on screen already; what it doesn't have follows
-                if (OutsideEnabled)
+                // titles outside the library have no categories, so a narrowed search leaves them out
+                if (OutsideEnabled && Categories.Count == 0)
                 {
                     try
                     {

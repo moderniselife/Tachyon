@@ -47,7 +47,14 @@ namespace Tachyon.XboxNative.SettingsScreens
             vm.PropertyChanged += OnVm;
             AppSession.Store.Changed += OnStore;
             Render();
-            _ = vm.StartAsync();
+            _ = StartAsync(vm);
+        }
+
+        static async System.Threading.Tasks.Task StartAsync(SettingsVm v)
+        {
+            var hide = v.LoadHideAsync();
+            await v.StartAsync();
+            await hide;
         }
 
         protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -125,6 +132,24 @@ namespace Tachyon.XboxNative.SettingsScreens
                     s.Children.Add(Note(vm.Message ?? "Open as a profile is for every app on this account; the other two are for this device."));
                     s.Children.Add(Toggle("kids", "Grown-ups only", "The kids' cartoons in this profile's history stop counting, and no children's titles are suggested here.",
                         vm.Prefs?.NoKids == true, vm.Prefs != null, on => _ = vm.SetNoKidsAsync(on)));
+                });
+
+                Section("Hide categories", s =>
+                {
+                    s.Children.Add(Note("Anything in a category you pick here stays out of Home, Movies, Shows and Search for " + (settings.Profile?.Name ?? "this profile") + ". Other profiles aren't affected, and you can bring a category back any time."));
+                    foreach (var g in vm.HideRows.GroupBy(r => r.Group))
+                    {
+                        s.Children.Add(Label(g.Key));
+                        var wrap = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
+                        foreach (var r in g)
+                        {
+                            var id = r.Id;
+                            wrap.Children.Add(Chip("hide:" + id, r.Name, r.Hidden, () => _ = vm.ToggleHiddenAsync(id), !vm.HideSaving));
+                        }
+                        s.Children.Add(Scroller(wrap));
+                    }
+                    if (vm.HideRows.Any(r => r.Hidden)) s.Children.Add(Pad(Button("showall", "Show everything again", () => _ = vm.ShowEverythingAsync(), false)));
+                    if (vm.HideError != null) s.Children.Add(Note(vm.HideError, true));
                 });
 
                 Section("Playback", s =>

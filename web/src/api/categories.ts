@@ -1,4 +1,4 @@
-import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
 import type { ChartItem } from './charts';
 import type { RequestSuggestion } from './taste';
@@ -80,6 +80,44 @@ export const useCategories = (kind: CategoryKind, enabled = true) =>
     staleTime: 5 * 60_000,
     placeholderData: keepPreviousData,
   });
+
+/** A category a profile may hide (Settings > Hide categories). */
+export interface HideRow {
+  id: string;
+  name: string;
+  group: string;
+  hidden: boolean;
+}
+
+export const useHideList = () =>
+  useQuery({
+    queryKey: ['categories-hidden'],
+    queryFn: ({ signal }) => api.get<{ categories: HideRow[] }>('/categories/hidden', undefined, signal),
+  });
+
+/** Replace the hide list. Home, the libraries, search and the sheet all change, so every list is read again. */
+export function useSetHiddenCategories() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (ids: string[]) => api.put<{ categories: HideRow[] }>('/categories/hidden', { ids }),
+    onSuccess: (data) => {
+      qc.setQueryData(['categories-hidden'], data);
+      void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'categories-hidden' });
+    },
+  });
+}
+
+/** The categories worth a pill on a Films, Shows or Search screen: genres, moods and where it's from. */
+export const PILL_GROUPS = ['genres', 'moods', 'madeIn'];
+
+export function pillsOf(groups: CategoryGroup[] | undefined): CategoryRef[] {
+  return (groups ?? []).filter((g) => PILL_GROUPS.includes(g.id)).flatMap((g) => g.items);
+}
+
+/** Add or take away one id from a multi-select. */
+export function toggled(list: string[], id: string): string[] {
+  return list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
+}
 
 export const useCategoryPage = (id: string, kind: CategoryKind, withChip: string | null, sort: CategorySort) =>
   useInfiniteQuery({

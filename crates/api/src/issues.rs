@@ -222,7 +222,13 @@ async fn create(
         .title_id
         .parse()
         .map_err(|_| ApiError::not_found("no such title"))?;
-    if state.qa(&a).await?.visible(vec![tid]).await?.is_empty() {
+    if state
+        .qa(&a)
+        .await?
+        .visible_unhidden(vec![tid])
+        .await?
+        .is_empty()
+    {
         return Err(ApiError::not_found("no such title"));
     }
     let sub = subject(pool, tid, b.season, b.episode).await?;

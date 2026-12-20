@@ -165,5 +165,39 @@ namespace Tachyon.Core.Tests
             Assert.Equal(new[] { "new" }, pager.Items.Select(i => i.Id));
             Assert.True(pager.Done);
         }
+
+        const string Cats = "{\"groups\":[{\"id\":\"genres\",\"name\":\"Genres\",\"items\":[{\"id\":\"action\",\"name\":\"Action\",\"count\":9},{\"id\":\"zombies\",\"name\":\"Zombies\",\"count\":2}]},{\"id\":\"length\",\"name\":\"How long\",\"items\":[{\"id\":\"under-90\",\"name\":\"Under 90\",\"count\":3}]},{\"id\":\"moods\",\"name\":\"Moods\",\"items\":[{\"id\":\"dark\",\"name\":\"Dark\",\"count\":4}]}]}";
+
+        [Fact]
+        public async Task Category_pills_are_genres_moods_and_places_and_several_can_be_picked()
+        {
+            var h = new StubHandler().Json(Libs).Json(Cards("a", 3, null)).Json(Cats).Json(Cards("z", 1, null)).Json(Cards("d", 1, null)).Json(Cards("all", 2, null));
+            var vm = new LibraryVm(Make.Api(h), "l2");
+            await vm.StartAsync();
+            await vm.LoadPillsAsync();
+            Assert.Equal("/api/v1/categories", h.Requests[2].Uri.AbsolutePath);
+            Assert.Equal("?kind=movies", h.Requests[2].Uri.Query);
+            Assert.Equal(new[] { "action", "zombies", "dark" }, vm.Pills.Select(p => p.Id).ToArray());
+            await vm.ToggleCategory("zombies");
+            Assert.Equal("?filter=all&sort=title&limit=60&categories=zombies", h.Requests[3].Uri.Query);
+            Assert.Single(vm.Items); // the list started over
+            await vm.ToggleCategory("dark");
+            Assert.Equal("?filter=all&sort=title&limit=60&categories=zombies%2Cdark", h.Requests[4].Uri.Query);
+            await vm.ClearCategories();
+            Assert.Empty(vm.Categories);
+            Assert.DoesNotContain("categories", h.Requests[5].Uri.Query);
+            Assert.Equal(2, vm.Items.Count);
+        }
+
+        [Fact]
+        public void Picking_a_pill_twice_takes_it_away_and_the_ids_go_to_the_server_comma_separated()
+        {
+            Assert.Equal(new[] { "a", "b" }, CategoryPills.Toggled(new[] { "a" }, "b").ToArray());
+            Assert.Equal(new[] { "b" }, CategoryPills.Toggled(new[] { "a", "b" }, "a").ToArray());
+            Assert.Equal("a,b", CategoryPills.Join(new[] { "a", "b" }));
+            Assert.Null(CategoryPills.Join(new string[0]));
+            var pills = new[] { new CategoryRef { Id = "x", Name = "X" }, new CategoryRef { Id = "y", Name = "Y" } };
+            Assert.Equal(new[] { "y", "x" }, CategoryPills.Ordered(pills, new[] { "y" }).Select(p => p.Id).ToArray());
+        }
     }
 }

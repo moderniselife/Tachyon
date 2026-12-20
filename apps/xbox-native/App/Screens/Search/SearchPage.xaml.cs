@@ -34,6 +34,9 @@ namespace Tachyon.XboxNative.SearchScreens
         readonly ObservableCollection<CardItem> cards = new ObservableCollection<CardItem>();
         readonly StackPanel genreRow = new StackPanel();
         readonly StackPanel kindRow = new StackPanel();
+        readonly StackPanel categoryRow = new StackPanel();
+        string pillsFor;
+        int hiddenSeen;
         string kindChipsFor;
         DiscoverPage shownPage;
         string genreChipsFor;
@@ -46,6 +49,7 @@ namespace Tachyon.XboxNative.SearchScreens
             Cards.ItemsSource = cards;
             GenreChips.Content = Chips.Scroller(genreRow);
             KindChips.Content = Chips.Scroller(kindRow);
+            CategoryChips.Content = Chips.Scroller(categoryRow);
             vm.PropertyChanged += OnVm;
             Problem.Retry += (s, e) => _ = vm.SearchAsync(vm.Query, true);
             DiscoverProblem.Retry += (s, e) => _ = vm.LoadDiscoverAsync();
@@ -57,6 +61,13 @@ namespace Tachyon.XboxNative.SearchScreens
             vm.MusicEnabled = ShellPage.Current?.Features?.Music.Any() == true;
             vm.BooksEnabled = ShellPage.Current?.Features?.Books.Any() == true;
             _ = vm.LoadRequestStatusAsync();
+            _ = vm.LoadPillsAsync();
+            if (hiddenSeen != CategoryPills.HiddenVersion)
+            {
+                // a category was hidden or brought back in Settings: what's shown is out of date
+                hiddenSeen = CategoryPills.HiddenVersion;
+                if (!string.IsNullOrWhiteSpace(vm.Query)) _ = vm.SearchAsync(vm.Query, true);
+            }
             if (vm.Discover == null && !vm.DiscoverLoading) _ = vm.LoadDiscoverAsync();
             Render();
             var idle = Dispatcher.RunIdleAsync(a =>
@@ -117,6 +128,26 @@ namespace Tachyon.XboxNative.SearchScreens
             KindChips.Visibility = kinds.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         }
 
+        // Category pills for films and shows (several can be on). They keep the server's order so focus stays put.
+        void BuildCategoryChips()
+        {
+            var signature = string.Join(",", vm.Pills.Select(p => p.Id));
+            if (signature != pillsFor)
+            {
+                pillsFor = signature;
+                categoryRow.Children.Clear();
+                if (vm.Pills.Count > 0) categoryRow.Children.Add(Chips.Make("", "Clear", false, OnClearCategories));
+                foreach (var p in vm.Pills) categoryRow.Children.Add(Chips.Make(p.Id, p.Name, vm.Categories.Contains(p.Id), OnCategoryChip));
+            }
+            foreach (var b in categoryRow.Children.OfType<Windows.UI.Xaml.Controls.Primitives.ToggleButton>())
+                b.IsChecked = !string.IsNullOrEmpty((string)b.Tag) && vm.Categories.Contains((string)b.Tag);
+            CategoryChips.Visibility = vm.Pills.Count > 0 && vm.ShownKind == SearchVm.Video ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        void OnCategoryChip(object sender, RoutedEventArgs e) => _ = vm.ToggleCategoryAsync((string)((FrameworkElement)sender).Tag);
+
+        void OnClearCategories(object sender, RoutedEventArgs e) => _ = vm.ClearCategoriesAsync();
+
         void OnKindChip(object sender, RoutedEventArgs e) => _ = vm.ChooseKindAsync((string)((FrameworkElement)sender).Tag);
 
         void Render()
@@ -124,6 +155,7 @@ namespace Tachyon.XboxNative.SearchScreens
             var typed = !string.IsNullOrWhiteSpace(vm.Query);
             var video = vm.ShownKind == SearchVm.Video;
             BuildKindChips();
+            BuildCategoryChips();
             Box.PlaceholderText = Placeholder();
             AutomationProperties.SetName(Box, Placeholder());
             // before anything is typed: Discover for films and shows, a line of help for the other kinds

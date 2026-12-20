@@ -18,6 +18,27 @@ data class CategoryGroup(val id: String, val name: String = "", val items: List<
 @Serializable
 data class CategoryGroups(val groups: List<CategoryGroup> = emptyList())
 
+/** A category a profile may hide (Settings > Hide categories), and whether it has. */
+@Serializable
+data class HideRow(val id: String, val name: String = "", val group: String = "", val hidden: Boolean = false)
+
+@Serializable
+data class HideRows(val categories: List<HideRow> = emptyList())
+
+/** The pills on Films, Shows and Search: genres, moods and where a title is from, several at once. */
+object CategoryPills {
+    val groups = setOf("genres", "moods", "madeIn")
+
+    fun pills(all: List<CategoryGroup>): List<CategoryRef> = all.filter { it.id in groups }.flatMap { it.items }
+
+    /** Add or take away one id, keeping the order they were picked in. */
+    fun toggled(list: List<String>, id: String): List<String> = if (id in list) list - id else list + id
+
+    /** The picked ones first, then the rest in the server's order. */
+    fun ordered(pills: List<CategoryRef>, selected: List<String>): List<CategoryRef> =
+        selected.map { id -> pills.firstOrNull { it.id == id } ?: CategoryRef(id, id) } + pills.filter { it.id !in selected }
+}
+
 @Serializable
 data class CategoryPage(
     val id: String,

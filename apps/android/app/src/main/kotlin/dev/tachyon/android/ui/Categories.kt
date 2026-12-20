@@ -589,3 +589,32 @@ private fun Modifier.bleedEnd(pad: androidx.compose.ui.unit.Dp) = layout { m, c 
     val p = m.measure(c.copy(minWidth = c.maxWidth + extra, maxWidth = c.maxWidth + extra))
     layout(c.maxWidth, p.height) { p.place(0, 0) }
 }
+
+/** Category pills for Films, Shows and Search: several can be on (a title must be in all of them); the picked come first. */
+@Composable
+fun CategoryPillsRow(pills: List<dev.tachyon.android.data.CategoryRef>, selected: List<String>, pad: androidx.compose.ui.unit.Dp, onToggle: (String) -> Unit, onClear: () -> Unit) {
+    val shown = dev.tachyon.android.data.CategoryPills.ordered(pills, selected)
+    if (shown.isEmpty()) return
+    LazyRow(Modifier.holdSides().focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom)) {
+        if (selected.isNotEmpty()) item(key = "clear") { Chip("Clear", false, onClear) }
+        items(shown, key = { it.id }) { c -> Chip(c.name, c.id in selected) { onToggle(c.id) } }
+    }
+}
+
+/** Settings > Hide categories: titles in a picked category stay out of Home, Films, Shows and Search for this profile. */
+@Composable
+fun HideCategoriesRows(vm: SettingsVm, profileName: String?) {
+    Text(
+        "Anything in a category you pick here stays out of Home, Movies, Shows and Search for ${profileName ?: "this profile"}. Other profiles aren't affected, and you can bring a category back any time.",
+        color = TColors.Muted2, fontSize = 13.sp,
+    )
+    val groups = vm.hideRows.groupBy { it.group }
+    groups.forEach { (name, rows) ->
+        Text(name, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
+        FlowRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            rows.forEach { r -> Chip(r.name, r.hidden) { if (!vm.hideSaving) vm.toggleHidden(r.id) } }
+        }
+    }
+    if (vm.hideRows.any { it.hidden }) TButton("Show everything again", vm::showEverything)
+    vm.hideError?.let { Text(it, color = TColors.Muted2, fontSize = 13.sp) }
+}

@@ -8,8 +8,8 @@ export const keys = {
   status: ['status'] as const,
   title: (id: string) => ['title', id] as const,
   children: (id: string) => ['children', id] as const,
-  search: (q: string) => ['search', q] as const,
-  titles: (id: string, filter: string, sort: string) => ['titles', id, filter, sort] as const,
+  search: (q: string, categories: string) => ['search', q, categories] as const,
+  titles: (id: string, filter: string, sort: string, categories: string) => ['titles', id, filter, sort, categories] as const,
 };
 
 export const useHome = () => useQuery({ queryKey: keys.home, queryFn: ({ signal }) => api.get<HomeData>('/home', undefined, signal) });
@@ -27,21 +27,24 @@ export function useChildren<T extends TitleCard = EpisodeCard>(id: string | unde
   });
 }
 
-export function useSearch(q: string) {
+/** `categories`: category ids; only titles in all of them (Search's pills). */
+export function useSearch(q: string, categories: string[] = []) {
+  const cats = categories.join(',');
   return useQuery({
-    queryKey: keys.search(q),
-    queryFn: ({ signal }) => api.get<{ items: TitleCard[] }>('/search', { q }, signal),
+    queryKey: keys.search(q, cats),
+    queryFn: ({ signal }) => api.get<{ items: TitleCard[] }>('/search', { q, categories: cats || undefined }, signal),
     enabled: q.trim().length > 0,
     placeholderData: keepPreviousData,
   });
 }
 
-export function useLibraryTitles(id: string, filter: LibraryFilter, sort: LibrarySort) {
+export function useLibraryTitles(id: string, filter: LibraryFilter, sort: LibrarySort, categories: string[] = []) {
+  const cats = categories.join(',');
   return useInfiniteQuery({
-    queryKey: keys.titles(id, filter, sort),
+    queryKey: keys.titles(id, filter, sort, cats),
     initialPageParam: null as string | null,
     queryFn: ({ pageParam, signal }) =>
-      api.page<TitleCard>(`/libraries/${id}/titles`, { cursor: pageParam, limit: 60, params: { filter, sort }, signal }),
+      api.page<TitleCard>(`/libraries/${id}/titles`, { cursor: pageParam, limit: 60, params: { filter, sort, categories: cats || undefined }, signal }),
     getNextPageParam: (last) => last.nextCursor,
   });
 }

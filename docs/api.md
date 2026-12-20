@@ -95,7 +95,7 @@ description today.
 | --- | --- |
 | `GET /home` | `{hero: Hero \| null, rows: Row[], about?, moods?, band?}`: see "Categories" for the last three |
 | `GET /libraries` | `Library[]` |
-| `GET /libraries/{id}/titles?filter=&sort=` | paged `TitleCard[]` |
+| `GET /libraries/{id}/titles?filter=&sort=&categories=` | paged `TitleCard[]`. `categories` is category ids, comma separated (`action,britain`): only titles in all of them. |
 | `GET /titles/{id}` | `TitleDetail` |
 | `GET /people/{id}` | `PersonDetail`: a person's page ([People and deeper metadata](#people-and-deeper-metadata)). `404` for an unknown id. |
 | `GET /titles/{id}/children` | `TitleCard[]` (seasons) or `EpisodeCard[]` (episodes) |
@@ -125,7 +125,7 @@ description today.
 | `GET /titles/{id}/markers` | `Markers` (`{}` when none) |
 | `GET /titles/{id}/trickplay` | `TrickplayManifest`, or 404 until generated |
 | `GET /titles/{id}/trickplay/{n}.jpg` | sheet `n` (from 0), needs the token |
-| `GET /search?q=` | `{items: TitleCard[]}` |
+| `GET /search?q=&categories=` | `{items: TitleCard[]}`. `categories` as on a library: only titles in all of them. |
 | `GET /status` | `ServerStatus` |
 | `GET /art/{key}?w=` | image bytes, see below |
 | `GET /hls/{session}/{master.m3u8,index.m3u8,init.mp4,{n}.m4s}` | HLS fMP4 for a remuxed/transcoded session (session id is the credential) |
@@ -1284,6 +1284,8 @@ Categories are ways into the library the way the big streaming services do it: g
 |---|---|
 | `GET /categories?kind=all\|shows\|movies` | `{groups: [{id, name, items: [{id, name, count}]}]}`: Genres, Moods, Made in, How long you have, Collections. Empty categories are left out. |
 | `GET /categories/{id}?kind=&with=&sort=best\|newest\|added\|name&limit=&cursor=` | `{id, name, description, libraryCount, requestCount?, only?, narrow: [{id, name, count}], items: TitleCard[], nextCursor, toRequest?: RequestSuggestion[]}`. `with` is a `narrow` chip's id. `toRequest` (first page only, for profiles that may request) is what TMDB has in the category that the library doesn't, with `requestCount` its estimate of how many more. `only` is `shows` or `movies` when the category is one kind. |
+| `GET /categories/hidden` | `{categories: [{id, name, group, hidden}]}`: every category this profile may hide (genres, moods, countries) and whether it has. |
+| `PUT /categories/hidden` `{ids: string[]}` | Replace this profile's hide list; answers like the GET. 400 for an id that doesn't exist or can't be hidden (lengths, decades, collections). Titles in a hidden category leave Home, the libraries, search, the sheet and every other list for that profile only; opening one by its link still works. Changes show within a few minutes for titles added since the last library scan. |
 | `GET /new-hot?chip=&region=&days=` | New & Hot's For you: `{region, regionName, chips, chip, coming: [{date, title, reason, tags, backdrop, titleId?, mediaType, tmdbId?, action}], top?: {title, subtitle, items: [{rank, item: ChartItem, status, detail}]}, watching: [{card, people}], arrived: [{card, tag}]}`. `chip` is `all`, `shows`, `movies` or a genre chip from `chips`; it filters every part. `coming` looks `days` ahead (7, up to 60 for Coming soon): new episodes of shows the profile watches (action `remind` puts the show on My List, `listed` when it's there), what it requested arriving (`requested`) and films out soon like ones it finished (`request`). `top` merges the country's charts (the services' own Top 10s count double); `status` is `library`, `requested` or `none`. `watching` is what at least two profiles here played this week. `arrived` is what was added this week (`New`) and shows with new episodes (`New episodes`). |
 
 `GET /home` adds, after the recommendations, a row picked from the profile's taste (`category:{id}`) and four more category rows. Older apps show them as ordinary rows. Newer ones also read:

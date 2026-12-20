@@ -319,3 +319,11 @@ html.no-scroll { overflow: hidden; }
 [data-mode='desktop'] .poster-pill { font-size: 12.5px; left: 12px; bottom: 12px; padding: 3px 11px; }
 [data-mode='tv'] .poster-pill { left: 1.4rem; bottom: 1.4rem; padding: 0.4rem 1.2rem; font-size: 1.7rem; }
 [data-mode='tv'] .poster-pill.is-button:focus-visible { transform: scale(1.12); }
+
+/* Category pills on Films, Shows and Search: one row that scrolls sideways, several can be on */
+.cat-pills { flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 4px 0; }
+.cat-pills::-webkit-scrollbar { display: none; }
+.cat-pills .chip { flex: none; }
+.search-page .cat-pills { margin: 4px 0 12px; }
+.hide-group h3 { font-size: 14px; font-weight: 600; color: var(--muted-2); margin: 4px 0 8px; }
+[data-mode='tv'] .hide-group h3 { font-size: 2.2rem; }

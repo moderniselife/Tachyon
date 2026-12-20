@@ -45,7 +45,11 @@
         </Grid>
 
         <!-- what it looks through: Films & shows, Music, Audiobooks, E-books (only the kinds the server has) -->
-        <ContentControl x:Name="KindChips" Grid.Row="1" HorizontalContentAlignment="Stretch" Margin="0,0,0,8" Visibility="Collapsed" />
+        <StackPanel Grid.Row="1" Margin="0,0,0,8">
+            <ContentControl x:Name="KindChips" HorizontalContentAlignment="Stretch" Visibility="Collapsed" />
+            <!-- category pills: genres, moods, where it's from; several at once -->
+            <ContentControl x:Name="CategoryChips" HorizontalContentAlignment="Stretch" Visibility="Collapsed" />
+        </StackPanel>
 
         <Grid Grid.Row="2">
             <!-- before anything is typed: Discover -->

@@ -72,6 +72,8 @@ struct SettingsView: View {
                         .buttonStyle(SecondaryButtonStyle())
                 }
 
+                group("Hide categories") { HideCategoriesRows() }
+
                 group("Plex watch history") { PlexSettingsRows() }
 
                 group("Watch history from other services") { HistoryImportRows() }

@@ -33,6 +33,7 @@
                 <TextBlock x:Name="TitleText" Text="Library" Style="{StaticResource PageTitleStyle}" Foreground="{StaticResource InkBrush}" Margin="0,0,0,12" />
                 <ContentControl x:Name="LibraryChips" HorizontalContentAlignment="Stretch" />
                 <ContentControl x:Name="FilterChips" HorizontalContentAlignment="Stretch" />
+                <ContentControl x:Name="CategoryChips" HorizontalContentAlignment="Stretch" Visibility="Collapsed" />
                 <ContentControl x:Name="SortChips" HorizontalContentAlignment="Stretch" />
             </StackPanel>
         </GridView.Header>
@@ -40,7 +41,7 @@
             <StackPanel Margin="0,0,96,0" MinHeight="160" Spacing="16">
                 <Grid x:Name="Busy" Height="120" Visibility="Collapsed"><design:Spinner /></Grid>
                 <design:ErrorView x:Name="Problem" Visibility="Collapsed" Height="260" />
-                <TextBlock x:Name="Empty" Text="Nothing matches this filter." Style="{StaticResource BodyStyle}" Foreground="{StaticResource Ink2Brush}" Visibility="Collapsed" Margin="0,24,0,0" />
+                <TextBlock x:Name="Empty" Text="Nothing matches this filter or these categories." Style="{StaticResource BodyStyle}" Foreground="{StaticResource Ink2Brush}" Visibility="Collapsed" Margin="0,24,0,0" />
             </StackPanel>
         </GridView.Footer>
     </GridView>

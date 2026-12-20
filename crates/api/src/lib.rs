@@ -312,6 +312,7 @@ impl ApiState {
             allowed: None,
             badges,
             max_age: None,
+            hidden: None,
             friends: self.friends.clone(),
             show_hidden: false,
             tokens: &self.tokens,
@@ -350,6 +351,7 @@ impl ApiState {
         Ok(queries::Q {
             allowed: admin::allowed_libraries(&perms),
             max_age,
+            hidden: categories::hidden_titles(self.catalog.pool(), a.profile.0).await?,
             show_hidden: a.show_hidden
                 && (admin::is_admin(&perms) || admin::is_diagnostics(&perms)),
             ..self.q()
@@ -976,6 +978,8 @@ struct ListQuery {
     sort: Option<String>,
     limit: Option<i64>,
     cursor: Option<String>,
+    /// Category ids, comma separated: only titles in all of them.
+    categories: Option<String>,
 }
 
 async fn library_titles(
@@ -994,10 +998,21 @@ async fn library_titles(
     };
     let filter = queries::Filter::parse(lq.filter.as_deref())?;
     let sort = queries::Sort::parse(lq.sort.as_deref())?;
+    let wanted = categories::parse_list(lq.categories.as_deref());
+    let only: Option<Vec<i64>> = if wanted.is_empty() {
+        None
+    } else {
+        Some(
+            categories::titles_in_all(state.catalog.pool(), &wanted)
+                .await?
+                .into_iter()
+                .collect(),
+        )
+    };
     let (items, more) = state
         .qa(&a)
         .await?
-        .library_titles(lib, a.profile, filter, sort, limit, offset)
+        .library_titles(lib, a.profile, filter, sort, limit, offset, only.as_deref())
         .await?;
     Ok(Json(Page {
         items,
@@ -1050,6 +1065,8 @@ async fn next_up(
 #[derive(Deserialize)]
 struct SearchQuery {
     q: String,
+    /// Category ids, comma separated: only titles in all of them.
+    categories: Option<String>,
 }
 
 async fn search(
@@ -1057,7 +1074,12 @@ async fn search(
     a: Authed,
     Query(sq): Query<SearchQuery>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let hits = state.catalog.search(&sq.q, 40).await?;
+    let wanted = categories::parse_list(sq.categories.as_deref());
+    // narrowed by category, look further down the hits: most of the first ones won't be in it
+    let hits = state
+        .catalog
+        .search(&sq.q, if wanted.is_empty() { 40 } else { 200 })
+        .await?;
     let mut ids: Vec<i64> = hits.iter().map(|h| h.title.id.0).collect();
     // A keyword chip on a title page searches for that keyword: titles carrying it match too.
     let kw: Vec<i64> = sqlx::query_scalar(
@@ -1071,6 +1093,10 @@ async fn search(
         if !ids.contains(&k) {
             ids.push(k);
         }
+    }
+    if !wanted.is_empty() {
+        let inside = categories::titles_in_all(state.catalog.pool(), &wanted).await?;
+        ids.retain(|i| inside.contains(i));
     }
     ids.truncate(60);
     let q = state.qa(&a).await?;

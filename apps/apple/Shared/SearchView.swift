@@ -14,6 +14,8 @@ struct SearchView: View {
     @FocusState private var fieldFocused: Bool
     /// What it looks through (the chips above Discover and the results).
     @State private var kind: SearchKind = .video
+    /// Category pills under the chips: only titles in all of them (the library's, not TMDB's).
+    @State private var categories: [String] = []
     /// Music chip: the library's artists and albums. Book chips: the library's books of that form.
     @State private var music: LibraryMusicSearch?
     @State private var books: [BookCard] = []
@@ -45,6 +47,10 @@ struct SearchView: View {
             VStack(alignment: .leading, spacing: Metrics.pick(14, tv: 28)) {
                 SearchKindChips(kinds: kinds, kind: $kind)
                     .searchFocusSection()
+                if shownKind == .video {
+                    CategoryPillsRow(kind: "all", selected: $categories)
+                        .searchFocusSection()
+                }
                 if let requestError {
                     Text(requestError).bodyText(Metrics.pick(13, tv: 20)).foregroundStyle(Palette.muted).padding(.horizontal, Metrics.gutter).accessibilityAddTraits(.isStaticText)
                 }
@@ -124,7 +130,7 @@ struct SearchView: View {
         #endif
         .ambientPage()
         .navigationDestination(item: $goto) { RouteDestination(route: $0).tvBarInset() }
-        .task(id: "\(shownKind.rawValue)|\(query)") { await search() }
+        .task(id: "\(shownKind.rawValue)|\(query)|\(categories.joined(separator: ","))|\(app.refreshToken)") { await search() }
     }
 
     private var tileWidth: CGFloat { Metrics.posterWidth }
@@ -431,8 +437,8 @@ struct SearchView: View {
                 ? (try? await client.channels(ChannelFilter(query: q), offset: 0, limit: 8))
                 : nil
             let reqOn = app.requestsEnabled
-            async let tmdb: [RequestHit]? = reqOn ? (try? await client.requestSearch(q)) : nil
-            let r = try await client.search(q)
+            async let tmdb: [RequestHit]? = reqOn && categories.isEmpty ? (try? await client.requestSearch(q)) : nil
+            let r = try await client.search(q, categories: categories)
             let l = await live
             let o = await tmdb
             if Task.isCancelled { return }

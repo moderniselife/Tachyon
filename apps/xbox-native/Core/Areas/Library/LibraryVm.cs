@@ -27,12 +27,14 @@ namespace Tachyon.Core
         string name;
         string kind;
         IReadOnlyList<Library> switcher = new List<Library>();
+        IReadOnlyList<string> categories = new List<string>();
+        IReadOnlyList<CategoryRef> pills = new List<CategoryRef>();
 
         public LibraryVm(ApiClient api, string libraryId)
         {
             this.api = api ?? throw new ArgumentNullException(nameof(api));
             LibraryId = libraryId;
-            pager = new CursorPager<TitleCard>(cursor => this.api.LibraryTitlesAsync(LibraryId, Filter, Sort, cursor, PageSize));
+            pager = new CursorPager<TitleCard>(cursor => this.api.LibraryTitlesAsync(LibraryId, Filter, Sort, cursor, PageSize, categories: Categories));
         }
 
         public string LibraryId { get; }
@@ -58,6 +60,12 @@ namespace Tachyon.Core
 
         public IEnumerable<KeyValuePair<string, string>> Sorts => LibraryFilters.Sorts;
 
+        /// <summary>The category pills picked: only titles in all of them.</summary>
+        public IReadOnlyList<string> Categories { get => categories; private set => Set(ref categories, value); }
+
+        /// <summary>The pills this library offers (genres, moods, where it's from).</summary>
+        public IReadOnlyList<CategoryRef> Pills { get => pills; private set => Set(ref pills, value); }
+
         public bool IsEmpty => Items.Count == 0 && !Loading && Error == null;
 
         /// <summary>Loads the library's name and kind, then the first page.</summary>
@@ -78,6 +86,27 @@ namespace Tachyon.Core
                 // the name is a nicety; the titles below show the real error
             }
             await LoadMoreAsync();
+        }
+
+        /// <summary>Reads the pills this library offers; the screen calls it after <see cref="StartAsync"/> (it needs the library's kind).</summary>
+        public async Task LoadPillsAsync()
+        {
+            try { Pills = CategoryPills.Pills(await api.CategoriesAsync(Kind == "movies" ? "movies" : "shows").ConfigureAwait(false)); }
+            catch (Exception) { /* no pills; the grid still works */ }
+        }
+
+        /// <summary>A pill: adds the category, or takes it away, and loads the list again.</summary>
+        public Task ToggleCategory(string id)
+        {
+            Categories = CategoryPills.Toggled(Categories, id);
+            return Reload();
+        }
+
+        public Task ClearCategories()
+        {
+            if (Categories.Count == 0) return Task.CompletedTask;
+            Categories = new List<string>();
+            return Reload();
         }
 
         public Task ApplyFilter(string value)

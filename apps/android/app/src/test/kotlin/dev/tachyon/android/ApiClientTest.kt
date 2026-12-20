@@ -43,6 +43,28 @@ class ApiClientTest {
         assertEquals("/api/v1/libraries/lib1/titles?filter=unwatched&sort=title&limit=60&cursor=c1", r.path)
     }
 
+    @Test fun categoriesNarrowALibraryAndASearch() = runBlocking {
+        server.enqueue(ok(fixture("page.json")))
+        api.libraryTitles("lib1", "all", "title", null, 60, listOf("action", "british"))
+        assertEquals("/api/v1/libraries/lib1/titles?filter=all&sort=title&limit=60&categories=action%2Cbritish", server.takeRequest().path)
+        server.enqueue(ok("""{"items":[]}"""))
+        api.search("cartoon", listOf("anime"))
+        assertEquals("/api/v1/search?q=cartoon&categories=anime", server.takeRequest().path)
+    }
+
+    @Test fun hideListIsReadAndSavedWhole() = runBlocking {
+        val body = """{"categories":[{"id":"anime","name":"Anime","group":"Genres","hidden":true},{"id":"dark","name":"Dark","group":"Moods","hidden":false}]}"""
+        server.enqueue(ok(body))
+        val rows = api.hiddenCategories()
+        assertEquals(listOf(true, false), rows.map { it.hidden })
+        assertEquals("/api/v1/categories/hidden", server.takeRequest().path)
+        server.enqueue(ok(body))
+        assertEquals(2, api.setHiddenCategories(listOf("anime", "dark")).size)
+        val put = server.takeRequest()
+        assertEquals("PUT", put.method)
+        assertEquals("""{"ids":["anime","dark"]}""", put.body.readUtf8())
+    }
+
     @Test fun playPostsCapabilityProfile() = runBlocking {
         server.enqueue(ok(fixture("play.json")))
         val s = api.play("e1", Capabilities.build(setOf("video/hevc"), 1080, false))

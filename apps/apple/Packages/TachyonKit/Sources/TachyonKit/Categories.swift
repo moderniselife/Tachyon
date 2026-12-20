@@ -9,6 +9,12 @@ public struct CategoryRef: Decodable, Hashable, Identifiable, Sendable {
     public let id: String
     public let name: String
     public let count: Int
+
+    public init(id: String, name: String, count: Int) {
+        self.id = id
+        self.name = name
+        self.count = count
+    }
 }
 
 public struct CategoryGroup: Decodable, Hashable, Identifiable, Sendable {
@@ -24,6 +30,43 @@ public struct CategoryGroup: Decodable, Hashable, Identifiable, Sendable {
 }
 
 struct CategoryGroups: Decodable { let groups: [CategoryGroup] }
+
+/// A category a profile may hide (Settings > Hide categories), and whether it has.
+public struct HideRow: Decodable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let group: String
+    public let hidden: Bool
+
+    public init(id: String, name: String, group: String, hidden: Bool) {
+        self.id = id
+        self.name = name
+        self.group = group
+        self.hidden = hidden
+    }
+}
+
+struct HideRows: Decodable { let categories: [HideRow] }
+
+public enum CategoryPills {
+    /// The groups worth a pill on Films, Shows and Search: genres, moods and where it's from.
+    public static let groups: Set<String> = ["genres", "moods", "madeIn"]
+
+    public static func pills(_ groups: [CategoryGroup]) -> [CategoryRef] {
+        groups.filter { Self.groups.contains($0.id) }.flatMap(\.items)
+    }
+
+    /// Add or take away one id, keeping the order they were picked in.
+    public static func toggled(_ list: [String], _ id: String) -> [String] {
+        list.contains(id) ? list.filter { $0 != id } : list + [id]
+    }
+
+    /// The picked ones first, then the rest in the server's order.
+    public static func ordered(_ pills: [CategoryRef], selected: [String]) -> [CategoryRef] {
+        let picked = selected.map { id in pills.first { $0.id == id } ?? CategoryRef(id: id, name: id, count: 0) }
+        return picked + pills.filter { !selected.contains($0.id) }
+    }
+}
 
 public struct CategoryPage: Decodable, Hashable, Sendable {
     public let id: String
@@ -211,6 +254,18 @@ public extension TachyonClient {
     func categories(kind: String = "all") async throws -> [CategoryGroup] {
         let r: CategoryGroups = try await get("/categories", query: ["kind": kind])
         return r.groups
+    }
+
+    func hiddenCategories() async throws -> [HideRow] {
+        let r: HideRows = try await get("/categories/hidden")
+        return r.categories
+    }
+
+    /// Replaces the profile's hide list; answers with every category and which are hidden.
+    func setHiddenCategories(_ ids: [String]) async throws -> [HideRow] {
+        struct Body: Encodable { let ids: [String] }
+        let r: HideRows = try decode(try await send("PUT", "/categories/hidden", body: try JSONEncoder().encode(Body(ids: ids))))
+        return r.categories
     }
 
     func category(_ id: String, kind: String = "all", with chip: String? = nil, sort: String = "best", limit: Int = 24, cursor: String? = nil) async throws -> CategoryPage {

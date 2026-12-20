@@ -130,13 +130,17 @@ namespace Tachyon.Core
         }
 
         /// <summary>Edit profile: renames one of the account's profiles (not the sign-in name).</summary>
-        public async Task RenameProfileAsync(string id, string name)
+        public Task RenameProfileAsync(string id, string name) => EditProfileAsync(id, new ProfileEdit { Name = name });
+
+        /// <summary>Edit profile: name, colour and/or icon (null = unchanged).</summary>
+        public async Task EditProfileAsync(string id, ProfileEdit edit)
         {
             Message = null;
             try
             {
-                store.RefreshAccount(await api.RenameProfileAsync(id, (name ?? "").Trim()).ConfigureAwait(false));
-                Message = "Renamed to " + name.Trim();
+                if (edit.Name != null) edit.Name = edit.Name.Trim();
+                store.RefreshAccount(await api.EditProfileAsync(id, edit).ConfigureAwait(false));
+                Message = edit.Name != null ? "Renamed to " + edit.Name : "Saved";
             }
             catch (Exception e) { Message = Friendly.Message(e); }
         }

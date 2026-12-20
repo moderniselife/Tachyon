@@ -467,7 +467,7 @@ private struct EditProfileRow: View {
         }
         .buttonStyle(SecondaryButtonStyle())
         .sheet(item: $renaming) { p in
-            RenameProfileSheet(profile: p) { name in await app.renameProfile(p.id, to: name) }
+            RenameProfileSheet(profile: p) { name, color, icon in await app.editProfile(p.id, name: name, color: color, icon: icon) }
         }
     }
 }

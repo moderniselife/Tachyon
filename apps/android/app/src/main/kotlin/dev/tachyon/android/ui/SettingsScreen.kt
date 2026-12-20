@@ -33,7 +33,7 @@ import androidx.compose.ui.focus.focusRequester
 fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings, plex: PlexVm? = null, youtube: YouTubeVm? = null, history: HistoryImportVm? = null, onEditTaste: () -> Unit = {}, onSwitchProfile: () -> Unit) {
     profiles.target?.let { p ->
         PinEntry(
-            title = profiles.title, name = p.name, color = p.color, digits = profiles.digits, error = profiles.error,
+            title = profiles.title, name = p.name, color = p.color, icon = p.icon, digits = profiles.digits, error = profiles.error,
             onDigit = profiles::digit, onBackspace = profiles::backspace, onSubmit = profiles::submit, onCancel = profiles::cancel, cancelLabel = "Cancel",
         )
         return
@@ -218,12 +218,13 @@ private fun RatingDialog(p: Profile, vm: ProfileAdminVm) {
 @Composable
 private fun RenameDialog(p: Profile, vm: ProfileAdminVm) {
     TDialog("Edit profile", vm::dismissRename) {
-        Text("Only the profile's name changes, not how you sign in.", color = TColors.Muted, fontSize = 13.sp)
+        Text("Only the profile changes, not how you sign in.", color = TColors.Muted, fontSize = 13.sp)
         TTextField(
             vm.renameText, vm::editRename, "Name",
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { vm.saveRename() }),
         )
+        ProfileLookPickers(vm.renameText, vm.renameColor, vm.renameIcon, vm::pickColor, vm::pickIcon)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             TButton("Save", vm::saveRename, primary = true, enabled = vm.canRename)
             TButton("Cancel", vm::dismissRename)

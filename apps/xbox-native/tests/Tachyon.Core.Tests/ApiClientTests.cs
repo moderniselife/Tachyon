@@ -230,6 +230,25 @@ namespace Tachyon.Core.Tests
         }
 
         [Fact]
+        public async Task Editing_a_profile_sends_only_the_colour_and_icon_that_were_picked()
+        {
+            var h = new StubHandler().Json(Fixture.Read("profile_login.json"));
+            await Make.Api(h).EditProfileAsync("p1", new ProfileEdit { Color = "#F472B6", Icon = "" });
+            Assert.Equal(new HttpMethod("PATCH"), h.Requests[0].Method);
+            Assert.Equal("/api/v1/profiles/p1", h.Requests[0].PathAndQuery);
+            Assert.Equal("{\"color\":\"#F472B6\",\"icon\":\"\"}", h.Requests[0].Body);
+        }
+
+        [Fact]
+        public void A_profile_shows_its_icon_or_else_the_first_letter()
+        {
+            var res = TachyonJson.Deserialize<LoginResponse>("{\"token\":\"t\",\"user\":{\"id\":\"u\",\"name\":\"j\"},\"profiles\":[{\"id\":\"p1\",\"name\":\"joe\",\"color\":\"#F472B6\",\"icon\":\"\\ud83d\\udc3c\"},{\"id\":\"p2\",\"name\":\"kid\"}]}");
+            Assert.Equal("#F472B6", res.Profiles[0].Color);
+            Assert.Equal("\U0001F43C", ProfileLook.Mark(res.Profiles[0].Name, res.Profiles[0].Icon));
+            Assert.Equal("K", ProfileLook.Mark(res.Profiles[1].Name, res.Profiles[1].Icon));
+        }
+
+        [Fact]
         public async Task Preferences_send_only_what_was_given()
         {
             var h = new StubHandler().Json(Fixture.Read("preferences.json"));

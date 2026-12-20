@@ -341,10 +341,10 @@ fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-fun Avatar(name: String, size: Dp = 44.dp, modifier: Modifier = Modifier, color: Color? = null) {
+fun Avatar(name: String, size: Dp = 44.dp, modifier: Modifier = Modifier, color: Color? = null, icon: String? = null) {
     val bg = if (color != null) Modifier.background(color) else Modifier.background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF8FA2FF), Color(0xFF4E62D8))))
     Box(modifier.size(size).clip(CircleShape).then(bg), contentAlignment = Alignment.Center) {
-        Text(name.take(1).uppercase(), color = TColors.Text, fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.4f).sp)
+        Text(dev.tachyon.android.util.ProfileLook.mark(name, icon), color = if (color != null) TColors.Ground else TColors.Text, fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.4f).sp)
     }
 }
 

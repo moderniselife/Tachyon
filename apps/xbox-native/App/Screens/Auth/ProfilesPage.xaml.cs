@@ -55,7 +55,7 @@ namespace Tachyon.XboxNative.SignIn
                 var profile = p;
                 var avatar = new Design.Avatar
                 {
-                    Diameter = 112, Profile = p.Name, ColorHex = p.Color, HorizontalAlignment = HorizontalAlignment.Center,
+                    Diameter = 112, Profile = p.Name, ColorHex = p.Color, Icon = p.Icon, HorizontalAlignment = HorizontalAlignment.Center,
                 };
                 var stack = new StackPanel { Spacing = 8 };
                 stack.Children.Add(avatar);
@@ -96,8 +96,8 @@ namespace Tachyon.XboxNative.SignIn
                 var b = new Button { Content = p.Name, FontSize = 20, MinHeight = 48, Padding = new Thickness(24, 0, 24, 0), Style = (Style)Application.Current.Resources["TButtonStyle"] };
                 b.Click += async (s, e) =>
                 {
-                    var name = await RenameProfileDialog.AskAsync(target);
-                    if (name != null) await profiles.RenameAsync(target.Id, name);
+                    var edit = await RenameProfileDialog.AskAsync(target);
+                    if (edit != null) await profiles.EditAsync(target.Id, edit);
                     BuildPicker();
                 };
                 RenameRow.Children.Add(b);
@@ -223,6 +223,7 @@ namespace Tachyon.XboxNative.SignIn
             PinPanel.Visibility = Visibility.Visible;
             PinAvatar.Profile = p.Name;
             PinAvatar.ColorHex = p.Color;
+            PinAvatar.Icon = p.Icon;
             PinTitle.Text = "Enter PIN for " + p.Name;
             PinError.Text = pin.Error ?? " ";
             PinDots.Children.Clear();

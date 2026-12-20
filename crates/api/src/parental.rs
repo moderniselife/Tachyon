@@ -109,14 +109,40 @@ async fn add_profile(
     ))
 }
 
-#[derive(Deserialize)]
-struct RenameBody {
-    name: String,
+/// The colours a profile can pick (and the ones handed out by id until it does), and the icons.
+pub const PROFILE_COLORS: [&str; 8] = [
+    "#7C9CFF", "#5EEAD4", "#F0B35A", "#F472B6", "#A78BFA", "#F87171", "#4ADE80", "#38BDF8",
+];
+pub const PROFILE_ICONS: [&str; 8] = [
+    "\u{1F98A}",
+    "\u{1F43C}",
+    "\u{1F680}",
+    "\u{1F319}",
+    "\u{1F525}",
+    "\u{1F33F}",
+    "\u{2B50}",
+    "\u{1F3A7}",
+];
+
+/// A profile that never picked a colour gets one from its id, so nobody has to be touched.
+pub fn default_color(profile: i64) -> String {
+    PROFILE_COLORS[profile.unsigned_abs() as usize % PROFILE_COLORS.len()].to_string()
 }
 
-/// `PATCH /profiles/{id}` `{ "name": "Mum" }`: rename a profile of your own account (the first one
-/// is named after the account's sign-in name until someone does). Only the profile's name changes:
-/// never the account's sign-in name. A rating-limited profile can rename itself but not the others.
+#[derive(Deserialize)]
+struct RenameBody {
+    /// Left out when only the look changes.
+    name: Option<String>,
+    /// One of `PROFILE_COLORS`.
+    color: Option<String>,
+    /// One of `PROFILE_ICONS`, or "" to go back to the first letter.
+    icon: Option<String>,
+}
+
+/// `PATCH /profiles/{id}` `{ "name": "Mum", "color": "#F472B6", "icon": "..." }` (each optional):
+/// rename a profile of your own account (the first one is named after the account's sign-in name
+/// until someone does) and pick its colour and icon. Only the profile changes: never the account's
+/// sign-in name. A rating-limited profile can rename itself but not the others.
 /// Answers like `/auth/me`.
 async fn rename_own_profile(
     State(state): State<ApiState>,
@@ -131,11 +157,26 @@ async fn rename_own_profile(
     if !state.q().profile_belongs(id, a.user).await? {
         return Err(ApiError::not_found("no such profile"));
     }
-    let name = b.name.trim();
-    if name.is_empty() || name.chars().count() > 40 {
+    let name = b.name.as_deref().map(str::trim);
+    if name.is_some_and(|n| n.is_empty() || n.chars().count() > 40) {
         return Err(ApiError::bad_request(
             "A profile needs a name (40 characters at most).",
         ));
+    }
+    if b.color
+        .as_deref()
+        .is_some_and(|c| !PROFILE_COLORS.contains(&c))
+    {
+        return Err(ApiError::bad_request("Pick one of the colours offered."));
+    }
+    if b.icon
+        .as_deref()
+        .is_some_and(|i| !i.is_empty() && !PROFILE_ICONS.contains(&i))
+    {
+        return Err(ApiError::bad_request("Pick one of the icons offered."));
+    }
+    if name.is_none() && b.color.is_none() && b.icon.is_none() {
+        return Err(ApiError::bad_request("Nothing to change."));
     }
     if id != a.profile.0 {
         let perms = crate::admin_queries::permissions_of(pool, a.user)
@@ -143,11 +184,13 @@ async fn rename_own_profile(
             .unwrap_or_default();
         if limit_for(pool, &perms, a.profile.0).await?.is_some() {
             return Err(ApiError::forbidden(
-                "Profiles with a rating limit can only rename themselves.",
+                "Profiles with a rating limit can only change themselves.",
             ));
         }
     }
-    if !crate::admin_queries::rename_profile(pool, id, name).await? {
+    if !crate::admin_queries::edit_profile(pool, id, name, b.color.as_deref(), b.icon.as_deref())
+        .await?
+    {
         return Err(ApiError::not_found("no such profile"));
     }
     let (user, profiles) = state.q().user_with_profiles(a.user).await?;

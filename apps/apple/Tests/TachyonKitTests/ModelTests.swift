@@ -118,6 +118,11 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(l.token, "tok")
         XCTAssertEqual(l.profiles.count, 2)
         XCTAssertEqual(l.profiles[1].color, "#F472B6")
+        // an icon replaces the first letter; without one the letter shows
+        XCTAssertEqual(l.profiles[1].icon, "\u{1F43C}")
+        XCTAssertEqual(l.profiles[1].mark, "\u{1F43C}")
+        XCTAssertNil(l.profiles[0].icon)
+        XCTAssertEqual(l.profiles[0].mark, "J")
         let s = try decode(ServerStatus.self, Fixtures.status)
         XCTAssertEqual(s.sources.first?.latencyMs, 12)
     }

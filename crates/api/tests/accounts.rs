@@ -962,6 +962,147 @@ async fn people_add_their_own_profiles() {
     t.finish().await;
 }
 
+/// A profile's colour and icon: every profile starts with a colour derived from its id (no step for
+/// existing ones), a pick is kept and shown, only the offered ones are accepted, a name alone leaves
+/// the look as it was, and a profile with a rating limit can't dress the others.
+#[tokio::test]
+async fn people_pick_a_colour_and_icon_for_their_profiles() {
+    let Some(t) = T::new().await else { return };
+    let admin = t.setup().await;
+    let (_, _) = t.make_user(&admin, "amy").await;
+    let (_, _) = t.make_user(&admin, "ben").await;
+    let (_, v) = t.login("amy", PW, None).await;
+    let amy = v["token"].as_str().unwrap().to_owned();
+    let first = v["profiles"][0]["id"].as_str().unwrap().to_owned();
+    // a profile made before there were colours: nothing stored, a colour from its id anyway
+    let stored: Option<String> = sqlx::query_scalar("SELECT color FROM profiles WHERE id = $1")
+        .bind(first.parse::<i64>().unwrap())
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+    assert!(stored.is_none(), "nothing was written for it");
+    let colour = v["profiles"][0]["color"].as_str().unwrap();
+    assert!(colour.starts_with('#') && colour.len() == 7, "{v}");
+    assert!(
+        v["profiles"][0].get("icon").is_none(),
+        "the first letter until it picks"
+    );
+    let (_, v) = t
+        .call(
+            "POST",
+            "/profiles",
+            Some(&amy),
+            Some(json!({"name": "Kids", "maxRating": "PG"})),
+        )
+        .await;
+    let kids = v["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "Kids")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // pick
+    let (s, v) = t
+        .call(
+            "PATCH",
+            &format!("/profiles/{first}"),
+            Some(&amy),
+            Some(json!({"color": "#F472B6", "icon": "\u{1F43C}"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["profiles"][0]["color"], "#F472B6");
+    assert_eq!(v["profiles"][0]["icon"], "\u{1F43C}");
+    assert_eq!(v["profiles"][0]["name"], "amy", "the name is as it was");
+    let (_, me) = t.call("GET", "/auth/me", Some(&amy), None).await;
+    assert_eq!(me["profiles"][0]["color"], "#F472B6", "kept: {me}");
+    // a name alone leaves the look
+    let (_, v) = t
+        .call(
+            "PATCH",
+            &format!("/profiles/{first}"),
+            Some(&amy),
+            Some(json!({"name": "Amy"})),
+        )
+        .await;
+    assert_eq!(v["profiles"][0]["name"], "Amy");
+    assert_eq!(v["profiles"][0]["color"], "#F472B6");
+    assert_eq!(v["profiles"][0]["icon"], "\u{1F43C}");
+    // only what is offered; nothing to change is an error
+    for bad in [json!({"color": "#123456"}), json!({"icon": "x"}), json!({})] {
+        let (s, _) = t
+            .call(
+                "PATCH",
+                &format!("/profiles/{first}"),
+                Some(&amy),
+                Some(bad),
+            )
+            .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+    }
+    // an empty icon goes back to the letter
+    let (_, v) = t
+        .call(
+            "PATCH",
+            &format!("/profiles/{first}"),
+            Some(&amy),
+            Some(json!({"icon": ""})),
+        )
+        .await;
+    assert!(v["profiles"][0].get("icon").is_none(), "{v}");
+    assert_eq!(v["profiles"][0]["color"], "#F472B6");
+    // someone else's profile, and a limited profile dressing another one
+    let (_, v) = t.login("ben", PW, None).await;
+    let ben_first = v["profiles"][0]["id"].as_str().unwrap().to_owned();
+    let (s, _) = t
+        .call(
+            "PATCH",
+            &format!("/profiles/{ben_first}"),
+            Some(&amy),
+            Some(json!({"color": "#5EEAD4"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (_, sw) = t
+        .call(
+            "POST",
+            "/auth/profile",
+            Some(&amy),
+            Some(json!({"profileId": kids})),
+        )
+        .await;
+    let kid_token = sw["token"].as_str().unwrap().to_owned();
+    let (s, _) = t
+        .call(
+            "PATCH",
+            &format!("/profiles/{first}"),
+            Some(&kid_token),
+            Some(json!({"color": "#5EEAD4"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, v) = t
+        .call(
+            "PATCH",
+            &format!("/profiles/{kids}"),
+            Some(&kid_token),
+            Some(json!({"color": "#5EEAD4"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    // every id gets one of the eight until it picks
+    let (_, v) = t.call("GET", "/auth/me", Some(&amy), None).await;
+    assert!(v["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|p| p["color"].is_string()));
+    t.finish().await;
+}
+
 /// A profile can be renamed by its own account, the first (named after the sign-in) included, and
 /// that never changes the sign-in name. Names are checked, and one account can't repeat a name.
 #[tokio::test]

@@ -393,6 +393,31 @@ pub async fn rename_profile(pool: &PgPool, id: i64, name: &str) -> Result<bool, 
     Ok(r.rows_affected() > 0)
 }
 
+/// Name, colour and icon of a profile; what is `None` stays, and an empty icon goes back to the letter.
+pub async fn edit_profile(
+    pool: &PgPool,
+    id: i64,
+    name: Option<&str>,
+    color: Option<&str>,
+    icon: Option<&str>,
+) -> Result<bool, ApiError> {
+    let r = sqlx::query(
+        "UPDATE profiles SET name = COALESCE($2, name), color = COALESCE($3, color),
+                icon = CASE WHEN $4::text IS NULL THEN icon WHEN $4 = '' THEN NULL ELSE $4 END
+          WHERE id = $1",
+    )
+    .bind(id)
+    .bind(name)
+    .bind(color)
+    .bind(icon)
+    .execute(pool)
+    .await
+    .map_err(unique_as_conflict(
+        "that user already has a profile with that name",
+    ))?;
+    Ok(r.rows_affected() > 0)
+}
+
 pub async fn delete_profile(pool: &PgPool, id: i64) -> Result<bool, ApiError> {
     Ok(sqlx::query("DELETE FROM profiles WHERE id = $1")
         .bind(id)

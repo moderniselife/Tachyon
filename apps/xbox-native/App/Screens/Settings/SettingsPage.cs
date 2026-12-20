@@ -114,8 +114,8 @@ namespace Tachyon.XboxNative.SettingsScreens
                         if (settings.Profile?.MaxRating != null && target.Id != settings.Profile.Id) continue;
                         edit.Children.Add(Chip("edit:" + target.Id, target.Name, false, async () =>
                         {
-                            var name = await RenameProfileDialog.AskAsync(target);
-                            if (name != null) await vm.RenameProfileAsync(target.Id, name);
+                            var change = await RenameProfileDialog.AskAsync(target);
+                            if (change != null) await vm.EditProfileAsync(target.Id, change);
                         }));
                     }
                     s.Children.Add(Scroller(edit));

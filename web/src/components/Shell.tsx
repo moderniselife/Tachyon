@@ -17,13 +17,14 @@ import { MiniPlayer } from './MiniPlayer';
 import { useMusicPlayer } from '../lib/musicPlayer';
 import { Menu, type MenuItem } from './Menu';
 import { groupLibraries } from '../lib/navPins';
+import { profileMark } from '../lib/profileLook';
 
 const ShellCtx = createContext<{ slot: HTMLElement | null }>({ slot: null });
 export const useTopbarSlot = () => useContext(ShellCtx).slot;
 
 function AccountMenu({ tab = false }: { tab?: boolean }) {
   const { profile, user, logout } = useAuth();
-  const initial = (profile?.name ?? user?.name ?? '?').slice(0, 1).toUpperCase();
+  const initial = profileMark(profile ?? { name: user?.name });
   return (
     <Menu
       heading={profile?.name ?? user?.name ?? 'Account'}

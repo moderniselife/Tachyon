@@ -177,11 +177,7 @@ private struct TopBar: View {
                 .fixedSize()
                 .accessibilityHidden(true)
             Button { app.switchProfile() } label: {
-                Text(String((app.profile?.name ?? "?").prefix(1)).uppercased())
-                    .bodyText(22, weight: 600)
-                    .foregroundStyle(Palette.ink)
-                    .frame(width: 56, height: 56)
-                    .background(LinearGradient(colors: [Color(hex: "#8FA2FF"), Color(hex: "#4E62D8")], startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
+                ProfileAvatar(profile: app.profile, size: 56, fontSize: 22)
             }
             .buttonStyle(FocusRingStyle(radius: 28))
             .accessibilityLabel("Switch profile, currently \(app.profile?.name ?? "none")")

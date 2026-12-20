@@ -9,6 +9,7 @@ import { useSettings } from '../lib/settings';
 import { usePageTitle } from '../lib/usePageTitle';
 import { profileError } from '../lib/profileError';
 import { AUDIENCES } from '../lib/audience';
+import { profileMark } from '../lib/profileLook';
 
 export default function Profiles() {
   const { profiles, profile, selectProfile, addProfile, setDefaultProfile, user } = useAuth();
@@ -137,7 +138,7 @@ export default function Profiles() {
                     onClick={() => pick(p.id, p.hasPin)}
                     aria-label={p.hasPin ? `${p.name} (PIN protected)` : p.name}
                   >
-                    <span className="profile-av" style={{ background: p.color ?? 'var(--surface-2)' }}>{p.name.slice(0, 1).toUpperCase()}</span>
+                    <span className="profile-av" style={{ background: p.color ?? 'var(--surface-2)' }}>{profileMark(p)}</span>
                     <span className="profile-name">
                       {p.name}
                       {p.hasPin && (

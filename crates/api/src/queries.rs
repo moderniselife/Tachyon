@@ -634,8 +634,17 @@ impl Q<'_> {
                 .fetch_optional(self.pool)
                 .await?
                 .ok_or_else(|| ApiError::unauthorized("user no longer exists"))?;
-        let profiles: Vec<(i64, String, bool, Option<String>, bool)> =
-            sqlx::query_as("SELECT p.id, p.name, p.pin_hash IS NOT NULL, p.max_rating, u.default_profile_id IS NOT DISTINCT FROM p.id
+        type ProfileRow = (
+            i64,
+            String,
+            bool,
+            Option<String>,
+            bool,
+            Option<String>,
+            Option<String>,
+        );
+        let profiles: Vec<ProfileRow> =
+            sqlx::query_as("SELECT p.id, p.name, p.pin_hash IS NOT NULL, p.max_rating, u.default_profile_id IS NOT DISTINCT FROM p.id, p.color, p.icon
                             FROM profiles p JOIN users u ON u.id = p.user_id WHERE p.user_id = $1 ORDER BY p.id")
                 .bind(user)
                 .fetch_all(self.pool)
@@ -648,13 +657,17 @@ impl Q<'_> {
             },
             profiles
                 .into_iter()
-                .map(|(id, name, has_pin, max_rating, is_default)| ProfileDto {
-                    id: id.to_string(),
-                    name,
-                    has_pin,
-                    max_rating,
-                    is_default,
-                })
+                .map(
+                    |(id, name, has_pin, max_rating, is_default, color, icon)| ProfileDto {
+                        id: id.to_string(),
+                        name,
+                        has_pin,
+                        max_rating,
+                        is_default,
+                        color: Some(color.unwrap_or_else(|| crate::parental::default_color(id))),
+                        icon,
+                    },
+                )
                 .collect(),
         ))
     }

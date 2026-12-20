@@ -61,7 +61,7 @@ enum Fixtures {
     """#
 
     static let login = #"""
-    {"token":"tok","user":{"id":"u1","name":"joe","admin":true},"profiles":[{"id":"p1","name":"Joe"},{"id":"p2","name":"Kids","color":"#F472B6"}]}
+    {"token":"tok","user":{"id":"u1","name":"joe","admin":true},"profiles":[{"id":"p1","name":"Joe"},{"id":"p2","name":"Kids","color":"#F472B6","icon":"\ud83d\udc3c"}]}
     """#
 
     static let status = #"""

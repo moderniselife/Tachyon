@@ -583,13 +583,30 @@ public struct Profile: Decodable, Hashable, Identifiable, Sendable {
     public let id: String
     public let name: String
     public let color: String?
+    /// An emoji shown instead of the first letter of the name, when the profile picked one.
+    public let icon: String?
     public let hasPin: Bool?
     public let maxRating: String?
     /// The account's apps open in this profile without asking who's watching.
     public let isDefault: Bool?
 
+    /// What goes in the profile's circle: its icon, else the first letter of its name.
+    public var mark: String {
+        if let icon, !icon.isEmpty { return icon }
+        return String(name.prefix(1)).uppercased()
+    }
+
     /// True when switching to this profile needs a PIN.
     public var needsPin: Bool { hasPin == true }
+}
+
+/// The colours and icons a profile can pick: the same fixed sets the server accepts.
+public enum ProfileLook {
+    public static let colors = ["#7C9CFF", "#5EEAD4", "#F0B35A", "#F472B6", "#A78BFA", "#F87171", "#4ADE80", "#38BDF8"]
+    public static let icons: [(icon: String, label: String)] = [
+        ("\u{1F98A}", "Fox"), ("\u{1F43C}", "Panda"), ("\u{1F680}", "Rocket"), ("\u{1F319}", "Moon"),
+        ("\u{1F525}", "Fire"), ("\u{1F33F}", "Herb"), ("\u{2B50}", "Star"), ("\u{1F3A7}", "Headphones"),
+    ]
 }
 
 public struct LoginResponse: Decodable, Hashable, Sendable {

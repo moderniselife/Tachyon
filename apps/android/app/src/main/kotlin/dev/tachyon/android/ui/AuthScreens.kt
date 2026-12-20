@@ -124,7 +124,20 @@ fun ConnectScreen(vm: ConnectVm, onConnected: () -> Unit) {
         Logo()
         Spacer(Modifier.height(8.dp))
         Text("Connect to your server", style = MaterialTheme.typography.headlineMedium)
-        Text("Type the address you open Tachyon at in a browser. A bare address like 192.168.1.20 uses port ${Urls.DEFAULT_PORT}.", color = TColors.Muted, fontSize = 15.sp)
+        if (vm.found.isNotEmpty() || vm.scanning) {
+            Text(if (vm.found.isEmpty()) "Looking for servers on your network..." else "Servers on your network", color = TColors.Muted, fontSize = 15.sp)
+            vm.found.forEach { s ->
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(TColors.Fill1)
+                        .tvClickable(14f, LocalIsTv.current) { if (!vm.checking) vm.connectTo(s, onConnected) }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    Text(s.name, color = TColors.Text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    Text(s.url.removePrefix("http://"), color = TColors.Muted, fontSize = 13.sp)
+                }
+            }
+        }
+        Text("Or type the address you open Tachyon at in a browser. A bare address like 192.168.1.20 uses port ${Urls.DEFAULT_PORT}.", color = TColors.Muted, fontSize = 15.sp)
         TTextField(
             vm.input, { vm.input = it; vm.error = null }, "Server address",
             Modifier.focusRequester(focus),
@@ -135,14 +148,9 @@ fun ConnectScreen(vm: ConnectVm, onConnected: () -> Unit) {
         vm.error?.let { ErrorBox(it) }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             TButton(if (vm.checking) "Connecting..." else "Connect", { vm.connect(onConnected) }, primary = true, enabled = !vm.checking)
-            TButton(if (vm.scanning) "Scanning..." else "Find on network", { vm.scan() }, enabled = !vm.scanning)
+            TButton(if (vm.scanning) "Looking..." else "Search again", { vm.scan() }, enabled = !vm.scanning)
         }
-        if (vm.found.isNotEmpty()) {
-            Text("Found", color = TColors.Muted, fontSize = 13.sp)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)) {
-                items(vm.found) { url -> Chip(url.removePrefix("http://"), selected = false) { vm.input = url; vm.connect(onConnected) } }
-            }
-        }
+        if (!vm.scanning && vm.found.isEmpty()) Text("No server found on this network. Type its address above.", color = TColors.Dim, fontSize = 12.sp)
     }
 }
 

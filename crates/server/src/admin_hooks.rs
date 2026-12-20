@@ -847,6 +847,7 @@ pub fn config_entries(cfg: &crate::Config) -> Vec<ConfigEntry> {
         e("metadata_language", cfg.metadata_language.clone().map(Value::from).unwrap_or(Value::Null), "Language for TMDB titles and summaries."),
         e("metadata_country", cfg.metadata_country.clone().map(Value::from).unwrap_or(Value::Null), "Country for age ratings."),
         e("anilist", json!(cfg.anilist), "Use AniList for anime."),
+        e("network_discovery", json!(cfg.network_discovery), "Answer Tachyon app discovery (mDNS and UDP 7391)."),
         e("jellyfin_discovery", json!(cfg.jellyfin_discovery), "Answer Jellyfin app discovery on UDP 7359."),
         e("jellyfin_public_url", cfg.jellyfin_public_url.clone().map(Value::from).unwrap_or(Value::Null), "Address announced to Jellyfin apps."),
         e("trickplay_dir", json!(cfg.trickplay_dir().display().to_string()), "Where scrub-preview sheets are stored."),

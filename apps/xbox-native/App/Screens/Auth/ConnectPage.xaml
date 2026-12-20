@@ -21,8 +21,8 @@
                     <Button x:Name="ConnectButton" Content="Connect" Style="{StaticResource PrimaryButtonStyle}" Click="OnConnect" />
                     <Button x:Name="ScanButton" Content="Find on network" Click="OnScan" />
                 </StackPanel>
-                <TextBlock x:Name="FoundLabel" Text="Found" Visibility="Collapsed" FontSize="18" Foreground="#ADF2F3F5" />
-                <StackPanel x:Name="FoundList" Orientation="Horizontal" Spacing="8" />
+                <TextBlock x:Name="FoundLabel" Text="Servers on your network" Visibility="Collapsed" FontSize="18" Foreground="#ADF2F3F5" />
+                <StackPanel x:Name="FoundList" Orientation="Vertical" Spacing="8" />
             </StackPanel>
         </design:GlassPanel>
     </Grid>

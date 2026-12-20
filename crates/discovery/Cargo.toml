@@ -1,0 +1,13 @@
+[package]
+name = "tachyon-discovery"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lets Tachyon apps find the server on the home network: mDNS/DNS-SD plus a UDP probe for networks that block mDNS"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+mdns-sd = "0.13"

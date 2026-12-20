@@ -165,6 +165,10 @@ struct Config {
     /// Answer Jellyfin client auto-discovery probes on UDP 7359 (needs `database_url`).
     #[serde(default = "default_true")]
     jellyfin_discovery: bool,
+    /// Let Tachyon apps find this server on the home network: mDNS (`_tachyon._tcp`) and a UDP
+    /// probe on 7391 (needs `database_url`).
+    #[serde(default = "default_true")]
+    network_discovery: bool,
     /// Base URL to announce in discovery replies instead of the LAN address (reverse proxy).
     #[serde(default)]
     jellyfin_public_url: Option<String>,
@@ -1625,6 +1629,7 @@ impl Config {
         set!(self.fanart_api_key, key("fanart_api_key").map(Some));
         set!(self.token_days, u("token_days").map(|v| v as i64));
         set!(self.jellyfin_discovery, b("jellyfin_discovery"));
+        set!(self.network_discovery, b("network_discovery"));
         if let Some(u) = t("jellyfin_public_url") {
             self.jellyfin_public_url = Some(u).filter(|u| !u.is_empty());
         }
@@ -2248,6 +2253,35 @@ async fn main() -> anyhow::Result<()> {
                     tokio::spawn(async move {
                         if let Err(e) = tachyon_jellyfin_server::discovery::serve(discovery).await {
                             tracing::warn!("Jellyfin discovery (udp/7359) not running: {e}");
+                        }
+                    });
+                }
+                if cfg.network_discovery {
+                    // The name people set in Settings, else the config file's.
+                    let shown = tachyon_api::admin::setting(&catalog, "server_name")
+                        .await
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| server_name.clone());
+                    let announce = tachyon_discovery::Announce {
+                        id: server_id.clone(),
+                        name: shown,
+                        http_port: listen
+                            .rsplit(':')
+                            .next()
+                            .and_then(|p| p.parse().ok())
+                            .unwrap_or(8790),
+                    };
+                    match tachyon_discovery::advertise(&announce) {
+                        // kept for as long as the server runs
+                        Ok(adv) => std::mem::forget(adv),
+                        Err(e) => tracing::warn!("mDNS advertising not running: {e}"),
+                    }
+                    tokio::spawn(async move {
+                        if let Err(e) = tachyon_discovery::serve_probe(announce).await {
+                            tracing::warn!("Tachyon discovery (udp/7391) not running: {e}");
                         }
                     });
                 }

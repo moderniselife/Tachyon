@@ -16,9 +16,10 @@ namespace Tachyon.XboxNative.SignIn
         public ConnectPage()
         {
             InitializeComponent();
-            Hint.Text = "Type the address you open Tachyon at in a browser. A bare address like 192.168.1.20 uses port " + Urls.DefaultPort + ".";
+            vm.Browse = ServerBrowser.BrowseAsync;
+            Hint.Text = "Pick your server if it is listed, or type the address you open Tachyon at in a browser. A bare address like 192.168.1.20 uses port " + Urls.DefaultPort + ".";
             Example.Text = "e.g. 192.168.1.20 or http://tachyon.local:" + Urls.DefaultPort;
-            Loaded += (s, e) => Address.Focus(FocusState.Programmatic);
+            Loaded += (s, e) => { Address.Focus(FocusState.Programmatic); Scan(); };
         }
 
         void Refresh()
@@ -27,7 +28,7 @@ namespace Tachyon.XboxNative.SignIn
             ErrorText.Text = vm.Error ?? "";
             ConnectButton.Content = vm.Checking ? "Connecting..." : "Connect";
             ConnectButton.IsEnabled = !vm.Checking;
-            ScanButton.Content = vm.Scanning ? "Scanning..." : "Find on network";
+            ScanButton.Content = vm.Scanning ? "Looking..." : "Search again";
             ScanButton.IsEnabled = !vm.Scanning;
         }
 
@@ -54,16 +55,35 @@ namespace Tachyon.XboxNative.SignIn
 
         async void OnScan(object sender, RoutedEventArgs e)
         {
+            Scan();
+        }
+
+        /// <summary>Looks for servers on the network; the list fills (by name) as they answer.</summary>
+        async void Scan()
+        {
+            FoundList.Children.Clear();
+            vm.PropertyChanged -= OnVmChanged;
+            vm.PropertyChanged += OnVmChanged;
             var task = vm.ScanAsync();
             Refresh();
             await task;
             Refresh();
+            ShowFound();
+        }
+
+        void OnVmChanged(object sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(ConnectVm.Found)) _ = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, ShowFound);
+        }
+
+        void ShowFound()
+        {
             FoundList.Children.Clear();
             FoundLabel.Visibility = vm.Found.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            foreach (var url in vm.Found)
+            foreach (var server in vm.Found)
             {
-                var b = new Button { Content = url.Replace("http://", ""), FontSize = 18 };
-                var target = url;
+                var b = new Button { Content = server.Name + "  \u00B7  " + server.Url.Replace("http://", ""), FontSize = 20, MinHeight = 48 };
+                var target = server.Url;
                 b.Click += (s, args) => { Address.Text = target; OnConnect(s, args); };
                 FoundList.Children.Add(b);
             }

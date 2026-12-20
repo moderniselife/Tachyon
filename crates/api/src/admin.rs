@@ -803,6 +803,7 @@ fn defs() -> Vec<Def> {
         d("metadata_country", "Age rating country", "library", Ty::String, json!("AU"), true, "Country whose age ratings are shown, for example AU or US. Falls back to US."),
         d("anilist", "Use AniList for anime", "library", Ty::Bool, json!(false), true, "Match anime titles and absolute episode numbers with AniList."),
         Def { min: Some(1.0), max: Some(3650.0), ..d("token_days", "Sign-in lasts (days)", "general", Ty::Int, json!(90), true, "How long a sign-in token stays valid. Existing tokens keep the lifetime they were issued with.") },
+        d("network_discovery", "Let apps find this server on your network", "general", Ty::Bool, json!(true), true, "Tachyon apps on your network list this server by name on their first screen, so nobody types an address. Uses mDNS (_tachyon._tcp) and a UDP probe on port 7391 (for networks that block mDNS). Only the server's name, id and port are shared."),
         d("jellyfin_discovery", "Answer Jellyfin app discovery", "general", Ty::Bool, json!(true), true, "Let Jellyfin apps on your network find this server automatically (UDP 7359)."),
         d("jellyfin_public_url", "Address announced to Jellyfin apps", "general", Ty::String, json!(""), true, "Use this instead of the network address when apps connect through a reverse proxy. Leave empty to announce the local address."),
         d("remote_access_enabled", "Remote access", "remote", Ty::Bool, json!(false), false, "Record that the server is reachable from outside your network."),

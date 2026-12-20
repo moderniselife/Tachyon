@@ -138,3 +138,30 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(p["audioCodecs"] as? [String], ["aac", "ac3", "eac3"])
     }
 }
+
+final class ServerDiscoveryTests: XCTestCase {
+    func testAUdpAnswerBecomesAServerAtTheSenderAddress() {
+        let json = #"{"id":"abc123","name":"Home","port":8790,"v":"1"}"#
+        let s = ServerDiscovery.parseProbeReply(Data(json.utf8), host: "192.168.1.20")
+        XCTAssertEqual(s, FoundServer(id: "abc123", name: "Home", url: "http://192.168.1.20:8790"))
+    }
+
+    func testAnswersThatAreNotTachyonAreIgnored() {
+        for json in ["hello", #"{"id":"","name":"x","port":8790}"#, #"{"id":"a","name":"x","port":0}"#,
+                     #"{"Address":"http://10.0.0.2:8096","Id":"x","Name":"jf"}"#] {
+            XCTAssertNil(ServerDiscovery.parseProbeReply(Data(json.utf8), host: "10.0.0.2"), json)
+        }
+    }
+
+    func testIpv6HostsGetBracketsAndLoseTheZone() {
+        XCTAssertEqual(ServerDiscovery.url(host: "fe80::1%en0", port: 8790), "http://[fe80::1]:8790")
+        XCTAssertEqual(ServerDiscovery.url(host: "10.0.0.5", port: 80), "http://10.0.0.5:80")
+    }
+
+    func testBonjourTextRecordsGiveTheSameServer() {
+        XCTAssertEqual(ServerDiscovery.fromTxt(["id": "abc", "name": "Home", "v": "1"], host: "10.0.0.5", port: 8790),
+                       FoundServer(id: "abc", name: "Home", url: "http://10.0.0.5:8790"))
+        XCTAssertNil(ServerDiscovery.fromTxt(["name": "x"], host: "10.0.0.5", port: 8790))
+        XCTAssertEqual(ServerDiscovery.fromTxt(["id": "a"], host: "10.0.0.5", port: 8790)?.name, "Tachyon")
+    }
+}

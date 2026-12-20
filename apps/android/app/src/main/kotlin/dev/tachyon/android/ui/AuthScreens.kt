@@ -2,6 +2,7 @@ package dev.tachyon.android.ui
 
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.heightIn
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -205,10 +206,10 @@ fun ProfileGate(app: dev.tachyon.android.AppContainer, settings: Settings, onCan
                     .onFailure { addError = it.message ?: "Couldn't save that." }
             }
         },
-        onRename = { p, name ->
+        onRename = { p, name, color, icon ->
             scope.launch {
                 addError = null
-                runCatching { app.api.renameProfile(p.id, name.trim()) }
+                runCatching { app.api.editProfile(p.id, name, color, icon) }
                     .onSuccess { res -> app.store.refreshAccount(res) }
                     .onFailure { addError = it.message ?: "Couldn't rename the profile." }
             }
@@ -228,21 +229,29 @@ fun ProfileGate(app: dev.tachyon.android.AppContainer, settings: Settings, onCan
 }
 
 @Composable
-fun ProfilePicker(settings: Settings, onPick: (Profile) -> Unit, onCancel: (() -> Unit)? = null, error: String? = null, busy: Boolean = false, onAdd: ((String, String?) -> Unit)? = null, onDefault: ((String?) -> Unit)? = null, onRename: ((Profile, String) -> Unit)? = null) {
+fun ProfilePicker(settings: Settings, onPick: (Profile) -> Unit, onCancel: (() -> Unit)? = null, error: String? = null, busy: Boolean = false, onAdd: ((String, String?) -> Unit)? = null, onDefault: ((String?) -> Unit)? = null, onRename: ((Profile, String?, String?, String?) -> Unit)? = null) {
     val tv = LocalIsTv.current
     var adding by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<Profile?>(null) }
     var renameText by remember { mutableStateOf("") }
+    var renameColor by remember { mutableStateOf("") }
+    var renameIcon by remember { mutableStateOf("") }
+    fun saveRename(target: Profile) {
+        renaming = null
+        val name = renameText.trim()
+        onRename?.invoke(target, name.takeIf { it != target.name }, renameColor.takeIf { it != (target.color ?: "") }, renameIcon.takeIf { it != (target.icon ?: "") })
+    }
     renaming?.let { target ->
         TDialog("Edit profile", onDismiss = { renaming = null }) {
-            Text("Only the profile's name changes, not how you sign in.", color = TColors.Muted, fontSize = 13.sp)
+            Text("Only the profile changes, not how you sign in.", color = TColors.Muted, fontSize = 13.sp)
             TTextField(
                 renameText, { renameText = it.take(40) }, "Name",
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { if (renameText.isNotBlank()) { renaming = null; onRename?.invoke(target, renameText) } }),
+                keyboardActions = KeyboardActions(onDone = { if (renameText.isNotBlank()) saveRename(target) }),
             )
+            ProfileLookPickers(renameText, renameColor, renameIcon, { renameColor = it }, { renameIcon = it })
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                TButton("Save", { renaming = null; onRename?.invoke(target, renameText) }, primary = true, enabled = renameText.isNotBlank() && renameText.trim() != target.name)
+                TButton("Save", { saveRename(target) }, primary = true, enabled = renameText.isNotBlank() && (renameText.trim() != target.name || renameColor != (target.color ?: "") || renameIcon != (target.icon ?: "")))
                 TButton("Cancel", { renaming = null })
             }
         }
@@ -296,7 +305,7 @@ fun ProfilePicker(settings: Settings, onPick: (Profile) -> Unit, onCancel: (() -
                         Modifier.then(if (i == 0) Modifier.focusRequester(first) else Modifier).tvClickable(16f, tv) { if (!busy) onPick(p) }.padding(8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Avatar(p.name, if (tv) 72.dp else 80.dp, color = dev.tachyon.android.util.Format.parseColor(p.color, TColors.Surface2))
+                        Avatar(p.name, if (tv) 72.dp else 80.dp, color = dev.tachyon.android.util.Format.parseColor(p.color, TColors.Surface2), icon = p.icon)
                         Text(p.name, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                         if (p.hasPin) Text("PIN", color = TColors.Dim, fontSize = 11.sp)
                         if (p.isDefault) Text("Opens first", color = TColors.Ink2, fontSize = 11.sp)
@@ -319,7 +328,7 @@ fun ProfilePicker(settings: Settings, onPick: (Profile) -> Unit, onCancel: (() -
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 32.dp)) {
                     items(settings.profiles.size) { i ->
                         val p = settings.profiles[i]
-                        TButton(p.name, { renameText = p.name; renaming = p }, enabled = !busy)
+                        TButton(p.name, { renameText = p.name; renameColor = p.color ?: ""; renameIcon = p.icon ?: ""; renaming = p }, enabled = !busy)
                     }
                 }
             }
@@ -346,7 +355,7 @@ fun ProfilePicker(settings: Settings, onPick: (Profile) -> Unit, onCancel: (() -
 fun PinPad(vm: PinVm) {
     val p = vm.target ?: return
     PinEntry(
-        title = "Enter PIN for ${p.name}", name = p.name, color = p.color, digits = vm.digits, error = vm.error,
+        title = "Enter PIN for ${p.name}", name = p.name, color = p.color, icon = p.icon, digits = vm.digits, error = vm.error,
         onDigit = vm::digit, onBackspace = vm::backspace, onSubmit = vm::submit, onCancel = vm::cancel,
     )
 }
@@ -357,6 +366,7 @@ fun PinEntry(
     title: String,
     name: String,
     color: String?,
+    icon: String? = null,
     digits: String,
     error: String?,
     onDigit: (Char) -> Unit,
@@ -384,7 +394,7 @@ fun PinEntry(
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Avatar(name, 64.dp, color = dev.tachyon.android.util.Format.parseColor(color, TColors.Surface2))
+            Avatar(name, 64.dp, color = dev.tachyon.android.util.Format.parseColor(color, TColors.Surface2), icon = icon)
             Text(title, style = MaterialTheme.typography.headlineMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.height(18.dp), verticalAlignment = Alignment.CenterVertically) {
                 val n = maxOf(PinVm.MIN_LEN, digits.length)
@@ -421,3 +431,38 @@ internal val AUDIENCES = listOf(
     Audience("PG", "Kids", "PG and under"),
     Audience("G", "Little kids", "G only"),
 )
+
+/** Colour and icon choices for Edit profile: a preview, eight colours and the icons (or the first letter). Works with the D-pad. */
+@Composable
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+fun ProfileLookPickers(name: String, color: String, icon: String, onColor: (String) -> Unit, onIcon: (String) -> Unit) {
+    val tv = LocalIsTv.current
+    val cell = if (tv) 48.dp else 40.dp
+    Avatar(name, 56.dp, color = if (color.isEmpty()) null else dev.tachyon.android.util.Format.parseColor(color, TColors.Surface2), icon = icon)
+    Text("Colour", color = TColors.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        dev.tachyon.android.util.ProfileLook.colors.forEach { c ->
+            val on = color == c
+            Box(
+                Modifier.size(cell).clip(CircleShape).background(dev.tachyon.android.util.Format.parseColor(c, TColors.Surface2))
+                    .border(if (on) 3.dp else 0.dp, TColors.Text, CircleShape)
+                    .tvClickable(cell.value, tv) { onColor(c) }
+                    .semantics { selected = on; contentDescription = "Colour $c" },
+            )
+        }
+    }
+    Text("Icon", color = TColors.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val options = listOf("" to "First letter of the name") + dev.tachyon.android.util.ProfileLook.icons
+        options.forEach { (i, label) ->
+            val on = icon == i
+            Box(
+                Modifier.size(cell).clip(RoundedCornerShape(10.dp)).background(TColors.Fill1)
+                    .border(if (on) 2.dp else 0.dp, TColors.Text, RoundedCornerShape(10.dp))
+                    .tvClickable(10f, tv) { onIcon(i) }
+                    .semantics { selected = on; contentDescription = label },
+                contentAlignment = Alignment.Center,
+            ) { Text(dev.tachyon.android.util.ProfileLook.mark(name, i), color = TColors.Text, fontSize = if (tv) 22.sp else 18.sp) }
+        }
+    }
+}

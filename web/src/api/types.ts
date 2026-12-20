@@ -432,6 +432,8 @@ export interface Profile {
   id: string;
   name: string;
   color?: string | null;
+  /** An emoji shown instead of the first letter of the name, when the profile picked one. */
+  icon?: string | null;
   /** Switching to it needs its PIN. */
   hasPin?: boolean;
   /** Content-rating limit, e.g. "PG". */

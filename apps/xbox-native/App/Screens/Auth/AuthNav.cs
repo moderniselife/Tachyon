@@ -52,7 +52,7 @@ namespace Tachyon.XboxNative.SignIn
                 var __ = OfferTasteAsync(frame, null);
                 return;
             }
-            shell.SetProfile(AppSession.Store.Current.Profile?.Name);
+            shell.SetProfile(AppSession.Store.Current.Profile);
             shell.GoTop(RouteTable.Home);
             var _ = OfferTasteAsync(frame, shell);
         }

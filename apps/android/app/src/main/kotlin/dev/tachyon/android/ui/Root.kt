@@ -350,7 +350,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (first) first = false else vm.refreshWaiting() }
                     shell(Routes.MORE) { _ ->
                         MyStuffScreen(
-                            vm, features, settings.profile?.name ?: settings.user?.name ?: "You", onGo = { nav.navigate(it) }, onOpenTitle = { nav.navigate(Routes.title(it)) }, onPlay = { nav.navigate(Routes.player(it)) },
+                            vm, features, settings.profile?.name ?: settings.user?.name ?: "You", profile = settings.profile, onGo = { nav.navigate(it) }, onOpenTitle = { nav.navigate(Routes.title(it)) }, onPlay = { nav.navigate(Routes.player(it)) },
                             routes = MyStuffRoutes(
                                 Routes.COLLECTIONS, Routes.PLAYLISTS, Routes.YOUTUBE, Routes.RECORDINGS, Routes.WATCHLIST, Routes.DOWNLOADS, Routes.SETTINGS, Routes.PROFILES,
                                 Routes::library, Routes::music, Routes::books, Routes::photos,
@@ -379,7 +379,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                         putPin = { id, pin, current -> app.api.setProfilePin(id, pin, current) },
                         putRating = { id, rating -> app.api.setProfileRating(id, rating) },
                         refresh = { app.store.refreshAccount(app.api.me()) },
-                        putName = { id, name -> app.api.renameProfile(id, name) },
+                        putEdit = { id, name, color, icon -> app.api.editProfile(id, name, color, icon) },
                     )
                 })
                 val plex: PlexVm = viewModel(key = "plex-${settings.profileId}", factory = VmFactory { PlexVm(app) })
@@ -648,7 +648,7 @@ private fun Shell(
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                Avatar(settings.profile?.name ?: settings.user?.name ?: "?", 34.dp, Modifier.tvClickable(999f, true) { nav.navigate(Routes.PROFILES) })
+                Avatar(settings.profile?.name ?: settings.user?.name ?: "?", 34.dp, Modifier.tvClickable(999f, true) { nav.navigate(Routes.PROFILES) }, color = settings.profile?.color?.let { dev.tachyon.android.util.Format.parseColor(it, TColors.Surface2) }, icon = settings.profile?.icon)
             }
             Box(Modifier.weight(1f)) { content { } }
             MiniPlayer(hub) { nav.navigate(Routes.NOWPLAYING) }
@@ -669,7 +669,7 @@ private fun Shell(
                     content {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Logo()
-                            Avatar(settings.profile?.name ?: settings.user?.name ?: "?", 40.dp, Modifier.tvClickable(999f, false) { nav.navigate(Routes.PROFILES) })
+                            Avatar(settings.profile?.name ?: settings.user?.name ?: "?", 40.dp, Modifier.tvClickable(999f, false) { nav.navigate(Routes.PROFILES) }, color = settings.profile?.color?.let { dev.tachyon.android.util.Format.parseColor(it, TColors.Surface2) }, icon = settings.profile?.icon)
                         }
                     }
                 }

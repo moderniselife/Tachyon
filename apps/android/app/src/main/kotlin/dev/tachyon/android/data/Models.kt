@@ -266,7 +266,7 @@ data class ServerStatus(
 data class User(val id: String, val name: String, val admin: Boolean = false)
 
 @Serializable
-data class Profile(val id: String, val name: String, val color: String? = null, val hasPin: Boolean = false, val maxRating: String? = null, val isDefault: Boolean = false)
+data class Profile(val id: String, val name: String, val color: String? = null, val icon: String? = null, val hasPin: Boolean = false, val maxRating: String? = null, val isDefault: Boolean = false)
 
 @Serializable
 data class LoginResponse(val token: String, val user: User, val profiles: List<Profile> = emptyList())

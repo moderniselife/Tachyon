@@ -582,6 +582,12 @@ pub struct ProfileDto {
     /// The account's apps open in this profile without asking who's watching.
     #[serde(default)]
     pub is_default: bool,
+    /// The profile's colour (`#RRGGBB`): the one it picked, or one derived from its id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// An emoji instead of the first letter, when the profile picked one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

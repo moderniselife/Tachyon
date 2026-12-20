@@ -160,6 +160,14 @@ namespace Tachyon.XboxNative.Shell
         /// <summary>The profile's name shows as the first letter in the avatar.</summary>
         public void SetProfile(string name) => ProfileAvatar.Profile = name;
 
+        /// <summary>The profile's picture: its colour and icon, else the first letter.</summary>
+        public void SetProfile(Tachyon.Core.Profile profile)
+        {
+            ProfileAvatar.Profile = profile?.Name;
+            ProfileAvatar.ColorHex = profile?.Color;
+            ProfileAvatar.Icon = profile?.Icon;
+        }
+
         /// <summary>The mini player under the page (null removes it).</summary>
         public void SetMiniPlayer(UIElement player)
         {

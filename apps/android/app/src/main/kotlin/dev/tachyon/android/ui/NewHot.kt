@@ -335,7 +335,7 @@ class MyStuffVm(val app: AppContainer) : androidx.lifecycle.ViewModel() {
 /** What's yours: My List, Downloads & Requests, then everything else to browse. */
 @Composable
 fun MyStuffScreen(
-    vm: MyStuffVm, f: Features, name: String, onGo: (String) -> Unit, onOpenTitle: (String) -> Unit, onPlay: (String) -> Unit,
+    vm: MyStuffVm, f: Features, name: String, profile: dev.tachyon.android.data.Profile? = null, onGo: (String) -> Unit, onOpenTitle: (String) -> Unit, onPlay: (String) -> Unit,
     routes: MyStuffRoutes,
     /** Opens the full page for a title the library doesn't have: media type and TMDB id. */
     onOpenTmdb: (String, Long) -> Unit,
@@ -358,7 +358,7 @@ fun MyStuffScreen(
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 120.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
         item {
             Row(Modifier.padding(horizontal = pad), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Avatar(name, 46.dp)
+                Avatar(name, 46.dp, color = profile?.color?.let { dev.tachyon.android.util.Format.parseColor(it, TColors.Surface2) }, icon = profile?.icon)
                 Column(Modifier.weight(1f)) {
                     Text(name, color = TColors.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                     Row(Modifier.tvClickable(8f, false) { onGo(routes.profiles) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {

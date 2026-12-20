@@ -12,6 +12,7 @@ import { usePageTitle } from '../lib/usePageTitle';
 import { useLibraries } from '../api/hooks';
 import { requestState } from './NewHot';
 import { fmtBytes } from '../lib/format';
+import { profileMark } from '../lib/profileLook';
 
 /** What's yours: My List, downloads and requests, then everything else to browse. */
 export default function MyStuff() {
@@ -42,7 +43,7 @@ export default function MyStuff() {
   return (
     <div className="mine">
       <header className="mine-head">
-        <span className="avatar mine-avatar" aria-hidden="true" style={profile?.color ? { background: profile.color, color: '#07080C' } : undefined}>{name.slice(0, 1).toUpperCase()}</span>
+        <span className="avatar mine-avatar" aria-hidden="true" style={profile?.color ? { background: profile.color, color: '#07080C' } : undefined}>{profileMark(profile, name)}</span>
         <div className="mine-who">
           <h1>{name}</h1>
           <Link to="/profiles" className="ttab ttab-select focusable">Switch profile<IconChevronDown size={13} /></Link>

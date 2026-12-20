@@ -15,6 +15,12 @@ namespace Tachyon.XboxNative.Design
         public static readonly DependencyProperty ColorHexProperty =
             DependencyProperty.Register(nameof(ColorHex), typeof(string), typeof(Avatar), new PropertyMetadata(null, (d, e) => ((Avatar)d).Update()));
 
+        public static readonly DependencyProperty IconProperty =
+            DependencyProperty.Register(nameof(Icon), typeof(string), typeof(Avatar), new PropertyMetadata(null, (d, e) => ((Avatar)d).Update()));
+
+        /// <summary>An emoji shown instead of the first letter.</summary>
+        public string Icon { get => (string)GetValue(IconProperty); set => SetValue(IconProperty, value); }
+
         /// <summary>The profile's name; only its first letter is shown.</summary>
         public string Profile { get => (string)GetValue(ProfileProperty); set => SetValue(ProfileProperty, value); }
         public double Diameter { get => (double)GetValue(DiameterProperty); set => SetValue(DiameterProperty, value); }
@@ -33,8 +39,7 @@ namespace Tachyon.XboxNative.Design
             Disc.Width = Disc.Height = Diameter;
             Disc.CornerRadius = new CornerRadius(Diameter / 2);
             Letter.FontSize = Diameter * 0.4;
-            var n = string.IsNullOrWhiteSpace(Profile) ? "?" : Profile.Trim();
-            Letter.Text = n.Substring(0, 1).ToUpperInvariant();
+            Letter.Text = Tachyon.Core.ProfileLook.Mark(Profile, Icon);
             if (Palette.TryParse(ColorHex, out var flat))
             {
                 From.Color = To.Color = Ui.Color(flat);

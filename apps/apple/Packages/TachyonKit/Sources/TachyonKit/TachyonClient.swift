@@ -169,11 +169,17 @@ public final class TachyonClient: @unchecked Sendable {
         return try await post("/profiles", body: B(name: name, maxRating: maxRating))
     }
 
-    /// Renames one of this account's profiles (`PATCH /profiles/{id}`): only the profile's name,
-    /// never the sign-in name. Answers with the account's profiles.
+    /// Edits one of this account's profiles (`PATCH /profiles/{id}`): its name, colour and icon (what
+    /// is nil stays; an empty icon goes back to the first letter), never the sign-in name.
+    /// Answers with the account's profiles.
+    public func editProfile(id: String, name: String? = nil, color: String? = nil, icon: String? = nil) async throws -> LoginResponse {
+        struct B: Encodable { let name: String?; let color: String?; let icon: String? }
+        return try decode(try await send("PATCH", "/profiles/\(Self.segment(id))", body: try JSONEncoder().encode(B(name: name, color: color, icon: icon))))
+    }
+
+    /// Renames one of this account's profiles: only the name.
     public func renameProfile(id: String, name: String) async throws -> LoginResponse {
-        struct B: Encodable { let name: String }
-        return try decode(try await send("PATCH", "/profiles/\(Self.segment(id))", body: try JSONEncoder().encode(B(name: name))))
+        try await editProfile(id: id, name: name)
     }
 
     /// Makes a profile the one the account's apps open in (`on: false` asks again); answers with the profiles.

@@ -114,11 +114,7 @@ struct HomeHeader: View {
                 Button {
                     showSettings = true
                 } label: {
-                    Text(String((app.profile?.name ?? "?").prefix(1)).uppercased())
-                        .bodyText(14, weight: 600)
-                        .foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
-                        .background(LinearGradient(colors: [Color(hex: "#8FA2FF"), Color(hex: "#4E62D8")], startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
+                    ProfileAvatar(profile: app.profile, size: 32, fontSize: 14)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }

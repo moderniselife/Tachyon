@@ -25,13 +25,14 @@ class ProfileAdminVmTest {
     private val ratings = mutableListOf<Pair<String, String?>>()
     private val names = mutableListOf<Pair<String, String>>()
     private var refreshed = 0
+    private val looks = mutableListOf<Triple<String, String?, String?>>()
     private var failWith: Exception? = null
 
     private fun vm() = ProfileAdminVm(
         putPin = { id, pin, cur -> failWith?.let { throw it }; pins += Triple(id, pin, cur) },
         putRating = { id, r -> failWith?.let { throw it }; ratings += id to r },
         refresh = { refreshed++ },
-        putName = { id, n -> failWith?.let { throw it }; names += id to n },
+        putEdit = { id, n, c, i -> failWith?.let { throw it }; names += id to (n ?: ""); looks += Triple(id, c, i) },
     )
     private fun ProfileAdminVm.type(s: String) { s.forEach(::digit) }
 
@@ -58,6 +59,18 @@ class ProfileAdminVmTest {
         vm.saveRename()
         assertEquals(listOf("p2" to "Little One"), names)
         assertEquals("Renamed to Little One", vm.message); assertNull(vm.renameTarget); assertEquals(1, refreshed)
+    }
+
+    @Test fun pickingAColourAndIconSendsOnlyWhatChanged() {
+        val vm = vm()
+        vm.startRename(open)
+        assertFalse(vm.canRename)
+        vm.pickColor("#F472B6"); assertTrue(vm.canRename)
+        vm.pickIcon("\uD83D\uDC3C")
+        vm.saveRename()
+        assertEquals(listOf(Triple("p2", "#F472B6", "\uD83D\uDC3C")), looks)
+        assertEquals("" , names.last().second) // the name is left as it was
+        assertEquals("Saved", vm.message); assertEquals(1, refreshed)
     }
 
     @Test fun mismatchStartsOver() {

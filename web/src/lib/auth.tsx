@@ -22,6 +22,8 @@ interface Auth {
   setProfileRating: (id: string, maxRating: string | null) => Promise<void>;
   /** Renames one of the account's profiles (never the sign-in name). */
   renameProfile: (id: string, name: string) => Promise<void>;
+  /** Changes a profile's name, colour and/or icon (what is left out stays; an empty icon goes back to the letter). */
+  editProfile: (id: string, change: { name?: string; color?: string; icon?: string }) => Promise<void>;
   /** The account's profiles have been fetched since the app opened (the default may have changed elsewhere). */
   profilesFresh: boolean;
   /** Opened in the default profile this app start. */
@@ -171,11 +173,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setProfiles(res.profiles);
   }, []);
 
-  const renameProfile = useCallback(async (id: string, name: string) => {
-    const res = await api.patch<LoginResponse>(`/profiles/${encodeURIComponent(id)}`, { name: name.trim() });
+  const editProfile = useCallback(async (id: string, change: { name?: string; color?: string; icon?: string }) => {
+    const body = { ...change, ...(change.name !== undefined ? { name: change.name.trim() } : {}) };
+    const res = await api.patch<LoginResponse>(`/profiles/${encodeURIComponent(id)}`, body);
     writeJson(PROFILES_KEY, res.profiles);
     setProfiles(res.profiles);
   }, []);
+  const renameProfile = useCallback((id: string, name: string) => editProfile(id, { name }), [editProfile]);
 
   const setDefaultProfile = useCallback(async (id: string | null) => {
     const current = profiles.find((p) => p.isDefault);
@@ -202,8 +206,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const profile = profiles.find((p) => p.id === (profileId ?? profiles[0]?.id)) ?? null;
   const value = useMemo(
-    () => ({ token, user, profiles, profileId, profile, login, setup, logout, selectProfile, addProfile, setProfileRating, renameProfile, setDefaultProfile, profilesFresh, startDone }),
-    [token, user, profiles, profileId, profile, login, setup, logout, selectProfile, addProfile, setProfileRating, renameProfile, setDefaultProfile, profilesFresh, startDone],
+    () => ({ token, user, profiles, profileId, profile, login, setup, logout, selectProfile, addProfile, setProfileRating, renameProfile, editProfile, setDefaultProfile, profilesFresh, startDone }),
+    [token, user, profiles, profileId, profile, login, setup, logout, selectProfile, addProfile, setProfileRating, renameProfile, editProfile, setDefaultProfile, profilesFresh, startDone],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

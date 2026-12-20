@@ -656,12 +656,7 @@ struct MyStuffView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            Text(String((app.profile?.name ?? "?").prefix(1)).uppercased())
-                .bodyText(19, weight: 600)
-                .foregroundStyle(.white)
-                .frame(width: 46, height: 46)
-                .background(LinearGradient(colors: [Color(hex: "#8FA2FF"), Color(hex: "#4E62D8")], startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
-                .accessibilityHidden(true)
+            ProfileAvatar(profile: app.profile, size: 46, fontSize: 19)
             VStack(alignment: .leading, spacing: 0) {
                 Text(app.profile?.name ?? "You")
                     .display(22, weight: 600)

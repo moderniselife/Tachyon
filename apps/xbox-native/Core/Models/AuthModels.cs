@@ -16,6 +16,8 @@ namespace Tachyon.Core
         public string Name { get; set; } = "";
         /// <summary>A colour like "#E33A2E" for the avatar, if the profile has one.</summary>
         public string Color { get; set; }
+        /// <summary>An emoji shown instead of the first letter of the name, when the profile picked one.</summary>
+        public string Icon { get; set; }
         public bool HasPin { get; set; }
         public string MaxRating { get; set; }
         public bool IsDefault { get; set; }

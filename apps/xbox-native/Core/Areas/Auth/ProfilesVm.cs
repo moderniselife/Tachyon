@@ -39,14 +39,20 @@ namespace Tachyon.Core
         }
 
         /// <summary>Edit profile: renames one (only its name). True when it worked; otherwise <see cref="Error"/> says why.</summary>
-        public async Task<bool> RenameAsync(string id, string name)
+        public Task<bool> RenameAsync(string id, string name) => EditAsync(id, new ProfileEdit { Name = name });
+
+        /// <summary>Edit profile: name, colour and/or icon (null = unchanged). True when it worked; otherwise <see cref="Error"/> says why.</summary>
+        public async Task<bool> EditAsync(string id, ProfileEdit edit)
         {
             Error = null;
-            var trimmed = (name ?? "").Trim();
-            if (trimmed.Length == 0) { Error = "Give the profile a name."; return false; }
+            if (edit.Name != null)
+            {
+                edit.Name = edit.Name.Trim();
+                if (edit.Name.Length == 0) { Error = "Give the profile a name."; return false; }
+            }
             try
             {
-                store.RefreshAccount(await api.RenameProfileAsync(id, trimmed));
+                store.RefreshAccount(await api.EditProfileAsync(id, edit));
                 return true;
             }
             catch (Exception e)

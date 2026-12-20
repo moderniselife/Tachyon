@@ -1198,15 +1198,18 @@ to the catalog through the ingester (library "Recordings", kind shows, created w
 
 ## Profiles: PINs and rating limits
 
-- `ProfileDto` has `hasPin` and `maxRating`.
+- `ProfileDto` has `hasPin`, `maxRating`, `color` (`#RRGGBB`: the one picked, else one of eight derived from the profile's id) and `icon` (an emoji; absent = the first letter of the name).
 - `POST /auth/profile` `{profileId, pin?}` → `LoginResponse` with a token bound to that profile. Switch
   profiles this way: `X-Tachyon-Profile` to a PIN-protected profile other than the token's own answers
   `403 pin_required`. A wrong PIN is `403` after a one-second delay.
 - `PUT /profiles/{id}/pin` `{pin: "1234" | null, currentPin?}`: 4–8 digits. Changing or clearing an
   existing PIN needs `currentPin`, unless the caller is an admin on an unrestricted profile.
-- `PATCH /profiles/{id}` `{name}`: renames one of your own account's profiles (1 to 40 characters, trimmed,
-  no two of an account alike). Only the profile's name changes, never the account's sign-in name. A profile
-  with a rating limit can rename only itself. Answers like `/auth/me`.
+- `PATCH /profiles/{id}` `{name?, color?, icon?}`: edits one of your own account's profiles. `name` is 1 to 40
+  characters, trimmed, no two of an account alike; `color` is one of `#7C9CFF #5EEAD4 #F0B35A #F472B6 #A78BFA
+  #F87171 #4ADE80 #38BDF8`; `icon` is one of `U+1F98A U+1F43C U+1F680 U+1F319 U+1F525 U+1F33F U+2B50 U+1F3A7` (fox,
+  panda, rocket, moon, fire, herb, star, headphones) or `""` for the first letter. What is left out stays; 400
+  for nothing at all or a value that isn't offered. Never the account's sign-in name. A profile with a rating
+  limit can change only itself. Answers like `/auth/me`.
 - `PUT /profiles/{id}/rating` `{maxRating: "PG" | null}`: only from an unrestricted profile (a limited
   profile is treated as the child, even on an admin account); admins may set any account's profiles.
 - The limit is the stricter of the user's `permissions.maxRating` and the profile's. A title's rating is

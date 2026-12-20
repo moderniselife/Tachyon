@@ -140,6 +140,7 @@ struct PinChangePad: View {
             title: "\(flow.prompt) for \(profile.name)",
             avatarName: profile.name,
             avatarColor: profile.color,
+            avatarIcon: profile.icon,
             count: flow.entry.count,
             error: flow.error,
             canSubmit: flow.entry.canSubmit && !busy,

@@ -64,7 +64,17 @@ namespace Tachyon.Core
 
         /// <summary>PATCH /profiles/{id}: renames one of this account's profiles (the profile, never the sign-in name).</summary>
         public Task<LoginResponse> RenameProfileAsync(string id, string name)
-            => PatchAsync<LoginResponse>("/profiles/" + Uri.EscapeDataString(id), new { name });
+            => EditProfileAsync(id, new ProfileEdit { Name = name });
+
+        /// <summary>PATCH /profiles/{id}: name, colour and/or icon; only what is set is sent.</summary>
+        public Task<LoginResponse> EditProfileAsync(string id, ProfileEdit edit)
+        {
+            var o = new JObject();
+            if (edit.Name != null) o["name"] = edit.Name;
+            if (edit.Color != null) o["color"] = edit.Color;
+            if (edit.Icon != null) o["icon"] = edit.Icon;
+            return PatchAsync<LoginResponse>("/profiles/" + Uri.EscapeDataString(id), o);
+        }
 
         /// <summary>Makes a profile the one the account's apps open in (on = false: ask again); answers with the profiles.</summary>
         public Task<LoginResponse> SetDefaultProfileAsync(string id, bool on)

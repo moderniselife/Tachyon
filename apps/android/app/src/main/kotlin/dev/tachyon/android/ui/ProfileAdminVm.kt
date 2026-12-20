@@ -23,7 +23,8 @@ class ProfileAdminVm(
     private val putPin: suspend (profileId: String, pin: String?, currentPin: String?) -> Unit,
     private val putRating: suspend (profileId: String, maxRating: String?) -> Unit,
     private val refresh: suspend () -> Unit,
-    private val putName: suspend (profileId: String, name: String) -> Unit = { _, _ -> },
+    /** Name, colour, icon: null = unchanged; an empty icon goes back to the first letter. */
+    private val putEdit: suspend (profileId: String, name: String?, color: String?, icon: String?) -> Unit = { _, _, _, _ -> },
 ) : ViewModel() {
     var target by mutableStateOf<Profile?>(null); private set
     var action by mutableStateOf(PinAction.Set); private set
@@ -35,6 +36,8 @@ class ProfileAdminVm(
     var ratingTarget by mutableStateOf<Profile?>(null); private set
     var renameTarget by mutableStateOf<Profile?>(null); private set
     var renameText by mutableStateOf(""); private set
+    var renameColor by mutableStateOf(""); private set
+    var renameIcon by mutableStateOf(""); private set
 
     private var currentPin: String? = null
     private var newPin = ""
@@ -148,11 +151,17 @@ class ProfileAdminVm(
     fun dismissRating() { ratingTarget = null }
 
     /** Edit profile: rename one of the account's profiles. Only the profile's name changes. */
-    fun startRename(p: Profile) { renameTarget = p; renameText = p.name; error = null; message = null }
+    fun startRename(p: Profile) { renameTarget = p; renameText = p.name; renameColor = p.color ?: ""; renameIcon = p.icon ?: ""; error = null; message = null }
 
     fun editRename(text: String) { renameText = text.take(40) }
 
-    val canRename: Boolean get() = !busy && renameTarget != null && renameText.trim().let { it.isNotEmpty() && it != renameTarget?.name }
+    fun pickColor(c: String) { renameColor = c }
+
+    fun pickIcon(i: String) { renameIcon = i }
+
+    val canRename: Boolean get() = !busy && renameTarget != null && renameText.trim().let {
+        it.isNotEmpty() && (it != renameTarget?.name || renameColor != (renameTarget?.color ?: "") || renameIcon != (renameTarget?.icon ?: ""))
+    }
 
     fun saveRename() {
         val p = renameTarget ?: return
@@ -161,8 +170,13 @@ class ProfileAdminVm(
         viewModelScope.launch {
             busy = true; error = null; message = null
             try {
-                putName(p.id, name)
-                message = "Renamed to $name"
+                putEdit(
+                    p.id,
+                    name.takeIf { it != p.name },
+                    renameColor.takeIf { it != (p.color ?: "") },
+                    renameIcon.takeIf { it != (p.icon ?: "") },
+                )
+                message = if (name != p.name) "Renamed to $name" else "Saved"
                 renameTarget = null
                 runCatching { refresh() }
             } catch (e: CancellationException) {

@@ -8,7 +8,7 @@ let profiles = [
   { id: '2', name: 'Kids', hasPin: false, isDefault: false, maxRating: 'PG' },
 ];
 let current = profiles[0];
-vi.mock('../lib/auth', () => ({ useAuth: () => ({ profiles, profile: current, renameProfile: rename }) }));
+vi.mock('../lib/auth', () => ({ useAuth: () => ({ profiles, profile: current, editProfile: rename }) }));
 import { RenameProfile } from './RenameProfile';
 
 let root: Root | null = null;
@@ -46,7 +46,27 @@ describe('RenameProfile', () => {
     type(input, '  Amy ');
     expect(save.disabled).toBe(false);
     await act(async () => { save.click(); });
-    expect(rename).toHaveBeenCalledWith('1', '  Amy ');
+    expect(rename).toHaveBeenCalledWith('1', { name: '  Amy ' });
+  });
+
+  it('picks a colour and an icon, sends only what changed, and can go back to the letter', async () => {
+    mount();
+    const save = host!.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    expect(save.disabled).toBe(true);
+    act(() => host!.querySelector<HTMLButtonElement>('button[aria-label="Colour #F472B6"]')!.click());
+    act(() => host!.querySelector<HTMLButtonElement>('button[aria-label="Panda"]')!.click());
+    expect(host!.querySelector('.pick-preview')!.textContent).toBe('\u{1F43C}');
+    expect(save.disabled).toBe(false);
+    await act(async () => { save.click(); });
+    expect(rename).toHaveBeenCalledWith('1', { color: '#F472B6', icon: '\u{1F43C}' });
+    rename.mockClear();
+    profiles = [{ ...profiles[0], color: '#F472B6', icon: '\u{1F43C}' } as never, profiles[1]];
+    current = profiles[0];
+    act(() => root!.unmount());
+    mount();
+    act(() => host!.querySelector<HTMLButtonElement>('button[aria-label="First letter of the name"]')!.click());
+    await act(async () => { host!.querySelector<HTMLButtonElement>('button[type="submit"]')!.click(); });
+    expect(rename).toHaveBeenCalledWith('1', { icon: '' });
   });
 
   it('lets a limited profile rename only itself', () => {

@@ -284,6 +284,7 @@ struct PinPadView: View {
             title: "Enter PIN for \(profile.name)",
             avatarName: profile.name,
             avatarColor: profile.color,
+            avatarIcon: profile.icon,
             count: pin.count,
             error: error,
             canSubmit: pin.canSubmit && !busy,
@@ -314,6 +315,8 @@ struct PinKeypad: View {
     let title: String
     let avatarName: String
     let avatarColor: String?
+    /// An emoji instead of the first letter, when the profile picked one.
+    var avatarIcon: String?
     let count: Int
     let error: String?
     let canSubmit: Bool
@@ -329,7 +332,7 @@ struct PinKeypad: View {
 
     var body: some View {
         VStack(spacing: Metrics.pick(18, tv: 28)) {
-            Text(String(avatarName.prefix(1)).uppercased())
+            Text(avatarIcon.flatMap { $0.isEmpty ? nil : $0 } ?? String(avatarName.prefix(1)).uppercased())
                 .display(Metrics.pick(34, tv: 64), weight: 700)
                 .foregroundStyle(Palette.bg)
                 .frame(width: Metrics.pick(72, tv: 130), height: Metrics.pick(72, tv: 130))
@@ -458,7 +461,7 @@ struct ProfilePickerView: View {
                             if !app.pick(p) { pending = p }
                         } label: {
                             VStack(spacing: 12) {
-                                Text(String(p.name.prefix(1)).uppercased())
+                                Text(p.mark)
                                     .display(Metrics.pick(40, tv: 84), weight: 700)
                                     .foregroundStyle(Palette.bg)
                                     .frame(width: Metrics.pick(92, tv: 180), height: Metrics.pick(92, tv: 180))
@@ -549,7 +552,7 @@ struct ProfilePickerView: View {
         }
         .background(Palette.bg)
         .sheet(item: $renaming) { p in
-            RenameProfileSheet(profile: p) { name in await app.renameProfile(p.id, to: name) }
+            RenameProfileSheet(profile: p) { name, color, icon in await app.editProfile(p.id, name: name, color: color, icon: icon) }
         }
         .sheet(isPresented: $adding) {
             NewProfileSheet { name, rating in
@@ -646,34 +649,49 @@ struct NewProfileSheet: View {
     }
 }
 
-/// Edit profile: its name. The first profile starts out named after the sign-in name; changing it
-/// here never changes how the account signs in.
+/// Edit profile: its name, colour and icon. The first profile starts out named after the sign-in
+/// name; changing it here never changes how the account signs in.
 struct RenameProfileSheet: View {
     let profile: Profile
-    let rename: (String) async -> String?
+    /// Name, colour and icon: nil = unchanged ("" icon = the first letter). Returns an error message, or nil.
+    let save: (String?, String?, String?) async -> String?
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var app
     @State private var name: String
+    @State private var color: String
+    @State private var icon: String
     @State private var busy = false
     @State private var error: String?
 
-    init(profile: Profile, rename: @escaping (String) async -> String?) {
+    init(profile: Profile, save: @escaping (String?, String?, String?) async -> String?) {
         self.profile = profile
-        self.rename = rename
+        self.save = save
         _name = State(initialValue: profile.name)
+        _color = State(initialValue: profile.color ?? "")
+        _icon = State(initialValue: profile.icon ?? "")
     }
 
+    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var changed: Bool {
-        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !n.isEmpty && n != profile.name
+        !trimmed.isEmpty && (trimmed != profile.name || color != (profile.color ?? "") || icon != (profile.icon ?? ""))
     }
+
+    private var preview: String { icon.isEmpty ? String(trimmed.prefix(1)).uppercased() : icon }
+    private var swatchSize: CGFloat { Metrics.pick(40, tv: 72) }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Metrics.pick(18, tv: 32)) {
                 Text("Edit profile").display(Metrics.pick(26, tv: 44), weight: 600)
                     .foregroundStyle(Palette.text)
-                Text("Only the profile's name changes, not how you sign in.")
+                Text("Only the profile changes, not how you sign in.")
                     .bodyText(Metrics.pick(14, tv: 24), style: .subheadline).foregroundStyle(Palette.ink2)
+                Text(preview)
+                    .display(Metrics.pick(30, tv: 60), weight: 700)
+                    .foregroundStyle(Palette.bg)
+                    .frame(width: Metrics.pick(64, tv: 120), height: Metrics.pick(64, tv: 120))
+                    .background(Color(hex: color.isEmpty ? app.accent.hex : color), in: Circle())
+                    .accessibilityHidden(true)
                 TextField("Name", text: $name)
                     .textContentType(.name)
                     .bodyText(Metrics.pick(17, tv: 28))
@@ -681,15 +699,60 @@ struct RenameProfileSheet: View {
                     .padding(.horizontal, 14).frame(minHeight: 48)
                     .background(Palette.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     #endif
+                Text("Colour").bodyText(Metrics.pick(15, tv: 26), weight: 600, style: .headline)
+                    .foregroundStyle(Palette.text)
+                WrapLayout(spacing: 10) {
+                    ForEach(ProfileLook.colors, id: \.self) { c in
+                        Button { color = c } label: {
+                            Circle().fill(Color(hex: c))
+                                .frame(width: swatchSize, height: swatchSize)
+                                .overlay(Circle().strokeBorder(Palette.text, lineWidth: color == c ? 3 : 0))
+                        }
+                        .buttonStyle(FocusRingStyle(radius: swatchSize / 2))
+                        .accessibilityLabel("Colour \(c)")
+                        .accessibilityAddTraits(color == c ? .isSelected : [])
+                    }
+                }
+                Text("Icon").bodyText(Metrics.pick(15, tv: 26), weight: 600, style: .headline)
+                    .foregroundStyle(Palette.text)
+                WrapLayout(spacing: 10) {
+                    Button { icon = "" } label: {
+                        Text(String(trimmed.prefix(1)).uppercased())
+                            .bodyText(Metrics.pick(18, tv: 32), weight: 700)
+                            .foregroundStyle(Palette.text)
+                            .frame(width: swatchSize, height: swatchSize)
+                            .background(Palette.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.text, lineWidth: icon.isEmpty ? 2 : 0))
+                    }
+                    .buttonStyle(FocusRingStyle(radius: 10))
+                    .accessibilityLabel("First letter of the name")
+                    .accessibilityAddTraits(icon.isEmpty ? .isSelected : [])
+                    ForEach(ProfileLook.icons, id: \.icon) { i in
+                        Button { icon = i.icon } label: {
+                            Text(i.icon)
+                                .font(.system(size: Metrics.pick(22, tv: 38)))
+                                .frame(width: swatchSize, height: swatchSize)
+                                .background(Palette.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.text, lineWidth: icon == i.icon ? 2 : 0))
+                        }
+                        .buttonStyle(FocusRingStyle(radius: 10))
+                        .accessibilityLabel(i.label)
+                        .accessibilityAddTraits(icon == i.icon ? .isSelected : [])
+                    }
+                }
                 if let error {
                     Text(error).bodyText(Metrics.pick(14, tv: 22)).foregroundStyle(.orange)
                 }
                 HStack(spacing: 12) {
                     Button("Cancel") { dismiss() }.buttonStyle(SecondaryButtonStyle())
-                    Button(busy ? "Saving…" : "Save") {
+                    Button(busy ? "Saving\u{2026}" : "Save") {
                         busy = true
                         Task {
-                            error = await rename(name)
+                            error = await save(
+                                trimmed != profile.name ? trimmed : nil,
+                                color != (profile.color ?? "") ? color : nil,
+                                icon != (profile.icon ?? "") ? icon : nil
+                            )
                             busy = false
                             if error == nil { dismiss() }
                         }
@@ -704,7 +767,7 @@ struct RenameProfileSheet: View {
         }
         .background(Palette.night.ignoresSafeArea())
         #if os(iOS)
-        .presentationDetents([.medium])
+        .presentationDetents([.large])
         #endif
     }
 }

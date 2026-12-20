@@ -1,0 +1,153 @@
+# Signing in without typing a server address
+
+Status: agreed plan. Stage 1 is being built; stages 2 and 3 come after it. This replaces the
+earlier "global accounts" proposal, which needed a hosted account directory.
+
+## The problem
+
+Every app starts by asking for a server address. People mistype it, TVs have no keyboard, and
+inviting a friend means sending them a URL. We want sign-in to be as easy as Plex's, without a
+central service that holds accounts, passwords or a list of who uses which server.
+
+## The approach
+
+There is no account directory. Each server keeps its own users, as now. New devices find their
+server in one of four ways, tried in this order:
+
+1. **On the home network:** the app finds the server by itself.
+2. **From an invite link** sent by the server's admin.
+3. **From another device that is already signed in:** a TV shows a QR code and a phone approves it.
+4. **By email:** type your email, tap the link that arrives, and you're in.
+
+"Use a server address" stays on every sign-in screen for good, and everything that works today
+keeps working.
+
+The only shared piece is a small relay on Cloudflare (stage 3). It stores no readable emails and no
+readable server addresses (see "The relay").
+
+## What every app gets
+
+Web, Apple (iPhone, iPad, Apple TV, Mac) and Android (phone, Android TV, Fire TV), plus the
+native Xbox app. Watch and CarPlay keep using the iPhone's server.
+
+### A list of servers, and switching between them
+
+- The app keeps a list of servers. Each has its own sign-in, so switching needs no new login.
+- "Switch server" sits in the profile menu, next to choosing who's watching. On TVs it's a row
+  there that the remote can reach.
+- Servers found on the network, from invite links and from email sign-in are all added to the list.
+- Removing a server signs out of that server only.
+
+## Stage 1: network discovery, invite links in the apps, server switching
+
+### Finding the server on the home network
+
+- **Server:** advertise `_tachyon._tcp` over mDNS/DNS-SD with TXT records `id` (server id),
+  `name` (server name) and `v` (API version). Add a setting to turn it off; it's on by default.
+- **Fallback for networks that block mDNS:** the server answers a UDP broadcast probe (the same
+  idea as the existing Jellyfin discovery on 7359, on a Tachyon port of its own) with the same
+  three fields and its port.
+- **Apps:** on the first screen, show the servers found, by name. Tapping one goes to that
+  server's normal sign-in. Android's "Find on network" today only tries a few host names; replace
+  it with real discovery. Apple needs `NSLocalNetworkUsageDescription` and `NSBonjourServices`.
+  The browser can't do mDNS, so the web app is already served by the server and needs nothing.
+
+### Invite links that open the app
+
+Today invites exist (`/admin/invites`, `POST /auth/invite/{code}`), but the link is the server's
+own `/invite/{code}` page, so it only works in a browser and only if the server is reachable by
+that URL.
+
+- **Link format:** `https://<landing domain>/join#s=<server URL>&c=<code>&n=<server name>`.
+  Everything after `#` stays in the browser and is never sent to the landing page's host.
+- **Landing page:** a static page (GitHub Pages or Cloudflare Pages, no backend). It reads the
+  part after `#` and:
+  - opens the app with `tachyon://join?...` if it's installed (the link also works as a Universal
+    Link and an Android App Link);
+  - otherwise shows the App Store and Play Store buttons, a "Copy invite" button, and "Continue in
+    the browser", which goes to the server's own `/invite/{code}` page.
+- **Apps:** a join link opens a "Join <server name>" screen: pick a username and password, then
+  call `POST /auth/invite/{code}`. The server is added to the list and opened.
+- **After installing:** on first launch, if the clipboard holds a Tachyon invite, offer "Use the
+  invite you copied?". Read the clipboard only after the person taps that offer, so iOS shows its
+  paste prompt only then.
+- **Admin:** the invite screen shows the new link and a QR code of it. If `public_url` is empty,
+  say plainly that friends outside the home network won't be able to reach the server.
+
+## Stage 2: a phone signs in the TV
+
+- The TV's sign-in screen shows a QR code and a short code. The QR holds the TV's local address
+  and a one-time pairing secret.
+- A signed-in phone scans it (in the app, or with the camera through a universal link), shows
+  "Sign in the TV in the living room as <profile>?", and on yes sends the TV, over the home
+  network, the server address and a new session made for the TV (not the phone's own token).
+- The server issues that session (`POST /auth/pair`), so it shows up under the person's devices
+  and can be signed out from there.
+- If the phone and TV can't reach each other (different networks), the TV falls back to the relay
+  in stage 3.
+
+## Stage 3: email sign-in and the relay
+
+### What the person sees
+
+1. On any new device, they type their email.
+2. An email arrives: "Sign in to Tachyon". They tap the link.
+3. They're signed in to their server and profile. If the email belongs to more than one server,
+   they're signed in to each, and pick which to open first.
+
+On a TV, the screen shows a QR code. They scan it with the phone's camera, type their email on the
+page that opens, and tap the link in the email. The TV signs itself in.
+
+### Emails on the server
+
+- A user adds an email in Settings, or an admin adds one. The server confirms it with a link
+  before using it.
+- Passwords become optional: someone can sign in by email only.
+- If someone loses access to their email, an admin changes or removes it.
+
+### The relay
+
+A Cloudflare Worker with Workers KV, in its own repo, deployed from GitHub.
+
+- **Stored per email:** `HMAC(pepper, normalised email)` as the key, and the server's address and
+  id encrypted with a key derived from the email itself. Without the email, the data can't be read.
+  A breach or a legal request turns up nothing readable.
+- **Registering:** a server that has turned this on registers its users' confirmed emails, signed
+  with the server's own key, and removes them when they're removed. Turning it off removes them all.
+- **Signing in:** the device sends the email to the relay. The relay finds the entry and passes
+  a sign-in request to that server. **The server** makes a single-use link that expires in
+  15 minutes and asks the relay to send it. The reply to the device is always the same ("If that
+  email has an account, a link is on its way"), so nobody can find out which emails are registered.
+- **Sending email:** Cloudflare Email Service, from a subdomain of mojolayers.com. Sending to
+  arbitrary addresses needs the Workers Paid plan.
+- **Limits:** rate limits per email and per IP address, so it can't be used to flood inboxes.
+- **If the relay is lost or down:** nothing on the servers depends on it. Network discovery, invite
+  links, QR pairing on the same network and "Use a server address" all still work, and servers
+  re-register their users when it comes back.
+
+### What the relay never has
+
+Passwords, profiles, watch history, readable emails or server addresses, or any list of servers.
+A server owner can leave email sign-in off and use only invites and the home network.
+
+## Security notes
+
+- Invite codes, pairing secrets and email links are single-use and expire.
+- An invite link can be limited to some libraries (as today), and later to a role (no admin, kids
+  profile only).
+- The relay can't sign anyone in. It only passes the request on; the server decides and makes the
+  link.
+- The landing page and the relay never see a server address in readable form.
+
+## Decided
+
+- No account directory. Servers keep their own users.
+- Cloudflare for the relay and for sending email; landing page on a subdomain of mojolayers.com.
+- If the relay is down, apps already signed in carry on as normal.
+- No Sign in with Apple or Google for now.
+- Apps can switch between servers.
+
+## Still to settle
+
+- The exact subdomain names for the landing page and the email sender.
+- Whether the Workers Paid plan is already on the Cloudflare account that sends the email.

@@ -147,12 +147,9 @@ private struct NativePlayer: UIViewControllerRepresentable {
             menus.append(UIMenu(title: "Chapters", image: UIImage(systemName: "list.bullet.rectangle"), children: actions))
         }
         if !subtitles.isEmpty || canFindSubtitles {
-            var actions: [UIMenuElement] = [UIAction(title: "Off", state: selectedSubtitle == nil ? .on : .off) { _ in onSubtitle(nil) }]
-            for (i, t) in subtitles.enumerated() {
-                actions.append(UIAction(title: t.displayName, state: selectedSubtitle == i ? .on : .off) { _ in onSubtitle(i) })
-            }
+            var actions: [UIMenuElement] = []
             if selectedSubtitle != nil {
-                // Subtitles out of step with the picture: move them.
+                // Subtitles out of step with the picture: move them (first, so they're right there after picking a track).
                 var timing: [UIMenuElement] = [
                     UIAction(title: "Show earlier", image: UIImage(systemName: "backward")) { _ in onNudge(-SubtitleTiming.step) },
                     UIAction(title: "Show later", image: UIImage(systemName: "forward")) { _ in onNudge(SubtitleTiming.step) },
@@ -161,6 +158,10 @@ private struct NativePlayer: UIViewControllerRepresentable {
                     timing.append(UIAction(title: "Reset timing", image: UIImage(systemName: "arrow.uturn.backward")) { _ in onNudge(0) })
                 }
                 actions.append(UIMenu(title: "Timing: \(SubtitleTiming.label(subtitleOffset))", options: .displayInline, children: timing))
+            }
+            actions.append(UIAction(title: "Off", state: selectedSubtitle == nil ? .on : .off) { _ in onSubtitle(nil) })
+            for (i, t) in subtitles.enumerated() {
+                actions.append(UIAction(title: t.displayName, state: selectedSubtitle == i ? .on : .off) { _ in onSubtitle(i) })
             }
             if canFindSubtitles {
                 actions.append(UIAction(title: "Find subtitles\u{2026}", image: UIImage(systemName: "magnifyingglass")) { _ in onFind() })

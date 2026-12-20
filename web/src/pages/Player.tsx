@@ -904,6 +904,15 @@ function PlayerInner({ id }: { id: string }) {
   };
   const burnSubs = tracks.filter((t) => t.type === 'subtitle' && session && isBurnIn(session, t));
   const subItems: MenuItem[] = [
+    // Timing first: right there after picking a track, not at the end of a long list.
+    ...(subIdx !== null && textSubs.some((t) => t.index === subIdx)
+      ? [
+          { key: 'timing', label: `Timing: ${timingLabel(subOffset)}`, section: true },
+          { key: 'sub-earlier', label: 'Show earlier', hint: `−${SUB_STEP_MS / 1000} s`, action: true, stay: true, onSelect: () => setSubOffset((o) => nudge(o, -SUB_STEP_MS)) },
+          { key: 'sub-later', label: 'Show later', hint: `+${SUB_STEP_MS / 1000} s`, action: true, stay: true, onSelect: () => setSubOffset((o) => nudge(o, SUB_STEP_MS)) },
+          ...(subOffset !== 0 ? [{ key: 'sub-reset', label: 'Reset timing', action: true, onSelect: () => setSubOffset(0) }] : []),
+        ]
+      : []),
     { key: 'off', label: 'Off', selected: subIdx === null, onSelect: () => { const had = burnedRef() !== null; setSubIdx(null); if (had) switchTo(audioIdx, null); } },
     ...textSubs.map((t) => ({
       key: String(t.index),
@@ -924,14 +933,6 @@ function PlayerInner({ id }: { id: string }) {
       key: `burn-${t.index}`, label: trackLabel(t), hint: 'BURN-IN', selected: t.index === subIdx,
       onSelect: () => { if (t.index !== subIdx) { setSubIdx(t.index); switchTo(audioIdx, t.index); } },
     })),
-    ...(subIdx !== null && textSubs.some((t) => t.index === subIdx)
-      ? [
-          { key: 'timing', label: `Timing: ${timingLabel(subOffset)}`, section: true },
-          { key: 'sub-earlier', label: 'Show earlier', hint: `−${SUB_STEP_MS / 1000} s`, action: true, stay: true, onSelect: () => setSubOffset((o) => nudge(o, -SUB_STEP_MS)) },
-          { key: 'sub-later', label: 'Show later', hint: `+${SUB_STEP_MS / 1000} s`, action: true, stay: true, onSelect: () => setSubOffset((o) => nudge(o, SUB_STEP_MS)) },
-          ...(subOffset !== 0 ? [{ key: 'sub-reset', label: 'Reset timing', action: true, onSelect: () => setSubOffset(0) }] : []),
-        ]
-      : []),
     ...(subsStatus.data?.enabled ? [{ key: 'find-subs', label: 'Find subtitles…', action: true, onSelect: () => setFindOpen(true) }] : []),
   ];
   const audioNote = <p className="menu-note">Changing the audio track restarts the stream at the current position.</p>;

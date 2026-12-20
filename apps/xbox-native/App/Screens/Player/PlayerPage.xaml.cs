@@ -820,9 +820,11 @@ namespace Tachyon.XboxNative.Player
                 var list = new List<MenuRow>();
                 if (engine == null) return list;
                 var choices = engine.SubtitleChoices();
+                // Timing first: right there after picking a track, not at the end of a long list.
+                var timing = choices.Any(c => c.Selected && c.Text != null);
+                if (timing) list.AddRange(MenuRows.TimingRows(engine.SubtitleOffsetMs));
                 for (var i = 0; i < choices.Count; i++)
-                    list.Add(new MenuRow { Id = "c:" + i.ToString(CultureInfo.InvariantCulture), Label = choices[i].Label, Selected = choices[i].Selected });
-                if (choices.Any(c => c.Selected && c.Text != null)) list.AddRange(MenuRows.TimingRows(engine.SubtitleOffsetMs));
+                    list.Add(new MenuRow { Id = "c:" + i.ToString(CultureInfo.InvariantCulture), Label = choices[i].Label, Selected = choices[i].Selected, Section = timing && i == 0 ? "Subtitles" : null });
                 if (subtitleSearchOn) list.Add(new MenuRow { Id = MenuRows.SubtitleFind, Label = "Find subtitles…", Section = "More" });
                 return list;
             }, async row =>

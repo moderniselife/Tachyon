@@ -37,6 +37,7 @@ namespace Tachyon.XboxNative.Player.Controls
             root.XYFocusKeyboardNavigation = XYFocusKeyboardNavigationMode.Enabled;
             root.Tapped += (s, e) => { if (ReferenceEquals(e.OriginalSource, root)) Close(); };
             root.KeyDown += OnKeyDown;
+            root.PreviewKeyDown += OnPreviewKeyDown;
             root.Loaded += (s, e) => GiveFocus();
 
             var grid = new Grid { RowSpacing = 16 };
@@ -117,6 +118,31 @@ namespace Tachyon.XboxNative.Player.Controls
             if (done) return;
             e.Handled = true;
             Close();
+        }
+
+        // The D-pad stays inside the panel: Up or Down at the first or last item (and Left or Right) stay put
+        // instead of moving focus to the player controls underneath, until Back closes the sheet.
+        void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+        {
+            FocusNavigationDirection dir;
+            switch (e.Key)
+            {
+                case VirtualKey.Up: case VirtualKey.GamepadDPadUp: case VirtualKey.GamepadLeftThumbstickUp: dir = FocusNavigationDirection.Up; break;
+                case VirtualKey.Down: case VirtualKey.GamepadDPadDown: case VirtualKey.GamepadLeftThumbstickDown: dir = FocusNavigationDirection.Down; break;
+                case VirtualKey.Left: case VirtualKey.GamepadDPadLeft: case VirtualKey.GamepadLeftThumbstickLeft: dir = FocusNavigationDirection.Left; break;
+                case VirtualKey.Right: case VirtualKey.GamepadDPadRight: case VirtualKey.GamepadLeftThumbstickRight: dir = FocusNavigationDirection.Right; break;
+                default: return;
+            }
+            if (e.OriginalSource is TextBox && (dir == FocusNavigationDirection.Left || dir == FocusNavigationDirection.Right)) return;
+            var next = FocusManager.FindNextFocusableElement(dir) as DependencyObject;
+            if (next == null || !IsInside(next)) e.Handled = true;
+        }
+
+        bool IsInside(DependencyObject element)
+        {
+            for (var d = element; d != null; d = Windows.UI.Xaml.Media.VisualTreeHelper.GetParent(d))
+                if (ReferenceEquals(d, root)) return true;
+            return false;
         }
 
         void OnKeyDown(object sender, KeyRoutedEventArgs e)

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Party } from '../api/party';
 import { partyLink } from '../api/party';
 import { IconPeople, IconShare } from '../components/Icons';
+import { isBackKey } from '../lib/focus';
 import { shareLink } from '../lib/shareLink';
 
 interface Props {
@@ -22,7 +23,18 @@ export function WatchTogether({ live = false, party, code, ended, start, leave }
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (open) panel.current?.querySelector<HTMLElement>('button')?.focus(); }, [open, code]);
+
+  // Back closes the panel (and nothing else); the arrow keys stay inside it (`data-focus-trap` scopes them).
+  const onPanelKey = (e: React.KeyboardEvent) => {
+    if (isBackKey(e)) {
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+      button.current?.focus();
+    }
+  };
 
   const begin = async () => {
     setBusy(true);
@@ -40,12 +52,12 @@ export function WatchTogether({ live = false, party, code, ended, start, leave }
 
   return (
     <>
-      <button type="button" className="pl-btn focusable" aria-label="Watch together" aria-expanded={open} aria-pressed={!!code} onClick={() => setOpen((x) => !x)}>
+      <button type="button" ref={button} className="pl-btn focusable" aria-label="Watch together" aria-expanded={open} aria-pressed={!!code} onClick={() => setOpen((x) => !x)}>
         <IconPeople size={22} />
         <span className="pl-btn-l">{code ? `Together${others.length ? ` · ${others.length + 1}` : ''}` : 'Watch together'}</span>
       </button>
       {open && (
-        <div className="pl-party" role="dialog" aria-label="Watch together" ref={panel}>
+        <div className="pl-party" role="dialog" aria-label="Watch together" ref={panel} data-focus-trap onKeyDown={onPanelKey}>
           {!code ? (
             <>
               <h2>Watch together</h2>

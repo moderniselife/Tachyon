@@ -42,7 +42,7 @@ fun FindSubtitlesPanel(vm: PlayerVm, session: PlaySession, positionMs: Long, onC
     val first = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
     Column(
-        Modifier.padding(24.dp).width(420.dp).heightIn(max = 340.dp).clip(RoundedCornerShape(16.dp)).background(TColors.Surface).padding(12.dp)
+        Modifier.padding(24.dp).width(420.dp).heightIn(max = 340.dp).clip(RoundedCornerShape(16.dp)).background(TColors.Surface).padding(12.dp).trapFocus()
             .pointerInput(Unit) { detectTapGestures { } },
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {

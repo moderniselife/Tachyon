@@ -62,7 +62,7 @@ public final class TachyonClient: @unchecked Sendable {
 
     // MARK: Transport
 
-    private func makeRequest(_ method: String, _ path: String, query: [String: String?], body: Data?) throws -> URLRequest {
+    private func makeRequest(_ method: String, _ path: String, query: [String: String?], body: Data?, headers: [String: String] = [:]) throws -> URLRequest {
         guard let url = url(path, query: query) else { throw ApiError.invalidServer }
         var req = URLRequest(url: url)
         req.httpMethod = method
@@ -70,6 +70,7 @@ public final class TachyonClient: @unchecked Sendable {
         // source can take longer than an ordinary request is allowed.
         req.timeoutInterval = path.hasSuffix("/play") ? 120 : 30
         req.setValue("application/json", forHTTPHeaderField: "Accept")
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
         if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         if let profileId { req.setValue(profileId, forHTTPHeaderField: "X-Tachyon-Profile") }
         // the time zone, so recommendations know what time of day it is here
@@ -82,8 +83,8 @@ public final class TachyonClient: @unchecked Sendable {
     }
 
     @discardableResult
-    func send(_ method: String, _ path: String, query: [String: String?] = [:], body: Data? = nil) async throws -> Data {
-        let req = try makeRequest(method, path, query: query, body: body)
+    func send(_ method: String, _ path: String, query: [String: String?] = [:], body: Data? = nil, headers: [String: String] = [:]) async throws -> Data {
+        let req = try makeRequest(method, path, query: query, body: body, headers: headers)
         let data: Data
         let response: URLResponse
         do {
@@ -112,8 +113,8 @@ public final class TachyonClient: @unchecked Sendable {
         try decode(try await send("GET", path, query: query))
     }
 
-    func post<T: Decodable>(_ path: String, body: some Encodable) async throws -> T {
-        try decode(try await send("POST", path, body: try JSONEncoder().encode(body)))
+    func post<T: Decodable>(_ path: String, body: some Encodable, headers: [String: String] = [:]) async throws -> T {
+        try decode(try await send("POST", path, body: try JSONEncoder().encode(body), headers: headers))
     }
 
     func decode<T: Decodable>(_ data: Data) throws -> T {

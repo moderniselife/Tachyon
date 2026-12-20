@@ -164,6 +164,8 @@ namespace Tachyon.Core
                 var own = baseOverride == null;
                 if (own && !string.IsNullOrEmpty(c.Token)) req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", c.Token);
                 if (own && !string.IsNullOrEmpty(c.ProfileId)) req.Headers.TryAddWithoutValidation("X-Tachyon-Profile", c.ProfileId);
+                // what the server calls this device (a phone asked to sign it in sees "Xbox", not nothing)
+                req.Headers.TryAddWithoutValidation("X-Tachyon-Client", "Xbox");
                 req.Headers.TryAddWithoutValidation("X-Tachyon-Tz-Offset", TzOffsetMinutes().ToString(System.Globalization.CultureInfo.InvariantCulture));
                 req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
                 if (method == HttpMethod.Post || method == HttpMethod.Put || method == PatchMethod)

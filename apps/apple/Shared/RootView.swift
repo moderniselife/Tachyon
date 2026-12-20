@@ -40,6 +40,12 @@ struct RootView: View {
         .sheet(item: $bindable.pendingPair) { link in
             PairLinkSheet(link: link)
         }
+        .sheet(item: $bindable.pendingEmailSignIn) { link in
+            EmailSignInSheet(link: link)
+                .environment(app)
+                .environment(\.accent, app.accentColor)
+                .preferredColorScheme(.dark)
+        }
         .sheet(item: $bindable.pendingInvite) { invite in
             JoinView(invite: invite)
                 .environment(app)

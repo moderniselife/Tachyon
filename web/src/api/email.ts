@@ -18,6 +18,7 @@ export const clearMyEmail = () => api.del<void>('/me/email');
 /** Public: does this server offer "Email me a sign-in link"? */
 export const emailSignInOn = () => api.get<{ enabled: boolean }>('/auth/email').then((r) => r.enabled, () => false);
 /** Public: always the same answer, whether or not the address has an account. */
-export const requestEmailLink = (email: string) => api.post<{ ok: boolean; message: string }>('/auth/email/link', { email });
+export const requestEmailLink = (email: string, pairCode?: string | null) =>
+  api.post<{ ok: boolean; message: string }>('/auth/email/link', pairCode ? { email, pairCode } : { email });
 export const confirmEmail = (token: string) => api.post<{ ok: boolean }>('/auth/email/confirm', { token });
 export const redeemEmailLink = (token: string, code?: string) => api.post<LoginResponse>('/auth/email/redeem', code ? { token, code } : { token });

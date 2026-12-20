@@ -32,6 +32,31 @@ namespace Tachyon.Core
             => GetAsync<PairPoll>("/auth/pair/" + Uri.EscapeDataString(code), new[] { new KeyValuePair<string, string>("secret", secret) }, baseUrl, null, ct);
     }
 
+    public partial class ApiClient
+    {
+        /// <summary>Does the server offer "Email me a sign-in link" (GET /auth/email)? False when it does not answer.</summary>
+        public async Task<bool> EmailEnabledAsync(string baseUrl)
+        {
+            try
+            {
+                var r = await GetAsync<Newtonsoft.Json.Linq.JObject>("/auth/email", baseOverride: baseUrl, timeout: ProbeTimeout).ConfigureAwait(false);
+                return r != null && (bool?)r["enabled"] == true;
+            }
+            catch (Exception) { return false; }
+        }
+
+        /// <summary>
+        /// Asks the server to mail a sign-in link. <paramref name="pairCode"/> is the code on this TV's screen: opening the link on
+        /// a phone then signs this TV in as well. The answer is the same whether or not the address has an account.
+        /// </summary>
+        public Task PostEmailLinkAsync(string baseUrl, string email, string pairCode, CancellationToken ct = default(CancellationToken))
+        {
+            var body = new Newtonsoft.Json.Linq.JObject { ["email"] = (email ?? "").Trim() };
+            if (!string.IsNullOrEmpty(pairCode)) body["pairCode"] = pairCode;
+            return PostAsync<Newtonsoft.Json.Linq.JObject>("/auth/email/link", body, ct, baseUrl);
+        }
+    }
+
     /// <summary>
     /// "Sign in with your phone" on the TV's sign-in screen: gets a code, shows it (QR code and letters), and asks every
     /// two seconds whether a phone said yes. The answer is a session the server made for this TV.

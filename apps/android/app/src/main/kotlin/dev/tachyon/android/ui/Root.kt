@@ -46,6 +46,7 @@ fun TachyonRoot(app: AppContainer) {
             val topInset = if (app.isTv) 0.dp else WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
             CompositionLocalProvider(LocalTopInset provides topInset) {
             Box(Modifier.fillMaxSize().safeDrawingPaddingIfPhone()) {
+                EmailSignInRunner(app)
                 val invite = dev.tachyon.android.data.PendingInvite.invite
                 when {
                     s == null -> Spinner()

@@ -1,0 +1,43 @@
+<!doctype html>
+<!--
+  Tachyon's Chromecast receiver (a Google Cast Web Receiver, CAF v3). The Chromecast loads this
+  page when a Tachyon app casts to it, once the admin has registered it in the Google Cast SDK
+  Developer Console and saved the app ID in Admin > Settings > Chromecast receiver app ID.
+  Senders send the same messages they send to the Default Media Receiver, so this page only adds
+  Tachyon's look and what Tachyon's streams need (fMP4 HLS, subtitle style).
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Tachyon</title>
+  <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
+  <style>
+    @font-face { font-family: 'Geist'; src: url('geist.woff2') format('woff2'); font-weight: 100 900; font-display: block; }
+    html, body { margin: 0; height: 100%; background: #0B0C10; color: #F2F3F5; font-family: 'Geist', 'Google Sans', Roboto, sans-serif; overflow: hidden; }
+    cast-media-player {
+      --background-color: #0B0C10;
+      --font-family: 'Geist', 'Google Sans', Roboto, sans-serif;
+      --progress-color: #F2F3F5;
+      --theme-hue: 230;
+      --splash-image: url('logo.svg');
+      --splash-size: 320px;
+      --logo-image: url('logo.svg');
+      --watermark-image: none;
+    }
+    /* Waiting for something to play: the wordmark and what's coming, quiet and centred. */
+    #idle { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px;
+      background: radial-gradient(120% 80% at 50% 0%, #161927 0%, #0B0C10 60%); transition: opacity 0.6s ease; z-index: 2; }
+    #idle img { width: 360px; height: auto; }
+    #idle p { margin: 0; font-size: 26px; color: rgba(242, 243, 245, 0.68); letter-spacing: -0.01em; }
+    body.playing #idle { opacity: 0; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <div id="idle" aria-hidden="true">
+    <img src="logo.svg" alt="">
+    <p id="idle-text">Ready to play</p>
+  </div>
+  <cast-media-player></cast-media-player>
+  <script src="receiver.js"></script>
+</body>
+</html>

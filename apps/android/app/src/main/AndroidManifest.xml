@@ -50,6 +50,7 @@
                 <data android:scheme="tachyon" android:host="live" />
                 <data android:scheme="tachyon" android:host="join" />
                 <data android:scheme="tachyon" android:host="pair" />
+                <data android:scheme="tachyon" android:host="signin" />
             </intent-filter>
             <!-- Invite links as Android App Links: https://<landing host>/join#s=..&c=..&n=.. (the host is InviteLink.LANDING_HOST;
                  verified through the landing page's .well-known/assetlinks.json) -->

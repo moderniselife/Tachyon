@@ -70,6 +70,7 @@ class MainActivity : ComponentActivity(), PipHost {
     private fun takeLink(intent: Intent?) {
         if (intent?.action != Intent.ACTION_VIEW) return
         InviteLink.parse(intent.dataString)?.let { PendingInvite.invite = it; return }
+        if (intent.dataString?.startsWith("tachyon://signin", ignoreCase = true) == true) { dev.tachyon.android.data.EmailSignInLink.parse(intent.dataString)?.let { dev.tachyon.android.data.PendingEmailSignIn.link = it }; return }
         if (intent.dataString?.startsWith("tachyon://pair", ignoreCase = true) == true) { PairLink.parse(intent.dataString)?.let { PendingPair.link = it }; return }
         DeepLink.parse(intent.dataString)?.let { PendingLink.link = it }
     }

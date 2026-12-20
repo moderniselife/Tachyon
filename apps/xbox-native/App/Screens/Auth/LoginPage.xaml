@@ -30,6 +30,15 @@
                         <Button x:Name="SubmitButton" Content="Sign in" Style="{StaticResource PrimaryButtonStyle}" Click="OnSubmit" />
                         <Button Content="Change server" Click="OnChangeServer" />
                     </StackPanel>
+                    <StackPanel x:Name="EmailPanel" Visibility="Collapsed" Spacing="8" Margin="0,12,0,0">
+                        <Button x:Name="EmailOpen" Content="Email me a sign-in link" Click="OnEmailOpen" />
+                        <StackPanel x:Name="EmailForm" Visibility="Collapsed" Spacing="8">
+                            <TextBlock Text="We email you a link that works once, for 15 minutes. Open it on your phone and this TV signs in." FontSize="16" Foreground="#ADF2F3F5" TextWrapping="Wrap" />
+                            <TextBox x:Name="EmailBox" PlaceholderText="Email" FontSize="24" IsSpellCheckEnabled="False" InputScope="EmailSmtpAddress" KeyDown="OnEmailKeyDown" />
+                            <TextBlock x:Name="EmailNote" FontSize="16" Foreground="#ADF2F3F5" TextWrapping="Wrap" />
+                            <Button x:Name="EmailSend" Content="Send the link" Style="{StaticResource PrimaryButtonStyle}" Click="OnEmailSend" />
+                        </StackPanel>
+                    </StackPanel>
                     <StackPanel x:Name="PairPanel" Visibility="Collapsed" Spacing="8" HorizontalAlignment="Center" Margin="0,12,0,0">
                         <TextBlock Text="Or sign in with your phone" FontSize="18" Foreground="#ADF2F3F5" HorizontalAlignment="Center" />
                         <Border Background="White" CornerRadius="12" Padding="10" Width="200" Height="200" HorizontalAlignment="Center">

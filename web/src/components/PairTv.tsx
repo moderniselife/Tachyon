@@ -6,11 +6,13 @@ import { QrCode } from './QrCode';
 
 /** "Sign in with your phone" on the sign-in screen: a QR code and a short code. A phone that is already
  *  signed in scans it (or types the code) and says yes; this device then gets a session of its own. */
-export function PairTv({ onDone }: { onDone: (profiles: number) => void }) {
+export function PairTv({ onDone, onCode }: { onDone: (profiles: number) => void; onCode?: (code: string | null) => void }) {
   const { adoptLogin } = useAuth();
   const [open, setOpen] = useState(false);
   const [pair, setPair] = useState<PairStart | null>(null);
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => { onCode?.(open && pair ? pair.code : null); }, [open, pair, onCode]);
 
   const begin = useCallback(() => {
     setFailed(false);

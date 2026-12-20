@@ -632,9 +632,47 @@ final class AppModel {
     func open(url: URL) {
         if let invite = InviteLink.parse(url.absoluteString) { pendingInvite = invite; return }
         if url.absoluteString.lowercased().hasPrefix("tachyon://pair"), let pair = PairLink.parse(url.absoluteString) { pendingPair = pair; return }
+        if url.absoluteString.lowercased().hasPrefix("tachyon://signin"), let link = EmailSignInLink.parse(url.absoluteString) { pendingEmailSignIn = link; return }
         guard let link = TopShelfLink(url: url) else { return }
         pendingLink = link
     }
+
+    /// A sign-in link from an email (`tachyon://signin?...`): a sheet uses it and signs in.
+    var pendingEmailSignIn: EmailSignInLink?
+
+    /// The answer `signIn(byEmailLink:)` gives when the account has two-step sign-in and the code is still missing.
+    static let emailNeedsCode = "two_factor_required"
+
+    /// Uses a sign-in link on its server (leaving whatever this device was signed in to). Returns an error message, nil when signed in.
+    func signIn(byEmailLink link: EmailSignInLink, code: String?) async -> String? {
+        guard let url = ServerAddress.normalize(link.server) else { return ApiError.invalidServer.message }
+        let c = TachyonClient(baseURL: url)
+        do {
+            let resp = try await c.emailRedeem(token: link.token, code: code)
+            leaveServer()
+            client = c
+            settings.serverURL = url.absoluteString
+            serversRevision += 1
+            serverText = url.absoluteString
+            needsTwoFactorCode = false
+            apply(resp, keepToken: false)
+            pendingEmailSignIn = nil
+            return nil
+        } catch let e as ApiError where e.code == "two_factor_required" {
+            return Self.emailNeedsCode
+        } catch let e as ApiError where e.status == 401 {
+            return "This link has already been used or has expired. Ask for a new one."
+        } catch let e as ApiError where e.status == 429 {
+            return "Too many attempts. Wait a few minutes and try again."
+        } catch let e as ApiError {
+            return e.message
+        } catch {
+            return "Couldn't reach \(url.host ?? url.absoluteString). Check the connection and try again."
+        }
+    }
+
+    /// The code a TV is showing on its sign-in screen, so an emailed link can sign the TV in as well.
+    var tvPairCode: String?
 
     /// A TV's QR code read by the phone's camera (`tachyon://pair?...`): a sheet asks, then signs the TV in.
     var pendingPair: PairLink?

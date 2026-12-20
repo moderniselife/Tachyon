@@ -99,6 +99,11 @@ struct PlayerScreen: View {
                 Task { await controller.retry(app: app, fallbackTitleId: titleId, queue: queue, fileId: fileId) }
             }
         }
+        .onChange(of: controlsVisible) { _, shown in PlaybackDiagnostics.shared.controls(shown) }
+        .onChange(of: pip.isActive) { _, on in
+            PlaybackDiagnostics.shared.pipActive = on
+            PlaybackDiagnostics.shared.pip(on ? "pip-start" : "pip-end")
+        }
         .onChange(of: controller.isPlaying) { _, playing in
             if playing { scheduleHide() } else { showControls() }
         }
@@ -700,6 +705,7 @@ final class PiPHolder: NSObject, AVPictureInPictureControllerDelegate {
         // the old one first, or it lingers, still set to start Picture in Picture on its own.
         if controller != nil { detach() }
         guard let c = AVPictureInPictureController(playerLayer: layer) else { return }
+        PlaybackDiagnostics.shared.pip("pip-attach")
         c.delegate = self
         #if os(iOS)
         c.canStartPictureInPictureAutomaticallyFromInline = true
@@ -719,6 +725,7 @@ final class PiPHolder: NSObject, AVPictureInPictureControllerDelegate {
     /// not start on its own for a player with no picture, so it lets go of the layer.
     func detach() {
         guard let c = controller else { return }
+        PlaybackDiagnostics.shared.pip("pip-detach")
         #if os(iOS)
         c.canStartPictureInPictureAutomaticallyFromInline = false
         #endif

@@ -6,6 +6,7 @@ struct TachyonTVApp: App {
 
     init() {
         FontRegistrar.registerBundled()
+        PlaybackDiagnostics.shared.start()
         _model = State(initialValue: AppModel())
     }
 

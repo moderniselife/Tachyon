@@ -87,6 +87,22 @@ namespace Tachyon.XboxNative.SignIn
             DefaultRow.Children.Add(DefaultButton("Ask who's watching", def == null, null));
             foreach (var p in settings.Profiles) DefaultRow.Children.Add(DefaultButton("Always " + p.Name, def == p.Id, p.Id));
 
+            // Edit profile: pick one to rename
+            RenameRow.Children.Clear();
+            RenameSection.Visibility = settings.Profiles.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            foreach (var p in settings.Profiles)
+            {
+                var target = p;
+                var b = new Button { Content = p.Name, FontSize = 20, MinHeight = 48, Padding = new Thickness(24, 0, 24, 0), Style = (Style)Application.Current.Resources["TButtonStyle"] };
+                b.Click += async (s, e) =>
+                {
+                    var name = await RenameProfileDialog.AskAsync(target);
+                    if (name != null) await profiles.RenameAsync(target.Id, name);
+                    BuildPicker();
+                };
+                RenameRow.Children.Add(b);
+            }
+
             var message = pin.Error ?? profiles.Error;
             PickerError.Text = message ?? "";
             PickerError.Visibility = message == null ? Visibility.Collapsed : Visibility.Visible;

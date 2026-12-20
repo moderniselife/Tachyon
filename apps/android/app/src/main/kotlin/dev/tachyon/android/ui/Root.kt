@@ -379,6 +379,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                         putPin = { id, pin, current -> app.api.setProfilePin(id, pin, current) },
                         putRating = { id, rating -> app.api.setProfileRating(id, rating) },
                         refresh = { app.store.refreshAccount(app.api.me()) },
+                        putName = { id, name -> app.api.renameProfile(id, name) },
                     )
                 })
                 val plex: PlexVm = viewModel(key = "plex-${settings.profileId}", factory = VmFactory { PlexVm(app) })

@@ -23,6 +23,7 @@ class ProfileAdminVm(
     private val putPin: suspend (profileId: String, pin: String?, currentPin: String?) -> Unit,
     private val putRating: suspend (profileId: String, maxRating: String?) -> Unit,
     private val refresh: suspend () -> Unit,
+    private val putName: suspend (profileId: String, name: String) -> Unit = { _, _ -> },
 ) : ViewModel() {
     var target by mutableStateOf<Profile?>(null); private set
     var action by mutableStateOf(PinAction.Set); private set
@@ -32,6 +33,8 @@ class ProfileAdminVm(
     var message by mutableStateOf<String?>(null); private set
     var busy by mutableStateOf(false); private set
     var ratingTarget by mutableStateOf<Profile?>(null); private set
+    var renameTarget by mutableStateOf<Profile?>(null); private set
+    var renameText by mutableStateOf(""); private set
 
     private var currentPin: String? = null
     private var newPin = ""
@@ -143,6 +146,38 @@ class ProfileAdminVm(
     }
 
     fun dismissRating() { ratingTarget = null }
+
+    /** Edit profile: rename one of the account's profiles. Only the profile's name changes. */
+    fun startRename(p: Profile) { renameTarget = p; renameText = p.name; error = null; message = null }
+
+    fun editRename(text: String) { renameText = text.take(40) }
+
+    val canRename: Boolean get() = !busy && renameTarget != null && renameText.trim().let { it.isNotEmpty() && it != renameTarget?.name }
+
+    fun saveRename() {
+        val p = renameTarget ?: return
+        val name = renameText.trim()
+        if (!canRename) return
+        viewModelScope.launch {
+            busy = true; error = null; message = null
+            try {
+                putName(p.id, name)
+                message = "Renamed to $name"
+                renameTarget = null
+                runCatching { refresh() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                renameTarget = null
+                error = if (e.status == 403 || e.status == 409) e.message else friendly(e)
+            } catch (e: Exception) {
+                renameTarget = null
+                error = friendly(e)
+            } finally { busy = false }
+        }
+    }
+
+    fun dismissRename() { renameTarget = null }
 
     companion object {
         const val MIN_LEN = 4

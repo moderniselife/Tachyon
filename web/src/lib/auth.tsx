@@ -20,6 +20,8 @@ interface Auth {
   /** Adds a profile to the account and switches to it. */
   addProfile: (name: string, maxRating?: string | null) => Promise<void>;
   setProfileRating: (id: string, maxRating: string | null) => Promise<void>;
+  /** Renames one of the account's profiles (never the sign-in name). */
+  renameProfile: (id: string, name: string) => Promise<void>;
   /** The account's profiles have been fetched since the app opened (the default may have changed elsewhere). */
   profilesFresh: boolean;
   /** Opened in the default profile this app start. */
@@ -169,6 +171,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setProfiles(res.profiles);
   }, []);
 
+  const renameProfile = useCallback(async (id: string, name: string) => {
+    const res = await api.patch<LoginResponse>(`/profiles/${encodeURIComponent(id)}`, { name: name.trim() });
+    writeJson(PROFILES_KEY, res.profiles);
+    setProfiles(res.profiles);
+  }, []);
+
   const setDefaultProfile = useCallback(async (id: string | null) => {
     const current = profiles.find((p) => p.isDefault);
     const target = id ?? current?.id;
@@ -194,8 +202,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const profile = profiles.find((p) => p.id === (profileId ?? profiles[0]?.id)) ?? null;
   const value = useMemo(
-    () => ({ token, user, profiles, profileId, profile, login, setup, logout, selectProfile, addProfile, setProfileRating, setDefaultProfile, profilesFresh, startDone }),
-    [token, user, profiles, profileId, profile, login, setup, logout, selectProfile, addProfile, setProfileRating, setDefaultProfile, profilesFresh, startDone],
+    () => ({ token, user, profiles, profileId, profile, login, setup, logout, selectProfile, addProfile, setProfileRating, renameProfile, setDefaultProfile, profilesFresh, startDone }),
+    [token, user, profiles, profileId, profile, login, setup, logout, selectProfile, addProfile, setProfileRating, renameProfile, setDefaultProfile, profilesFresh, startDone],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

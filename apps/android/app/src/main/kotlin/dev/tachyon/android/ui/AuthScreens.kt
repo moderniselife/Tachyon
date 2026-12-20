@@ -205,6 +205,14 @@ fun ProfileGate(app: dev.tachyon.android.AppContainer, settings: Settings, onCan
                     .onFailure { addError = it.message ?: "Couldn't save that." }
             }
         },
+        onRename = { p, name ->
+            scope.launch {
+                addError = null
+                runCatching { app.api.renameProfile(p.id, name.trim()) }
+                    .onSuccess { res -> app.store.refreshAccount(res) }
+                    .onFailure { addError = it.message ?: "Couldn't rename the profile." }
+            }
+        },
         onAdd = { name, rating ->
             scope.launch {
                 addError = null
@@ -220,9 +228,25 @@ fun ProfileGate(app: dev.tachyon.android.AppContainer, settings: Settings, onCan
 }
 
 @Composable
-fun ProfilePicker(settings: Settings, onPick: (Profile) -> Unit, onCancel: (() -> Unit)? = null, error: String? = null, busy: Boolean = false, onAdd: ((String, String?) -> Unit)? = null, onDefault: ((String?) -> Unit)? = null) {
+fun ProfilePicker(settings: Settings, onPick: (Profile) -> Unit, onCancel: (() -> Unit)? = null, error: String? = null, busy: Boolean = false, onAdd: ((String, String?) -> Unit)? = null, onDefault: ((String?) -> Unit)? = null, onRename: ((Profile, String) -> Unit)? = null) {
     val tv = LocalIsTv.current
     var adding by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf<Profile?>(null) }
+    var renameText by remember { mutableStateOf("") }
+    renaming?.let { target ->
+        TDialog("Edit profile", onDismiss = { renaming = null }) {
+            Text("Only the profile's name changes, not how you sign in.", color = TColors.Muted, fontSize = 13.sp)
+            TTextField(
+                renameText, { renameText = it.take(40) }, "Name",
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { if (renameText.isNotBlank()) { renaming = null; onRename?.invoke(target, renameText) } }),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TButton("Save", { renaming = null; onRename?.invoke(target, renameText) }, primary = true, enabled = renameText.isNotBlank() && renameText.trim() != target.name)
+                TButton("Cancel", { renaming = null })
+            }
+        }
+    }
     var newName by remember { mutableStateOf("") }
     var rating by remember { mutableStateOf<String?>(null) }
     if (adding && onAdd != null) {
@@ -287,6 +311,15 @@ fun ProfilePicker(settings: Settings, onPick: (Profile) -> Unit, onCancel: (() -
                             Text("+", fontSize = 34.sp, fontWeight = FontWeight.Light, color = TColors.Text)
                         }
                         Text("Add profile", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = TColors.Ink2)
+                    }
+                }
+            }
+            if (onRename != null && settings.profiles.isNotEmpty()) {
+                Text("Edit profile", color = TColors.Ink2, fontSize = 13.sp)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 32.dp)) {
+                    items(settings.profiles.size) { i ->
+                        val p = settings.profiles[i]
+                        TButton(p.name, { renameText = p.name; renaming = p }, enabled = !busy)
                     }
                 }
             }

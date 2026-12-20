@@ -371,6 +371,19 @@ final class AppModel {
         }
     }
 
+    /// Renames a profile of the account (not the sign-in name). Returns an error message, or nil.
+    func renameProfile(_ id: String, to name: String) async -> String? {
+        guard let client else { return "Not connected to a server." }
+        do {
+            let resp = try await client.renameProfile(id: id, name: name.trimmingCharacters(in: .whitespacesAndNewlines))
+            profiles = resp.profiles
+            if let p = profile, let fresh = resp.profiles.first(where: { $0.id == p.id }) { profile = fresh }
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     /// Makes a profile the one every app on the account opens in (`nil`: not any more). Returns an error message, or nil.
     func setDefaultProfile(_ id: String?) async -> String? {
         guard let client else { return "Not connected to a server." }

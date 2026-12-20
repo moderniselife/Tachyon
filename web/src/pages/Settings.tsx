@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useAiStatus, usePreferences, useSetAutoSubtitles, useSetNoKids, useSetSubtitleLanguage } from '../api/ai';
 import { useSubtitlesStatus } from '../api/subtitles';
 import { IconBack, IconCheck } from '../components/Icons';
+import { RenameProfile } from '../components/RenameProfile';
 import { ASK_PROFILE_KEY, askProfileOnStart, useAuth } from '../lib/auth';
 import { ACCENTS, useSettings, type TvSetting } from '../lib/settings';
 import { writeStore } from '../lib/storage';
@@ -67,6 +68,8 @@ function AskProfileSection() {
         </select>
       </label>
       <p className="set-note">"Open as" is for every app on this account; the other two are for this browser. Switch profile from My Stuff any time.</p>
+      <h3 className="set-h3">Edit profile</h3>
+      <RenameProfile />
       <h3 className="set-h3">Who each profile is for</h3>
       {profiles.map((p) => (
         <label key={p.id} className="set-field" htmlFor={`set-aud-${p.id}`}>

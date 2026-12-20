@@ -1204,6 +1204,9 @@ to the catalog through the ingester (library "Recordings", kind shows, created w
   `403 pin_required`. A wrong PIN is `403` after a one-second delay.
 - `PUT /profiles/{id}/pin` `{pin: "1234" | null, currentPin?}`: 4–8 digits. Changing or clearing an
   existing PIN needs `currentPin`, unless the caller is an admin on an unrestricted profile.
+- `PATCH /profiles/{id}` `{name}`: renames one of your own account's profiles (1 to 40 characters, trimmed,
+  no two of an account alike). Only the profile's name changes, never the account's sign-in name. A profile
+  with a rating limit can rename only itself. Answers like `/auth/me`.
 - `PUT /profiles/{id}/rating` `{maxRating: "PG" | null}`: only from an unrestricted profile (a limited
   profile is treated as the child, even on an admin account); admins may set any account's profiles.
 - The limit is the stricter of the user's `permissions.maxRating` and the profile's. A title's rating is

@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { PosterWall } from '../components/PosterWall';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Logo } from '../components/Icons';
+import { RenameProfile } from '../components/RenameProfile';
 import { markProfilePicked, useAuth } from '../lib/auth';
 import { useSpatialNav } from '../lib/useSpatialNav';
 import { useSettings } from '../lib/settings';
@@ -160,6 +161,12 @@ export default function Profiles() {
             {error && <p className="auth-error" role="alert">{error}</p>}
             {profiles.length === 0 && <p className="auth-sub">{user ? `Signed in as ${user.name}.` : ''} No profiles on this account.</p>}
             {profile && <button type="button" className="btn focusable" onClick={done}>Continue as {profile.name}</button>}
+            {profiles.length > 0 && (
+              <details className="profile-edit">
+                <summary className="focusable">Edit profile</summary>
+                <RenameProfile />
+              </details>
+            )}
             {profiles.length > 1 && !profile?.maxRating && (
               <label className="profile-opens" htmlFor="pp-opens">
                 <span>When Tachyon opens</span>

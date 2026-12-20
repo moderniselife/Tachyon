@@ -14,6 +14,10 @@
                 <TextBlock Text="When Tachyon opens" FontSize="18" Foreground="#ADF2F3F5" HorizontalAlignment="Center" />
                 <StackPanel x:Name="DefaultRow" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" />
             </StackPanel>
+            <StackPanel x:Name="RenameSection" Spacing="10" HorizontalAlignment="Center">
+                <TextBlock Text="Edit profile" FontSize="18" Foreground="#ADF2F3F5" HorizontalAlignment="Center" />
+                <StackPanel x:Name="RenameRow" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" />
+            </StackPanel>
             <TextBlock x:Name="PickerError" Visibility="Collapsed" FontSize="18" Foreground="#FFFF8A80" HorizontalAlignment="Center" TextWrapping="Wrap" MaxWidth="700" />
             <Button x:Name="CancelButton" Content="Cancel" HorizontalAlignment="Center" Visibility="Collapsed" Click="OnCancelSwitch" />
         </StackPanel>

@@ -430,6 +430,7 @@ struct ProfilePickerView: View {
     @State private var adding = false
     @State private var newName = ""
     @State private var addError: String?
+    @State private var renaming: Profile?
 
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: Metrics.pick(110, tv: 220)), spacing: Metrics.pick(20, tv: 48))]
@@ -485,8 +486,9 @@ struct ProfilePickerView: View {
                         }
                         .buttonStyle(FocusRingStyle(radius: Metrics.pick(16, tv: 30)))
                         .accessibilityLabel((p.needsPin ? "Profile \(p.name), PIN protected" : "Profile \(p.name)") + (p.isDefault == true ? ", opens first" : ""))
-                        // press and hold: make it the profile Tachyon opens in
+                        // press and hold: rename it, or make it the profile Tachyon opens in
                         .contextMenu {
+                            Button { renaming = p } label: { Label("Edit profile", systemImage: "pencil") }
                             if p.isDefault == true {
                                 Button { Task { addError = await app.setDefaultProfile(nil) } } label: {
                                     Label("Ask who's watching instead", systemImage: "person.2")
@@ -519,6 +521,14 @@ struct ProfilePickerView: View {
                 if let addError {
                     Text(addError).bodyText(Metrics.pick(14, tv: 22)).foregroundStyle(.orange).multilineTextAlignment(.center)
                 }
+                if !app.profiles.isEmpty {
+                    Menu {
+                        ForEach(app.profiles) { p in Button(p.name) { renaming = p } }
+                    } label: {
+                        Label("Edit profile", systemImage: "pencil")
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+                }
                 if app.profiles.count > 1 {
                     Menu {
                         Button("Ask who's watching") { Task { addError = await app.setDefaultProfile(nil) } }
@@ -538,6 +548,9 @@ struct ProfilePickerView: View {
             .padding(Metrics.pick(24, tv: 60))
         }
         .background(Palette.bg)
+        .sheet(item: $renaming) { p in
+            RenameProfileSheet(profile: p) { name in await app.renameProfile(p.id, to: name) }
+        }
         .sheet(isPresented: $adding) {
             NewProfileSheet { name, rating in
                 addError = await app.addProfile(named: name, maxRating: rating)
@@ -629,6 +642,69 @@ struct NewProfileSheet: View {
         .background(Palette.night.ignoresSafeArea())
         #if os(iOS)
         .presentationDetents([.large])
+        #endif
+    }
+}
+
+/// Edit profile: its name. The first profile starts out named after the sign-in name; changing it
+/// here never changes how the account signs in.
+struct RenameProfileSheet: View {
+    let profile: Profile
+    let rename: (String) async -> String?
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @State private var busy = false
+    @State private var error: String?
+
+    init(profile: Profile, rename: @escaping (String) async -> String?) {
+        self.profile = profile
+        self.rename = rename
+        _name = State(initialValue: profile.name)
+    }
+
+    private var changed: Bool {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !n.isEmpty && n != profile.name
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Metrics.pick(18, tv: 32)) {
+                Text("Edit profile").display(Metrics.pick(26, tv: 44), weight: 600)
+                    .foregroundStyle(Palette.text)
+                Text("Only the profile's name changes, not how you sign in.")
+                    .bodyText(Metrics.pick(14, tv: 24), style: .subheadline).foregroundStyle(Palette.ink2)
+                TextField("Name", text: $name)
+                    .textContentType(.name)
+                    .bodyText(Metrics.pick(17, tv: 28))
+                    #if !os(tvOS)
+                    .padding(.horizontal, 14).frame(minHeight: 48)
+                    .background(Palette.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    #endif
+                if let error {
+                    Text(error).bodyText(Metrics.pick(14, tv: 22)).foregroundStyle(.orange)
+                }
+                HStack(spacing: 12) {
+                    Button("Cancel") { dismiss() }.buttonStyle(SecondaryButtonStyle())
+                    Button(busy ? "Saving…" : "Save") {
+                        busy = true
+                        Task {
+                            error = await rename(name)
+                            busy = false
+                            if error == nil { dismiss() }
+                        }
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(busy || !changed)
+                }
+            }
+            .padding(Metrics.pick(24, tv: 60))
+            .frame(maxWidth: Metrics.isTV ? 900 : 520)
+            .frame(maxWidth: .infinity)
+        }
+        .background(Palette.night.ignoresSafeArea())
+        #if os(iOS)
+        .presentationDetents([.medium])
         #endif
     }
 }

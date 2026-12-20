@@ -4,7 +4,7 @@
 //! hidden from limited profiles (it may be anything).
 
 use axum::extract::{Path, State};
-use axum::routing::{post, put};
+use axum::routing::{patch, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use sqlx::PgPool;
@@ -28,6 +28,7 @@ pub(crate) fn router() -> Router<ApiState> {
     Router::new()
         .route("/auth/profile", post(switch_profile))
         .route("/profiles", post(add_profile))
+        .route("/profiles/:id", patch(rename_own_profile))
         .route("/profiles/:id/pin", put(set_pin))
         .route("/profiles/:id/rating", put(set_rating))
         .route("/profiles/:id/default", put(set_default))
@@ -106,6 +107,55 @@ async fn add_profile(
             profiles,
         }),
     ))
+}
+
+#[derive(Deserialize)]
+struct RenameBody {
+    name: String,
+}
+
+/// `PATCH /profiles/{id}` `{ "name": "Mum" }`: rename a profile of your own account (the first one
+/// is named after the account's sign-in name until someone does). Only the profile's name changes:
+/// never the account's sign-in name. A rating-limited profile can rename itself but not the others.
+/// Answers like `/auth/me`.
+async fn rename_own_profile(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+    Json(b): Json<RenameBody>,
+) -> Result<Json<LoginResponse>, ApiError> {
+    let pool = state.catalog.pool();
+    let id: i64 = id
+        .parse()
+        .map_err(|_| ApiError::not_found("no such profile"))?;
+    if !state.q().profile_belongs(id, a.user).await? {
+        return Err(ApiError::not_found("no such profile"));
+    }
+    let name = b.name.trim();
+    if name.is_empty() || name.chars().count() > 40 {
+        return Err(ApiError::bad_request(
+            "A profile needs a name (40 characters at most).",
+        ));
+    }
+    if id != a.profile.0 {
+        let perms = crate::admin_queries::permissions_of(pool, a.user)
+            .await?
+            .unwrap_or_default();
+        if limit_for(pool, &perms, a.profile.0).await?.is_some() {
+            return Err(ApiError::forbidden(
+                "Profiles with a rating limit can only rename themselves.",
+            ));
+        }
+    }
+    if !crate::admin_queries::rename_profile(pool, id, name).await? {
+        return Err(ApiError::not_found("no such profile"));
+    }
+    let (user, profiles) = state.q().user_with_profiles(a.user).await?;
+    Ok(Json(LoginResponse {
+        token: a.token,
+        user,
+        profiles,
+    }))
 }
 
 #[derive(Deserialize)]

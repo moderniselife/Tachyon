@@ -20,6 +20,17 @@ describe('pickNext', () => {
     expect(pickNext(grid[2], 'right', grid.filter((_, i) => i !== 2))).toBe(-1);
     expect(pickNext(grid[0], 'up', grid.slice(1))).toBe(-1);
   });
+  it('keeps Left and Right inside the row: no jumping to the corner above', () => {
+    const lastPoster = box(1700, 600, 110, 160);
+    const profileIcon = box(1800, 20, 60, 60);
+    const firstPoster = box(40, 600, 110, 160);
+    const logo = box(20, 20, 120, 60);
+    expect(pickNext(lastPoster, 'right', [profileIcon, box(1580, 600, 110, 160)])).toBe(-1);
+    expect(pickNext(firstPoster, 'left', [logo, box(170, 600, 110, 160)])).toBe(-1);
+  });
+  it('still moves sideways to a neighbour that only partly shares the row', () => {
+    expect(pickNext(box(0, 0, 100, 100), 'right', [box(150, 70, 100, 100)])).toBe(0);
+  });
   it('prefers the nearest overlapping candidate over a far diagonal one', () => {
     const from = box(0, 0, 100, 100);
     const near = box(150, 10, 100, 80);

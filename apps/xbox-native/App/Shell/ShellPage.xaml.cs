@@ -27,6 +27,8 @@ namespace Tachyon.XboxNative.Shell
         {
             public string Route;
             public object Parameter;
+            /// <summary>What had the cursor when something was opened over this page; Back puts it there again.</summary>
+            public FocusMark Focus;
             public NavTarget Target => new NavTarget(Route, Parameter as string);
         }
 
@@ -78,7 +80,11 @@ namespace Tachyon.XboxNative.Shell
         {
             if (route == null) return;
             if (current != null && current.Route == route && Equals(current.Parameter, parameter)) return;
-            if (current != null) back.Add(current);
+            if (current != null)
+            {
+                current.Focus = PageFocus.Capture(ContentFrame.Content as DependencyObject);
+                back.Add(current);
+            }
             Show(route, parameter);
         }
 
@@ -111,6 +117,7 @@ namespace Tachyon.XboxNative.Shell
                 back.RemoveAt(back.Count - 1);
                 SetCurrent(previous);
                 ContentFrame.GoBack();
+                PageFocus.RestoreSoon(ContentFrame, previous.Focus);
                 return true;
             }
             if (current != null && current.Route != RouteTable.Home && router.PageFor(RouteTable.Home) != null)

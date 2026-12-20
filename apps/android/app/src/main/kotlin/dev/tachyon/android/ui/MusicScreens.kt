@@ -51,7 +51,7 @@ fun AlbumTile(a: AlbumCard, onClick: () -> Unit) {
     val tv = LocalIsTv.current
     val size = if (tv) 130.dp else 150.dp
     Column(Modifier.width(size), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        ArtBox(a.art, a.title, ArtKind.Poster, Modifier.size(size).tvClickable(12f, tv, onClick), titleSize = 14)
+        ArtBox(a.art, a.title, ArtKind.Poster, Modifier.size(size).rememberFocus(focusKey("album", a.id)).tvClickable(12f, tv, onClick), titleSize = 14)
         Text(a.title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(listOfNotNull(a.artist.takeIf { it.isNotBlank() }, a.year?.toString()).joinToString(" · "), color = TColors.Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -69,7 +69,7 @@ fun MusicScreen(albums: PagedListVm<AlbumCard>, artists: PagedListVm<ArtistCard>
     val cell = if (tv) 130.dp else 150.dp
     LazyVerticalGrid(
         state = if (tab == 0) albumsState else artistsState,
-        columns = GridCells.Adaptive(cell), modifier = Modifier.fillMaxSize(),
+        columns = GridCells.Adaptive(cell), modifier = Modifier.fillMaxSize().holdSides(),
         contentPadding = PaddingValues(start = pad, end = pad, top = 12.dp, bottom = 32.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
@@ -94,7 +94,7 @@ fun MusicScreen(albums: PagedListVm<AlbumCard>, artists: PagedListVm<ArtistCard>
         } else if (tab == 1) {
             items(artists.items, key = { it.id }) { a ->
                 Column(Modifier.width(cell), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ArtBox(a.art, a.name, ArtKind.Poster, Modifier.size(cell).tvClickable(999f, tv) { actions.openArtist(a.id) }, corner = 999.dp, titleSize = 14)
+                    ArtBox(a.art, a.name, ArtKind.Poster, Modifier.size(cell).rememberFocus(focusKey("artist", a.id)).tvClickable(999f, tv) { actions.openArtist(a.id) }, corner = 999.dp, titleSize = 14)
                     Text(a.name, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(a.meta.ifBlank { "${a.albumCount} albums" }, color = TColors.Muted, fontSize = 12.sp, maxLines = 1)
                 }
@@ -162,7 +162,7 @@ fun ArtistScreen(vm: LoadVm<ArtistDetail>, actions: MusicActions) {
     LaunchedEffect(vm.state is Load.Ok) { if (tv) runCatching { focus.requestFocus() } }
     LoadView(vm.state, vm::refresh) { a ->
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(if (tv) 130.dp else 150.dp), modifier = Modifier.fillMaxSize(),
+            columns = GridCells.Adaptive(if (tv) 130.dp else 150.dp), modifier = Modifier.fillMaxSize().holdSides(),
             contentPadding = PaddingValues(start = pad, end = pad, top = 12.dp, bottom = 32.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {

@@ -11,6 +11,7 @@ import { useAuth } from '../lib/auth';
 import { useSettings } from '../lib/settings';
 import { clockTime } from '../lib/format';
 import { useSpatialNav } from '../lib/useSpatialNav';
+import { useRestoreOnBack } from '../lib/restoreOnBack';
 import { IconBolt, IconBook, IconChevronDown, IconFilm, IconHome, IconImage, IconMusic, IconPlay, IconRadio, IconSearch, IconTv, IconUser, Logo } from './Icons';
 import { MiniPlayer } from './MiniPlayer';
 import { useMusicPlayer } from '../lib/musicPlayer';
@@ -182,9 +183,8 @@ export function Shell() {
   const hasMusic = useMusicPlayer().current !== null;
   useSpatialNav(mode === 'tv');
 
-  useEffect(() => {
-    if (!location.hash) window.scrollTo(0, 0);
-  }, [location.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A new page starts at the top; Back returns to where the page was left, card and all.
+  useRestoreOnBack(mode === 'tv');
 
   const [scrolled, setScrolled] = useState(false);
   useEffect(() => {

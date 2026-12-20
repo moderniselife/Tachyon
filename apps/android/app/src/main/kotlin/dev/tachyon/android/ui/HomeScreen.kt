@@ -55,7 +55,9 @@ internal fun HomeContent(state: Load<HomeData>, onRetry: () -> Unit, actions: Ho
     LoadView(state, onRetry = onRetry) { data ->
         val pad = if (tv) 48.dp else 20.dp
         val heroFocus = remember { FocusRequester() }
-        LaunchedEffect(data.hero?.id) { if (tv && data.hero != null) runCatching { heroFocus.requestFocus() } }
+        // Coming back from a title, focus returns to the card that was opened, not the billboard.
+        val restoring = isRestoringFocus()
+        LaunchedEffect(data.hero?.id) { if (tv && data.hero != null && !restoring) runCatching { heroFocus.requestFocus() } }
         AmbientArt(data.hero?.art)
         val inset = LocalTopInset.current
         val list = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -114,7 +116,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.rowItems(rows: List<d
                             Text(it, color = TColors.Text.copy(alpha = 0.62f), fontSize = if (tv) 15.sp else 12.5.sp, modifier = Modifier.padding(horizontal = pad).offset(y = (-6).dp))
                         }
                         LazyRow(
-                            Modifier.focusGroup(),
+                            Modifier.holdSides(),
                             contentPadding = PaddingValues(horizontal = pad, vertical = if (tv) FocusRoom else 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(if (tv) 12.dp else 12.dp),
                         ) {
@@ -198,7 +200,7 @@ private fun Billboard(hero: Hero, a: HomeActions, focus: FocusRequester?, header
             val meta = listOfNotNull(hero.label.takeIf { it.isNotBlank() }, hero.meta.takeIf { it.isNotBlank() }).joinToString(" · ")
             if (meta.isNotBlank()) Text(meta, color = TColors.Ink2, fontSize = 14.sp)
             hero.overview?.let { Text(it, color = TColors.Ink2, fontSize = if (tv) 15.sp else 14.sp, lineHeight = 21.sp, maxLines = 3, overflow = TextOverflow.Ellipsis) }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 6.dp).focusGroup()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 6.dp).holdSides()) {
                 TButton(hero.resumeLine(), { if (target != null) a.play(target) else a.openId(hero.id) }, if (focus != null) Modifier.focusRequester(focus) else Modifier, primary = true)
                 TButton("More info", { a.openId(hero.id) })
             }

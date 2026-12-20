@@ -189,7 +189,7 @@ fun MoodTiles(moods: Moods, openCategory: (String) -> Unit) {
             }
         }
         if (tv) {
-            LazyRow(Modifier.focusGroup(), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            LazyRow(Modifier.holdSides(), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(moods.tiles, key = { it.category }) { tile(it, Modifier.width(220.dp)) }
             }
         } else {
@@ -222,11 +222,11 @@ fun BandView(band: Band, open: (TitleCard) -> Unit, openCategory: (String) -> Un
                 Text(band.title, fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = if (tv) 36.sp else 26.sp, color = TColors.Text, modifier = Modifier.semantics { heading() })
                 Text(band.subtitle, color = TColors.Text.copy(alpha = 0.72f), fontSize = if (tv) 16.sp else 13.sp)
             }
-            LazyRow(Modifier.focusGroup(), contentPadding = PaddingValues(horizontal = pad, vertical = if (tv) FocusRoom else 4.dp), horizontalArrangement = Arrangement.spacedBy(if (tv) 12.dp else 8.dp)) {
+            LazyRow(Modifier.holdSides(), contentPadding = PaddingValues(horizontal = pad, vertical = if (tv) FocusRoom else 4.dp), horizontalArrangement = Arrangement.spacedBy(if (tv) 12.dp else 8.dp)) {
                 items(band.items, key = { it.id }) { c ->
                     val w = if (tv) 240.dp else 150.dp
                     Column(Modifier.width(w), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ArtBox(c.art, c.title, ArtKind.Thumb, Modifier.width(w).aspectRatio(16f / 9f).tvClickable(14f, tv) { open(c) }, corner = 14.dp, titleSize = 14)
+                        ArtBox(c.art, c.title, ArtKind.Thumb, Modifier.width(w).aspectRatio(16f / 9f).rememberFocus(focusKey("row", c.id)).tvClickable(14f, tv) { open(c) }, corner = 14.dp, titleSize = 14)
                         Text(c.title, color = TColors.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         band.details[c.id]?.let { Text(it, color = TColors.Text.copy(alpha = 0.65f), fontSize = 12.sp, maxLines = 1) }
                     }
@@ -326,7 +326,7 @@ fun RequestPosterCard(item: RequestSuggestion, openTmdb: (String, Long) -> Unit)
     val w = if (tv) 112.dp else 124.dp
     Column(Modifier.width(w), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(
-            Modifier.width(w).aspectRatio(2f / 3f).tvClickable(14f, tv) { openTmdb(item.mediaType, item.tmdbId) }.clip(RoundedCornerShape(14.dp)).background(TColors.Fill1)
+            Modifier.width(w).aspectRatio(2f / 3f).rememberFocus("tmdb/${item.mediaType}-${item.tmdbId}").tvClickable(14f, tv) { openTmdb(item.mediaType, item.tmdbId) }.clip(RoundedCornerShape(14.dp)).background(TColors.Fill1)
                 .semantics(mergeDescendants = true) { contentDescription = "${item.title}, not on the server, ${if (item.requested) "requested" else "can be requested"}" },
         ) {
             item.poster?.let { AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
@@ -424,7 +424,7 @@ fun CategoryScreen(vm: CategoryState, open: (TitleCard) -> Unit, onBack: () -> U
             val backdrop = items.firstOrNull { it.art.backdrop != null }?.art
             val heroHeight = if (tv) 300.dp else 330.dp
             LazyVerticalGrid(
-                GridCells.Fixed(columns), Modifier.fillMaxSize().background(TColors.Ground).focusGroup(),
+                GridCells.Fixed(columns), Modifier.fillMaxSize().background(TColors.Ground).holdSides(),
                 contentPadding = PaddingValues(start = pad, end = pad, bottom = if (tv) 40.dp else 140.dp),
                 horizontalArrangement = Arrangement.spacedBy(if (tv) 16.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(if (tv) 18.dp else 10.dp),
             ) {
@@ -495,7 +495,7 @@ fun CategoryScreen(vm: CategoryState, open: (TitleCard) -> Unit, onBack: () -> U
                 // the poster carries the name; under it just "Series · 2024" (the design)
                 items(shown, key = { it.id }) { c ->
                     Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = "${c.title}, ${CategoryText.kindYear(c)}" }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ArtBox(c.art, c.title, ArtKind.Poster, Modifier.fillMaxWidth().aspectRatio(2f / 3f).tvClickable(7f, tv) { open(c) }, corner = 7.dp, titleSize = if (tv) 14 else 13)
+                        ArtBox(c.art, c.title, ArtKind.Poster, Modifier.fillMaxWidth().aspectRatio(2f / 3f).rememberFocus(focusKey("grid", c.id)).tvClickable(7f, tv) { open(c) }, corner = 7.dp, titleSize = if (tv) 14 else 13)
                         Text(CategoryText.kindYear(c), color = TColors.Text.copy(alpha = 0.68f), fontSize = if (tv) 14.sp else 12.sp, maxLines = 1)
                     }
                 }
@@ -518,12 +518,12 @@ fun CategoryScreen(vm: CategoryState, open: (TitleCard) -> Unit, onBack: () -> U
                             SectionHeading("Not on the server yet")
                             Text("Popular in this category: ask and it arrives on its own", color = TColors.Text.copy(alpha = 0.65f), fontSize = if (tv) 15.sp else 12.5.sp)
                         }
-                        LazyRow(Modifier.focusGroup(), contentPadding = PaddingValues(end = pad, top = if (tv) FocusRoom else 0.dp, bottom = if (tv) FocusRoom else 0.dp), horizontalArrangement = Arrangement.spacedBy(if (tv) 16.dp else 10.dp)) {
+                        LazyRow(Modifier.holdSides(), contentPadding = PaddingValues(end = pad, top = if (tv) FocusRoom else 0.dp, bottom = if (tv) FocusRoom else 0.dp), horizontalArrangement = Arrangement.spacedBy(if (tv) 16.dp else 10.dp)) {
                             items(p.toRequest, key = { "${it.mediaType}-${it.tmdbId}" }) { r ->
                                 val w = if (tv) 150.dp else 112.dp
                                 val done = r.requested || "${r.mediaType}-${r.tmdbId}" in vm.asked
                                 Column(Modifier.width(w), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Box(Modifier.width(w).aspectRatio(2f / 3f).tvClickable(7f, tv) { openTmdb(r.mediaType, r.tmdbId) }.clip(RoundedCornerShape(7.dp)).background(TColors.Fill1).alpha(0.88f)) {
+                                    Box(Modifier.width(w).aspectRatio(2f / 3f).rememberFocus("tmdb/${r.mediaType}-${r.tmdbId}").tvClickable(7f, tv) { openTmdb(r.mediaType, r.tmdbId) }.clip(RoundedCornerShape(7.dp)).background(TColors.Fill1).alpha(0.88f)) {
                                         r.poster?.let { AsyncImage(model = it, contentDescription = r.title, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
                                     }
                                     Text(r.title, color = TColors.Text, fontSize = if (tv) 15.sp else 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)

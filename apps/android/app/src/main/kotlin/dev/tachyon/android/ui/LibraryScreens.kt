@@ -51,7 +51,7 @@ fun LibraryScreen(vm: LibraryVm, libraries: List<Library>, libraryId: String, on
     LazyVerticalGrid(
         state = state,
         columns = GridCells.Adaptive(if (tv) 110.dp else 108.dp),
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().holdSides(),
         contentPadding = PaddingValues(start = pad, end = pad, top = 12.dp, bottom = 32.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -59,16 +59,16 @@ fun LibraryScreen(vm: LibraryVm, libraries: List<Library>, libraryId: String, on
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (libraries.size > 1) {
-                    LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = FocusRoom, horizontal = FocusRoom)) {
+                    LazyRow(Modifier.holdSides(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = FocusRoom, horizontal = FocusRoom)) {
                         items(libraries, key = { it.id }) { l -> Chip(l.name + if (l.countLabel.isNotBlank()) "  ${l.countLabel}" else "", l.id == libraryId) { onSwitch(l.id) } }
                     }
                 } else Text(vm.name ?: "Library", style = androidx.compose.material3.MaterialTheme.typography.headlineMedium)
-                LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = FocusRoom, horizontal = FocusRoom)) {
+                LazyRow(Modifier.holdSides(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = FocusRoom, horizontal = FocusRoom)) {
                     // Binge ready and Returning describe shows; a film is neither.
                     val movies = libraries.firstOrNull { it.id == libraryId }?.kind == "movies"
                     items(LibraryFilters.all.filter { !movies || (it.first != "binge-ready" && it.first != "returning") }, key = { it.first }) { (k, label) -> Chip(label, vm.filter == k) { vm.applyFilter(k) } }
                 }
-                LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = FocusRoom, horizontal = FocusRoom), verticalAlignment = Alignment.CenterVertically) {
+                LazyRow(Modifier.holdSides(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = FocusRoom, horizontal = FocusRoom), verticalAlignment = Alignment.CenterVertically) {
                     item { Text("Sort", color = TColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(end = 4.dp)) }
                     items(LibraryFilters.sorts, key = { it.first }) { (k, label) -> Chip(label, vm.sort == k) { vm.applySort(k) } }
                 }
@@ -111,7 +111,7 @@ fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((Strin
             keyboardActions = KeyboardActions(onSearch = { vm.onQuery(vm.query) }),
         )
         // the chips stay while typing: the search keeps to the chosen kind
-        if (kinds.size > 1) LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom)) {
+        if (kinds.size > 1) LazyRow(Modifier.holdSides(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom)) {
             items(kinds, key = { it.first }) { (k, label) -> Chip(label, kind == k) { vm.chooseKind(k) } }
         }
         if (vm.query.isNotBlank() && kind != "video") {
@@ -127,7 +127,7 @@ fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((Strin
                 if (onRequestIt != null) TButton("Request it", { onRequestIt(vm.query.trim()) }, primary = true)
             } else
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(if (tv) 110.dp else 108.dp), modifier = Modifier.fillMaxSize(),
+                    columns = GridCells.Adaptive(if (tv) 110.dp else 108.dp), modifier = Modifier.fillMaxSize().holdSides(),
                     contentPadding = PaddingValues(start = pad, end = pad, top = 8.dp, bottom = 32.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
@@ -173,7 +173,7 @@ private fun KindResults(vm: SearchVm, kind: String, onOpenAlbum: (String) -> Uni
     val what = if (kind == "music") "music" else if (kind == "audiobook") "audiobooks" else "e-books"
     val q = vm.query.trim()
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(if (tv) 110.dp else 108.dp), modifier = Modifier.fillMaxSize(),
+        columns = GridCells.Adaptive(if (tv) 110.dp else 108.dp), modifier = Modifier.fillMaxSize().holdSides(),
         contentPadding = PaddingValues(start = pad, end = pad, top = 8.dp, bottom = 32.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {

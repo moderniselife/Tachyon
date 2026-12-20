@@ -129,7 +129,7 @@ private fun AlbumsRow(title: String, albums: List<MusicAlbum>) {
     val nav = LocalMusicToRequest.current
     val pad = screenPad()
     Section(title) {
-        LazyRow(Modifier.focusGroup(), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyRow(Modifier.holdSides(), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(albums, key = { it.mbid }) { a -> AlbumCard(a) { nav.openAlbum(a.mbid) } }
         }
     }

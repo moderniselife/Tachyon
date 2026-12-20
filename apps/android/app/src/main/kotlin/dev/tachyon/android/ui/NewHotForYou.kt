@@ -56,7 +56,7 @@ private fun NewHotHead(title: String, subtitle: String, pad: Dp) {
 fun NewHotChipBar(data: NewHotForYou, chip: String, onChip: (String) -> Unit) {
     val tv = LocalIsTv.current
     val pad = if (tv) 48.dp else 20.dp
-    LazyRow(Modifier.focusGroup(), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyRow(Modifier.holdSides(), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(data.chips, key = { it.id }) { c -> Chip(c.name, c.id == chip) { onChip(c.id) } }
     }
 }
@@ -146,7 +146,7 @@ private fun TopRow(e: TopEntry, actions: ForYouActions, modifier: Modifier) {
     }
     val h = if (tv) 96.dp else 78.dp
     Row(
-        modifier.tvClickable(10f, tv) { it.titleId?.let(actions.openTitle) ?: actions.openTmdb(it.mediaType, it.tmdbId) }
+        modifier.rememberFocus("top/${e.rank}-${it.mediaType}-${it.tmdbId}").tvClickable(10f, tv) { it.titleId?.let(actions.openTitle) ?: actions.openTmdb(it.mediaType, it.tmdbId) }
             .padding(vertical = 10.dp).semantics(mergeDescendants = true) { contentDescription = "Number ${e.rank}: ${it.title}, $label" },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -179,11 +179,11 @@ fun LazyListScope.forYou(data: NewHotForYou, allTop: Boolean, onAllTop: () -> Un
     if (data.watching.isNotEmpty()) {
         item(key = "watching-head") { NewHotHead("Everyone here is watching", "Most played on this server this week", pad) }
         item(key = "watching") {
-            LazyRow(Modifier.focusGroup(), contentPadding = PaddingValues(horizontal = pad, vertical = if (tv) FocusRoom else 4.dp), horizontalArrangement = Arrangement.spacedBy(if (tv) 12.dp else 8.dp)) {
+            LazyRow(Modifier.holdSides(), contentPadding = PaddingValues(horizontal = pad, vertical = if (tv) FocusRoom else 4.dp), horizontalArrangement = Arrangement.spacedBy(if (tv) 12.dp else 8.dp)) {
                 items(data.watching, key = { it.card.id }) { w ->
                     val wd = if (tv) 112.dp else 104.dp
                     Column(Modifier.width(wd), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ArtBox(w.card.art, w.card.title, ArtKind.Poster, Modifier.width(wd).aspectRatio(2f / 3f).tvClickable(14f, tv) { actions.openTitle(w.card.id) }, corner = 14.dp, titleSize = 14)
+                        ArtBox(w.card.art, w.card.title, ArtKind.Poster, Modifier.width(wd).aspectRatio(2f / 3f).rememberFocus(focusKey("wanted", w.card.id)).tvClickable(14f, tv) { actions.openTitle(w.card.id) }, corner = 14.dp, titleSize = 14)
                         Text("${w.people} people · ${w.card.title}", color = TColors.Text.copy(alpha = 0.68f), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -193,11 +193,11 @@ fun LazyListScope.forYou(data: NewHotForYou, allTop: Boolean, onAllTop: () -> Un
     if (data.arrived.isNotEmpty()) {
         item(key = "arrived-head") { NewHotHead("Just arrived", "New in your library this week", pad) }
         item(key = "arrived") {
-            LazyRow(Modifier.focusGroup(), contentPadding = PaddingValues(horizontal = pad, vertical = if (tv) FocusRoom else 4.dp), horizontalArrangement = Arrangement.spacedBy(if (tv) 12.dp else 8.dp)) {
+            LazyRow(Modifier.holdSides(), contentPadding = PaddingValues(horizontal = pad, vertical = if (tv) FocusRoom else 4.dp), horizontalArrangement = Arrangement.spacedBy(if (tv) 12.dp else 8.dp)) {
                 items(data.arrived, key = { it.card.id }) { a ->
                     val wd = if (tv) 220.dp else 150.dp
                     Column(Modifier.width(wd), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ArtBox(a.card.art, a.card.title, ArtKind.Thumb, Modifier.width(wd).aspectRatio(16f / 9f).tvClickable(14f, tv) { actions.openTitle(a.card.id) }, corner = 14.dp, titleSize = 14) {
+                        ArtBox(a.card.art, a.card.title, ArtKind.Thumb, Modifier.width(wd).aspectRatio(16f / 9f).rememberFocus(focusKey("added", a.card.id)).tvClickable(14f, tv) { actions.openTitle(a.card.id) }, corner = 14.dp, titleSize = 14) {
                             Text(
                                 a.tag, color = TColors.Ground, fontSize = 10.5.sp, fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(6.dp).background(Color(0xFFA8B8FF), CircleShape).padding(horizontal = 7.dp, vertical = 2.dp),

@@ -238,7 +238,7 @@ fun TasteScreen(vm: TasteVm, plex: PlexVm, profileName: String, editing: Boolean
             TasteVm.Step.Genres -> Box(Modifier.fillMaxSize()) {
                 LazyVerticalGrid(
                     columns = if (tv) GridCells.Fixed(6) else GridCells.Adaptive(150.dp),
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().holdSides(),
                     contentPadding = PaddingValues(start = pad, end = pad, top = 16.dp, bottom = 120.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -268,7 +268,7 @@ fun TasteScreen(vm: TasteVm, plex: PlexVm, profileName: String, editing: Boolean
             TasteVm.Step.Titles -> Box(Modifier.fillMaxSize()) {
                 LazyVerticalGrid(
                     columns = if (tv) GridCells.Fixed(8) else GridCells.Adaptive(100.dp),
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().holdSides(),
                     contentPadding = PaddingValues(start = pad, end = pad, top = 16.dp, bottom = 120.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -363,7 +363,7 @@ fun DiscoverSection(
             Box(Modifier.padding(horizontal = pad)) { BookPicksSection(picks, onOpenBook, discover = true) }
             return@Column
         }
-        LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom)) {
+        LazyRow(Modifier.holdSides(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom)) {
             item { Chip("For you", vm.genre == null) { vm.chooseGenre(null) } }
             items(page?.genres.orEmpty(), key = { it.id }) { g -> Chip(g.name, vm.genre == g.id) { vm.chooseGenre(g.id) } }
             item { Chip("Surprise me", false) { vm.surprise() } }
@@ -387,7 +387,7 @@ fun DiscoverSection(
                         row.subtitle?.let { Text(it, color = TColors.Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
                     // films and shows the server doesn't have: each opens its details-and-request page
-                    LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom)) {
+                    LazyRow(Modifier.holdSides(), horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom)) {
                         items(row.items, key = { "${it.mediaType}-${it.tmdbId}" }) { s ->
                             OutsideCard(s.title, s.year, s.poster, s.requested) { onOpenTmdb(s.mediaType, s.tmdbId) }
                         }
@@ -401,7 +401,7 @@ fun DiscoverSection(
                         Text(row.title, fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = if (tv) 22.sp else 19.sp)
                         row.subtitle?.let { Text(it, color = TColors.Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
-                    LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom)) {
+                    LazyRow(Modifier.holdSides(), horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom)) {
                         itemsIndexed(row.items, key = { _, it -> it.id }) { i, c ->
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 val open = { vm.recordOpen(c.id); onOpen(c) }

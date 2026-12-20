@@ -84,7 +84,7 @@ fun WatchlistScreen(vm: PagedListVm<TitleCard>, onOpen: (TitleCard) -> Unit) {
     val pad = screenPad()
     val state = rememberGridPaging(vm::loadMore, vm.items.size)
     LazyVerticalGrid(
-        state = state, columns = GridCells.Adaptive(if (tv) 110.dp else 108.dp), modifier = Modifier.fillMaxSize(),
+        state = state, columns = GridCells.Adaptive(if (tv) 110.dp else 108.dp), modifier = Modifier.fillMaxSize().holdSides(),
         contentPadding = PaddingValues(start = pad, end = pad, top = 12.dp, bottom = 32.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -120,7 +120,7 @@ private fun ListCard(name: String, line: String, art: List<Art>, onClick: () -> 
     val tv = LocalIsTv.current
     val size = if (tv) 130.dp else 150.dp
     Column(Modifier.width(size), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Mosaic(art, name, size, Modifier.tvClickable(12f, tv, onClick))
+        Mosaic(art, name, size, Modifier.rememberFocus("list/$name").tvClickable(12f, tv, onClick))
         Text(name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(line, color = TColors.Muted, fontSize = 12.sp, maxLines = 1)
     }
@@ -152,7 +152,7 @@ fun CollectionsScreen(vm: CollectionsVm, chartRow: @Composable (Chart) -> Unit, 
     val tv = LocalIsTv.current
     var text by remember { mutableStateOf(vm.query) }
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(if (tv) 130.dp else 150.dp), modifier = Modifier.fillMaxSize(),
+        columns = GridCells.Adaptive(if (tv) 130.dp else 150.dp), modifier = Modifier.fillMaxSize().holdSides(),
         contentPadding = PaddingValues(start = pad, end = pad, top = 12.dp, bottom = 32.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
@@ -203,7 +203,7 @@ fun CollectionScreen(info: Load<CollectionSummary>, vm: PagedListVm<TitleCard>, 
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (tv) runCatching { focus.requestFocus() } }
     LazyVerticalGrid(
-        state = state, columns = GridCells.Adaptive(if (tv) 110.dp else 108.dp), modifier = Modifier.fillMaxSize(),
+        state = state, columns = GridCells.Adaptive(if (tv) 110.dp else 108.dp), modifier = Modifier.fillMaxSize().holdSides(),
         contentPadding = PaddingValues(start = pad, end = pad, top = 12.dp, bottom = 32.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -241,7 +241,7 @@ fun PlaylistsScreen(vm: LoadVm<List<PlaylistSummary>>, onOpen: (PlaylistSummary)
     }
     LoadView(vm.state, vm::refresh) { list ->
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(if (LocalIsTv.current) 130.dp else 150.dp), modifier = Modifier.fillMaxSize(),
+            columns = GridCells.Adaptive(if (LocalIsTv.current) 130.dp else 150.dp), modifier = Modifier.fillMaxSize().holdSides(),
             contentPadding = PaddingValues(start = pad, end = pad, top = 12.dp, bottom = 32.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {

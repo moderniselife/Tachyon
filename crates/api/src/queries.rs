@@ -1006,6 +1006,19 @@ impl Q<'_> {
         for (show, at) in finished {
             if shows_seen.insert(show) {
                 if let Some(next) = self.next_episode(TitleId(show), profile).await? {
+                    // Nothing left to watch (every episode is played, e.g. after "Mark watched"):
+                    // `next_episode` then offers the first episode to start over, which is for the
+                    // Play button, not for Continue watching.
+                    let played: Option<bool> = sqlx::query_scalar(
+                        "SELECT played FROM watch_state WHERE profile_id = $1 AND title_id = $2",
+                    )
+                    .bind(profile.0)
+                    .bind(next.0)
+                    .fetch_optional(self.pool)
+                    .await?;
+                    if played == Some(true) {
+                        continue;
+                    }
                     entries.push((next.0, show, at));
                 }
             }

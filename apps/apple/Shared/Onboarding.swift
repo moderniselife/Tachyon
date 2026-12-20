@@ -328,6 +328,7 @@ struct LoginView: View {
                     .foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if !app.setupNeeded { PairTVSection() }
             Button("Use a different server") { app.changeServer() }
                 .buttonStyle(SecondaryButtonStyle())
         }

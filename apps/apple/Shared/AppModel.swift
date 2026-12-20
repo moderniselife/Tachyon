@@ -631,9 +631,16 @@ final class AppModel {
     /// `tachyon://` links: the Apple TV top shelf, watch parties and live channels.
     func open(url: URL) {
         if let invite = InviteLink.parse(url.absoluteString) { pendingInvite = invite; return }
+        if url.absoluteString.lowercased().hasPrefix("tachyon://pair"), let pair = PairLink.parse(url.absoluteString) { pendingPair = pair; return }
         guard let link = TopShelfLink(url: url) else { return }
         pendingLink = link
     }
+
+    /// A TV's QR code read by the phone's camera (`tachyon://pair?...`): a sheet asks, then signs the TV in.
+    var pendingPair: PairLink?
+
+    /// A phone said yes: this device signs in with the session the server made for it.
+    func adoptPaired(_ resp: LoginResponse) { apply(resp, keepToken: false) }
 
     /// An invite link the app was opened with (or the person chose to use from the clipboard): the Join screen shows it.
     var pendingInvite: InviteLink?

@@ -838,6 +838,17 @@ Library access is stored per user in `users.permissions` (jsonb): `{"admin": boo
 
 Public (no token): `GET /auth/invite/{code}` returns `{valid, expiresAt, serverName}` (`404` for an invalid, expired or used-up code, or when invites are off), and `POST /auth/invite/{code}` with `{username, password}` creates the account with the invite's library access, redeems one use atomically, and returns the same body as `POST /auth/login`.
 
+### Signing in a TV from a phone
+
+The TV asks for a code, shows it (with a QR code holding the server address and the code), and polls. A signed-in phone approves it and the server makes a **new** session for the TV (its own name and address, so it shows under the person's devices and can be signed out there); the phone's own token is never handed on. Codes live ten minutes, in memory.
+
+- `POST /auth/pair/start` (no token): `{code, secret, expiresIn}`. `code` is six characters (no 0/O/1/I/L); `secret` stays on the TV.
+- `GET /auth/pair/{code}?secret=...` (no token, the TV): `{status: "pending"}`, or once, `{status: "approved", login}` (the same body as `POST /auth/login`). `404` when the code ran out.
+- `GET /auth/pair/{code}/info` (signed in, the phone): `{valid: true, device}` ("Apple TV"), or `404`. Wrong codes are slowed like sign-in.
+- `POST /auth/pair` (signed in) with `{code}`: approves; `{ok: true, device}`. `404` for a wrong or old code, `409` when already answered.
+
+The QR holds `tachyon://pair?s=<server URL>&c=<code>`.
+
 Clients may send `X-Tachyon-Client: <name>` on play and progress requests; it is shown in Now Playing and history (otherwise the `User-Agent` is summarised).
 
 

@@ -124,6 +124,23 @@ class ApiClient(
     suspend fun inviteSignup(baseUrl: String, code: String, username: String, password: String): LoginResponse =
         call("POST", "/auth/invite/${java.net.URLEncoder.encode(code, "UTF-8")}", emptyMap(), json.encodeToString(Credentials.serializer(), Credentials(username, password)), baseUrl, anonymous = true) { json.decodeFromString(LoginResponse.serializer(), it) }
 
+    // ---- a phone signs in the TV (docs/api.md, "Signing in a TV from a phone") ----
+    /** The TV: asks [baseUrl] for a short code to show. Sends no sign-in. */
+    suspend fun pairStart(baseUrl: String): PairStart =
+        call("POST", "/auth/pair/start", emptyMap(), "{}", baseUrl, anonymous = true) { json.decodeFromString(PairStart.serializer(), it) }
+
+    /** The TV: has a phone said yes? Answered once with the sign-in made for this TV. A 404 means the code ran out. */
+    suspend fun pairPoll(baseUrl: String, code: String, secret: String): PairPoll =
+        call("GET", "/auth/pair/${java.net.URLEncoder.encode(code, "UTF-8")}", mapOf("secret" to secret), null, baseUrl, anonymous = true) { json.decodeFromString(PairPoll.serializer(), it) }
+
+    /** The phone: who is waiting behind this code (a 404 for a wrong or old code). */
+    suspend fun pairInfo(code: String): PairInfo =
+        call("GET", "/auth/pair/${java.net.URLEncoder.encode(code, "UTF-8")}/info", emptyMap(), null) { json.decodeFromString(PairInfo.serializer(), it) }
+
+    /** The phone says yes: the server makes a session of its own for the TV. */
+    suspend fun pairApprove(code: String): PairApproved =
+        call("POST", "/auth/pair", emptyMap(), kotlinx.serialization.json.buildJsonObject { put("code", kotlinx.serialization.json.JsonPrimitive(code)) }.toString()) { json.decodeFromString(PairApproved.serializer(), it) }
+
     /** Posters for the sign-in screens (public, `GET /auth/backdrop`): absolute addresses, or none. */
     suspend fun backdropPosters(baseUrl: String): List<String> =
         runCatching { get("/auth/backdrop", BackdropPosters.serializer(), base = baseUrl).posters }.getOrDefault(emptyList())

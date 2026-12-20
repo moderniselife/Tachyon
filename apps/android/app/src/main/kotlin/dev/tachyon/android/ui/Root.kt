@@ -63,7 +63,7 @@ fun TachyonRoot(app: AppContainer) {
                     s.token.isNullOrBlank() -> {
                         val vm: AuthVm = viewModel(key = s.serverUrl, factory = VmFactory { AuthVm(app) })
                         val scope = rememberCoroutineScope()
-                        LoginScreen(vm, s.serverUrl) { scope.launch { app.store.clearServer() } }
+                        LoginScreen(vm, s.serverUrl, app) { scope.launch { app.store.clearServer() } }
                     }
                     // the account's default profile (Settings › When Tachyon opens): straight in
                     !app.pickedThisLaunch && !app.startChecked && ProfileStart.of(s.profiles) != null ->
@@ -237,6 +237,10 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                 null -> return@LaunchedEffect
             }
             PendingLink.link = null
+        }
+        // A TV's QR code read by the phone's camera: ask, then sign the TV in.
+        PendingPair.link?.let { pl ->
+            PairLinkDialog(app, pl, settings.serverUrl, settings.profile?.name ?: settings.user?.name ?: "you") { PendingPair.link = null }
         }
         joinCode?.let { code ->
             JoinPartyDialog(app, onJoin = { id -> joinCode = null; nav.navigate(Routes.player(id)) }, initialCode = code, onJoinLive = { ch -> joinCode = null; nav.navigate(Routes.liveplay(ch)) }) { joinCode = null }

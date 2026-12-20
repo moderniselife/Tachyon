@@ -86,6 +86,19 @@ that URL.
 - If the phone and TV can't reach each other (different networks), the TV falls back to the relay
   in stage 3.
 
+### As built
+
+The server relays the answer, for every case: the TV (which already knows its server) asks it for a
+six-character code (`POST /auth/pair/start`) and shows it with a QR code (`tachyon://pair?s=<server>&c=<code>`);
+the phone approves it (`POST /auth/pair`) and the TV collects the new session by asking
+(`GET /auth/pair/{code}?secret=...`), once. The phone and the TV never talk to each other directly, so it
+works on the home network and away from it, and no TV needs to listen for connections. The direct
+home-network path described above was not built: the server is already reachable from both, and a
+direct link would add a listener on every TV and a second way to do the same thing. TVs: Apple TV, Android
+TV, Fire TV, native Xbox and the web app (so the web-wrapped Xbox and desktop apps). Phones: iPhone, iPad,
+Android phone and the web app (scanning with the camera where the browser can read QR codes, typing the
+code everywhere). The Mac app can type the code.
+
 ## Stage 3: email sign-in and the relay
 
 ### What the person sees

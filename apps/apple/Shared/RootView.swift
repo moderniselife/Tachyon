@@ -37,6 +37,9 @@ struct RootView: View {
                 .environment(\.accent, app.accentColor)
                 .preferredColorScheme(.dark)
         }
+        .sheet(item: $bindable.pendingPair) { link in
+            PairLinkSheet(link: link)
+        }
         .sheet(item: $bindable.pendingInvite) { invite in
             JoinView(invite: invite)
                 .environment(app)

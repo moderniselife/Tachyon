@@ -18,6 +18,50 @@ namespace Tachyon.XboxNative.SignIn
         {
             InitializeComponent();
             Loaded += OnLoaded;
+            Unloaded += (s, e) => { pairing?.Cancel(); pairing = null; };
+        }
+
+        System.Threading.CancellationTokenSource pairing;
+
+        /// <summary>"Sign in with your phone": the code and its QR code show; a phone's yes signs this console in.</summary>
+        async void StartPairing()
+        {
+            if (pairing != null || Setup) return;
+            pairing = new System.Threading.CancellationTokenSource();
+            var mine = pairing;
+            try
+            {
+                var login = await PairTv.RunAsync(AppSession.Api, server, ShowPairCode, mine.Token);
+                if (mine.IsCancellationRequested) return;
+                AppSession.Store.SetLogin(login);
+                AuthNav.Continue(Frame);
+            }
+            catch (Exception)
+            {
+                // cancelled (the page closed) or the server can't make codes: the typed sign-in is still there
+                if (!mine.IsCancellationRequested) PairPanel.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        void ShowPairCode(string code)
+        {
+            var _ = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () =>
+            {
+                var m = QrMatrix.Encode(PairTv.Link(server, code));
+                var canvas = new Canvas { Width = m.Length, Height = m.Length };
+                var black = new Windows.UI.Xaml.Media.SolidColorBrush(Windows.UI.Colors.Black);
+                for (var y = 0; y < m.Length; y++)
+                    for (var x = 0; x < m.Length; x++)
+                        if (m[y][x])
+                        {
+                            var r = new Windows.UI.Xaml.Shapes.Rectangle { Width = 1.02, Height = 1.02, Fill = black };
+                            Canvas.SetLeft(r, x); Canvas.SetTop(r, y);
+                            canvas.Children.Add(r);
+                        }
+                PairQr.Child = canvas;
+                PairCode.Text = code;
+                PairPanel.Visibility = Visibility.Visible;
+            });
         }
 
         async void OnLoaded(object sender, RoutedEventArgs e)
@@ -29,6 +73,7 @@ namespace Tachyon.XboxNative.SignIn
             AuthNav.FillPosterWall(Wall, posters);
             await load;
             Refresh();
+            StartPairing();
         }
 
         bool Setup => vm.NeedsSetup == true;

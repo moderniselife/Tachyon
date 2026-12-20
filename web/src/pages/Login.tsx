@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { api, ApiError } from '../api/client';
 import { Logo } from '../components/Icons';
+import { PairTv } from '../components/PairTv';
 import { PosterWall } from '../components/PosterWall';
 import { useAuth } from '../lib/auth';
 import { usePageTitle } from '../lib/usePageTitle';
@@ -89,6 +90,7 @@ export default function Login() {
           {error && <p className="auth-error" role="alert">{error}</p>}
           <button type="submit" className="btn btn-primary focusable" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
         </form>
+        {!needsSetup && !MOCK && <PairTv onDone={(n) => navigate(n > 1 ? '/profiles' : '/', { replace: true })} />}
         {!needsSetup && <p className="auth-help">Forgot your password? The person who runs this server can reset it from Settings.</p>}
         {MOCK && <p className="auth-note">Mock API enabled: any username and password works.</p>}
       </div>

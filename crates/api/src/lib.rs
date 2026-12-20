@@ -50,6 +50,7 @@ pub mod music_requests;
 pub mod newhot;
 pub mod notify;
 mod opensubs;
+mod pairing;
 pub mod parental;
 mod parties;
 mod people;
@@ -407,6 +408,7 @@ where
         .route("/auth/me", get(me))
         .merge(backdrop::router())
         .merge(parental::router())
+        .merge(pairing::router())
         .route("/home", get(home))
         .route("/libraries", get(libraries))
         .route("/libraries/:id/titles", get(library_titles))
@@ -668,14 +670,29 @@ pub(crate) async fn issue_login(
     user_id: i64,
     ci: Option<&admin::ClientInfo>,
 ) -> Result<LoginResponse, ApiError> {
+    issue_login_for(state, user_id, None, ci).await
+}
+
+/// A sign-in for `profile` of the account (its first profile when None, or when it is not theirs).
+pub(crate) async fn issue_login_for(
+    state: &ApiState,
+    user_id: i64,
+    profile: Option<i64>,
+    ci: Option<&admin::ClientInfo>,
+) -> Result<LoginResponse, ApiError> {
     let (user, profiles) = state.q().user_with_profiles(user_id).await?;
-    let first = profiles
-        .first()
+    let chosen = profile
+        .and_then(|p| {
+            profiles
+                .iter()
+                .find(|x| x.id.parse::<i64>().ok() == Some(p))
+        })
+        .or_else(|| profiles.first())
         .ok_or_else(|| ApiError::internal("user has no profiles"))?;
     let token = accounts::sign_in_token(
         state,
         user_id,
-        first.id.parse().unwrap_or(0),
+        chosen.id.parse().unwrap_or(0),
         accounts::SessionKind::Login,
         ci,
     )

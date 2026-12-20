@@ -536,3 +536,11 @@ a.ep:hover { background: rgba(255, 255, 255, 0.05); }
 .profile-edit { margin: 8px auto 0; width: min(360px, 100%); font-size: 14px; color: var(--ink-2); text-align: center; }
 .profile-edit summary { cursor: pointer; padding: 6px; }
 .rename-profile { display: flex; flex-direction: column; gap: 10px; align-items: stretch; text-align: left; padding-top: 8px; }
+
+/* Signing in a TV from a phone */
+.pair-tv { display: grid; gap: 12px; justify-items: center; text-align: center; margin-top: 16px; }
+.pair-qr { width: 220px; height: 220px; border-radius: 12px; }
+.pair-code { max-width: 9em; text-transform: uppercase; letter-spacing: 0.2em; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.pair-scan { display: grid; gap: 8px; margin-top: 12px; }
+.pair-scan video { width: 100%; max-width: 360px; border-radius: 12px; background: #000; }
+.auth-alt { margin-top: 8px; width: 100%; }

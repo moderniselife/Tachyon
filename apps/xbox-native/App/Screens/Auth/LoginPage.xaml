@@ -30,6 +30,14 @@
                         <Button x:Name="SubmitButton" Content="Sign in" Style="{StaticResource PrimaryButtonStyle}" Click="OnSubmit" />
                         <Button Content="Change server" Click="OnChangeServer" />
                     </StackPanel>
+                    <StackPanel x:Name="PairPanel" Visibility="Collapsed" Spacing="8" HorizontalAlignment="Center" Margin="0,12,0,0">
+                        <TextBlock Text="Or sign in with your phone" FontSize="18" Foreground="#ADF2F3F5" HorizontalAlignment="Center" />
+                        <Border Background="White" CornerRadius="12" Padding="10" Width="200" Height="200" HorizontalAlignment="Center">
+                            <Viewbox x:Name="PairQr" />
+                        </Border>
+                        <TextBlock x:Name="PairCode" FontSize="40" FontWeight="SemiBold" FontFamily="Consolas" CharacterSpacing="200" Foreground="#F2F3F5" HorizontalAlignment="Center" />
+                        <TextBlock Text="On your phone, open Tachyon, then Settings, Sign in a TV. Scan this or type the code there." FontSize="16" Foreground="#ADF2F3F5" TextWrapping="Wrap" TextAlignment="Center" />
+                    </StackPanel>
                 </StackPanel>
             </design:GlassPanel>
         </Grid>

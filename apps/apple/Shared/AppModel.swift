@@ -13,6 +13,8 @@ enum Route: Hashable {
     case collection(String)
     case playlist(String)
     case album(String)
+    /// One of the person's music playlists.
+    case musicPlaylist(String)
     case artist(String)
     case book(String)
     /// Requests (Seerr) with a search already typed, from "Request it" on an empty library search.

@@ -125,7 +125,7 @@ namespace Tachyon.XboxNative.RequestScreens
 
         // ---- import a playlist ----
 
-        static UIElement SyncChoices(string selected, Action<string> pick, RequestUi.FocusKeeper focus, string prefix)
+        internal static UIElement SyncChoices(string selected, Action<string> pick, RequestUi.FocusKeeper focus, string prefix)
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
             foreach (var c in RqImportLogic.SyncChoices)
@@ -137,11 +137,11 @@ namespace Tachyon.XboxNative.RequestScreens
         }
 
         /// <summary>"Import a playlist": the link is typed in a box (the system keyboard), then the imports so far, with progress.</summary>
-        static void ImportSection(PlaylistImportVm vm, StackPanel body, RequestUi.FocusKeeper focus)
+        internal static void ImportSection(PlaylistImportVm vm, StackPanel body, RequestUi.FocusKeeper focus)
         {
             if (!vm.Available) return;
             Subhead(body, "Import a playlist", 16);
-            body.Children.Add(RequestUi.Note("Paste or type the link of a YouTube or YouTube Music playlist. Songs you have go in straight away; the rest are requested and join the playlist when they arrive. The playlist is in Music on the web app."));
+            body.Children.Add(RequestUi.Note("Paste or type the link of a YouTube or YouTube Music playlist. Songs you have go in straight away; the rest are requested and join the playlist when they arrive. Open it from Music, Playlists."));
             var box = new TextBox
             {
                 PlaceholderText = "Playlist link", Text = vm.Url ?? "", FontSize = 26, MinHeight = 64, Width = 1100, HorizontalAlignment = HorizontalAlignment.Left,
@@ -163,10 +163,15 @@ namespace Tachyon.XboxNative.RequestScreens
             foreach (var i in d.Imports) body.Children.Add(ImportCard(vm, i, focus));
         }
 
-        static FrameworkElement ImportCard(PlaylistImportVm vm, RqPlaylistImport i, RequestUi.FocusKeeper focus)
+        internal static FrameworkElement ImportCard(PlaylistImportVm vm, RqPlaylistImport i, RequestUi.FocusKeeper focus, bool openable = true)
         {
             var card = new StackPanel { Spacing = 10, Margin = new Thickness(RequestUi.Gutter, 0, RequestUi.Gutter, 12) };
             card.Children.Add(new TextBlock { Text = i.Title ?? "Imported playlist", Style = RequestUi.Res<Style>("BodyStyle"), Foreground = RequestUi.Res<Brush>("InkBrush") });
+            if (openable && !string.IsNullOrEmpty(i.PlaylistId))
+            {
+                var playlistId = i.PlaylistId;
+                card.Children.Add(Reg(focus, "import:" + i.Id + ":open", RequestUi.Pill("Open playlist", () => ShellPage.Current?.Go(RouteTable.MusicPlaylist, playlistId), true)));
+            }
             card.Children.Add(RequestUi.StatusDot(i.State == "failed" ? "muted" : i.State == "done" ? "ready" : "accent", RqImportLogic.Status(i)));
             if (i.Progress.Total > 0)
             {

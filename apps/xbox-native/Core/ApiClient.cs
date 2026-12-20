@@ -105,6 +105,14 @@ namespace Tachyon.Core
         internal Task PutUnitAsync(string path, object body = null, CancellationToken ct = default(CancellationToken))
             => SendAsync(HttpMethod.Put, path, null, BodyText(body), null, null, ct);
 
+        internal static readonly HttpMethod PatchMethod = new HttpMethod("PATCH");
+
+        internal async Task<T> PatchAsync<T>(string path, object body = null, CancellationToken ct = default(CancellationToken))
+        {
+            var text = await SendAsync(PatchMethod, path, null, BodyText(body), null, null, ct).ConfigureAwait(false);
+            return Decode<T>(text);
+        }
+
         internal Task DeleteAsync(string path, CancellationToken ct = default(CancellationToken))
             => SendAsync(HttpMethod.Delete, path, null, null, null, null, ct);
 
@@ -156,7 +164,7 @@ namespace Tachyon.Core
                 if (!string.IsNullOrEmpty(c.ProfileId)) req.Headers.TryAddWithoutValidation("X-Tachyon-Profile", c.ProfileId);
                 req.Headers.TryAddWithoutValidation("X-Tachyon-Tz-Offset", TzOffsetMinutes().ToString(System.Globalization.CultureInfo.InvariantCulture));
                 req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-                if (method == HttpMethod.Post || method == HttpMethod.Put)
+                if (method == HttpMethod.Post || method == HttpMethod.Put || method == PatchMethod)
                     req.Content = new StringContent(body ?? "{}", Encoding.UTF8, "application/json");
 
                 var limit = timeout ?? (path.EndsWith("/play", StringComparison.Ordinal) ? PlayTimeout : RequestTimeout);

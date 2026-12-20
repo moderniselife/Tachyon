@@ -7,6 +7,8 @@ import TachyonKit
 struct PlaylistImportSection: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accent) private var accent
+    /// Set inside a playlist's own page: show only that playlist's import (no link form).
+    var playlistId: String?
 
     @State private var data: PlaylistImports?
     @State private var url = ""
@@ -28,31 +30,35 @@ struct PlaylistImportSection: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: Metrics.pick(10, tv: 18)) {
-            SectionTitle("Import a playlist")
-            Text("Paste the link of a YouTube or YouTube Music playlist. Songs you have go in straight away; the rest are requested and join the playlist when they arrive. The playlist is in Music on the web app.")
-                .bodyText(Metrics.pick(13, tv: 20), style: .footnote).foregroundStyle(Palette.muted)
-            TextField("Playlist link", text: $url)
-                .bodyText(Metrics.pick(16, tv: 26))
-                .foregroundStyle(Palette.text)
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .keyboardType(.URL)
-                .submitLabel(.go)
-                #endif
-                .padding(.horizontal, Metrics.pick(14, tv: 24))
-                .padding(.vertical, Metrics.pick(12, tv: 18))
-                .glassSurface(shape: RoundedRectangle(cornerRadius: Metrics.pick(12, tv: 18), style: .continuous), weight: .thin)
-                .accessibilityLabel("Playlist link")
-            syncChoices(selected: mode) { mode = $0 }
-            Button { Task { await start() } } label: { Text(starting ? "Importing\u{2026}" : "Import") }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(starting || !ImportLogic.looksLikePlaylistLink(url))
+            if playlistId == nil {
+                SectionTitle("Import a playlist")
+                Text("Paste the link of a YouTube or YouTube Music playlist. Songs you have go in straight away; the rest are requested and join the playlist when they arrive. Find the playlist in Music, under Playlists.")
+                    .bodyText(Metrics.pick(13, tv: 20), style: .footnote).foregroundStyle(Palette.muted)
+                TextField("Playlist link", text: $url)
+                    .bodyText(Metrics.pick(16, tv: 26))
+                    .foregroundStyle(Palette.text)
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                    .submitLabel(.go)
+                    #endif
+                    .padding(.horizontal, Metrics.pick(14, tv: 24))
+                    .padding(.vertical, Metrics.pick(12, tv: 18))
+                    .glassSurface(shape: RoundedRectangle(cornerRadius: Metrics.pick(12, tv: 18), style: .continuous), weight: .thin)
+                    .accessibilityLabel("Playlist link")
+                syncChoices(selected: mode) { mode = $0 }
+                Button { Task { await start() } } label: { Text(starting ? "Importing\u{2026}" : "Import") }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(starting || !ImportLogic.looksLikePlaylistLink(url))
+            } else {
+                SectionTitle("Imported from YouTube")
+            }
             if let error { Text(error).bodyText(Metrics.pick(13, tv: 20), style: .footnote).foregroundStyle(Palette.soft) }
             if let data {
-                Text("Today: \(data.limit.used) of \(data.limit.daily) songs requested.")
-                    .bodyText(Metrics.pick(12, tv: 18), style: .caption1).foregroundStyle(Palette.muted)
-                ForEach(data.imports) { card($0) }
+                if playlistId == nil { Text("Today: \(data.limit.used) of \(data.limit.daily) songs requested.")
+                    .bodyText(Metrics.pick(12, tv: 18), style: .caption1).foregroundStyle(Palette.muted) }
+                ForEach(data.imports.filter { playlistId == nil || $0.playlistId == playlistId }) { card($0) }
             }
         }
     }
@@ -70,6 +76,10 @@ struct PlaylistImportSection: View {
     private func card(_ i: PlaylistImport) -> some View {
         VStack(alignment: .leading, spacing: Metrics.pick(6, tv: 12)) {
             Text(i.title ?? "Imported playlist").bodyText(Metrics.pick(16, tv: 26), weight: 600, style: .headline).foregroundStyle(Palette.text)
+            if playlistId == nil, !i.playlistId.isEmpty {
+                NavigationLink(value: Route.musicPlaylist(i.playlistId)) { Text("Open playlist") }
+                    .buttonStyle(SecondaryButtonStyle())
+            }
             Text(ImportLogic.status(i)).bodyText(Metrics.pick(13, tv: 20), weight: 600, style: .footnote).foregroundStyle(accent)
             if i.progress.total > 0 {
                 ProgressView(value: i.progress.fraction).tint(accent)

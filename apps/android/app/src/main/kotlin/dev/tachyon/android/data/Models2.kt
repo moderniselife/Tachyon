@@ -343,6 +343,7 @@ data class MusicQueueRequest(
     val albumId: String? = null,
     val artistId: String? = null,
     val trackIds: List<String>? = null,
+    val playlistId: String? = null,
     val libraryId: String? = null,
     val shuffle: Boolean? = null,
     val startTrackId: String? = null,

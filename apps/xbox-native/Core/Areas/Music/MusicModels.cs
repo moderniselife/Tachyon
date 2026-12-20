@@ -118,6 +118,8 @@ namespace Tachyon.Core
         public string LibraryId { get; set; }
         public bool? Shuffle { get; set; }
         public string StartTrackId { get; set; }
+        /// <summary>A music playlist to queue (with Shuffle and StartTrackId).</summary>
+        public string PlaylistId { get; set; }
         public int? Limit { get; set; }
         public MusicProfile Profile { get; set; }
     }

@@ -87,7 +87,9 @@ namespace Tachyon.XboxNative.MusicScreens
             focus.Reg("stop", stop);
             var close = RequestUi.Pill("Close", () => ShellPage.Current?.GoBack(), false);
             focus.Reg("close", close);
-            foreach (var b in new[] { previous, toggle, next, stop, close }) buttons.Children.Add(b);
+            var addTo = RequestUi.Pill("Add to playlist", () => { var now = music.Current; if (now != null) MusicUi.AddToPlaylist(new[] { now.Id }); }, false);
+            focus.Reg("addto", addTo);
+            foreach (var b in new[] { previous, toggle, next, addTo, stop, close }) buttons.Children.Add(b);
             body.Children.Add(buttons);
             problem.Margin = new Thickness(RequestUi.Gutter, 0, RequestUi.Gutter, 0);
             body.Children.Add(problem);

@@ -113,6 +113,7 @@ private object Routes {
     const val YTPLAY = "ytplay/{id}?restart={restart}"
     const val MUSIC = "music/{id}"
     const val ALBUM = "album/{id}"
+    const val MUSIC_PLAYLIST = "music-playlist/{id}"
     const val ARTIST = "artist/{id}"
     const val NOWPLAYING = "nowplaying"
     const val PHOTOS = "photos/{id}"
@@ -143,6 +144,7 @@ private object Routes {
     fun playlist(id: String) = "playlist/$id"
     fun music(id: String) = "music/$id"
     fun album(id: String) = "album/$id"
+    fun musicPlaylist(id: String) = "music-playlist/$id"
     fun artist(id: String) = "artist/$id"
     fun photos(id: String) = "photos/$id"
     fun books(id: String) = "books/$id"
@@ -199,6 +201,8 @@ private fun MainNav(app: AppContainer, settings: Settings) {
             playArtist = { id, shuffle -> playMusic(MusicQueueRequest(artistId = id, shuffle = shuffle.takeIf { it })) },
             openAlbum = { nav.navigate(Routes.album(it)) },
             openArtist = { nav.navigate(Routes.artist(it)) },
+            playPlaylist = { id, shuffle, start -> playMusic(MusicQueueRequest(playlistId = id, shuffle = shuffle.takeIf { it }, startTrackId = start)) },
+            openPlaylist = { nav.navigate(Routes.musicPlaylist(it)) },
         )
         val open: (TitleCard) -> Unit = { c ->
             if (c.isEpisode && c.playable) nav.navigate(Routes.player(c.id)) else nav.navigate(Routes.title(c.id))
@@ -243,7 +247,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
         }
         // With no network the app opens on what is on the device.
         val start = remember { if (app.offline.network.currentlyOnline()) Routes.HOME else Routes.DOWNLOADS }
-        CompositionLocalProvider(LocalMusicToRequest provides MusicToRequestNav({ nav.navigate(Routes.musicArtistReq(it)) }, { nav.navigate(Routes.musicAlbumReq(it)) })) {
+        CompositionLocalProvider(LocalOpenMusicPlaylist provides { nav.navigate(Routes.musicPlaylist(it)) }, LocalMusicToRequest provides MusicToRequestNav({ nav.navigate(Routes.musicArtistReq(it)) }, { nav.navigate(Routes.musicAlbumReq(it)) })) {
         NavHost(nav, startDestination = start, modifier = Modifier.fillMaxSize()) {
             composable(Routes.MUSIC_ARTIST_REQ, idArg) { e ->
                 val id = e.arg("id")
@@ -459,12 +463,19 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                 val albums: PagedListVm<AlbumCard> = viewModel(key = "albums-$id", factory = VmFactory { PagedListVm { c -> app.api.albums(id, "title", c) } })
                 val artists: PagedListVm<ArtistCard> = viewModel(key = "artists-$id", factory = VmFactory { PagedListVm { c -> app.api.artists(id, c) } })
                 val picks: PicksVm = viewModel(key = "music-picks-$id", factory = VmFactory { PicksVm(app, id, books = false) })
-                shell(Routes.music(id)) { _ -> MusicScreen(albums, artists, musicActions, picks) }
+                val playlists: MusicPlaylistsVm = viewModel(key = "music-playlists-${settings.profileId}", factory = VmFactory { MusicPlaylistsVm(app) })
+                shell(Routes.music(id)) { _ -> MusicScreen(albums, artists, musicActions, picks, playlists) }
             }
             composable(Routes.ALBUM, idArg) { e ->
                 val id = e.arg("id")
                 val vm: LoadVm<AlbumDetail> = viewModel(key = "album-$id", factory = VmFactory { LoadVm { app.api.album(id) } })
-                BackedScreen(app.audio, nav) { AlbumScreen(vm, musicActions) }
+                val playlists: MusicPlaylistsVm = viewModel(key = "music-playlists-${settings.profileId}", factory = VmFactory { MusicPlaylistsVm(app) })
+                BackedScreen(app.audio, nav) { AlbumScreen(vm, musicActions, playlists) }
+            }
+            composable(Routes.MUSIC_PLAYLIST, idArg) { e ->
+                val id = e.arg("id")
+                val vm: MusicPlaylistVm = viewModel(key = "music-playlist-$id", factory = VmFactory { MusicPlaylistVm(app, id) })
+                BackedScreen(app.audio, nav) { MusicPlaylistScreen(vm, musicActions, id) { nav.popBackStack() } }
             }
             composable(Routes.ARTIST, idArg) { e ->
                 val id = e.arg("id")

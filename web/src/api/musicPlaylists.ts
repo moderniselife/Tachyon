@@ -8,7 +8,7 @@ const keys = {
 };
 
 export const useMusicPlaylists = () => useQuery({ queryKey: keys.all, queryFn: ({ signal }) => api.get<{ items: MusicPlaylistCard[] }>('/music/playlists', undefined, signal) });
-export const useMusicPlaylist = (id: string) => useQuery({ queryKey: keys.one(id), queryFn: ({ signal }) => api.get<MusicPlaylistDetail>(`/music/playlists/${id}`, undefined, signal) });
+export const useMusicPlaylist = (id: string) => useQuery({ queryKey: keys.one(id), queryFn: ({ signal }) => api.get<MusicPlaylistDetail>(`/music/playlists/${id}`, undefined, signal), refetchInterval: (q) => ((q.state.data?.waiting ?? 0) > 0 ? 5000 : false) });
 
 function useInvalidate() {
   const qc = useQueryClient();

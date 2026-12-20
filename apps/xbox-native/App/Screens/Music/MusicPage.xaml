@@ -46,6 +46,8 @@
             <StackPanel x:Name="PicksBody" Spacing="28" Padding="0,0,0,120" />
         </ScrollViewer>
 
+        <ContentControl x:Name="PlaylistsHost" Grid.Row="2" IsTabStop="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Visibility="Collapsed" />
+
         <GridView x:Name="AlbumsGrid" Grid.Row="2" SelectionMode="None" IsItemClickEnabled="False" IsTabStop="False" Visibility="Collapsed"
                   ItemContainerStyle="{StaticResource BareGridItemStyle}" ItemTemplate="{StaticResource TileTemplate}"
                   ContainerContentChanging="OnAlbumContainer" Padding="96,8,0,120" />

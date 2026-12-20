@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useLibraries, useLibraryTitles } from '../api/hooks';
-import { CategoryPills, parseCats } from '../components/CategoryPills';
+import { CategoryPicker, parseCats } from '../components/CategoryPills';
 import type { Library as LibraryT, LibraryFilter, LibrarySort } from '../api/types';
 import { PosterCard, PosterSkeleton } from '../components/Cards';
 import { IconChevronDown } from '../components/Icons';
@@ -102,7 +102,7 @@ function VideoLibrary() {
             </button>
           ))}
         </div>
-        <CategoryPills kind={lib?.kind === 'movies' ? 'movies' : 'shows'} selected={cats} onChange={(ids) => setParam('cat', ids.join(','), '')} />
+        <CategoryPicker kind={lib?.kind === 'movies' ? 'movies' : 'shows'} selected={cats} onChange={(ids) => setParam('cat', ids.join(','), '')} />
       </header>
 
       {q.isError ? (

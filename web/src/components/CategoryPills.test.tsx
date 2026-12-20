@@ -2,9 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { pillsOf, toggled } from '../api/categories';
+import { toggled } from '../api/categories';
 import { api } from '../api/client';
-import { CategoryPills, parseCats } from './CategoryPills';
+import { CategoryPicker, parseCats } from './CategoryPills';
 import { groupRows, HideCategories } from './HideCategories';
 
 const groups = [
@@ -38,7 +38,12 @@ async function mount(ui: React.ReactNode) {
   return host;
 }
 
-describe('category pills', () => {
+describe('category picker', () => {
+  const tree = (path: string): unknown => {
+    if (path === '/categories') return { groups };
+    return { items: [] };
+  };
+
   it('reads and edits the list in the address', () => {
     expect(parseCats('action, british,,')).toEqual(['action', 'british']);
     expect(parseCats(null)).toEqual([]);
@@ -46,25 +51,52 @@ describe('category pills', () => {
     expect(toggled(['a', 'b'], 'a')).toEqual(['b']);
   });
 
-  it('only genres, moods and countries become pills', () => {
-    expect(pillsOf(groups).map((c) => c.id)).toEqual(['action', 'zombies', 'dark']);
+  it('shows the picked categories as chips you can take off, named by the server', async () => {
+    vi.spyOn(api, 'get').mockImplementation(async (path: string, params?: Record<string, unknown>) => {
+      if (path === '/categories/tree' && params?.parent) {
+        return { parent: { id: params.parent, name: 'Heist', path: [{ id: 'thrillers', name: 'Thrillers' }] }, items: [] };
+      }
+      return tree(path);
+    });
+    const onChange = vi.fn();
+    const el = await mount(<CategoryPicker kind="movies" selected={['thrillers.kw-heist', 'dark']} onChange={onChange} />);
+    const chips = [...el.querySelectorAll('button')].map((b) => b.textContent);
+    expect(chips[0]).toBe('Categories (2)');
+    expect(chips.slice(1, 3)).toEqual(['Thrillers › Heist', 'Thrillers › Heist']);
+    await act(async () => {
+      el.querySelector<HTMLButtonElement>('button[aria-label="Remove Thrillers › Heist"]')!.click();
+    });
+    expect(onChange).toHaveBeenCalledWith(['dark']);
   });
 
-  it('several can be picked at once, the picked come first, and Clear empties them', async () => {
-    vi.spyOn(api, 'get').mockResolvedValue({ groups });
+  it('opens Home’s sheet, drills into a category and ticks at any level', async () => {
+    const get = vi.spyOn(api, 'get').mockImplementation(async (path: string, params?: Record<string, unknown>) => {
+      if (path === '/categories') {
+        return { groups: [{ id: 'genres', name: 'Genres', items: [{ id: 'thrillers', name: 'Thrillers', count: 12, hasChildren: true }] }] };
+      }
+      if (params?.parent === 'thrillers') {
+        return { parent: { id: 'thrillers', name: 'Thrillers', count: 12 }, items: [{ id: 'thrillers.kw-heist', name: 'Heist', count: 7, hasChildren: false }], nextCursor: null };
+      }
+      return { items: [] };
+    });
     const onChange = vi.fn();
-    const el = await mount(<CategoryPills kind="movies" selected={['dark']} onChange={onChange} />);
-    const names = [...el.querySelectorAll('button')].map((b) => b.textContent);
-    expect(names).toEqual(['Clear', 'Dark', 'Action', 'Zombies']);
-    expect(el.querySelector('button[aria-pressed="true"]')?.textContent).toBe('Dark');
+    const el = await mount(<CategoryPicker kind="all" selected={[]} onChange={onChange} />);
     await act(async () => {
-      [...el.querySelectorAll('button')].find((b) => b.textContent === 'Zombies')!.click();
+      [...el.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Categories'))!.click();
     });
-    expect(onChange).toHaveBeenCalledWith(['dark', 'zombies']);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Thrillers'));
     await act(async () => {
-      [...el.querySelectorAll('button')].find((b) => b.textContent === 'Clear')!.click();
+      document.querySelector<HTMLButtonElement>('button[aria-label="Sub-categories of Thrillers"]')!.click();
     });
-    expect(onChange).toHaveBeenLastCalledWith([]);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Heist'));
+    expect(document.body.textContent).toContain('All of Thrillers');
+    expect(get).toHaveBeenCalledWith('/categories/tree', expect.objectContaining({ parent: 'thrillers' }), expect.anything());
+    await act(async () => {
+      [...document.querySelectorAll('.cat-chip')].find((b) => b.textContent?.startsWith('Heist'))!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(onChange).toHaveBeenCalledWith(['thrillers.kw-heist']);
+    // the sheet is a portal-less overlay: take it down with the test
+    document.querySelectorAll('.cat-scrim').forEach((n) => n.remove());
   });
 });
 

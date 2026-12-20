@@ -48,7 +48,7 @@ struct SearchView: View {
                 SearchKindChips(kinds: kinds, kind: $kind)
                     .searchFocusSection()
                 if shownKind == .video {
-                    CategoryPillsRow(kind: "all", selected: $categories)
+                    CategoryPickerRow(kind: "all", selected: $categories)
                         .searchFocusSection()
                 }
                 if let requestError {

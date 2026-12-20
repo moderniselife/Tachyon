@@ -359,6 +359,8 @@ fn theme_words(t: Theme) -> &'static [&'static str] {
     }
 }
 
+mod tree;
+
 /// What a category can test: one film or show.
 #[derive(Debug, Clone, Default)]
 pub struct Facet {
@@ -383,6 +385,8 @@ pub struct Facet {
     pub added_days: f32,
     /// Days since its last episode aired (shows still going).
     pub aired_days: Option<i64>,
+    /// Its keywords, as numbers into `Index::slugs`.
+    pub kw: Vec<u32>,
 }
 
 impl Facet {
@@ -471,6 +475,10 @@ fn origin_from_language(lang: &str) -> Option<&'static str> {
 pub struct Index {
     pub facets: Vec<Facet>,
     by_id: HashMap<i64, usize>,
+    /// Every keyword the library has (see `tree`), the titles that have it, and the nodes worked out so far.
+    slugs: Vec<tree::Slug>,
+    slug_ix: HashMap<String, u32>,
+    memo: Mutex<HashMap<String, Arc<Vec<u32>>>>,
 }
 
 impl Index {
@@ -519,6 +527,7 @@ async fn build(pool: &PgPool, u: &Universe) -> Result<Index, sqlx::Error> {
             continue;
         };
         let (moods, themes) = tone(it.genres, &kw);
+        let kws = tree::intern(&mut idx, &kw);
         let origin = country.filter(|c| !c.is_empty()).or_else(|| {
             lang.as_deref()
                 .and_then(origin_from_language)
@@ -554,8 +563,10 @@ async fn build(pool: &PgPool, u: &Universe) -> Result<Index, sqlx::Error> {
             watchers: it.watchers,
             added_days: it.added_days,
             aired_days,
+            kw: kws,
         });
     }
+    tree::finish(&mut idx);
     Ok(idx)
 }
 
@@ -594,6 +605,9 @@ pub enum Group {
     MadeIn,
     Length,
     Collections,
+    /// Every keyword the library has, most titles first (see `tree`).
+    Topics,
+    Decades,
     /// Home rows and pages, not listed in the sheet.
     More,
 }
@@ -606,6 +620,8 @@ impl Group {
             Group::MadeIn => "Made in",
             Group::Length => "How long you have",
             Group::Collections => "Collections",
+            Group::Topics => "Topics",
+            Group::Decades => "Decades",
             Group::More => "More",
         }
     }
@@ -1410,6 +1426,8 @@ pub struct CategoryRef {
     pub id: String,
     pub name: String,
     pub count: usize,
+    /// There may be sub-categories to drill into (`GET /categories/tree?parent=<id>`).
+    pub has_children: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -1441,6 +1459,7 @@ pub fn sheet(idx: &Index, ok: &dyn Fn(i64) -> bool, kind: Kind) -> Vec<CategoryG
             id: c.id.into(),
             name: c.name.into(),
             count,
+            has_children: count >= tree::MIN_TITLES * 2,
         };
         match groups.iter_mut().find(|g| g.id == c.group) {
             Some(g) => g.items.push(r),
@@ -1526,6 +1545,7 @@ fn members(
                 id: (*id).into(),
                 name: (*name).into(),
                 count: n,
+                has_children: false,
             })
         })
         .collect();
@@ -1534,10 +1554,20 @@ fn members(
     let test = with
         .and_then(|w| NARROW.iter().find(|n| n.0 == w))
         .map(|n| n.2);
-    let mut chosen: Vec<&Facet> = all
+    let chosen: Vec<&Facet> = all
         .into_iter()
         .filter(|f| test.is_none_or(|t| t(f)))
         .collect();
+    (sorted_ids(chosen, sort, seed, names), narrow)
+}
+
+/// Titles in the order a page asks for.
+fn sorted_ids(
+    mut chosen: Vec<&Facet>,
+    sort: Sort,
+    seed: u64,
+    names: &HashMap<i64, String>,
+) -> Vec<i64> {
     match sort {
         Sort::Best => chosen.sort_by(|a, b| score(b, seed).total_cmp(&score(a, seed))),
         Sort::Newest => chosen.sort_by(|a, b| b.year.cmp(&a.year).then(b.id.cmp(&a.id))),
@@ -1552,7 +1582,7 @@ fn members(
             n(a).cmp(&n(b))
         }),
     }
-    (chosen.into_iter().map(|f| f.id).collect(), narrow)
+    chosen.into_iter().map(|f| f.id).collect()
 }
 
 /// Popular titles in a category that the library lacks (TMDB's discover), for profiles that may
@@ -1643,7 +1673,6 @@ async fn page(
     Path(id): Path<String>,
     Query(pq): Query<PageQuery>,
 ) -> Result<Json<CategoryPage>, ApiError> {
-    let c = by_id(&id).ok_or_else(|| ApiError::not_found("no such category"))?;
     let q = state.qa(&a).await?;
     let u = discover::universe(q.pool).await?;
     let idx = index(q.pool, &u).await?;
@@ -1665,6 +1694,41 @@ async fn page(
     } else {
         HashMap::new()
     };
+    let seed = discover::day_seed(a.profile);
+    let Some(c) = by_id(&id) else {
+        // a narrower node (`action.kw-heist`), a topic or a decade: its titles are the ones in all of its parts
+        let set =
+            tree::members(&idx, &id).ok_or_else(|| ApiError::not_found("no such category"))?;
+        let (name, path) =
+            tree::describe(&idx, &id).ok_or_else(|| ApiError::not_found("no such category"))?;
+        let chosen: Vec<&Facet> = set
+            .iter()
+            .map(|&p| &idx.facets[p as usize])
+            .filter(|f| pq.kind.ok(f) && ok(f.id))
+            .collect();
+        let ids = sorted_ids(chosen, pq.sort, seed, &names);
+        let slice: Vec<i64> = ids.iter().skip(offset).take(limit).copied().collect();
+        let items = q.title_cards(&slice, a.profile).await?;
+        let more = ids.len() > offset + limit;
+        let about = path
+            .iter()
+            .map(|p| p.1.as_str())
+            .chain(std::iter::once(name.as_str()))
+            .collect::<Vec<_>>()
+            .join(" > ");
+        return Ok(Json(CategoryPage {
+            id,
+            name,
+            description: about,
+            library_count: ids.len(),
+            request_count: None,
+            only: None,
+            narrow: vec![],
+            items,
+            next_cursor: more.then(|| (offset + limit).to_string()),
+            to_request: vec![],
+        }));
+    };
     let (ids, narrow) = members(
         &idx,
         c,
@@ -1672,7 +1736,7 @@ async fn page(
         pq.kind,
         pq.with.as_deref(),
         pq.sort,
-        discover::day_seed(a.profile),
+        seed,
         &names,
     );
     let slice: Vec<i64> = ids.iter().skip(offset).take(limit).copied().collect();
@@ -1718,15 +1782,146 @@ async fn list(
     let idx = index(q.pool, &u).await?;
     let allowed = discover::allowed_fn(&q);
     let ok = |id: i64| u.get(id).is_some_and(&allowed);
-    Ok(Json(
-        serde_json::json!({ "groups": sheet(&idx, &ok, sq.kind) }),
-    ))
+    let mut groups = sheet(&idx, &ok, sq.kind);
+    for (g, nodes) in tree::extra_groups(&idx, (&ok, sq.kind)) {
+        groups.push(CategoryGroup {
+            id: g,
+            name: g.name().into(),
+            items: nodes
+                .into_iter()
+                .map(|n| CategoryRef {
+                    id: n.id,
+                    name: n.name,
+                    count: n.count,
+                    has_children: n.has_children,
+                })
+                .collect(),
+        });
+    }
+    Ok(Json(serde_json::json!({ "groups": groups })))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct TreeQuery {
+    #[serde(default)]
+    kind: Kind,
+    /// A group (`genres`, `topics`, `decades` ...) or a node id; nothing lists the groups.
+    parent: Option<String>,
+    q: Option<String>,
+    cursor: Option<String>,
+    limit: Option<usize>,
+}
+
+/// The tree a level at a time: no `parent` lists the groups with their first categories (the sheet), a group id lists
+/// everything in it, a node id lists its sub-categories. Every node says whether it is hidden (by itself or above).
+async fn tree_level(
+    State(state): State<ApiState>,
+    a: Authed,
+    Query(tq): Query<TreeQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let q = state.qa(&a).await?;
+    let u = discover::universe(q.pool).await?;
+    let idx = index(q.pool, &u).await?;
+    let allowed = discover::allowed_fn(&q);
+    let ok = |id: i64| u.get(id).is_some_and(&allowed);
+    let hidden: HashSet<String> = hidden_categories(q.pool, a.profile.0)
+        .await?
+        .into_iter()
+        .collect();
+    let vis: (&dyn Fn(i64) -> bool, Kind) = (&ok, tq.kind);
+    let limit = tq.limit.unwrap_or(100).clamp(1, 500);
+    let offset: usize = match tq.cursor.as_deref() {
+        None | Some("") => 0,
+        Some(c) => c.parse().map_err(|_| ApiError::bad_request("bad cursor"))?,
+    };
+    let page = |items: Vec<tree::Node>| {
+        let total = items.len();
+        let slice: Vec<tree::Node> = items.into_iter().skip(offset).take(limit).collect();
+        let next = (total > offset + limit).then(|| (offset + limit).to_string());
+        (slice, next)
+    };
+    if let Some(text) = tq.q.as_deref().filter(|t| !t.trim().is_empty()) {
+        let found = tree::search(&idx, text, vis, &hidden, limit);
+        return Ok(Json(serde_json::json!({ "items": found })));
+    }
+    let Some(parent) = tq.parent.as_deref().filter(|p| !p.is_empty()) else {
+        // the groups: the sheet's, with the Topics and Decades first few
+        let mut groups: Vec<serde_json::Value> = vec![];
+        for g in sheet(&idx, &ok, tq.kind) {
+            let items: Vec<tree::Node> = g
+                .items
+                .iter()
+                .filter_map(|c| tree::node_for(&idx, &c.id, c.count, &hidden))
+                .collect();
+            groups.push(serde_json::json!({ "id": g.id, "name": g.name, "items": items }));
+        }
+        for (g, nodes) in tree::extra_groups(&idx, vis) {
+            let items: Vec<tree::Node> = nodes
+                .into_iter()
+                .filter_map(|n| tree::node_for(&idx, &n.id, n.count, &hidden))
+                .collect();
+            groups.push(serde_json::json!({ "id": g, "name": g.name(), "items": items }));
+        }
+        return Ok(Json(serde_json::json!({ "groups": groups })));
+    };
+    let group = [
+        Group::Genres,
+        Group::Moods,
+        Group::MadeIn,
+        Group::Length,
+        Group::Collections,
+        Group::Topics,
+        Group::Decades,
+    ]
+    .into_iter()
+    .find(|g| {
+        serde_json::to_value(g)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            == Some(parent.to_string())
+            && by_id(parent).is_none()
+    });
+    if let Some(g) = group {
+        let items: Vec<tree::Node> = match g {
+            Group::Topics => tree::topics(&idx, vis, &hidden),
+            Group::Decades => tree::decades(&idx, vis, &hidden),
+            _ => sheet(&idx, &ok, tq.kind)
+                .into_iter()
+                .filter(|s| s.id == g)
+                .flat_map(|s| s.items)
+                .filter_map(|c| tree::node_for(&idx, &c.id, c.count, &hidden))
+                .collect(),
+        };
+        let (items, next) = page(items);
+        return Ok(Json(
+            serde_json::json!({ "parent": { "id": g, "name": g.name() }, "items": items, "nextCursor": next }),
+        ));
+    }
+    let (name, path) =
+        tree::describe(&idx, parent).ok_or_else(|| ApiError::not_found("no such category"))?;
+    let (items, total) = tree::children(&idx, parent, vis, &hidden, offset, limit)
+        .ok_or_else(|| ApiError::not_found("no such category"))?;
+    let count = tree::members(&idx, parent)
+        .map(|m| tree::visible_count(&idx, &m, vis))
+        .unwrap_or(0);
+    let next = (total > offset + limit).then(|| (offset + limit).to_string());
+    let (own, above) = tree::hidden_flags(&hidden, parent);
+    Ok(Json(serde_json::json!({
+        "parent": {
+            "id": parent, "name": name, "count": count, "hidden": own, "hiddenAbove": above,
+            "path": path.iter().map(|(id, n)| serde_json::json!({ "id": id, "name": n })).collect::<Vec<_>>(),
+        },
+        "items": items,
+        "nextCursor": next,
+    })))
 }
 
 pub(crate) fn router() -> Router<ApiState> {
     Router::new()
         .route("/categories", get(list))
         .route("/categories/hidden", get(hidden_list).put(hidden_set))
+        .route("/categories/tree", get(tree_level))
         .route("/categories/:id", get(page))
 }
 
@@ -1746,38 +1941,39 @@ fn hideable(c: &Category) -> bool {
     matches!(c.group, Group::Genres | Group::Moods | Group::MadeIn)
 }
 
-/// The ids of the categories this profile has hidden (ones that no longer exist are dropped).
+/// The ids this profile has hidden, as stored: a sheet category (`anime`), a topic (`kw-heist`), a decade, or anything
+/// narrower (`thrillers.kw-heist`). Ones the library no longer has a keyword for hide nothing and stay stored.
 pub async fn hidden_categories(pool: &PgPool, profile: i64) -> Result<Vec<String>, sqlx::Error> {
-    let ids: Vec<String> = sqlx::query_scalar(
+    sqlx::query_scalar(
         "SELECT category_id FROM profile_hidden_categories WHERE profile_id = $1 ORDER BY category_id",
     )
     .bind(profile)
     .fetch_all(pool)
-    .await?;
-    Ok(ids
-        .into_iter()
-        .filter(|i| by_id(i).is_some_and(hideable))
-        .collect())
+    .await
 }
 
-/// Every film and show in any of these categories.
-fn in_any(idx: &Index, cats: &[&Category]) -> HashSet<i64> {
-    idx.facets
-        .iter()
-        .filter(|f| cats.iter().any(|c| c.matches(f)))
-        .map(|f| f.id)
-        .collect()
+/// Every film and show in any of these nodes (a parent holds all that is under it).
+fn in_any(idx: &Index, ids: &[String]) -> HashSet<i64> {
+    let mut out = HashSet::new();
+    for id in ids {
+        if !tree::hideable_node(idx, id) {
+            continue;
+        }
+        if let Some(set) = tree::members(idx, id) {
+            out.extend(set.iter().map(|&p| idx.facets[p as usize].id));
+        }
+    }
+    out
 }
 
 pub async fn hidden_titles(pool: &PgPool, profile: i64) -> Result<Option<Arc<Hidden>>, ApiError> {
     let ids = hidden_categories(pool, profile).await?;
-    let cats: Vec<&Category> = ids.iter().filter_map(|i| by_id(i)).collect();
-    if cats.is_empty() {
+    if ids.is_empty() {
         return Ok(None);
     }
     let u = discover::universe(pool).await?;
     let idx = index(pool, &u).await?;
-    let set = in_any(&idx, &cats);
+    let set = in_any(&idx, &ids);
     if set.is_empty() {
         return Ok(None);
     }
@@ -1791,17 +1987,22 @@ pub async fn hidden_titles(pool: &PgPool, profile: i64) -> Result<Option<Arc<Hid
 /// The titles in all of these categories (the ids come from the apps: unknown ones are an error),
 /// for narrowing a library or a search.
 pub async fn titles_in_all(pool: &PgPool, wanted: &[String]) -> Result<HashSet<i64>, ApiError> {
-    let mut cats = vec![];
-    for w in wanted {
-        cats.push(by_id(w).ok_or_else(|| ApiError::bad_request("no such category"))?);
-    }
     let u = discover::universe(pool).await?;
     let idx = index(pool, &u).await?;
-    Ok(idx
-        .facets
-        .iter()
-        .filter(|f| cats.iter().all(|c| c.matches(f)))
-        .map(|f| f.id)
+    let mut sets = vec![];
+    for w in wanted {
+        sets.push(tree::members(&idx, w).ok_or_else(|| ApiError::bad_request("no such category"))?);
+    }
+    let Some((first, rest)) = sets.split_first() else {
+        return Ok(HashSet::new());
+    };
+    let mut keep: Vec<u32> = first.to_vec();
+    for s in rest {
+        keep.retain(|p| s.binary_search(p).is_ok());
+    }
+    Ok(keep
+        .into_iter()
+        .map(|p| idx.facets[p as usize].id)
         .collect())
 }
 
@@ -1818,24 +2019,43 @@ pub fn parse_list(s: Option<&str>) -> Vec<String> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct HideRow {
-    id: &'static str,
-    name: &'static str,
-    group: &'static str,
+    id: String,
+    name: String,
+    group: String,
     hidden: bool,
 }
 
 async fn hide_rows(pool: &PgPool, profile: i64) -> Result<Json<serde_json::Value>, ApiError> {
     let hidden = hidden_categories(pool, profile).await?;
-    let rows: Vec<HideRow> = CATEGORIES
+    let mut rows: Vec<HideRow> = CATEGORIES
         .iter()
         .filter(|c| hideable(c))
         .map(|c| HideRow {
-            id: c.id,
-            name: c.name,
-            group: c.group.name(),
+            id: c.id.into(),
+            name: c.name.into(),
+            group: c.group.name().into(),
             hidden: hidden.iter().any(|h| h == c.id),
         })
         .collect();
+    // hidden ones that aren't in that list (a topic, a decade, something narrower), named with what they sit under
+    let u = discover::universe(pool).await?;
+    let idx = index(pool, &u).await?;
+    for h in hidden.iter().filter(|h| by_id(h).is_none()) {
+        if let Some((name, path)) = tree::describe(&idx, h).filter(|_| tree::hideable_node(&idx, h))
+        {
+            let full: Vec<&str> = path
+                .iter()
+                .map(|p| p.1.as_str())
+                .chain([name.as_str()])
+                .collect();
+            rows.push(HideRow {
+                id: h.clone(),
+                name: full.join(" > "),
+                group: "Narrower".into(),
+                hidden: true,
+            });
+        }
+    }
     Ok(Json(serde_json::json!({ "categories": rows })))
 }
 
@@ -1858,12 +2078,14 @@ async fn hidden_set(
     a: Authed,
     Json(b): Json<HiddenBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    let pool = state.catalog.pool();
+    let u = discover::universe(pool).await?;
+    let idx = index(pool, &u).await?;
     for i in &b.ids {
-        if !by_id(i).is_some_and(hideable) {
+        if !tree::hideable_node(&idx, i) {
             return Err(ApiError::bad_request("that category can't be hidden"));
         }
     }
-    let pool = state.catalog.pool();
     let mut tx = pool.begin().await?;
     sqlx::query("DELETE FROM profile_hidden_categories WHERE profile_id = $1")
         .bind(a.profile.0)
@@ -2405,9 +2627,12 @@ mod tests {
                 ..base()
             });
         }
-        let anime = by_id("anime").unwrap();
-        assert_eq!(in_any(&idx, &[anime]), HashSet::from([1, 2]));
-        let britain = by_id("britain").unwrap();
+        let anime = "anime".to_string();
+        assert_eq!(
+            in_any(&idx, std::slice::from_ref(&anime)),
+            HashSet::from([1, 2])
+        );
+        let britain = "britain".to_string();
         assert_eq!(in_any(&idx, &[anime, britain]), HashSet::from([1, 2, 3]));
         assert!(in_any(&idx, &[]).is_empty());
         assert_eq!(

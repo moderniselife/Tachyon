@@ -81,7 +81,7 @@ struct LibraryView: View {
                 header
                 controls
                 if library.kind == .movies || library.kind == .shows || library.kind == .anime {
-                    CategoryPillsRow(kind: library.kind == .movies ? "movies" : "shows", selected: $categories)
+                    CategoryPickerRow(kind: library.kind == .movies ? "movies" : "shows", selected: $categories)
                 }
                 if pager.items.isEmpty, pager.isLoading {
                     Spinner()

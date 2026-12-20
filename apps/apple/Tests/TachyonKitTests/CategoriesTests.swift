@@ -135,3 +135,21 @@ final class MusicPageTests: XCTestCase {
         XCTAssertEqual(CategoryText.pageLine(none), "Crews. 42 in your library.")
     }
 }
+
+final class CategoryTreeTests: XCTestCase {
+    func testReadsALevelOfTheTreeWithItsBreadcrumbAndFlags() throws {
+        let l = try JSONDecoder().decode(TreeLevel.self, from: Data("""
+        {"parent":{"id":"thrillers.kw-bank-robbery","name":"Bank robbery","count":7,"path":[{"id":"thrillers","name":"Thrillers"}]},
+         "items":[{"id":"thrillers.kw-bank-robbery.kw-vault","name":"Vault","count":5,"hiddenAbove":true,"future":1}],"nextCursor":"60"}
+        """.utf8))
+        XCTAssertEqual(l.parent?.path.first?.name, "Thrillers")
+        XCTAssertEqual(l.items.first?.hiddenAbove, true)
+        XCTAssertEqual(l.items.first?.hasChildren, false)
+        XCTAssertEqual(l.nextCursor, "60")
+        let r = try JSONDecoder().decode(CategoryRef.self, from: Data(#"{"id":"anime","name":"Anime","count":3}"#.utf8))
+        XCTAssertFalse(r.hasChildren, "an older server leaves it out")
+        let s = try JSONDecoder().decode(TreeLevel.self, from: Data(#"{"items":[{"id":"kw-heist","name":"Heist","count":9,"path":["Thrillers"],"hasChildren":true}]}"#.utf8))
+        XCTAssertEqual(s.items.first?.ref.hasChildren, true)
+        XCTAssertEqual(s.items.first?.path, ["Thrillers"])
+    }
+}

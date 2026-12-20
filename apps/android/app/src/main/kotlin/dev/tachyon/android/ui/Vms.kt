@@ -148,25 +148,18 @@ class LibraryVm(private val app: AppContainer, private val libraryId: String) : 
     var name by mutableStateOf<String?>(null); private set
     /** Category pills: only titles in all the picked ones, and the pills this library offers. */
     var categories by mutableStateOf<List<String>>(emptyList()); private set
-    var pills by mutableStateOf<List<CategoryRef>>(emptyList()); private set
+    /** The library's kind for the Categories sheet: films or shows. */
+    var sheetKind by mutableStateOf("all"); private set
+    val container get() = app
 
     private val pager = Pager { cursor -> app.api.libraryTitles(libraryId, filter, sort, cursor, categories = categories) }
     private var job: Job? = null
 
     init {
         reload()
-        loadPills()
+        viewModelScope.launch { runCatching { sheetKind = if (app.api.libraries().firstOrNull { it.id == libraryId }?.kind == "movies") "movies" else "shows" } }
         viewModelScope.launch { runCatching { name = app.api.libraries().firstOrNull { it.id == libraryId }?.name } }
-        viewModelScope.launch { snapshotFlow { app.hiddenVersion }.drop(1).collect { loadPills(); reload() } }
-    }
-
-    private fun loadPills() {
-        viewModelScope.launch {
-            runCatching {
-                val kind = if (app.api.libraries().firstOrNull { it.id == libraryId }?.kind == "movies") "movies" else "shows"
-                pills = CategoryPills.pills(app.api.categories(kind))
-            }
-        }
+        viewModelScope.launch { snapshotFlow { app.hiddenVersion }.drop(1).collect { reload() } }
     }
 
     fun toggleCategory(id: String) { categories = CategoryPills.toggled(categories, id); reload() }
@@ -355,15 +348,12 @@ class SearchVm(val app: AppContainer) : ViewModel() {
     /** Category pills under the chips: only titles in all of them (the library's, not TMDB's). */
     var categories by mutableStateOf<List<String>>(emptyList())
         private set
-    var pills by mutableStateOf<List<CategoryRef>>(emptyList())
-        private set
+    val container get() = app
 
     init {
-        loadPills()
-        viewModelScope.launch { snapshotFlow { app.hiddenVersion }.drop(1).collect { loadPills(); onQuery(query) } }
+        viewModelScope.launch { snapshotFlow { app.hiddenVersion }.drop(1).collect { onQuery(query) } }
     }
 
-    private fun loadPills() { viewModelScope.launch { runCatching { pills = CategoryPills.pills(app.api.categories("all")) } } }
     fun toggleCategory(id: String) { categories = CategoryPills.toggled(categories, id); onQuery(query) }
     fun clearCategories() { if (categories.isNotEmpty()) { categories = emptyList(); onQuery(query) } }
     /** What it looks through: "video" (films and shows), "music", "audiobook" or "ebook". The
@@ -513,6 +503,7 @@ class SearchVm(val app: AppContainer) : ViewModel() {
 }
 
 class SettingsVm(private val app: AppContainer) : ViewModel() {
+    suspend fun hideTree(parent: String, cursor: String? = null) = app.api.categoryTree(parent, "all", cursor)
     var status by mutableStateOf<Load<ServerStatus>>(Load.Loading)
     /** The profile's subtitle language and always-on subtitles (kept on the server). */
     var prefs by mutableStateOf<dev.tachyon.android.data.Preferences?>(null)

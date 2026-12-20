@@ -351,6 +351,20 @@ class ApiClient(
     /** kind: all, shows or movies. */
     suspend fun categories(kind: String = "all") = get("/categories", CategoryGroups.serializer(), mapOf("kind" to kind)).groups
 
+    /** A group (`topics`, `decades`...) or a node of the category tree: what is under it, a page at a time. */
+    suspend fun categoryTree(parent: String, kind: String = "all", cursor: String? = null, limit: Int = 60) =
+        get("/categories/tree", TreeLevel.serializer(), mapOf("parent" to parent, "kind" to kind, "cursor" to cursor, "limit" to limit.toString()))
+
+    /** Names containing [q] at every level of the tree. */
+    suspend fun categorySearch(q: String, kind: String = "all") =
+        get("/categories/tree", TreeLevel.serializer(), mapOf("q" to q, "kind" to kind, "limit" to "40")).items
+
+    /** What a picked category id is called (with what it sits under): "Thrillers > Heist". */
+    suspend fun categoryName(id: String): String {
+        val p = categoryTree(id, limit = 1).parent ?: return id
+        return (p.path.map { it.name } + p.name).joinToString(" > ")
+    }
+
     /** Everything this profile may hide, and what it has hidden. */
     suspend fun hiddenCategories() = get("/categories/hidden", HideRows.serializer()).categories
     /** Replaces the profile's hide list. */

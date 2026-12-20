@@ -51,6 +51,7 @@ namespace Tachyon.XboxNative.SearchScreens
             KindChips.Content = Chips.Scroller(kindRow);
             CategoryChips.Content = Chips.Scroller(categoryRow);
             vm.PropertyChanged += OnVm;
+            vm.NamesChanged += Render;
             Problem.Retry += (s, e) => _ = vm.SearchAsync(vm.Query, true);
             DiscoverProblem.Retry += (s, e) => _ = vm.LoadDiscoverAsync();
         }
@@ -128,20 +129,28 @@ namespace Tachyon.XboxNative.SearchScreens
             KindChips.Visibility = kinds.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        // Category pills for films and shows (several can be on). They keep the server's order so focus stays put.
+        // Categories: a button that opens the same sheet as Home's, and what is picked as chips that take it off.
         void BuildCategoryChips()
         {
-            var signature = string.Join(",", vm.Pills.Select(p => p.Id));
+            var signature = string.Join(",", vm.Categories.Select(id => id + "=" + vm.NameOf(id)));
             if (signature != pillsFor)
             {
                 pillsFor = signature;
                 categoryRow.Children.Clear();
-                if (vm.Pills.Count > 0) categoryRow.Children.Add(Chips.Make("", "Clear", false, OnClearCategories));
-                foreach (var p in vm.Pills) categoryRow.Children.Add(Chips.Make(p.Id, p.Name, vm.Categories.Contains(p.Id), OnCategoryChip));
+                categoryRow.Children.Add(Chips.Make("", vm.Categories.Count == 0 ? "Categories ▾" : "Categories (" + vm.Categories.Count + ") ▾", false, OnOpenCategories));
+                foreach (var id in vm.Categories) categoryRow.Children.Add(Chips.Make(id, vm.NameOf(id) + "  ✕", true, OnCategoryChip));
+                if (vm.Categories.Count > 1) categoryRow.Children.Add(Chips.Make("", "Clear", false, OnClearCategories));
             }
             foreach (var b in categoryRow.Children.OfType<Windows.UI.Xaml.Controls.Primitives.ToggleButton>())
-                b.IsChecked = !string.IsNullOrEmpty((string)b.Tag) && vm.Categories.Contains((string)b.Tag);
-            CategoryChips.Visibility = vm.Pills.Count > 0 && vm.ShownKind == SearchVm.Video ? Visibility.Visible : Visibility.Collapsed;
+                b.IsChecked = !string.IsNullOrEmpty((string)b.Tag);
+            CategoryChips.Visibility = vm.ShownKind == SearchVm.Video ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        async void OnOpenCategories(object sender, RoutedEventArgs e)
+        {
+            ((Windows.UI.Xaml.Controls.Primitives.ToggleButton)sender).IsChecked = false;
+            await Home.CategorySheet.ShowAsync(_ => { }, "all", id => vm.Categories.Contains(id), id => _ = vm.ToggleCategoryAsync(id));
+            await vm.ResolveNamesAsync();
         }
 
         void OnCategoryChip(object sender, RoutedEventArgs e) => _ = vm.ToggleCategoryAsync((string)((FrameworkElement)sender).Tag);

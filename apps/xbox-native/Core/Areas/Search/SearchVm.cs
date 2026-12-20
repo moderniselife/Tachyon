@@ -57,6 +57,28 @@ namespace Tachyon.Core
         public IReadOnlyList<string> Categories { get => categories; private set => Set(ref categories, value); }
         public IReadOnlyList<CategoryRef> Pills { get => pills; private set => Set(ref pills, value); }
 
+        readonly Dictionary<string, string> names = new Dictionary<string, string>();
+
+        /// <summary>What a picked category is called: the first-level ones from the pills, deeper ones ("Thrillers > Heist") as the server names them.</summary>
+        public string NameOf(string id)
+            => names.TryGetValue(id, out var n) ? n : Pills.FirstOrDefault(p => p.Id == id)?.Name ?? id;
+
+        /// <summary>Asks the server for the names of picked categories it hasn't been asked about yet.</summary>
+        public async Task ResolveNamesAsync()
+        {
+            var changed = false;
+            foreach (var id in Categories.ToList())
+            {
+                if (names.ContainsKey(id)) continue;
+                try { names[id] = await api.CategoryNameAsync(id).ConfigureAwait(false); changed = true; }
+                catch (Exception) { /* shown as its id */ }
+            }
+            if (changed) NamesChanged?.Invoke();
+        }
+
+        /// <summary>Raised when a picked category's name arrived.</summary>
+        public event Action NamesChanged;
+
         /// <summary>Reads the pills this profile gets (call when the page opens; hidden categories are left out by the server).</summary>
         public async Task LoadPillsAsync()
         {

@@ -235,7 +235,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
         }
         // The Categories sheet (from Home's chips); a pick opens that category's page.
         var categories by remember { mutableStateOf(false) }
-        if (categories) CategorySheet(app, onPick = { id -> categories = false; nav.navigate(Routes.category(id)) }) { categories = false }
+        if (categories) CategorySheet(app, onPick = { id -> categories = false; nav.navigate(Routes.category(id)) }, onDismiss = { categories = false })
         val showsLib = features.video.firstOrNull { it.kind == "shows" }
         val moviesLib = features.video.firstOrNull { it.kind == "movies" }
         val homeChips: @Composable () -> Unit = {

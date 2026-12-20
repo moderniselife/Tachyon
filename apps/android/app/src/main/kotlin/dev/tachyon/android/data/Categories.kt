@@ -10,7 +10,42 @@ import java.util.Locale
 // has a default so older servers keep working.
 
 @Serializable
-data class CategoryRef(val id: String, val name: String = "", val count: Int = 0)
+data class CategoryRef(val id: String, val name: String = "", val count: Int = 0, val hasChildren: Boolean = false)
+
+/**
+ * One node of the category tree (`GET /categories/tree`). Ids are dotted paths (`thrillers.kw-heist`): a node's titles
+ * are the ones in all of its parts, so ticking a parent includes everything under it.
+ */
+@Serializable
+data class TreeNode(
+    val id: String,
+    val name: String = "",
+    val count: Int = 0,
+    val hasChildren: Boolean = false,
+    /** What it sits under, outermost first (search results). */
+    val path: List<String> = emptyList(),
+    val hidden: Boolean = false,
+    /** Something above it is hidden, so it is too. */
+    val hiddenAbove: Boolean = false,
+) {
+    fun ref() = CategoryRef(id, name, count, hasChildren)
+}
+
+@Serializable
+data class TreeCrumb(val id: String, val name: String = "")
+
+@Serializable
+data class TreeParent(
+    val id: String,
+    val name: String = "",
+    val count: Int = 0,
+    val hidden: Boolean = false,
+    val hiddenAbove: Boolean = false,
+    val path: List<TreeCrumb> = emptyList(),
+)
+
+@Serializable
+data class TreeLevel(val parent: TreeParent? = null, val items: List<TreeNode> = emptyList(), val nextCursor: String? = null)
 
 @Serializable
 data class CategoryGroup(val id: String, val name: String = "", val items: List<CategoryRef> = emptyList())

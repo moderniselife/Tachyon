@@ -31,9 +31,96 @@ namespace Tachyon.Core
         public List<CategoryGroup> Groups { get => groups; private set => Set(ref groups, value); }
         public string Find { get => find; set => Set(ref find, value ?? ""); }
 
+        // ---- the tree: drill into a category, find one at any level ----
+
+        /// <summary>Where the sheet is: empty at the top, else the group or categories gone into, outermost first.</summary>
+        public List<KeyValuePair<string, string>> Trail { get; } = new List<KeyValuePair<string, string>>();
+        public List<TreeNode> Level { get; private set; } = new List<TreeNode>();
+        public int LevelCount { get; private set; }
+        public string Next { get; private set; }
+        public bool LevelLoading { get; private set; }
+        public string LevelError { get; private set; }
+        public List<TreeNode> Found { get; private set; }
+        int levelGeneration;
+
+        /// <summary>Raised when the level, the trail or the search result changed.</summary>
+        public event Action TreeChanged;
+
+        public bool Searching => (Find ?? "").Trim().Length >= 2;
+
+        public async Task OpenAsync(string id, string name)
+        {
+            Trail.Add(new KeyValuePair<string, string>(id, name));
+            await LoadLevelAsync().ConfigureAwait(false);
+        }
+
+        public async Task GoToAsync(int depth)
+        {
+            while (Trail.Count > depth) Trail.RemoveAt(Trail.Count - 1);
+            await LoadLevelAsync().ConfigureAwait(false);
+        }
+
+        async Task LoadLevelAsync()
+        {
+            var mine = ++levelGeneration;
+            Level = new List<TreeNode>(); Next = null; LevelError = null;
+            if (Trail.Count == 0) { LevelLoading = false; TreeChanged?.Invoke(); return; }
+            LevelLoading = true; TreeChanged?.Invoke();
+            try
+            {
+                var l = await api.CategoryTreeAsync(Trail[Trail.Count - 1].Key, kind).ConfigureAwait(false);
+                if (mine != levelGeneration) return;
+                Level = l.Items; Next = l.NextCursor; AllOfCount = l.Parent?.Count ?? 0;
+            }
+            catch (Exception e) { if (mine != levelGeneration) return; LevelError = Friendly.Message(e); }
+            LevelLoading = false;
+            TreeChanged?.Invoke();
+        }
+
+        /// <summary>The titles in the category gone into (for its "All of ..." chip).</summary>
+        public int AllOfCount { get; private set; }
+
+        public async Task MoreAsync()
+        {
+            if (Next == null || Trail.Count == 0) return;
+            var mine = levelGeneration;
+            try
+            {
+                var l = await api.CategoryTreeAsync(Trail[Trail.Count - 1].Key, kind, Next).ConfigureAwait(false);
+                if (mine != levelGeneration) return;
+                Level = Level.Concat(l.Items).ToList(); Next = l.NextCursor;
+                TreeChanged?.Invoke();
+            }
+            catch (Exception) { /* the button stays; try again */ }
+        }
+
+        /// <summary>Looks up the typed text across every level (the box calls this as the text changes).</summary>
+        public async Task SearchAsync()
+        {
+            var q = (Find ?? "").Trim();
+            var mine = ++searchGeneration;
+            if (q.Length < 2) { Found = null; TreeChanged?.Invoke(); return; }
+            Found = null; TreeChanged?.Invoke();
+            try
+            {
+                await Task.Delay(250).ConfigureAwait(false);
+                if (mine != searchGeneration) return;
+                var found = await api.CategorySearchAsync(q, kind).ConfigureAwait(false);
+                if (mine != searchGeneration) return;
+                Found = found;
+            }
+            catch (Exception) { if (mine != searchGeneration) return; Found = new List<TreeNode>(); }
+            TreeChanged?.Invoke();
+        }
+
+        int searchGeneration;
+
+        /// <summary>Starts the sheet on a kind (Films: movies, Shows: shows) before it loads.</summary>
+        public void SetKind(string k) { Kind = k; }
+
         public async Task LoadAsync(string newKind = null)
         {
-            if (newKind != null) Kind = newKind;
+            if (newKind != null) { Kind = newKind; Trail.Clear(); Found = null; }
             var mine = ++generation;
             State = HomeLoad.Loading;
             try

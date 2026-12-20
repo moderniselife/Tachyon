@@ -115,6 +115,25 @@ html.no-scroll { overflow: hidden; }
 }
 .cat-chip:hover { background: rgba(255, 255, 255, 0.14); }
 .cat-count { font-size: 12px; font-weight: 500; color: rgba(242, 243, 245, 0.55); }
+.cat-item { display: inline-flex; align-items: center; gap: 2px; }
+.cat-item .cat-chip { border-top-right-radius: 18px; border-bottom-right-radius: 18px; }
+.cat-item .cat-chip:not(:last-child) { border-top-right-radius: 4px; border-bottom-right-radius: 4px; }
+.cat-more { width: 32px; min-height: 36px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 4px 18px 18px 4px; background: rgba(255, 255, 255, 0.08); color: rgba(242, 243, 245, 0.8); }
+.cat-more:hover { background: rgba(255, 255, 255, 0.14); }
+.cat-chip.is-on { background: var(--ink); color: var(--ground); }
+.cat-chip.is-on .cat-count { color: rgba(7, 8, 12, 0.6); }
+.cat-path { font-size: 12px; font-weight: 500; color: rgba(242, 243, 245, 0.55); }
+.cat-done, .cat-showmore, .cat-seeall { border: 0; border-radius: 16px; padding: 0 14px; min-height: 32px; font-size: 13px; font-weight: 600; background: rgba(255, 255, 255, 0.1); color: var(--ink); }
+.cat-seeall { margin-left: 10px; background: none; color: rgba(242, 243, 245, 0.7); text-decoration: underline; }
+.cat-head .cat-done { margin-left: auto; margin-right: 6px; }
+.cat-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 13px; color: rgba(242, 243, 245, 0.55); }
+.cat-crumbs button { background: none; border: 0; padding: 4px 6px; border-radius: 8px; color: rgba(242, 243, 245, 0.85); font-weight: 600; }
+.cat-crumbs button[aria-current='page'] { color: var(--ink); }
+.cat-crumbs span { display: inline-flex; align-items: center; }
+.cat-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+[data-mode='tv'] .cat-more { width: 5rem; min-height: 6rem; border-radius: 0.8rem 3rem 3rem 0.8rem; }
+[data-mode='tv'] .cat-done, [data-mode='tv'] .cat-showmore, [data-mode='tv'] .cat-seeall { min-height: 5rem; font-size: 2rem; }
+[data-mode='tv'] .cat-crumbs { font-size: 2rem; }
 .cat-note { margin: 0; color: var(--ink-2); font-size: 14px; }
 /* desktop and TV: a panel in the middle */
 [data-mode='desktop'] .cat-scrim, [data-mode='tv'] .cat-scrim { align-items: center; }

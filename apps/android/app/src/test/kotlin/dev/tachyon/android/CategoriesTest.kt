@@ -76,3 +76,22 @@ class PickRequestTest {
         assertEquals(listOf("b"), dev.tachyon.android.data.CategoryPills.toggled(listOf("a", "b"), "a"))
     }
 }
+
+class CategoryTreeTest {
+    @org.junit.Test fun aLevelOfTheTreeReadsWithItsBreadcrumbAndFlags() {
+        val level = dev.tachyon.android.data.TachyonJson.decodeFromString(
+            dev.tachyon.android.data.TreeLevel.serializer(),
+            """{"parent":{"id":"thrillers.kw-bank-robbery","name":"Bank robbery","count":7,"hidden":true,"path":[{"id":"thrillers","name":"Thrillers"}]},
+               "items":[{"id":"thrillers.kw-bank-robbery.kw-vault","name":"Vault","count":5,"hasChildren":false,"hiddenAbove":true,"newField":1}],"nextCursor":"60"}""",
+        )
+        org.junit.Assert.assertEquals("Thrillers", level.parent!!.path[0].name)
+        org.junit.Assert.assertTrue(level.parent!!.hidden)
+        val n = level.items[0]
+        org.junit.Assert.assertEquals("Vault", n.name)
+        org.junit.Assert.assertTrue(n.hiddenAbove && !n.hidden)
+        org.junit.Assert.assertEquals("60", level.nextCursor)
+        // the sheet's own refs carry hasChildren, and an older server's leave it off
+        val ref = dev.tachyon.android.data.TachyonJson.decodeFromString(dev.tachyon.android.data.CategoryRef.serializer(), """{"id":"anime","name":"Anime","count":3}""")
+        org.junit.Assert.assertFalse(ref.hasChildren)
+    }
+}

@@ -168,6 +168,25 @@ namespace Tachyon.Core.Tests
 
         const string Cats = "{\"groups\":[{\"id\":\"genres\",\"name\":\"Genres\",\"items\":[{\"id\":\"action\",\"name\":\"Action\",\"count\":9},{\"id\":\"zombies\",\"name\":\"Zombies\",\"count\":2}]},{\"id\":\"length\",\"name\":\"How long\",\"items\":[{\"id\":\"under-90\",\"name\":\"Under 90\",\"count\":3}]},{\"id\":\"moods\",\"name\":\"Moods\",\"items\":[{\"id\":\"dark\",\"name\":\"Dark\",\"count\":4}]}]}";
 
+        const string Tree = "{\"parent\":{\"id\":\"thrillers\",\"name\":\"Thrillers\",\"count\":12,\"path\":[]},\"items\":[{\"id\":\"thrillers.kw-heist\",\"name\":\"Heist\",\"count\":6,\"hasChildren\":true,\"path\":[]}],\"nextCursor\":null}";
+
+        [Fact]
+        public async Task The_category_sheet_drills_into_sub_categories_and_a_picked_one_is_named_by_its_path()
+        {
+            var h = new StubHandler().Json(Tree).Json(Tree);
+            var api = Make.Api(h);
+            var sheet = new CategorySheetVm(api);
+            await sheet.OpenAsync("thrillers", "Thrillers");
+            Assert.Equal("/api/v1/categories/tree", h.Requests[0].Uri.AbsolutePath);
+            Assert.Contains("parent=thrillers", h.Requests[0].Uri.Query);
+            Assert.Equal("thrillers.kw-heist", sheet.Level.Single().Id);
+            Assert.True(sheet.Level.Single().HasChildren);
+            Assert.Equal(12, sheet.AllOfCount);
+            await sheet.GoToAsync(0);
+            Assert.Empty(sheet.Trail);
+            Assert.Equal("Thrillers", (await api.CategoryNameAsync("thrillers")));
+        }
+
         [Fact]
         public async Task Category_pills_are_genres_moods_and_places_and_several_can_be_picked()
         {

@@ -1,4 +1,4 @@
-import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
 import type { ChartItem } from './charts';
 import type { RequestSuggestion } from './taste';
@@ -14,6 +14,63 @@ export interface CategoryRef {
   id: string;
   name: string;
   count: number;
+  /** There may be sub-categories to drill into. */
+  hasChildren?: boolean;
+}
+
+/** One node of the category tree (`GET /categories/tree`). Ids are dotted paths: `thrillers.kw-heist`. */
+export interface TreeNode extends CategoryRef {
+  /** What it sits under, outermost first (search results). */
+  path?: string[];
+  hidden?: boolean;
+  /** Something above it is hidden, so it is too. */
+  hiddenAbove?: boolean;
+}
+
+export interface TreeLevel {
+  /** What was asked for: the group or node, with its breadcrumb. */
+  parent?: { id: string; name: string; count?: number; hidden?: boolean; hiddenAbove?: boolean; path?: { id: string; name: string }[] };
+  items: TreeNode[];
+  nextCursor?: string | null;
+}
+
+/** The children of a group (`genres`, `topics`, `decades`...) or of a node, a page at a time. */
+export const useTreeLevel = (parent: string | null, kind: CategoryKind) =>
+  useInfiniteQuery({
+    queryKey: ['category-tree', parent, kind],
+    queryFn: ({ pageParam, signal }) =>
+      api.get<TreeLevel>('/categories/tree', { parent: parent ?? undefined, kind, cursor: pageParam ?? undefined, limit: 60 }, signal),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.nextCursor ?? null,
+    enabled: parent !== null,
+    staleTime: 5 * 60_000,
+  });
+
+/** Names across every level that contain the text. */
+export const useTreeSearch = (q: string, kind: CategoryKind) =>
+  useQuery({
+    queryKey: ['category-tree-search', q, kind],
+    queryFn: ({ signal }) => api.get<TreeLevel>('/categories/tree', { q, kind, limit: 40 }, signal),
+    enabled: q.trim().length >= 2,
+    staleTime: 60_000,
+    placeholderData: keepPreviousData,
+  });
+
+/** What the chips under the Categories button call each picked id (the names aren't in the address). */
+export function useCategoryNames(ids: string[]): Record<string, string> {
+  const results = useQueries({
+    queries: ids.map((id) => ({
+      queryKey: ['category-tree-name', id],
+      queryFn: ({ signal }: { signal: AbortSignal }) => api.get<TreeLevel>('/categories/tree', { parent: id, limit: 1 }, signal),
+      staleTime: 30 * 60_000,
+    })),
+  });
+  const out: Record<string, string> = {};
+  ids.forEach((id, i) => {
+    const p = results[i]?.data?.parent;
+    if (p) out[id] = [...(p.path ?? []).map((x) => x.name), p.name].join(' › ');
+  });
+  return out;
 }
 
 export interface CategoryGroup {

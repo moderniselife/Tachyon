@@ -57,6 +57,7 @@ targets:
         NSLocalNetworkUsageDescription: Tachyon connects to your media server on your local network and looks for it there, so you do not have to type its address.
         NSBonjourServices:
           - _tachyon._tcp
+        NSCameraUsageDescription: Tachyon uses the camera only when you scan the code on a TV to sign it in.
         NSLocationWhenInUseUsageDescription: CarPlay hides the picture on the car's screen while the car is moving.
         ITSAppUsesNonExemptEncryption: false
         # tachyon://party/CODE and tachyon://live/ID: the web app's "Open in app" and shared links.

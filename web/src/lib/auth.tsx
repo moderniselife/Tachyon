@@ -13,6 +13,8 @@ interface Auth {
   /** `code`: the authenticator code, for accounts with two-factor sign-in. */
   login: (username: string, password: string, code?: string) => Promise<LoginResponse>;
   setup: (username: string, password: string) => Promise<LoginResponse>;
+  /** Signs in with a session the server already made (a phone signed this device in). */
+  adoptLogin: (res: LoginResponse) => void;
   logout: () => void;
   /** Switch profile. The server issues a token bound to it, so a PIN-protected profile can't
    *  be reached from another profile's session without its PIN. */
@@ -118,9 +120,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => setUnauthorizedHandler(null);
   }, [logout]);
 
-  const authenticate = useCallback(
-    async (path: string, username: string, password: string, code?: string) => {
-      const res = await api.post<LoginResponse>(path, code ? { username, password, code } : { username, password });
+  const adoptLogin = useCallback(
+    (res: LoginResponse) => {
       writeStore(TOKEN_KEY, res.token);
       writeJson(USER_KEY, res.user);
       writeJson(PROFILES_KEY, res.profiles);
@@ -131,9 +132,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(res.user);
       setProfiles(res.profiles);
       setProfileId(null);
-      return res;
     },
     [qc],
+  );
+
+  const authenticate = useCallback(
+    async (path: string, username: string, password: string, code?: string) => {
+      const res = await api.post<LoginResponse>(path, code ? { username, password, code } : { username, password });
+      adoptLogin(res);
+      return res;
+    },
+    [adoptLogin],
   );
 
   const login = useCallback((u: string, p: string, code?: string) => authenticate('/auth/login', u, p, code), [authenticate]);
@@ -206,8 +215,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const profile = profiles.find((p) => p.id === (profileId ?? profiles[0]?.id)) ?? null;
   const value = useMemo(
-    () => ({ token, user, profiles, profileId, profile, login, setup, logout, selectProfile, addProfile, setProfileRating, renameProfile, editProfile, setDefaultProfile, profilesFresh, startDone }),
-    [token, user, profiles, profileId, profile, login, setup, logout, selectProfile, addProfile, setProfileRating, renameProfile, editProfile, setDefaultProfile, profilesFresh, startDone],
+    () => ({ token, user, profiles, profileId, profile, login, setup, adoptLogin, logout, selectProfile, addProfile, setProfileRating, renameProfile, editProfile, setDefaultProfile, profilesFresh, startDone }),
+    [token, user, profiles, profileId, profile, login, setup, adoptLogin, logout, selectProfile, addProfile, setProfileRating, renameProfile, editProfile, setDefaultProfile, profilesFresh, startDone],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

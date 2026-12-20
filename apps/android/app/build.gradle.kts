@@ -101,6 +101,10 @@ dependencies {
 
     "playImplementation"("com.google.android.gms:play-services-cast-framework:21.5.0")
     "playImplementation"("androidx.mediarouter:mediarouter:1.7.0")
+    // Scanning a TV's sign-in QR code on a phone: Google's code scanner (its own camera screen, no camera permission).
+    "playImplementation"("com.google.android.gms:play-services-code-scanner:16.1.0")
+    // Drawing a QR code (the TV's sign-in screen): the encoder only, pure Java.
+    implementation("com.google.zxing:core:3.5.3")
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")

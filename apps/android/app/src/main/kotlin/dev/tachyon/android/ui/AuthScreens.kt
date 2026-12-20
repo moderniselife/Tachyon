@@ -211,7 +211,7 @@ fun JoinScreen(vm: JoinVm, signedInTo: String?, onCancel: () -> Unit, onJoined: 
 }
 
 @Composable
-fun LoginScreen(vm: AuthVm, server: String, onChangeServer: () -> Unit) {
+fun LoginScreen(vm: AuthVm, server: String, app: dev.tachyon.android.AppContainer, onChangeServer: () -> Unit) {
     val posters by produceState(emptyList<String>(), server) { value = vm.backdrop(server) }
     var user by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
@@ -244,6 +244,7 @@ fun LoginScreen(vm: AuthVm, server: String, onChangeServer: () -> Unit) {
             TButton(if (vm.busy) "Please wait..." else if (setup) "Create account" else "Sign in", { vm.submit(user, pass, code) }, primary = true, enabled = !vm.busy && vm.needsSetup != null)
             TButton("Change server", onChangeServer)
         }
+        if (!setup) PairTvPanel(app, server)
     }
 }
 

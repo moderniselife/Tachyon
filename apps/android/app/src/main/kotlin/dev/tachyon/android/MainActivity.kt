@@ -12,7 +12,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.media3.common.Player
 import dev.tachyon.android.data.DeepLink
 import dev.tachyon.android.data.InviteLink
+import dev.tachyon.android.data.PairLink
 import dev.tachyon.android.data.PendingInvite
+import dev.tachyon.android.data.PendingPair
 import dev.tachyon.android.data.PendingLink
 import dev.tachyon.android.ui.LocalInPip
 import dev.tachyon.android.ui.PipHost
@@ -68,6 +70,7 @@ class MainActivity : ComponentActivity(), PipHost {
     private fun takeLink(intent: Intent?) {
         if (intent?.action != Intent.ACTION_VIEW) return
         InviteLink.parse(intent.dataString)?.let { PendingInvite.invite = it; return }
+        if (intent.dataString?.startsWith("tachyon://pair", ignoreCase = true) == true) { PairLink.parse(intent.dataString)?.let { PendingPair.link = it }; return }
         DeepLink.parse(intent.dataString)?.let { PendingLink.link = it }
     }
 }

@@ -82,6 +82,10 @@ struct SettingsView: View {
                     group("YouTube") { YouTubeSignInRows() }
                 }
 
+                #if !os(tvOS)
+                group("Sign in a TV") { PairPhoneRows() }
+                #endif
+
                 group("Discord") { DiscordRows() }
 
                 group("Profile") {

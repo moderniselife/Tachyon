@@ -12,6 +12,7 @@ import { AUDIENCES, audienceOf } from '../lib/audience';
 import TraktSection from './TraktSection';
 import HistoryImportSection from './HistoryImportSection';
 import DiscordSection from './DiscordSection';
+import PairSection from './PairSection';
 import PlexSection from './PlexSection';
 import YouTubeSection from './YouTubeSection';
 
@@ -212,6 +213,7 @@ export default function Settings() {
       <YouTubeSection />
       <TraktSection />
       <HistoryImportSection />
+      {!MOCK && <PairSection />}
       {!MOCK && <DiscordSection />}
 
       <section className="set-section" aria-labelledby="set-acct">

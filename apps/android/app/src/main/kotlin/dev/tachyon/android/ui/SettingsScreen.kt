@@ -62,6 +62,9 @@ fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings,
         if (youtube != null) item {
             Group("YouTube") { YouTubeSignInRows(youtube) }
         }
+        if (!tv) item {
+            Group("Sign in a TV") { PairPhoneRows(vm.pair, settings.serverUrl, settings.profile?.name ?: settings.user?.name ?: "you") }
+        }
         if (vm.discord != null) item {
             Group("Discord") {
                 val d = vm.discord

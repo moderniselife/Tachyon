@@ -21,12 +21,6 @@ struct MainShell: View {
                 SectionContent(section: selection)
                     .id(selection)
                     .environment(\.tvScrollToTop, scrollToTop)
-                    // Back on a section's own page goes up to the bar (a second Back leaves the app);
-                    // pages opened over it go back as usual.
-                    .onExitCommand {
-                        scrollToTop += 1
-                        barFocus = BarItem(selection, pinned: TopBar.pinned)
-                    }
                     .tvBarInset()
                     .background(Palette.night.ignoresSafeArea())
                     .focusScope(heroNamespace)
@@ -45,6 +39,9 @@ struct MainShell: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
         }
         .environment(\.tvBarHeight, barHeight)
+        // Menu is handled here, around the page AND the bar, because the bar sits outside the
+        // navigation stack: with focus on it a page's own handler never hears Menu and the app left.
+        .onExitCommand(perform: exitAction)
         .onAppear(perform: openPendingLink)
         .onChange(of: app.pendingLink) { openPendingLink() }
         .onChange(of: app.pushRoute) { _, r in
@@ -58,6 +55,20 @@ struct MainShell: View {
             selection = s
             app.requestedSection = nil
         }
+    }
+
+    /// What Menu does: go back one page while one is open (focus anywhere, the bar included); on a
+    /// section's own page go up to the bar, as tvOS tab bars do; with focus already on the bar
+    /// there is nothing to handle, so the system takes it and leaves the app.
+    private var exitAction: (() -> Void)? {
+        if !path.isEmpty { return { path.removeLast() } }
+        if barFocus == nil {
+            return {
+                scrollToTop += 1
+                barFocus = BarItem(selection, pinned: TopBar.pinned)
+            }
+        }
+        return nil
     }
 
     /// A link: a top shelf item (its title page, or straight into playback), a watch party (the

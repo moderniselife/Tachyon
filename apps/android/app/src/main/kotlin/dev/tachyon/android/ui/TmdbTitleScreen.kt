@@ -2,6 +2,7 @@ package dev.tachyon.android.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -275,16 +276,20 @@ private fun MoreLikeThis(items: List<TmdbMore>, onOpenTitle: (String) -> Unit, o
 internal fun AboutSection(rows: List<Pair<String, String>>, imdbId: String?) {
     if (rows.isEmpty() && imdbId.isNullOrBlank()) return
     val uri = LocalUriHandler.current
+    val tv = LocalIsTv.current
+    // On a TV the lines are focus stops: with nothing to focus below the buttons, the D-pad had no way
+    // down the page, and the page only scrolls to what has focus.
+    val stop = if (tv) Modifier.padding(horizontal = 8.dp).focusRing(8f, true, 1f).focusable().padding(vertical = 4.dp) else Modifier
     Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("About", fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
         rows.forEach { (label, value) ->
-            Column(Modifier.widthIn(max = 640.dp).semantics(mergeDescendants = true) { contentDescription = "$label: $value" }) {
+            Column(Modifier.widthIn(max = 640.dp).then(stop).semantics(mergeDescendants = true) { contentDescription = "$label: $value" }) {
                 Text(label, color = TColors.Muted, fontSize = 12.sp)
                 Text(value, color = TColors.Muted2, fontSize = 14.sp, lineHeight = 19.sp)
             }
         }
         if (!imdbId.isNullOrBlank()) {
-            Column(Modifier.tvClickable(8f, LocalIsTv.current) { runCatching { uri.openUri(TmdbLogic.imdbUrl(imdbId)) } }.semantics(mergeDescendants = true) { contentDescription = "Open $imdbId on IMDb" }) {
+            Column(Modifier.then(if (tv) Modifier.padding(horizontal = 8.dp) else Modifier).tvClickable(8f, tv) { runCatching { uri.openUri(TmdbLogic.imdbUrl(imdbId)) } }.semantics(mergeDescendants = true) { contentDescription = "Open $imdbId on IMDb" }) {
                 Text("IMDb", color = TColors.Muted, fontSize = 12.sp)
                 Text(imdbId, color = LocalAccent.current, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             }

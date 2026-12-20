@@ -233,13 +233,18 @@ namespace Tachyon.XboxNative.Titles
             if (rows.Count == 0 && string.IsNullOrWhiteSpace(imdbId)) return null;
             var panel = new StackPanel { Spacing = 16, Margin = new Thickness(0, 32, 0, 0) };
             panel.Children.Add(Heading("About"));
+            var n = 0;
             foreach (var row in rows)
             {
                 var item = new StackPanel { MaxWidth = 1280 };
                 item.Children.Add(Text(row.Key, 24, Ink3));
                 item.Children.Add(Text(row.Value, 28, Ink2, lineHeight: 38));
-                Windows.UI.Xaml.Automation.AutomationProperties.SetName(item, row.Key + ": " + row.Value);
-                panel.Children.Add(item);
+                // Each line takes focus so the D-pad can go down the page to it (and the page scrolls to it):
+                // with nothing focusable below the buttons, Down had nowhere to go.
+                var stop = CardButton(item, 1.02, (s, e) => { }, "about:" + n++, row.Key + ": " + row.Value);
+                stop.HorizontalAlignment = HorizontalAlignment.Left;
+                stop.Padding = new Thickness(8);
+                panel.Children.Add(stop);
             }
             if (!string.IsNullOrWhiteSpace(imdbId))
             {

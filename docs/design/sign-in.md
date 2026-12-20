@@ -142,6 +142,17 @@ A Cloudflare Worker with Workers KV, in its own repo, deployed from GitHub.
   links, QR pairing on the same network and "Use a server address" all still work, and servers
   re-register their users when it comes back.
 
+#### As built: the relay (`relay/`)
+
+A Cloudflare Worker with one Workers KV namespace (`tachyon-relay`), in this repository's `relay/` folder; deployed by hand with `wrangler deploy` (there is no deploy workflow and no GitHub secret). Differences from the sketch above, on purpose:
+
+- **The relay sends no email.** It finds the servers behind an email and passes the request on (`POST <server>/api/v1/auth/email/link`); each server makes its own single-use link and sends it itself. So the relay cannot be used to send mail to anyone, and it never holds a link.
+- **Stored per email:** key `HMAC-SHA256(pepper, normalised email)`; value, a list of `{id, iv, ct}` with `ct` = the server's address sealed with AES-256-GCM under a key derived from `HMAC(pepper, "seal:" + email)`. The key is derived from the email and the pepper, so a copy of the store reads as nothing without both. `EMAIL_PEPPER` is a Worker secret of at least 32 characters; if it is missing every route but the home page answers 503 (the relay fails closed).
+- **Registering:** a server posts `{email, server}` to `/v1/register` (and `/v1/unregister`), signed with its own Ed25519 key (`X-Relay-Key`, `X-Relay-Time`, `X-Relay-Sig` over `time.body`, five minutes of slack). The first key a server address registers with is the one it keeps. Server addresses must be `https` names (no IPs, no local names, no ports): they are fetched from the internet.
+- **Signing in:** `POST /v1/signin {email, pairCode?}` always answers the same, known email or not, limited or not. Limits: 5 an hour per email, 20 per address (best effort: KV is not atomic).
+- **The TV page:** `GET /tv#c=<code>` is a page where the person types an email; the TV's code is in the part of the address after `#`, which no server sees.
+- **Not built yet:** the Tachyon server's side of registering (a key, a setting for the relay's address, registering a user's email when it is confirmed and removing it when it is removed, and registering all of them again when the relay comes back).
+
 ### What the relay never has
 
 Passwords, profiles, watch history, readable emails or server addresses, or any list of servers.

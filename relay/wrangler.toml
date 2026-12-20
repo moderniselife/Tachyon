@@ -1,0 +1,12 @@
+# The Tachyon sign-in relay (docs/design/sign-in.md, stage 3). Deploy by hand from this folder:
+#   npx wrangler secret put EMAIL_PEPPER      (32+ random characters; without it the relay refuses everything)
+#   npx wrangler deploy
+# There is deliberately no deploy workflow: nothing here runs from GitHub or holds a GitHub secret.
+name = "tachyon-relay"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+[[kv_namespaces]]
+binding = "RELAY"
+id = "d28495f3b6514f6cb7efeaafa4e47e56"
+# the namespace is called tachyon-relay in the Cloudflare dashboard

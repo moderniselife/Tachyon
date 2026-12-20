@@ -13,12 +13,14 @@ import { useLibraries } from '../api/hooks';
 import { requestState } from './NewHot';
 import { fmtBytes } from '../lib/format';
 import { profileMark } from '../lib/profileLook';
+import { serverSwitcher } from '../lib/serverSwitch';
 
 /** What's yours: My List, downloads and requests, then everything else to browse. */
 export default function MyStuff() {
   usePageTitle('My Stuff');
   const { profile, user } = useAuth();
   const name = profile?.name ?? user?.name ?? 'You';
+  const switchServer = serverSwitcher();
   const list = useWatchlistItems();
   const loved = useFavorites();
   const wanted = useWanted();
@@ -47,6 +49,7 @@ export default function MyStuff() {
         <div className="mine-who">
           <h1>{name}</h1>
           <Link to="/profiles" className="ttab ttab-select focusable">Switch profile<IconChevronDown size={13} /></Link>
+          {switchServer && <button type="button" className="ttab ttab-select focusable" onClick={switchServer}>Switch server<IconChevronDown size={13} /></button>}
         </div>
         <Link to="/settings" className="icon-btn focusable" aria-label="Settings"><IconSettings size={22} /></Link>
       </header>

@@ -203,6 +203,7 @@ namespace Tachyon.XboxNative.SettingsScreens
                     var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
                     if (settings.Profiles.Count > 1)
                         row.Children.Add(Button("switch", "Switch profile", () => ShellPage.Current.Go(RouteTable.Profiles, ProfilesPage.Switching), false));
+                    row.Children.Add(Button("servers", "Switch server", SwitchServerAsync, false));
                     row.Children.Add(Button("signout", "Sign out", SignOutAsync, false));
                     s.Children.Add(Pad(row));
                 });
@@ -219,7 +220,7 @@ namespace Tachyon.XboxNative.SettingsScreens
                         foreach (var src in v.Sources)
                             s.Children.Add(Note((src.Online ? "Online" : "Offline") + "  " + src.Name + (src.LatencyMs != null ? "  " + src.LatencyMs + " ms" : ""), !src.Online));
                     }
-                    s.Children.Add(Pad(Button("server", "Change server", ChangeServerAsync, false)));
+                    s.Children.Add(Pad(Button("server", "Add another server", ChangeServerAsync, false)));
                 });
 
                 var meta = new TextBlock { Text = "Tachyon for Xbox " + AppVersion(), Style = RequestUi.Res<Style>("MetaStyle"), Margin = new Thickness(RequestUi.Gutter, 8, RequestUi.Gutter, 0), Opacity = 0.7 };
@@ -272,9 +273,14 @@ namespace Tachyon.XboxNative.SettingsScreens
             EndSession();
         }
 
+        async void SwitchServerAsync()
+        {
+            if (await ServersDialog.RunAsync()) EndSession();
+        }
+
         async void ChangeServerAsync()
         {
-            if (!await TDialog.ConfirmAsync("Change server?", "This signs you out and asks for a new server address.", "Change server", "Cancel")) return;
+            if (!await TDialog.ConfirmAsync("Add another server?", "This server stays on your list with its sign-in. Switch back any time with Switch server.", "Add a server", "Cancel")) return;
             vm.ChangeServer();
             EndSession();
         }

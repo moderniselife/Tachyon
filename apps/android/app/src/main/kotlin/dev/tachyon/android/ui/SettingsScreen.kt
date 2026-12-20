@@ -41,6 +41,8 @@ fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings,
     val tv = LocalIsTv.current
     val pad = if (tv) 48.dp else 20.dp
     val accent = LocalAccent.current
+    var switchingServer by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    if (switchingServer) ServerSwitchDialog(vm.store, settings) { switchingServer = false }
     profiles.ratingTarget?.let { p -> RatingDialog(p, profiles) }
     profiles.renameTarget?.let { p -> RenameDialog(p, profiles) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = pad, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -151,6 +153,7 @@ fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings,
                 Text("${settings.user?.name ?: "Signed in"}  ·  profile ${settings.profile?.name ?: "-"}", color = TColors.Muted2)
                 Row(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (settings.profiles.size > 1) TButton("Switch profile", onSwitchProfile)
+                    TButton("Switch server", { switchingServer = true })
                     TButton("Sign out", vm::signOut)
                 }
             }
@@ -189,7 +192,7 @@ fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings,
                         v.sources.forEach { src -> Text("${if (src.online) "Online" else "Offline"}  ${src.name}" + (src.latencyMs?.let { "  ${it} ms" } ?: ""), color = if (src.online) TColors.Muted2 else Color(0xFFFF8A80), fontSize = 13.sp) }
                     }
                 }
-                TButton("Change server", vm::changeServer)
+                TButton("Add another server", vm::changeServer)
             }
         }
         item { Text("Tachyon for Android ${BuildConfig.VERSION_NAME}", color = TColors.Dim, fontSize = 12.sp) }

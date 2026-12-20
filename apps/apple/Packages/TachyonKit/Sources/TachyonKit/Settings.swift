@@ -31,15 +31,47 @@ public final class AppSettings: @unchecked Sendable {
         self.defaults = defaults
     }
 
+    /// The server in use. Setting one also puts it on `knownServers`.
     public var serverURL: String? {
         get { defaults.string(forKey: "tachyon.server") }
-        set { defaults.set(newValue, forKey: "tachyon.server") }
+        set {
+            defaults.set(newValue, forKey: "tachyon.server")
+            if let newValue, !newValue.isEmpty { rememberServer(newValue) }
+        }
     }
 
     public var profileId: String? {
         get { defaults.string(forKey: "tachyon.profile") }
         set { defaults.set(newValue, forKey: "tachyon.profile") }
     }
+
+    /// Every server this device knows, in the order they were added. Each keeps its own sign-in in the Keychain
+    /// (keyed by address), so switching needs no new login. A device from before the list existed has just the one
+    /// in `serverURL`, which is included here with nothing to migrate by hand.
+    public var knownServers: [String] {
+        var list = defaults.stringArray(forKey: "tachyon.servers") ?? []
+        if let cur = defaults.string(forKey: "tachyon.server"), !cur.isEmpty, !list.contains(cur) { list.append(cur) }
+        return list
+    }
+
+    public func rememberServer(_ url: String) {
+        let stored = defaults.stringArray(forKey: "tachyon.servers") ?? []
+        if stored.contains(url) { return }
+        // `knownServers` already holds the one in use (and the one from before the list), so this keeps all of them
+        var list = knownServers
+        if !list.contains(url) { list.append(url) }
+        defaults.set(list, forKey: "tachyon.servers")
+    }
+
+    public func forgetServer(_ url: String) {
+        defaults.set(knownServers.filter { $0 != url }, forKey: "tachyon.servers")
+        defaults.removeObject(forKey: "tachyon.profile." + url)
+        if defaults.string(forKey: "tachyon.server") == url { defaults.removeObject(forKey: "tachyon.server") }
+    }
+
+    /// The profile last used on a server, so switching back opens the same one.
+    public func profileId(for server: String) -> String? { defaults.string(forKey: "tachyon.profile." + server) }
+    public func setProfileId(_ id: String?, for server: String) { defaults.set(id, forKey: "tachyon.profile." + server) }
 
     public var accent: Accent {
         get { Accent.from(hex: defaults.string(forKey: "tachyon.accent")) }

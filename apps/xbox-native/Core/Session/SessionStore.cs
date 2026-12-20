@@ -44,7 +44,139 @@ namespace Tachyon.Core
             }
         }
 
-        public void SetServer(string url) { plain.Set(KServer, url); Changed?.Invoke(); }
+        /// <summary>A server picked on the connect screen. One already on the list gets its sign-in back.</summary>
+        public void SetServer(string url)
+        {
+            var list = LoadParked();
+            var known = list.Find(p => p.Url == url);
+            if (known != null) { list.Remove(known); SaveParked(list); Activate(known); }
+            else plain.Set(KServer, url);
+            Changed?.Invoke();
+        }
+
+        // ---- the list of servers: the one in use sits in the plain keys above, the others are parked here with their own
+        // sign-in (token in the secret store), so switching needs no new login ----
+
+        sealed class ParkedRaw
+        {
+            public string Url { get; set; }
+            public string ProfileId { get; set; }
+            public string User { get; set; }
+            public string Profiles { get; set; }
+        }
+
+        /// <summary>A server on the list that is not the one in use.</summary>
+        public sealed class KnownServer
+        {
+            public string Url { get; set; }
+            public bool SignedIn { get; set; }
+        }
+
+        const string KServers = "servers";
+        static string TokenKey(string url) => "token@" + url;
+
+        sealed class ParkedServer
+        {
+            public string Url, ProfileId, User, Profiles, Token;
+        }
+
+        List<ParkedServer> LoadParked()
+        {
+            var raw = Read<List<ParkedRaw>>(plain.Get(KServers)) ?? new List<ParkedRaw>();
+            var list = new List<ParkedServer>();
+            foreach (var p in raw) list.Add(new ParkedServer { Url = p.Url, ProfileId = p.ProfileId, User = p.User, Profiles = p.Profiles, Token = secret.Get(TokenKey(p.Url)) });
+            return list;
+        }
+
+        void SaveParked(List<ParkedServer> list)
+        {
+            var raw = new List<ParkedRaw>();
+            foreach (var p in list)
+            {
+                raw.Add(new ParkedRaw { Url = p.Url, ProfileId = p.ProfileId, User = p.User, Profiles = p.Profiles });
+                if (p.Token != null) secret.Set(TokenKey(p.Url), p.Token);
+            }
+            if (raw.Count == 0) plain.Remove(KServers); else plain.Set(KServers, TachyonJson.Serialize(raw));
+        }
+
+        /// <summary>The other servers this device knows (not the one in use).</summary>
+        public IReadOnlyList<KnownServer> OtherServers
+        {
+            get
+            {
+                var l = new List<KnownServer>();
+                foreach (var p in LoadParked()) l.Add(new KnownServer { Url = p.Url, SignedIn = !string.IsNullOrEmpty(p.Token) });
+                return l;
+            }
+        }
+
+        void ParkCurrent(List<ParkedServer> list)
+        {
+            var url = plain.Get(KServer);
+            if (string.IsNullOrEmpty(url)) return;
+            list.RemoveAll(p => p.Url == url);
+            list.Add(new ParkedServer { Url = url, ProfileId = plain.Get(KProfile), User = plain.Get(KUser), Profiles = plain.Get(KProfiles), Token = secret.Get(KToken) });
+        }
+
+        void Activate(ParkedServer p)
+        {
+            secret.Remove(KToken); plain.Remove(KServer); plain.Remove(KProfile); plain.Remove(KUser); plain.Remove(KProfiles);
+            if (p == null) return;
+            plain.Set(KServer, p.Url);
+            if (p.Token != null) secret.Set(KToken, p.Token);
+            if (p.ProfileId != null) plain.Set(KProfile, p.ProfileId);
+            if (p.User != null) plain.Set(KUser, p.User);
+            if (p.Profiles != null) plain.Set(KProfiles, p.Profiles);
+            secret.Remove(TokenKey(p.Url));
+        }
+
+        /// <summary>Switch to a server on the list: the one in use goes on the list with its sign-in, this one's comes back.</summary>
+        public void SwitchServer(string url)
+        {
+            var list = LoadParked();
+            var target = list.Find(p => p.Url == url);
+            if (target == null) return;
+            list.Remove(target);
+            ParkCurrent(list);
+            SaveParked(list);
+            Activate(target);
+            Changed?.Invoke();
+        }
+
+        /// <summary>"Add a server": the one in use goes on the list and the connect screen opens.</summary>
+        public void AddServer()
+        {
+            var list = LoadParked();
+            ParkCurrent(list);
+            SaveParked(list);
+            Activate(null);
+            Changed?.Invoke();
+        }
+
+        /// <summary>Removes a server and its sign-in from this device: the one in use, or one on the list. Others keep theirs.</summary>
+        public void RemoveServer(string url)
+        {
+            if (plain.Get(KServer) == url) Activate(null);
+            var list = LoadParked();
+            list.RemoveAll(p => p.Url == url);
+            SaveParked(list);
+            secret.Remove(TokenKey(url));
+            Changed?.Invoke();
+        }
+
+        /// <summary>The account an invite made on a server: the one in use goes on the list, this one is signed in and in use.</summary>
+        public void JoinServer(string url, LoginResponse res)
+        {
+            var list = LoadParked();
+            ParkCurrent(list);
+            list.RemoveAll(p => p.Url == url);
+            SaveParked(list);
+            Activate(null);
+            plain.Set(KServer, url);
+            secret.Set(KToken, res.Token);
+            WriteAccount(res);
+            Changed?.Invoke();
+        }
 
         /// <summary>A sign-in: keeps the token and account, and forgets any earlier profile choice.</summary>
         public void SetLogin(LoginResponse res)

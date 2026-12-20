@@ -50,6 +50,10 @@
                         <TextBox x:Name="Address" PlaceholderText="192.168.1.20" FontSize="32" InputScope="Url" KeyDown="Address_KeyDown"
                                  Padding="24,18" CornerRadius="22" Background="#0FFFFFFF" BorderBrush="#29FFFFFF" Foreground="#F7F8FC" />
                     </StackPanel>
+                    <StackPanel x:Name="KnownBox" Spacing="10" Visibility="Collapsed">
+                        <TextBlock Text="Your servers" FontSize="24" Foreground="#CCF0F3FF" />
+                        <StackPanel x:Name="KnownList" Spacing="10" />
+                    </StackPanel>
                     <Button x:Name="ConnectButton" Click="Connect_Click" HorizontalAlignment="Stretch" Height="88" CornerRadius="44"
                             Background="#F7F8FC" Foreground="#05060A" FontSize="32" FontWeight="SemiBold">
                         <TextBlock x:Name="ConnectLabel" Text="Connect" />

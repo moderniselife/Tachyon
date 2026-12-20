@@ -240,6 +240,20 @@ struct ServerEntryView: View {
             }
             .buttonStyle(PrimaryButtonStyle())
             .disabled(app.busy || text.trimmingCharacters(in: .whitespaces).isEmpty)
+            if app.knownServers.count > 0 {
+                Text("Your servers").bodyText(Metrics.pick(13, tv: 22)).foregroundStyle(Palette.muted)
+                ForEach(app.knownServers, id: \.self) { url in
+                    Button { Task { await app.switchServer(to: url) } } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(ServerList.label(url)).bodyText(Metrics.pick(16, tv: 26), weight: 600)
+                            Text(app.isSignedIn(to: url) ? "Signed in" : "Not signed in")
+                                .bodyText(Metrics.pick(13, tv: 22)).foregroundStyle(Palette.muted)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+                }
+            }
             if !finder.scanning {
                 Button("Search the network again") { finder.scan() }
                     .buttonStyle(SecondaryButtonStyle())
@@ -574,6 +588,8 @@ struct ProfilePickerView: View {
                 if let addError {
                     Text(addError).bodyText(Metrics.pick(14, tv: 22)).foregroundStyle(.orange).multilineTextAlignment(.center)
                 }
+                Button("Switch server") { app.showServers = true }
+                    .buttonStyle(SecondaryButtonStyle())
                 if !app.profiles.isEmpty {
                     Menu {
                         ForEach(app.profiles) { p in Button(p.name) { renaming = p } }

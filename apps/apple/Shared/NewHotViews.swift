@@ -672,6 +672,16 @@ struct MyStuffView: View {
                     .frame(minHeight: 30)
                 }
                 .buttonStyle(.plain)
+                Button { app.showServers = true } label: {
+                    HStack(spacing: 3) {
+                        Text("Switch server")
+                        Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
+                    }
+                    .bodyText(13, weight: 500)
+                    .foregroundStyle(Palette.ink2)
+                    .frame(minHeight: 30)
+                }
+                .buttonStyle(.plain)
             }
             Spacer()
             Button { showSettings = true } label: {

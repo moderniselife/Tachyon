@@ -32,7 +32,9 @@ export type HostCommand =
   | { type: 'stop' }
   | { type: 'pause' }
   | { type: 'resume' }
-  | { type: 'seek'; positionMs: number };
+  | { type: 'seek'; positionMs: number }
+  /** "Switch server": the host opens its own list of servers. */
+  | { type: 'servers' };
 
 /** Host to web. */
 export type HostEvent =

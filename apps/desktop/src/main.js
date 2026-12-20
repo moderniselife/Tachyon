@@ -35,6 +35,14 @@ function normalize(input) {
   return u.protocol === 'https:' ? `https://${u.hostname}` : `http://${u.hostname}:8790`;
 }
 
+/** Every server this app knows (config.servers), including the one from before the list existed (config.server). */
+function knownServers() {
+  const c = readConfig();
+  const list = Array.isArray(c.servers) ? c.servers.slice() : [];
+  if (c.server && !list.includes(c.server)) list.push(c.server);
+  return list;
+}
+
 let win;
 
 function showSetup(message) {
@@ -110,12 +118,38 @@ ipcMain.handle('tachyon:connect', async (_e, input) => {
   } catch (err) {
     return { error: `Couldn’t reach ${server}: ${err.name === 'AbortError' ? 'no answer' : err.message}` };
   }
-  writeConfig({ ...readConfig(), server });
+  const servers = knownServers();
+  if (!servers.includes(server)) servers.push(server);
+  writeConfig({ ...readConfig(), server, servers });
   showServer(server);
   return { ok: true };
 });
 
 ipcMain.handle('tachyon:saved', () => readConfig().server || '');
+
+// The servers list: each server keeps its own sign-in because the web app stores it per server address.
+ipcMain.handle('tachyon:servers', () => ({ current: readConfig().server || '', servers: knownServers() }));
+ipcMain.handle('tachyon:switch', (_e, server) => {
+  if (!knownServers().includes(server)) return { error: 'Unknown server.' };
+  writeConfig({ ...readConfig(), server, servers: knownServers() });
+  showServer(server);
+  return { ok: true };
+});
+ipcMain.handle('tachyon:remove', async (_e, server) => {
+  const c = readConfig();
+  const servers = knownServers().filter((s) => s !== server);
+  const next = { ...c, servers };
+  if (c.server === server) delete next.server;
+  writeConfig(next);
+  // Signs out of that server only: the page keeps its sign-in per server address.
+  try {
+    await win.webContents.session.clearStorageData({ origin: new URL(server).origin });
+  } catch {
+    /* nothing stored for it */
+  }
+  return { ok: true };
+});
+ipcMain.handle('tachyon:show-servers', () => showSetup());
 
 // The saved server's posters for the setup page's backdrop (none before a server is known).
 ipcMain.handle('tachyon:backdrop', async () => {
@@ -141,7 +175,7 @@ app.whenReady().then(() => {
       {
         label: 'Tachyon',
         submenu: [
-          { label: 'Change server…', click: changeServer },
+          { label: 'Switch server…', click: changeServer },
           { type: 'separator' },
           { role: 'reload' },
           { role: 'togglefullscreen' },

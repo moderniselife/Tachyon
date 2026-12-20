@@ -90,6 +90,8 @@ struct SettingsView: View {
                         Button("Switch profile") { app.switchProfile() }
                             .buttonStyle(SecondaryButtonStyle())
                     }
+                    Button("Switch server") { app.showServers = true }
+                        .buttonStyle(SecondaryButtonStyle())
                     EditProfileRow()
                     OpensInRow()
                     GrownUpsRow()
@@ -111,7 +113,7 @@ struct SettingsView: View {
                     } else if let e = status.error {
                         Text(e).bodyText(Metrics.pick(13, tv: 22)).foregroundStyle(Palette.muted)
                     }
-                    Button("Change server") { app.changeServer() }
+                    Button("Add another server") { app.changeServer() }
                         .buttonStyle(SecondaryButtonStyle())
                 }
 

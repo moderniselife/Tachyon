@@ -19,6 +19,7 @@
                 <StackPanel x:Name="RenameRow" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" />
             </StackPanel>
             <TextBlock x:Name="PickerError" Visibility="Collapsed" FontSize="18" Foreground="#FFFF8A80" HorizontalAlignment="Center" TextWrapping="Wrap" MaxWidth="700" />
+            <Button x:Name="ServersButton" Content="Switch server" HorizontalAlignment="Center" Click="OnSwitchServer" />
             <Button x:Name="CancelButton" Content="Cancel" HorizontalAlignment="Center" Visibility="Collapsed" Click="OnCancelSwitch" />
         </StackPanel>
 

@@ -98,6 +98,20 @@ namespace Tachyon.XboxNative.SettingsScreens
                 {
                     var def = settings.Profiles.FirstOrDefault(p => p.IsDefault);
                     var choice = SettingsVm.OpensIn(settings);
+                    s.Children.Add(Label("Edit profile"));
+                    var edit = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
+                    foreach (var p in settings.Profiles)
+                    {
+                        var target = p;
+                        // a profile with a rating limit renames only itself (the server refuses the rest too)
+                        if (settings.Profile?.MaxRating != null && target.Id != settings.Profile.Id) continue;
+                        edit.Children.Add(Chip("edit:" + target.Id, target.Name, false, async () =>
+                        {
+                            var name = await RenameProfileDialog.AskAsync(target);
+                            if (name != null) await vm.RenameProfileAsync(target.Id, name);
+                        }));
+                    }
+                    s.Children.Add(Scroller(edit));
                     s.Children.Add(Label("When Tachyon opens"));
                     var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
                     row.Children.Add(Chip("open:ask", "Ask who's watching", choice == "ask", () => _ = vm.OpensInAsync("ask", def?.Id)));

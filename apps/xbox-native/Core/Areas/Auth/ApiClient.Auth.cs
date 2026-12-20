@@ -62,6 +62,10 @@ namespace Tachyon.Core
             return PostAsync<LoginResponse>("/profiles", o);
         }
 
+        /// <summary>PATCH /profiles/{id}: renames one of this account's profiles (the profile, never the sign-in name).</summary>
+        public Task<LoginResponse> RenameProfileAsync(string id, string name)
+            => PatchAsync<LoginResponse>("/profiles/" + Uri.EscapeDataString(id), new { name });
+
         /// <summary>Makes a profile the one the account's apps open in (on = false: ask again); answers with the profiles.</summary>
         public Task<LoginResponse> SetDefaultProfileAsync(string id, bool on)
             => PutAsync<LoginResponse>("/profiles/" + Uri.EscapeDataString(id) + "/default", "{\"default\":" + (on ? "true" : "false") + "}");

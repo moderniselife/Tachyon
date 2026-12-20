@@ -8,7 +8,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +42,7 @@ fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings,
     val pad = if (tv) 48.dp else 20.dp
     val accent = LocalAccent.current
     profiles.ratingTarget?.let { p -> RatingDialog(p, profiles) }
+    profiles.renameTarget?.let { p -> RenameDialog(p, profiles) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = pad, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         item { Text("Settings", fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = if (tv) 30.sp else 28.sp) }
         item {
@@ -163,6 +167,8 @@ fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings,
                                 TButton("Remove PIN", { profiles.startPin(p, PinAction.Remove, skipCurrent) })
                             } else TButton("Set PIN", { profiles.startPin(p, PinAction.Set, skipCurrent) })
                             TButton("Rating limit", { profiles.chooseRating(p) })
+                            // a profile with a rating limit renames only itself (the server refuses the rest)
+                            if (settings.profile?.maxRating == null || p.id == settings.profile?.id) TButton("Edit profile", { profiles.startRename(p) })
                         }
                     }
                 }
@@ -203,6 +209,22 @@ private fun RatingDialog(p: Profile, vm: ProfileAdminVm) {
             )
         }
         TButton("Cancel", vm::dismissRating)
+    }
+}
+
+@Composable
+private fun RenameDialog(p: Profile, vm: ProfileAdminVm) {
+    TDialog("Edit profile", vm::dismissRename) {
+        Text("Only the profile's name changes, not how you sign in.", color = TColors.Muted, fontSize = 13.sp)
+        TTextField(
+            vm.renameText, vm::editRename, "Name",
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { vm.saveRename() }),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            TButton("Save", vm::saveRename, primary = true, enabled = vm.canRename)
+            TButton("Cancel", vm::dismissRename)
+        }
     }
 }
 

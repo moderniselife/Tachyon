@@ -533,3 +533,6 @@ a.ep:hover { background: rgba(255, 255, 255, 0.05); }
 .rich-list li { margin: 0.2em 0; white-space: pre-line; }
 .rich a { color: var(--accent, #7c9cff); text-decoration: underline; text-underline-offset: 2px; }
 .rich a:focus-visible { outline: 2px solid var(--accent, #7c9cff); outline-offset: 2px; border-radius: 2px; }
+.profile-edit { margin: 8px auto 0; width: min(360px, 100%); font-size: 14px; color: var(--ink-2); text-align: center; }
+.profile-edit summary { cursor: pointer; padding: 6px; }
+.rename-profile { display: flex; flex-direction: column; gap: 10px; align-items: stretch; text-align: left; padding-top: 8px; }

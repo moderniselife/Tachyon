@@ -23,6 +23,7 @@ class ProfileAdminVmTest {
     private val open = res.profiles[1]   // no PIN, rating PG
     private val pins = mutableListOf<Triple<String, String?, String?>>()
     private val ratings = mutableListOf<Pair<String, String?>>()
+    private val names = mutableListOf<Pair<String, String>>()
     private var refreshed = 0
     private var failWith: Exception? = null
 
@@ -30,6 +31,7 @@ class ProfileAdminVmTest {
         putPin = { id, pin, cur -> failWith?.let { throw it }; pins += Triple(id, pin, cur) },
         putRating = { id, r -> failWith?.let { throw it }; ratings += id to r },
         refresh = { refreshed++ },
+        putName = { id, n -> failWith?.let { throw it }; names += id to n },
     )
     private fun ProfileAdminVm.type(s: String) { s.forEach(::digit) }
 
@@ -46,6 +48,16 @@ class ProfileAdminVmTest {
         vm.type("1234"); vm.submit()
         assertEquals(listOf(Triple("p2", "1234", null)), pins)
         assertEquals("PIN set for Kid", vm.message); assertNull(vm.target); assertEquals(1, refreshed)
+    }
+
+    @Test fun renamingTrimsAndOnlyChangesTheName() {
+        val vm = vm()
+        vm.startRename(open)
+        assertEquals("Kid", vm.renameText); assertFalse(vm.canRename) // unchanged
+        vm.editRename("  Little One "); assertTrue(vm.canRename)
+        vm.saveRename()
+        assertEquals(listOf("p2" to "Little One"), names)
+        assertEquals("Renamed to Little One", vm.message); assertNull(vm.renameTarget); assertEquals(1, refreshed)
     }
 
     @Test fun mismatchStartsOver() {

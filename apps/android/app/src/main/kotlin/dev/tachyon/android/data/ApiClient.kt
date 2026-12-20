@@ -135,6 +135,10 @@ class ApiClient(
             if (maxRating != null) put("maxRating", kotlinx.serialization.json.JsonPrimitive(maxRating))
         }.toString())
 
+    /** PATCH /profiles/{id}: renames one of this account's profiles (the profile, never the sign-in name). */
+    suspend fun renameProfile(id: String, name: String) =
+        call("PATCH", "/profiles/$id", emptyMap(), kotlinx.serialization.json.buildJsonObject { put("name", kotlinx.serialization.json.JsonPrimitive(name)) }.toString()) { json.decodeFromString(LoginResponse.serializer(), it) }
+
     /** Makes a profile the one the account's apps open in (`on = false`: ask again); answers with the profiles. */
     suspend fun setDefaultProfile(id: String, on: Boolean) =
         call("PUT", "/profiles/$id/default", emptyMap(), "{\"default\":$on}") { json.decodeFromString(LoginResponse.serializer(), it) }

@@ -97,6 +97,18 @@ namespace Tachyon.Core
             catch (Exception e) { Message = Friendly.Message(e); }
         }
 
+        /// <summary>Edit profile: renames one of the account's profiles (not the sign-in name).</summary>
+        public async Task RenameProfileAsync(string id, string name)
+        {
+            Message = null;
+            try
+            {
+                store.RefreshAccount(await api.RenameProfileAsync(id, (name ?? "").Trim()).ConfigureAwait(false));
+                Message = "Renamed to " + name.Trim();
+            }
+            catch (Exception e) { Message = Friendly.Message(e); }
+        }
+
         // ---- kept on this device ----
 
         public void SetEvenOutVolume(bool on) => store.SetEvenOutVolume(on);

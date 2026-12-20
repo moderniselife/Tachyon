@@ -962,6 +962,107 @@ async fn people_add_their_own_profiles() {
     t.finish().await;
 }
 
+/// A profile can be renamed by its own account, the first (named after the sign-in) included, and
+/// that never changes the sign-in name. Names are checked, and one account can't repeat a name.
+#[tokio::test]
+async fn people_rename_their_own_profiles() {
+    let Some(t) = T::new().await else { return };
+    let admin = t.setup().await;
+    let (_, _) = t.make_user(&admin, "amy").await;
+    let (_, _) = t.make_user(&admin, "ben").await;
+    let (_, v) = t.login("amy", PW, None).await;
+    let amy = v["token"].as_str().unwrap().to_owned();
+    let first = v["profiles"][0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        v["profiles"][0]["name"], "amy",
+        "named after the sign-in: {v}"
+    );
+    let (_, v) = t
+        .call(
+            "POST",
+            "/profiles",
+            Some(&amy),
+            Some(json!({"name": "Kids", "maxRating": "PG"})),
+        )
+        .await;
+    let kids = v["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "Kids")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // the first profile, named after the account
+    let (s, v) = t
+        .call(
+            "PATCH",
+            &format!("/profiles/{first}"),
+            Some(&amy),
+            Some(json!({"name": "  Amy S  "})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let names: Vec<&str> = v["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|p| p["name"].as_str())
+        .collect();
+    assert!(
+        names.contains(&"Amy S") && names.contains(&"Kids") && !names.contains(&"amy"),
+        "{v}"
+    );
+    let (_, me) = t.call("GET", "/auth/me", Some(&amy), None).await;
+    assert_eq!(
+        me["user"]["name"], "amy",
+        "the sign-in name is untouched: {me}"
+    );
+    let (s, _) = t.login("amy", PW, None).await;
+    assert_eq!(s, StatusCode::OK, "still signs in as amy");
+    // checked names, and no repeats within the account
+    for bad in ["   ".to_string(), "x".repeat(41)] {
+        let (s, _) = t
+            .call(
+                "PATCH",
+                &format!("/profiles/{first}"),
+                Some(&amy),
+                Some(json!({"name": bad})),
+            )
+            .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+    }
+    let (s, _) = t
+        .call(
+            "PATCH",
+            &format!("/profiles/{kids}"),
+            Some(&amy),
+            Some(json!({"name": "Amy S"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    // someone else's profile is not found, whoever asks
+    let (_, v) = t.login("ben", PW, None).await;
+    let ben = v["token"].as_str().unwrap().to_owned();
+    let (s, _) = t
+        .call(
+            "PATCH",
+            &format!("/profiles/{first}"),
+            Some(&ben),
+            Some(json!({"name": "Mine now"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let stored: String = sqlx::query_scalar("SELECT name FROM profiles WHERE id = $1")
+        .bind(first.parse::<i64>().unwrap())
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+    assert_eq!(stored, "Amy S");
+    t.finish().await;
+}
+
 /// The account picks the profile its apps open in; a rating-limited profile can't pick.
 #[tokio::test]
 async fn the_default_profile() {

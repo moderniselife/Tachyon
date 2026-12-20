@@ -88,6 +88,7 @@ struct SettingsView: View {
                         Button("Switch profile") { app.switchProfile() }
                             .buttonStyle(SecondaryButtonStyle())
                     }
+                    EditProfileRow()
                     OpensInRow()
                     GrownUpsRow()
                 }
@@ -442,6 +443,29 @@ private struct GrownUpsRow: View {
                 self.error = error.localizedDescription
                 on = !v
             }
+        }
+    }
+}
+
+/// "Edit profile": rename one of the account's profiles (the first is named after the sign-in).
+private struct EditProfileRow: View {
+    @Environment(AppModel.self) private var app
+    @State private var renaming: Profile?
+
+    var body: some View {
+        Menu {
+            ForEach(app.profiles) { p in
+                // a profile with a rating limit renames only itself (the server refuses the rest)
+                if app.profile?.maxRating == nil || p.id == app.profile?.id {
+                    Button(p.name) { renaming = p }
+                }
+            }
+        } label: {
+            Label("Edit profile", systemImage: "pencil")
+        }
+        .buttonStyle(SecondaryButtonStyle())
+        .sheet(item: $renaming) { p in
+            RenameProfileSheet(profile: p) { name in await app.renameProfile(p.id, to: name) }
         }
     }
 }

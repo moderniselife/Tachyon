@@ -38,6 +38,24 @@ namespace Tachyon.Core
             }
         }
 
+        /// <summary>Edit profile: renames one (only its name). True when it worked; otherwise <see cref="Error"/> says why.</summary>
+        public async Task<bool> RenameAsync(string id, string name)
+        {
+            Error = null;
+            var trimmed = (name ?? "").Trim();
+            if (trimmed.Length == 0) { Error = "Give the profile a name."; return false; }
+            try
+            {
+                store.RefreshAccount(await api.RenameProfileAsync(id, trimmed));
+                return true;
+            }
+            catch (Exception e)
+            {
+                Error = Friendly.Message(e);
+                return false;
+            }
+        }
+
         /// <summary>Makes a profile the one Tachyon opens in; null goes back to asking each time.</summary>
         public async Task SetDefaultAsync(string id)
         {

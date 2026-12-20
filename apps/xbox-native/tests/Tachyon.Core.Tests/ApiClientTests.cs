@@ -220,6 +220,16 @@ namespace Tachyon.Core.Tests
         }
 
         [Fact]
+        public async Task Renaming_a_profile_sends_only_the_name()
+        {
+            var h = new StubHandler().Json(Fixture.Read("profile_login.json"));
+            await Make.Api(h).RenameProfileAsync("p1", "Sam");
+            Assert.Equal(new HttpMethod("PATCH"), h.Requests[0].Method);
+            Assert.Equal("/api/v1/profiles/p1", h.Requests[0].PathAndQuery);
+            Assert.Equal("{\"name\":\"Sam\"}", h.Requests[0].Body);
+        }
+
+        [Fact]
         public async Task Preferences_send_only_what_was_given()
         {
             var h = new StubHandler().Json(Fixture.Read("preferences.json"));

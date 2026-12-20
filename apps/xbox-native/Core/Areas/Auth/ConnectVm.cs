@@ -65,8 +65,8 @@ namespace Tachyon.Core
             };
             try
             {
-                var tasks = new List<Task> { ServerDiscovery.ProbeAsync(ServerDiscovery.BroadcastTargets(), seconds * 1000, add) };
-                if (Browse != null) tasks.Add(Browse(add, seconds * 1000));
+                var tasks = new List<Task> { Task.Run(() => ServerDiscovery.ProbeAsync(ServerDiscovery.BroadcastTargets(), seconds * 1000, add)) };
+                if (Browse != null) tasks.Add(Task.Run(() => Browse(add, seconds * 1000)));
                 await Task.WhenAll(tasks.Select(t => t.ContinueWith(x => { }))).ConfigureAwait(false);
             }
             finally { Scanning = false; }

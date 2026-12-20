@@ -113,5 +113,21 @@ namespace Tachyon.Core.Tests
             Assert.Null(h.Requests[0].Header("Authorization"));
             Assert.Null(h.Requests[0].Header("X-Tachyon-Profile"));
         }
+
+        [Fact]
+        public async System.Threading.Tasks.Task A_probe_that_runs_out_of_time_leaves_no_failed_task_behind()
+        {
+            // the receive still waiting when the socket closes used to fail unobserved, which the app reported as a crash
+            var unobserved = new List<System.Exception>();
+            System.EventHandler<UnobservedTaskExceptionEventArgs> watch = (s, e) => { lock (unobserved) unobserved.Add(e.Exception); };
+            TaskScheduler.UnobservedTaskException += watch;
+            try
+            {
+                await ServerDiscovery.ProbeAsync(new[] { new IPEndPoint(IPAddress.Loopback, 9) }, 300, x => { });
+                for (var i = 0; i < 3; i++) { System.GC.Collect(); System.GC.WaitForPendingFinalizers(); await Task.Delay(50); }
+            }
+            finally { TaskScheduler.UnobservedTaskException -= watch; }
+            Assert.Empty(unobserved);
+        }
     }
 }

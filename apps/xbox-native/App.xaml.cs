@@ -21,9 +21,14 @@ namespace Tachyon.XboxNative
             // The gamepad drives everything: no mouse cursor, no "mouse mode" prompts.
             if (Windows.System.Profile.AnalyticsInfo.VersionInfo.DeviceFamily == "Windows.Xbox")
                 RequiresPointerMode = ApplicationRequiresPointerMode.WhenRequested;
-            Suspending += (s, e) => e.SuspendingOperation.GetDeferral().Complete();
+            Suspending += (s, e) => { RunMarker.Clean(); e.SuspendingOperation.GetDeferral().Complete(); };
+            // Resuming from Home while a video was playing: playback carries on (or not), so note it again when it does.
+            Resuming += (s, e) => RunMarker.Note("running");
             // a crash is saved on the device and sent to the server on the next signed-in start
             CrashLog.Install(this);
+            // the last run ended with no error and no goodbye while playing: that is the crash nothing else can record
+            CrashLog.ReportUnexpectedEnd(RunMarker.TakeUnexpectedEnd());
+            RunMarker.Note("running");
         }
 
         protected override void OnLaunched(LaunchActivatedEventArgs e)

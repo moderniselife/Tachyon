@@ -30,8 +30,18 @@ class ConnectVm(private val app: AppContainer) : ViewModel() {
     var input by mutableStateOf("")
     var checking by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
-    var found by mutableStateOf<List<String>>(emptyList())
+    /** Servers found on the home network (mDNS and the UDP probe), by name. */
+    var found by mutableStateOf<List<dev.tachyon.android.data.FoundServer>>(emptyList())
     var scanning by mutableStateOf(false)
+    private var scanJob: Job? = null
+
+    init { scan() }
+
+    /** Opens the sign-in of a server that was found: the same check and the same path as typing its address. */
+    fun connectTo(server: dev.tachyon.android.data.FoundServer, onDone: () -> Unit) {
+        input = server.url
+        connect(onDone)
+    }
 
     fun connect(onDone: () -> Unit) {
         val base = Urls.normalizeServer(input)
@@ -48,20 +58,17 @@ class ConnectVm(private val app: AppContainer) : ViewModel() {
         }
     }
 
-    /** LAN discovery placeholder: probes well-known hostnames on the default port (mDNS/UDP discovery comes later). */
+    /** Looks for servers on the home network for a few seconds (DNS-SD and a UDP probe); the list fills as they answer. */
     fun scan() {
-        viewModelScope.launch {
+        scanJob?.cancel()
+        scanJob = viewModelScope.launch {
             scanning = true; found = emptyList()
-            val candidates = listOf("tachyon.local", "tachyon", "homeserver.local", "schrodrive.local", "10.0.2.2")
-            val hits = mutableListOf<String>()
-            for (host in candidates) {
-                val base = "http://$host:${Urls.DEFAULT_PORT}"
-                val ok = runCatching { app.api.setupNeeded(base); true }.getOrDefault(false)
-                if (ok) hits += base
-            }
-            found = hits
-            scanning = false
-            if (hits.isEmpty()) error = "No Tachyon server found automatically. Type its address, e.g. 192.168.1.20 (port ${Urls.DEFAULT_PORT})."
+            try {
+                dev.tachyon.android.data.Discovery.find(app.appContext).collect { s -> found = found + s }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            } finally { scanning = false }
         }
     }
 }

@@ -111,6 +111,7 @@ A `[media]` table.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
+| `network_discovery` | `true` | Tachyon apps list this server by name on their first screen: mDNS (`_tachyon._tcp`, TXT `id`, `name`, `v`) and a UDP probe on 7391 for networks that block mDNS. Needs `database_url`. Also a setting in the admin panel (General). |
 | `jellyfin_discovery` | `true` | Answer Jellyfin apps' auto-discovery on UDP 7359. Needs `database_url`. |
 | `jellyfin_public_url` | none | The address to announce in discovery replies instead of the LAN address (behind a reverse proxy). |
 

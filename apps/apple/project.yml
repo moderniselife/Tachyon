@@ -54,7 +54,9 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-        NSLocalNetworkUsageDescription: Tachyon connects to your media server on your local network.
+        NSLocalNetworkUsageDescription: Tachyon connects to your media server on your local network and looks for it there, so you do not have to type its address.
+        NSBonjourServices:
+          - _tachyon._tcp
         NSLocationWhenInUseUsageDescription: CarPlay hides the picture on the car's screen while the car is moving.
         ITSAppUsesNonExemptEncryption: false
         # tachyon://party/CODE and tachyon://live/ID: the web app's "Open in app" and shared links.
@@ -137,7 +139,9 @@ targets:
           - Inter-Variable.ttf
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-        NSLocalNetworkUsageDescription: Tachyon connects to your media server on your local network.
+        NSLocalNetworkUsageDescription: Tachyon connects to your media server on your local network and looks for it there, so you do not have to type its address.
+        NSBonjourServices:
+          - _tachyon._tcp
         ITSAppUsesNonExemptEncryption: false
         # The top shelf extension reads the session from this Keychain group (TopShelfStore).
         TachyonSharedKeychainGroup: 8PC26TP9ZH.com.mojolayers.tachyon.shared  # written out: CI builds unsigned, where $(AppIdentifierPrefix) is empty

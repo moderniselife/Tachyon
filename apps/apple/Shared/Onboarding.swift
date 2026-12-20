@@ -196,11 +196,38 @@ private struct ErrorBox: View {
 struct ServerEntryView: View {
     @Environment(AppModel.self) private var app
     @State private var text = ""
+    @State private var finder = ServerFinder()
 
     var body: some View {
-        OnboardingFrame(heading: "Connect to your server", subheading: "Type the address you open Tachyon at in a browser. A bare address like 192.168.1.20 uses port 8790.") {
+        OnboardingFrame(heading: "Connect to your server", subheading: "Pick your server if it is listed, or type the address you open Tachyon at in a browser. A bare address like 192.168.1.20 uses port 8790.") {
+            if finder.scanning || !finder.found.isEmpty {
+                Text(finder.found.isEmpty ? "Looking for servers on your network\u{2026}" : "Servers on your network")
+                    .bodyText(Metrics.pick(14, tv: 24), weight: 600, style: .subheadline)
+                    .foregroundStyle(Palette.ink2)
+                ForEach(finder.found) { s in
+                    Button {
+                        text = s.url
+                        Task { await app.connect(s.url) }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(s.name).bodyText(Metrics.pick(17, tv: 28), weight: 600, style: .headline)
+                                .foregroundStyle(Palette.text)
+                            Text(s.url.replacingOccurrences(of: "http://", with: ""))
+                                .bodyText(Metrics.pick(13, tv: 22), style: .caption1)
+                                .foregroundStyle(Palette.ink2)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .background(Palette.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(FocusRingStyle(radius: 12))
+                    .disabled(app.busy)
+                }
+            }
             Field(title: "Server address", text: $text, url: true)
                 .onAppear { if text.isEmpty { text = app.serverText } }
+                .task { finder.scan() }
+                .onDisappear { finder.stop() }
             if let e = app.errorMessage { ErrorBox(message: e) }
             Button {
                 Task { await app.connect(text) }
@@ -212,6 +239,10 @@ struct ServerEntryView: View {
             }
             .buttonStyle(PrimaryButtonStyle())
             .disabled(app.busy || text.trimmingCharacters(in: .whitespaces).isEmpty)
+            if !finder.scanning {
+                Button("Search the network again") { finder.scan() }
+                    .buttonStyle(SecondaryButtonStyle())
+            }
         }
     }
 }

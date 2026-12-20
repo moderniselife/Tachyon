@@ -29,6 +29,7 @@ tachyon-index-cache = { path = "../index-cache" }
 tachyon-catalog = { path = "../catalog" }
 tachyon-api = { path = "../api" }
 tachyon-jellyfin-server = { path = "../jellyfin-server" }
+tachyon-discovery = { path = "../discovery" }
 tower-http = { version = "0.6", features = ["fs", "compression-gzip", "compression-br"] }
 tower = { version = "0.5", features = ["util"] }
 sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls"] }

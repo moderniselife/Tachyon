@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreImage
 import TachyonKit
 
 // "Glass over film": materials, ambient backdrop and glass buttons. See docs/design.md.
@@ -98,13 +99,12 @@ struct AmbientBackdrop: View {
                 ZStack {
                     Color(hex: art.bg).opacity(0.5)
                     GeometryReader { geo in
-                        CachedImage(url: model.client?.mediaURL(source, width: 240), loaded: $loaded)
+                        // Blurred once, in the app, not live by the system: see AmbientArt.
+                        AmbientArtImage(url: model.client?.mediaURL(source, width: 240), loaded: $loaded)
                             .frame(width: geo.size.width, height: geo.size.height)
                             .clipped()
                     }
                     .scaleEffect(1.2)
-                    .blur(radius: 70)
-                    .saturation(1.4)
                     .opacity(0.55)
                 }
                 .id(source ?? art.bg)
@@ -115,6 +115,81 @@ struct AmbientBackdrop: View {
         .animation(.easeInOut(duration: 0.9), value: source)
         .ignoresSafeArea()
         .accessibilityHidden(true)
+    }
+}
+
+/// The ambient backdrop's art, blurred and saturated once in the app and drawn as a plain picture.
+///
+/// It used to be a live `.blur(radius: 70)` over a full-screen image on every page. The system's
+/// render server (backboardd) draws live blurs, at full-screen size, for every page in the
+/// navigation stack and every tab, and redraws them all whenever the screen changes size
+/// (rotating, Picture in Picture). On iPhone and Apple TV its memory grew until iOS killed it,
+/// which restarts the home screen. The source is only 240 px wide, so blurring it here first looks
+/// the same and leaves backboardd nothing to do but draw a bitmap.
+enum AmbientArt {
+    final class Box: @unchecked Sendable {
+        let image: CGImage
+        init(_ image: CGImage) { self.image = image }
+    }
+
+    private static let cache: NSCache<NSString, Box> = {
+        let c = NSCache<NSString, Box>()
+        c.countLimit = 40
+        return c
+    }()
+    private static let context = CIContext(options: [.cacheIntermediates: false])
+
+    static func cached(_ url: URL) -> CGImage? { cache.object(forKey: url.absoluteString as NSString)?.image }
+
+    /// Blur (about the old 70 pt, measured in the small source's pixels) and the old 1.4 saturation.
+    static func make(_ data: Data, key: URL) -> Box? {
+        guard let input = CIImage(data: data) else { return nil }
+        let extent = input.extent
+        let out = input.clampedToExtent()
+            .applyingGaussianBlur(sigma: 10)
+            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.4])
+            .cropped(to: extent)
+        guard let cg = context.createCGImage(out, from: extent) else { return nil }
+        let box = Box(cg)
+        cache.setObject(box, forKey: key.absoluteString as NSString)
+        return box
+    }
+}
+
+/// Loads a backdrop's art and shows it already blurred (AmbientArt).
+struct AmbientArtImage: View {
+    let url: URL?
+    @Binding var loaded: Bool
+    @State private var image: CGImage?
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .scaledToFill()
+                    .transition(.opacity)
+            }
+        }
+        .task(id: url) { await load() }
+    }
+
+    private func load() async {
+        guard let url else {
+            image = nil
+            loaded = false
+            return
+        }
+        if let c = AmbientArt.cached(url) {
+            image = c
+            loaded = true
+            return
+        }
+        guard let data = await ImageCache.shared.data(for: url) else { return }
+        let box = await Task.detached(priority: .utility) { AmbientArt.make(data, key: url) }.value
+        guard let box, !Task.isCancelled else { return }
+        withAnimation(.easeOut(duration: 0.2)) { image = box.image }
+        loaded = true
     }
 }
 

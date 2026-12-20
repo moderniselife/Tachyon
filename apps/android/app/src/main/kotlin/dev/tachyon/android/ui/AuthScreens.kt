@@ -152,6 +152,48 @@ fun ConnectScreen(vm: ConnectVm, onConnected: () -> Unit) {
             TButton(if (vm.scanning) "Looking..." else "Search again", { vm.scan() }, enabled = !vm.scanning)
         }
         if (!vm.scanning && vm.found.isEmpty()) Text("No server found on this network. Type its address above.", color = TColors.Dim, fontSize = 12.sp)
+        // Someone sent an invite link and the app was installed from it: offer it. The clipboard is read only after the tap
+        // (so Android and iOS show their "pasted" notice only then).
+        val context = androidx.compose.ui.platform.LocalContext.current
+        var noInvite by remember { mutableStateOf(false) }
+        Text("Got an invite link?", color = TColors.Muted, fontSize = 13.sp)
+        TButton("Use the invite you copied", {
+            val clip = (context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)
+                ?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
+            val invite = dev.tachyon.android.data.InviteLink.parse(clip)
+            if (invite != null) dev.tachyon.android.data.PendingInvite.invite = invite else noInvite = true
+        })
+        if (noInvite) Text("There's no Tachyon invite on the clipboard. Open the link you were sent, or copy it first.", color = TColors.Dim, fontSize = 12.sp)
+    }
+}
+
+/** The screen an invite link opens: pick a username and password, and the account is made on the inviting server. */
+@Composable
+fun JoinScreen(vm: JoinVm, signedInTo: String?, onCancel: () -> Unit, onJoined: () -> Unit) {
+    var user by remember { mutableStateOf("") }
+    var pass by remember { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(vm.usable) { runCatching { focus.requestFocus() } }
+    CenteredForm {
+        Logo()
+        Spacer(Modifier.height(8.dp))
+        Text("Join ${vm.serverName}", style = MaterialTheme.typography.headlineMedium)
+        Text("Pick a username and password for your account on this server.", color = TColors.Muted, fontSize = 15.sp)
+        Text("Server: ${vm.invite.address}", color = TColors.Muted, fontSize = 12.sp)
+        if (signedInTo != null) {
+            Text("You are signed in to $signedInTo on this device. Joining signs you out of it here.", color = TColors.Muted, fontSize = 14.sp)
+        }
+        if (vm.usable != false) {
+            TTextField(user, { user = it }, "Username", Modifier.focusRequester(focus), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next))
+            TTextField(pass, { pass = it }, "Password", password = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = { vm.join(user, pass, onJoined) }))
+        }
+        vm.error?.let { ErrorBox(it) }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (vm.usable != false) TButton(if (vm.busy) "Please wait..." else "Join", { vm.join(user, pass, onJoined) }, primary = true, enabled = !vm.busy && vm.usable != null)
+            TButton("Cancel", onCancel)
+        }
     }
 }
 

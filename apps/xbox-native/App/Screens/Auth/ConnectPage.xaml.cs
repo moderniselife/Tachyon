@@ -53,6 +53,11 @@ namespace Tachyon.XboxNative.SignIn
             if (ok) AuthNav.Continue(Frame);
         }
 
+        async void OnInvite(object sender, RoutedEventArgs e)
+        {
+            if (await JoinDialog.RunAsync()) AuthNav.Continue(Frame);
+        }
+
         async void OnScan(object sender, RoutedEventArgs e)
         {
             Scan();

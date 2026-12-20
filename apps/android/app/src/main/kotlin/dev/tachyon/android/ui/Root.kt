@@ -46,8 +46,15 @@ fun TachyonRoot(app: AppContainer) {
             val topInset = if (app.isTv) 0.dp else WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
             CompositionLocalProvider(LocalTopInset provides topInset) {
             Box(Modifier.fillMaxSize().safeDrawingPaddingIfPhone()) {
+                val invite = dev.tachyon.android.data.PendingInvite.invite
                 when {
                     s == null -> Spinner()
+                    invite != null -> {
+                        val vm: JoinVm = viewModel(key = "join-${invite.server}-${invite.code}", factory = VmFactory { JoinVm(app, invite) })
+                        JoinScreen(vm, signedInTo = if (s.token.isNullOrBlank()) null else s.serverUrl?.removePrefix("http://")?.removePrefix("https://"),
+                            onCancel = { dev.tachyon.android.data.PendingInvite.invite = null },
+                            onJoined = { dev.tachyon.android.data.PendingInvite.invite = null })
+                    }
                     s.serverUrl.isNullOrBlank() -> {
                         val vm: ConnectVm = viewModel(factory = VmFactory { ConnectVm(app) })
                         ConnectScreen(vm) { }

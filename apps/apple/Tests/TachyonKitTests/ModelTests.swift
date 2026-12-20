@@ -170,3 +170,28 @@ final class ServerDiscoveryTests: XCTestCase {
         XCTAssertEqual(ServerDiscovery.fromTxt(["id": "a"], host: "10.0.0.5", port: 8790)?.name, "Tachyon")
     }
 }
+
+final class InviteLinkTests: XCTestCase {
+    func testTheAddressShownIsHostAndPortOnly() {
+        XCTAssertEqual(InviteLink(server: "https://u:pw@tv.example.com:8443/x?y=1", code: "ABCD2345", name: "n").address, "tv.example.com:8443")
+    }
+
+    func testTheLandingPageLinkGivesServerCodeAndName() {
+        let l = InviteLink.parse("https://\(InviteLink.landingHost)/join#s=https%3A%2F%2Ftv%2Eexample%2Ecom%3A8443&c=abcd2345&n=Home%20%26%20Co")
+        XCTAssertEqual(l, InviteLink(server: "https://tv.example.com:8443", code: "ABCD2345", name: "Home & Co"))
+    }
+
+    func testTheAppLinkTheLandingPageOpensGivesTheSame() {
+        XCTAssertEqual(InviteLink.parse("tachyon://join?s=http%3A%2F%2F10.0.0.2%3A8790&c=ABCD2345&n=Home"),
+                       InviteLink(server: "http://10.0.0.2:8790", code: "ABCD2345", name: "Home"))
+        XCTAssertEqual(InviteLink.parse("tachyon://join?s=http%3A%2F%2Fa%3A1&c=ABCD2345")?.name, "a Tachyon server")
+    }
+
+    func testAnythingElseIsNotAnInvite() {
+        for t in ["", "hello", "https://example.com/join#s=http%3A%2F%2Fa%3A1&c=ABCD2345",
+                  "tachyon://join?s=javascript%3Aalert(1)&c=ABCD2345", "tachyon://join?s=http%3A%2F%2Fa%3A1&c=x",
+                  "tachyon://party/ABCDEF"] {
+            XCTAssertNil(InviteLink.parse(t), t)
+        }
+    }
+}

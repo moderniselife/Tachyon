@@ -1,0 +1,7 @@
+{
+  "applinks": {
+    "details": [
+      { "appIDs": ["8PC26TP9ZH.com.mojolayers.tachyon"], "components": [ { "/": "/join*" } ] }
+    ]
+  }
+}

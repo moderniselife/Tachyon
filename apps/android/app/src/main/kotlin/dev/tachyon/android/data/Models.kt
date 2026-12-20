@@ -274,6 +274,10 @@ data class LoginResponse(val token: String, val user: User, val profiles: List<P
 @Serializable
 data class SetupNeeded(val needed: Boolean = false)
 
+/** What `GET /auth/invite/{code}` says about a usable invite. */
+@Serializable
+data class InviteInfo(val valid: Boolean = false, val serverName: String? = null)
+
 @Serializable
 data class Credentials(val username: String, val password: String, val code: String? = null)
 

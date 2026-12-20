@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "dev.tachyon.android",
+      "sha256_cert_fingerprints": ["5A:D5:80:46:0B:07:28:15:32:DA:1E:78:04:5B:E7:15:AF:3D:0D:F0:79:AC:F3:37:B2:94:A5:ED:7F:B8:CE:AD"]
+    }
+  }
+]

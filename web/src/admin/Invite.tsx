@@ -84,6 +84,7 @@ export default function Invite() {
           <>
             <h1>Join {serverName}</h1>
             <p className="auth-sub">Choose a username and password to create your account.</p>
+            <p className="auth-hint">Server: {window.location.host}</p>
             <form onSubmit={submit} className="auth-form" noValidate>
               <label>
                 <span>Username</span>

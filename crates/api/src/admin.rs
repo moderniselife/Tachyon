@@ -1887,7 +1887,24 @@ async fn delete_profile(
 
 // ---- invites ------------------------------------------------------------------------------
 
-fn invite_json(i: &aq::InviteRow, public_url: &str) -> Value {
+/// Where the invite landing page lives: the one place the server names it (the apps and the landing page
+/// each have their own copy; see `landing/README.md`). Change it when the domain is settled.
+pub const INVITE_LANDING_URL: &str = "https://join.tachyon.mojolayers.com/join";
+
+/// The link an admin sends: `<landing>#s=<server URL>&c=<code>&n=<server name>`. Everything after `#` stays in the
+/// browser, so the landing page's host never sees the server address.
+pub fn invite_join_link(landing: &str, server_url: &str, code: &str, server_name: &str) -> String {
+    use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
+    let enc = |s: &str| utf8_percent_encode(s, NON_ALPHANUMERIC).to_string();
+    format!(
+        "{landing}#s={}&c={}&n={}",
+        enc(server_url.trim_end_matches('/')),
+        enc(code),
+        enc(server_name)
+    )
+}
+
+fn invite_json(i: &aq::InviteRow, public_url: &str, server_name: &str) -> Value {
     let expired = i.expires_at <= Utc::now();
     json!({
         "code": i.code, "note": i.note, "libraries": i.libraries.as_ref().and_then(|l| allowed_libraries(&json!({ "libraries": l })))
@@ -1896,15 +1913,20 @@ fn invite_json(i: &aq::InviteRow, public_url: &str) -> Value {
         "status": if expired { "expired" } else if i.uses >= i.max_uses { "used" } else { "active" },
         "path": format!("/invite/{}", i.code),
         "url": if public_url.is_empty() { Value::Null } else { json!(format!("{}/invite/{}", public_url.trim_end_matches('/'), i.code)) },
+        // the link that opens the app (null until a public URL is set: friends outside the home network could not reach the server)
+        "joinLink": if public_url.is_empty() { Value::Null } else { json!(invite_join_link(INVITE_LANDING_URL, public_url, &i.code, server_name)) },
+        "publicUrlSet": !public_url.is_empty(),
     })
 }
 
 async fn invites(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
     let public = setting(&st.catalog, "public_url").await;
     let public = public.as_str().unwrap_or("");
+    let name = setting(&st.catalog, "server_name").await;
+    let name = name.as_str().unwrap_or("Tachyon");
     let rows = aq::invites(st.catalog.pool()).await?;
     Ok(Json(
-        json!({ "invites": rows.iter().map(|i| invite_json(i, public)).collect::<Vec<_>>() }),
+        json!({ "invites": rows.iter().map(|i| invite_json(i, public, name)).collect::<Vec<_>>(), "publicUrlSet": !public.is_empty() }),
     ))
 }
 
@@ -1969,6 +1991,7 @@ async fn create_invite(
     )
     .await?;
     let public = setting(&st.catalog, "public_url").await;
+    let name = setting(&st.catalog, "server_name").await;
     let row = aq::invites(pool)
         .await?
         .into_iter()
@@ -1976,7 +1999,11 @@ async fn create_invite(
         .ok_or_else(|| ApiError::internal("invite vanished"))?;
     Ok((
         StatusCode::CREATED,
-        Json(invite_json(&row, public.as_str().unwrap_or(""))),
+        Json(invite_json(
+            &row,
+            public.as_str().unwrap_or(""),
+            name.as_str().unwrap_or("Tachyon"),
+        )),
     ))
 }
 
@@ -2461,6 +2488,22 @@ mod tests {
         let single = rules_out(&json!({"path_prefix": "shows", "source": "b"}));
         assert_eq!(single[0]["pathPrefixes"], json!(["shows"]));
         assert_eq!(single[0]["sources"], json!(["b"]));
+    }
+
+    #[test]
+    fn the_join_link_keeps_the_server_address_after_the_hash() {
+        let link = invite_join_link(
+            "https://join.example.com/join",
+            "https://tv.example.com:8443/",
+            "ABCD2345",
+            "Home & Co",
+        );
+        assert_eq!(
+            link,
+            "https://join.example.com/join#s=https%3A%2F%2Ftv%2Eexample%2Ecom%3A8443&c=ABCD2345&n=Home%20%26%20Co"
+        );
+        // nothing about the server sits before the #: the landing page's host never sees it
+        assert!(!link.split('#').next().unwrap().contains("tv.example.com"));
     }
 
     #[test]

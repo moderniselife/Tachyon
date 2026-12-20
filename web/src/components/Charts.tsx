@@ -17,6 +17,13 @@ function ChartCard({ item, onPick }: { item: ChartItem; onPick: (i: ChartItem) =
   );
 }
 
+/** New & Hot on the Top 10 tab, on this chart's service and kind (shows or films). */
+export function chartHref(c: Chart): string {
+  const q = new URLSearchParams({ tab: 'top', service: c.service ?? c.id });
+  if (c.id.endsWith('-films')) q.set('kind', 'films');
+  return `/new?${q.toString()}`;
+}
+
 /** A chart as a row of ranked posters. In the library: opens the title. Not: its full page, with Trailer and Request. */
 export function ChartRow({ chart, href }: { chart: Chart; href?: string }) {
   const navigate = useNavigate();

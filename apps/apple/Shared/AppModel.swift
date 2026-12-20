@@ -105,6 +105,8 @@ final class AppModel {
     var tasteEditing = false
     /// A section to switch to (Open Discover after the onboarding).
     var requestedSection: AppSection?
+    /// Open New & Hot on its Top 10 tab at this service and kind (Home's Top 10 row); read once by that page.
+    var newHotTop: (service: String, films: Bool)?
     /// A page to open on top of the current section, from somewhere without a navigation stack of
     /// its own (the Categories sheet). The shell pushes it and clears this.
     var pushRoute: Route?

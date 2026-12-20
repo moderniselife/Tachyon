@@ -28,6 +28,8 @@ class AppContainer(private val context: Context) {
     var pickedThisLaunch by mutableStateOf(false)
     /** The app has got past starting up (the default profile only applies then). */
     var startChecked by mutableStateOf(false)
+    /** Home's Top 10 row opens New & Hot on this service and kind (is it films); read once by that screen. */
+    var newHotTop: Pair<String, Boolean>? = null
     val store = SettingsStore(context)
 
     private val _settings = MutableStateFlow<Settings?>(null)

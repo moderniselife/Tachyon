@@ -117,6 +117,8 @@ fun NewHotScreen(app: AppContainer, vm: NewHotVm, actions: ChartActions, onOpenT
     val forYouActions = ForYouActions(onOpenTitle, actions.openTmdb, vm::act)
     var service by remember { mutableStateOf<String?>(null) }
     var films by remember { mutableStateOf(false) }
+    // Home's Top 10 row opens this tab on its own service and kind
+    LaunchedEffect(Unit) { app.newHotTop?.let { (s, f) -> app.newHotTop = null; tab = 0; service = s; films = f } }
     var regionMenu by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val requestsOn = (vm.requests as? Load.Ok)?.value != null

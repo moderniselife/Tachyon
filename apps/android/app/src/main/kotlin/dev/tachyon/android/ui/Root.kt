@@ -268,7 +268,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                         vm,
                         HomeActions(
                             { nav.navigate(Routes.player(it)) }, open, { nav.navigate(Routes.title(it)) },
-                            chartRow = { c -> ChartRow(c, chartActions, onSeeAll = { nav.navigate(Routes.NEWHOT) { launchSingleTop = true } }) },
+                            chartRow = { c -> ChartRow(c, chartActions, onSeeAll = { app.newHotTop = (c.service ?: c.id) to c.id.endsWith("-films"); nav.navigate(Routes.NEWHOT) { launchSingleTop = true } }) },
                             openCategory = { nav.navigate(Routes.category(it)) },
                             openTmdb = { media, id -> nav.navigate(Routes.tmdb(media, id)) },
                             chips = homeChips,

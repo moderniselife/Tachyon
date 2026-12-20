@@ -10,7 +10,7 @@ import type { Row as RowT, TitleCard } from '../api/types';
 import { Art } from '../components/Art';
 import { CategorySheet } from '../components/CategorySheet';
 import { Hero, HeroSkeleton } from '../components/Hero';
-import { ChartRow } from '../components/Charts';
+import { ChartRow, chartHref } from '../components/Charts';
 import { LandscapeCard, LandscapeSkeleton, PosterCard, PosterSkeleton, Row } from '../components/Cards';
 import { useSettings } from '../lib/settings';
 import { usePageTitle } from '../lib/usePageTitle';
@@ -163,11 +163,11 @@ export default function Home() {
       <HomeChips />
       {data.hero ? <Hero hero={data.hero} /> : <div className="hero-empty" />}
       {/* Continue watching comes first, then the Top 10 */}
-      {top && !afterContinue && <ChartRow chart={top} href="/new" />}
+      {top && !afterContinue && <ChartRow chart={top} href={chartHref(top)} />}
       {rows.map((r, i) => (
         <Fragment key={r.id}>
           <RowView row={r} about={data.about?.[r.id]} caption={mode === 'desktop'} tv={mode === 'tv'} />
-          {top && afterContinue && i === 0 && <ChartRow chart={top} href="/new" />}
+          {top && afterContinue && i === 0 && <ChartRow chart={top} href={chartHref(top)} />}
           {anchored && r.id === anchor && extras}
         </Fragment>
       ))}

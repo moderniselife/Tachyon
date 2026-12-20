@@ -145,6 +145,7 @@ struct NewHotView: View {
             .padding(.bottom, 40)
         }
         .ambientPage()
+        .onAppear(perform: takeTarget)
         .task(id: "\(app.refreshToken)|\(region ?? "")") { await reload() }
         .task(id: "\(app.refreshToken)|\(region ?? "")|\(chip)|\(tab == .soon)") {
             if tab == .forYou || tab == .soon { await loadForYou() }
@@ -152,6 +153,15 @@ struct NewHotView: View {
         #if os(iOS)
         .refreshable { await reload() }
         #endif
+    }
+
+    /// Home's Top 10 row opens this tab on its own service and kind.
+    private func takeTarget() {
+        guard let t = app.newHotTop else { return }
+        app.newHotTop = nil
+        tab = .top
+        service = t.service
+        films = t.films
     }
 
     @ViewBuilder

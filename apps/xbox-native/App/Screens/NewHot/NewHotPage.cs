@@ -393,7 +393,6 @@ namespace Tachyon.XboxNative.NewHotScreens
             var chart = NewHotLogic.Pick(ofService, films);
             content.Children.Add(HomeBlocks.ChartRow(chart, null));
             if (chart.Related.Count > 0) content.Children.Add(Related(chart));
-            foreach (var other in filled.Where(c => c.Id != chart.Id)) content.Children.Add(HomeBlocks.ChartRow(other, null));
         }
 
         UIElement Related(Chart chart)

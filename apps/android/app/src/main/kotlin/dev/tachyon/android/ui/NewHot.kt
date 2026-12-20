@@ -186,7 +186,6 @@ fun NewHotScreen(app: AppContainer, vm: NewHotVm, actions: ChartActions, onOpenT
                 tv -> {
                     item { ChartRow(chart, actions) }
                     if (chart.related.isNotEmpty()) item { RelatedRow("Because ${chart.items.first().title} is #1: like it, and already here", chart.related, onOpenTitle) }
-                    items(charts.filter { it.id != chart.id }, key = { "c-${it.id}" }) { ChartRow(it, actions) }
                 }
                 else -> {
                     itemsIndexed(chart.items, key = { _, it -> "${it.rank}-${it.mediaType}-${it.tmdbId}" }) { i, it ->

@@ -141,7 +141,6 @@ export default function NewHot() {
   const playTrailer = (it: ChartItem) => chartTrailer(it).then((t) => setTrailer({ key: t.key, title: it.title }), () => open(it));
   const pick = (i: ChartItem) => (i.titleId ? navigate(`/title/${i.titleId}`) : open(i));
   const regionName = data?.regions?.find((r) => r.code === data.region)?.name ?? data?.region ?? '';
-  const others = charts.filter((c) => c !== chart);
   return (
     <div className="newhot">
       <header className="nh-head">
@@ -205,7 +204,6 @@ export default function NewHot() {
               ))}
             </Row>
           )}
-          {mode !== 'mobile' && others.map((c) => <ChartRow key={c.id} chart={c} />)}
         </>
       )}
       {trailer && <TrailerModal keyId={trailer.key} title={trailer.title} onClose={() => setTrailer(null)} />}

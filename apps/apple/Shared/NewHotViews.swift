@@ -131,9 +131,6 @@ struct NewHotView: View {
                     if let related = chart.related, !related.isEmpty, let first = chart.items.first {
                         RelatedRow(title: "Because \(first.title) is #1: like it, and already here", items: related)
                     }
-                    if Metrics.isTV || Metrics.isPad {
-                        ForEach(charts.filter { $0.id != chart.id }) { ChartRow(chart: $0) }
-                    }
                 } else if page.error == nil && page.value == nil {
                     Spinner()
                 } else if page.error == nil {

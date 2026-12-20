@@ -1502,6 +1502,7 @@ pub(crate) fn allowed_fn<'a>(q: &'a Q<'a>) -> impl Fn(&Item) -> bool + 'a {
             .as_ref()
             .is_none_or(|a| it.library.is_some_and(|l| a.contains(&l)))
             && q.max_age.is_none_or(|m| it.age.unwrap_or(99) <= m)
+            && q.hidden.as_ref().is_none_or(|h| !h.ids.contains(&it.id))
     }
 }
 

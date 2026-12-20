@@ -116,6 +116,9 @@ fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings,
             }
         }
         item {
+            Group("Hide categories") { HideCategoriesRows(vm, settings.profile?.name) }
+        }
+        item {
             Group("Playback") {
                 ToggleRow("Even out volume", "Turn loud titles down to a common level.", settings.evenOutVolume, vm::setEvenOutVolume)
                 if (!tv) ToggleRow("Show cast button", "Cast to a Chromecast from the player.", settings.showCast, vm::setShowCast)

@@ -24,6 +24,7 @@ const TV_OPTIONS: { value: TvSetting; label: string; hint: string }[] = [
 
 import { NotificationPrefs } from '../components/NotificationPrefs';
 import { AccountSecurity } from '../components/AccountSecurity';
+import { HideCategories } from '../components/HideCategories';
 
 const MOCK = import.meta.env.VITE_MOCK === '1';
 
@@ -123,6 +124,8 @@ export default function Settings() {
         </label>
         <p className="set-note">For a profile the kids watch on sometimes: their cartoons in its history stop counting, and no children's titles are suggested here. They're still in the library, and a profile of their own gets them.</p>
       </section>
+
+      {!MOCK && <HideCategories profileName={profile?.name} />}
 
       <section className="set-section" aria-labelledby="set-accent">
         <h2 id="set-accent">Accent colour</h2>

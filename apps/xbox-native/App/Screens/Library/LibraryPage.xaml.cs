@@ -25,6 +25,9 @@ namespace Tachyon.XboxNative.LibraryScreens
         readonly StackPanel libraryRow = new StackPanel();
         readonly StackPanel filterRow = new StackPanel();
         readonly StackPanel sortRow = new StackPanel();
+        readonly StackPanel categoryRow = new StackPanel();
+        string pillsFor;
+        int hiddenSeen;
         string builtFor;
         bool focusedOnce;
 
@@ -36,22 +39,32 @@ namespace Tachyon.XboxNative.LibraryScreens
             LibraryChips.Content = Chips.Scroller(libraryRow);
             FilterChips.Content = Chips.Scroller(filterRow);
             SortChips.Content = Chips.Scroller(sortRow);
+            CategoryChips.Content = Chips.Scroller(categoryRow);
             Problem.Retry += (s, e) => _ = vm?.LoadMoreAsync();
         }
 
         protected override void OnNavigatedTo(NavigationEventArgs e)
         {
             var id = e.Parameter as string;
-            if (vm != null && vm.LibraryId == id) return; // coming back: everything is as it was
+            // coming back: everything is as it was, unless the hide list changed meanwhile
+            if (vm != null && vm.LibraryId == id && hiddenSeen == CategoryPills.HiddenVersion) return;
+            hiddenSeen = CategoryPills.HiddenVersion;
             Detach();
             cards.Clear();
             focusedOnce = false;
             builtFor = null;
+            pillsFor = null;
             vm = new LibraryVm(AppSession.Api, id);
             vm.Items.CollectionChanged += OnItems;
             vm.PropertyChanged += OnVm;
             Render();
-            _ = vm.StartAsync();
+            _ = StartAsync(vm);
+        }
+
+        static async System.Threading.Tasks.Task StartAsync(LibraryVm v)
+        {
+            await v.StartAsync();
+            await v.LoadPillsAsync();
         }
 
         void Detach()
@@ -111,9 +124,30 @@ namespace Tachyon.XboxNative.LibraryScreens
                 sortRow.Children.Add(new TextBlock { Text = "Sort", VerticalAlignment = VerticalAlignment.Center, FontSize = 24, Foreground = (Windows.UI.Xaml.Media.Brush)Application.Current.Resources["Ink2Brush"] });
                 foreach (var s in vm.Sorts) sortRow.Children.Add(Chips.Make(s.Key, s.Value, s.Key == vm.Sort, OnSortChip));
             }
+            BuildCategoryChips();
             Chips.Select(filterRow, vm.Filter);
             foreach (var b in sortRow.Children.OfType<Windows.UI.Xaml.Controls.Primitives.ToggleButton>()) b.IsChecked = (string)b.Tag == vm.Sort;
         }
+
+        // Category pills (several can be on). They keep the server's order so focus stays on the chip just pressed.
+        void BuildCategoryChips()
+        {
+            var signature = string.Join(",", vm.Pills.Select(p => p.Id));
+            if (signature != pillsFor)
+            {
+                pillsFor = signature;
+                categoryRow.Children.Clear();
+                if (vm.Pills.Count > 0) categoryRow.Children.Add(Chips.Make("", "Clear", false, OnClearCategories));
+                foreach (var p in vm.Pills) categoryRow.Children.Add(Chips.Make(p.Id, p.Name, vm.Categories.Contains(p.Id), OnCategoryChip));
+            }
+            foreach (var b in categoryRow.Children.OfType<Windows.UI.Xaml.Controls.Primitives.ToggleButton>())
+                b.IsChecked = !string.IsNullOrEmpty((string)b.Tag) && vm.Categories.Contains((string)b.Tag);
+            CategoryChips.Visibility = vm.Pills.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        void OnCategoryChip(object sender, RoutedEventArgs e) => _ = vm.ToggleCategory((string)((FrameworkElement)sender).Tag);
+
+        void OnClearCategories(object sender, RoutedEventArgs e) => _ = vm.ClearCategories();
 
         void OnLibraryChip(object sender, RoutedEventArgs e)
         {

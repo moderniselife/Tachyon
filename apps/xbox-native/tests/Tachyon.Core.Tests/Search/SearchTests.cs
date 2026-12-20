@@ -296,5 +296,22 @@ namespace Tachyon.Core.Tests
             Assert.Equal(new[] { "Dune", "Dune Messiah" }, books.Select(b => b.Title).ToArray());
             Assert.Equal(new[] { "play", "request" }, books.Select(b => b.Pill).ToArray());
         }
-}
+
+        [Fact]
+        public async Task A_search_narrowed_by_category_asks_for_it_and_leaves_out_what_the_library_lacks()
+        {
+            var h = new StubHandler()
+                .Json("{\"groups\":[{\"id\":\"genres\",\"name\":\"Genres\",\"items\":[{\"id\":\"anime\",\"name\":\"Anime\",\"count\":4}]}]}")
+                .Json("{\"items\":[{\"id\":\"t1\",\"title\":\"Cartoon\",\"kind\":\"movie\"}]}");
+            var vm = new SearchVm(Make.Api(h), NoWait) { OutsideEnabled = true };
+            await vm.LoadPillsAsync();
+            Assert.Equal("anime", vm.Pills.Single().Id);
+            await vm.ToggleCategoryAsync("anime");
+            Assert.Equal(new[] { "anime" }, vm.Categories.ToArray());
+            await vm.SearchAsync("cartoon", true);
+            Assert.Equal("?q=cartoon&categories=anime", h.Requests[1].Uri.Query);
+            Assert.Equal(2, h.Requests.Count); // TMDB isn't asked: it has no categories
+            Assert.Single(vm.Results);
+        }
+    }
 }

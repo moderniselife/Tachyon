@@ -43,6 +43,64 @@ final class CategoriesTests: XCTestCase {
     }
 }
 
+final class HideCategoriesTests: XCTestCase {
+    private var client: TachyonClient!
+
+    override func setUp() {
+        super.setUp()
+        MockURLProtocol.requests = []
+        MockURLProtocol.handler = nil
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [MockURLProtocol.self]
+        client = TachyonClient(baseURL: URL(string: "http://nas.local:8080")!, token: "tok", profileId: "p1", session: URLSession(configuration: cfg))
+    }
+
+    func testReadsWhatCanBeHiddenAndSavesTheWholeList() async throws {
+        let body = #"{"categories":[{"id":"anime","name":"Anime","group":"Genres","hidden":true},{"id":"dark","name":"Dark","group":"Moods","hidden":false}]}"#
+        MockURLProtocol.handler = { _ in (200, body) }
+        let rows = try await client.hiddenCategories()
+        XCTAssertEqual(rows.map(\.id), ["anime", "dark"])
+        XCTAssertEqual(rows.map(\.hidden), [true, false])
+        let saved = try await client.setHiddenCategories(["anime", "dark"])
+        XCTAssertEqual(saved.count, 2)
+        let put = try XCTUnwrap(MockURLProtocol.requests.last)
+        XCTAssertEqual(put.httpMethod, "PUT")
+        XCTAssertEqual(put.url?.path, "/api/v1/categories/hidden")
+        let sent = try XCTUnwrap(put.httpBody ?? put.httpBodyStream.map { s -> Data in
+            s.open(); defer { s.close() }
+            var d = Data(); var buf = [UInt8](repeating: 0, count: 1024)
+            while s.hasBytesAvailable { let n = s.read(&buf, maxLength: 1024); if n <= 0 { break }; d.append(buf, count: n) }
+            return d
+        })
+        XCTAssertEqual(String(data: sent, encoding: .utf8), #"{"ids":["anime","dark"]}"#)
+    }
+
+    func testLibraryAndSearchSendTheCategories() async throws {
+        MockURLProtocol.handler = { _ in (200, Fixtures.page(items: [Fixtures.titleCard], next: nil)) }
+        _ = try await client.libraryTitles(id: "lib1", categories: ["action", "british"])
+        let q = Dictionary(uniqueKeysWithValues: (URLComponents(url: try XCTUnwrap(MockURLProtocol.requests.last?.url), resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(q["categories"], "action,british")
+        _ = try await client.libraryTitles(id: "lib1")
+        let none = URLComponents(url: try XCTUnwrap(MockURLProtocol.requests.last?.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertFalse(none.contains { $0.name == "categories" })
+        MockURLProtocol.handler = { _ in (200, #"{"items":[]}"#) }
+        _ = try await client.search("cartoon", categories: ["anime"])
+        let s = URLComponents(url: try XCTUnwrap(MockURLProtocol.requests.last?.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(s.first { $0.name == "categories" }?.value, "anime")
+    }
+
+    func testPillsAreGenresMoodsAndPlacesWithThePickedFirst() {
+        func g(_ id: String, _ ids: [String]) -> CategoryGroup {
+            CategoryGroup(id: id, name: id, items: ids.map { CategoryRef(id: $0, name: $0, count: 1) })
+        }
+        let pills = CategoryPills.pills([g("genres", ["action", "zombies"]), g("moods", ["dark"]), g("length", ["under-90"]), g("madeIn", ["korea"])])
+        XCTAssertEqual(pills.map(\.id), ["action", "zombies", "dark", "korea"])
+        XCTAssertEqual(CategoryPills.ordered(pills, selected: ["dark"]).map(\.id), ["dark", "action", "zombies", "korea"])
+        XCTAssertEqual(CategoryPills.toggled(["a"], "b"), ["a", "b"])
+        XCTAssertEqual(CategoryPills.toggled(["a", "b"], "a"), ["b"])
+    }
+}
+
 final class PickRequestTests: XCTestCase {
     func testKnowsWhatWasAlreadyRequested() throws {
         let row = try JSONDecoder().decode(PickRequestRow.self, from: Data("""

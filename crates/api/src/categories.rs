@@ -169,9 +169,21 @@ pub enum Theme {
     Miniseries,
     Period,
     Sports,
+    Zombies,
+    Ghosts,
+    Monsters,
+    Slashers,
+    Spies,
+    Legal,
+    Medical,
+    Whodunit,
+    MartialArts,
+    Western,
+    War,
+    Musical,
 }
 
-const THEMES: [Theme; 18] = [
+const THEMES: [Theme; 30] = [
     Theme::Book,
     Theme::TrueStory,
     Theme::TrueCrime,
@@ -190,6 +202,18 @@ const THEMES: [Theme; 18] = [
     Theme::Miniseries,
     Theme::Period,
     Theme::Sports,
+    Theme::Zombies,
+    Theme::Ghosts,
+    Theme::Monsters,
+    Theme::Slashers,
+    Theme::Spies,
+    Theme::Legal,
+    Theme::Medical,
+    Theme::Whodunit,
+    Theme::MartialArts,
+    Theme::Western,
+    Theme::War,
+    Theme::Musical,
 ];
 
 fn theme_words(t: Theme) -> &'static [&'static str] {
@@ -264,6 +288,73 @@ fn theme_words(t: Theme) -> &'static [&'static str] {
             "basketball",
             "baseball",
             "soccer",
+        ],
+        Theme::Zombies => &["zombie", "zombie apocalypse", "zombies"],
+        Theme::Ghosts => &[
+            "ghost",
+            "haunted house",
+            "haunting",
+            "haunted",
+            "poltergeist",
+        ],
+        Theme::Monsters => &[
+            "monster",
+            "giant monster",
+            "kaiju",
+            "creature",
+            "sea monster",
+        ],
+        Theme::Slashers => &["slasher", "masked killer"],
+        Theme::Spies => &[
+            "spy",
+            "espionage",
+            "secret agent",
+            "cia",
+            "mi6",
+            "spy thriller",
+            "secret service",
+        ],
+        Theme::Legal => &[
+            "lawyer",
+            "courtroom",
+            "legal drama",
+            "trial",
+            "attorney",
+            "courtroom drama",
+        ],
+        Theme::Medical => &[
+            "hospital",
+            "doctor",
+            "medical drama",
+            "surgeon",
+            "nurse",
+            "medicine",
+        ],
+        Theme::Whodunit => &[
+            "whodunit",
+            "murder mystery",
+            "cozy mystery",
+            "locked room mystery",
+            "amateur sleuth",
+        ],
+        Theme::MartialArts => &["martial arts", "kung fu", "karate", "wuxia"],
+        Theme::Western => &["western", "cowboy", "wild west", "gunslinger"],
+        Theme::War => &[
+            "war",
+            "world war ii",
+            "world war i",
+            "soldier",
+            "military",
+            "vietnam war",
+            "battle",
+        ],
+        Theme::Musical => &[
+            "musical",
+            "singing",
+            "concert",
+            "broadway",
+            "rock band",
+            "musician",
         ],
     }
 }
@@ -692,6 +783,160 @@ pub static CATEGORIES: &[Category] = &[
         "Tension from the first scene.",
         |f| f.genre("thriller"),
         (&["thriller"], None)
+    ),
+    // finer than a genre: sub-genres from keywords and genre pairs
+    cat!(
+        "rom-coms",
+        "Rom-coms",
+        Genres,
+        Any,
+        "Love, with laughs",
+        "Romantic comedies.",
+        |f| f.genre("romance") && f.genre("comedy")
+    ),
+    cat!(
+        "action-comedies",
+        "Action comedies",
+        Genres,
+        Any,
+        "Explosions and one-liners",
+        "Big action that doesn't take itself seriously.",
+        |f| f.genre("action") && f.genre("comedy")
+    ),
+    cat!(
+        "teen-dramas",
+        "Teen dramas",
+        Genres,
+        Any,
+        "Growing up, loudly",
+        "Friendships, firsts and high school.",
+        |f| f.theme(Theme::ComingOfAge) && f.genre("drama")
+    ),
+    cat!(
+        "animation",
+        "Animation",
+        Genres,
+        Any,
+        "Drawn and rendered",
+        "Animated films and series, anime aside.",
+        |f| f.genre("animation") && !f.origin_in(&["JP"])
+    ),
+    cat!(
+        "mysteries",
+        "Whodunits",
+        Genres,
+        Any,
+        "Who did it?",
+        "Murder mysteries and puzzles to solve.",
+        |f| f.theme(Theme::Whodunit) || (f.genre("mystery") && f.genre("crime"))
+    ),
+    cat!(
+        "spies",
+        "Spies",
+        Genres,
+        Any,
+        "Secret agents and double crosses",
+        "Espionage, spy games and secret services.",
+        |f| f.theme(Theme::Spies)
+    ),
+    cat!(
+        "legal",
+        "Courtroom & legal",
+        Genres,
+        Any,
+        "Order in the court",
+        "Lawyers, trials and verdicts.",
+        |f| f.theme(Theme::Legal)
+    ),
+    cat!(
+        "medical",
+        "Medical dramas",
+        Genres,
+        Any,
+        "Life and death on the ward",
+        "Hospitals, doctors and emergencies.",
+        |f| f.theme(Theme::Medical)
+    ),
+    cat!(
+        "war",
+        "War & military",
+        Genres,
+        Any,
+        "Soldiers and battlefields",
+        "War stories and the military.",
+        |f| f.theme(Theme::War)
+    ),
+    cat!(
+        "westerns",
+        "Westerns",
+        Genres,
+        Any,
+        "Saddle up",
+        "Cowboys, outlaws and the wild west.",
+        |f| f.theme(Theme::Western)
+    ),
+    cat!(
+        "musicals",
+        "Musicals & music",
+        Genres,
+        Any,
+        "Sing along",
+        "Musicals, bands and concerts.",
+        |f| f.theme(Theme::Musical)
+    ),
+    cat!(
+        "martial-arts",
+        "Martial arts",
+        Genres,
+        Any,
+        "Fists and swords",
+        "Kung fu, karate and fight choreography.",
+        |f| f.theme(Theme::MartialArts)
+    ),
+    cat!(
+        "zombies",
+        "Zombies",
+        Genres,
+        Any,
+        "The dead walk",
+        "Zombie outbreaks and the people left.",
+        |f| f.theme(Theme::Zombies)
+    ),
+    cat!(
+        "ghosts",
+        "Ghosts & hauntings",
+        Genres,
+        Any,
+        "Something is in the house",
+        "Haunted houses and restless spirits.",
+        |f| f.theme(Theme::Ghosts)
+    ),
+    cat!(
+        "slashers",
+        "Slashers",
+        Genres,
+        Any,
+        "Masks and knives",
+        "Slasher horror.",
+        |f| f.theme(Theme::Slashers)
+    ),
+    cat!(
+        "monsters",
+        "Monsters & creatures",
+        Genres,
+        Any,
+        "Big, scaly and angry",
+        "Monsters, kaiju and creature features.",
+        |f| f.theme(Theme::Monsters)
+    ),
+    cat!(
+        "space-adventures",
+        "Space adventures",
+        Genres,
+        Any,
+        "Out among the stars",
+        "Spaceships, astronauts and other planets.",
+        |f| f.theme(Theme::Space) && f.genre("scifi")
     ),
     // moods
     cat!(
@@ -1481,7 +1726,159 @@ async fn list(
 pub(crate) fn router() -> Router<ApiState> {
     Router::new()
         .route("/categories", get(list))
+        .route("/categories/hidden", get(hidden_list).put(hidden_set))
         .route("/categories/:id", get(page))
+}
+
+// ---- hiding categories ------------------------------------------------------------------------
+
+/// Titles a profile has hidden: what the profile's hide list matches, for `Q` to leave out of
+/// Home, the libraries, search and every other list. `None` when nothing is hidden.
+#[derive(Debug, Default)]
+pub struct Hidden {
+    pub ids: HashSet<i64>,
+    /// ` AND t.id <> ALL('{..}')` for the SQL that lists titles as `t`.
+    pub sql: String,
+}
+
+/// Only these can be hidden: a "Movies under 90 minutes" or a collection isn't a taste.
+fn hideable(c: &Category) -> bool {
+    matches!(c.group, Group::Genres | Group::Moods | Group::MadeIn)
+}
+
+/// The ids of the categories this profile has hidden (ones that no longer exist are dropped).
+pub async fn hidden_categories(pool: &PgPool, profile: i64) -> Result<Vec<String>, sqlx::Error> {
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT category_id FROM profile_hidden_categories WHERE profile_id = $1 ORDER BY category_id",
+    )
+    .bind(profile)
+    .fetch_all(pool)
+    .await?;
+    Ok(ids
+        .into_iter()
+        .filter(|i| by_id(i).is_some_and(hideable))
+        .collect())
+}
+
+/// Every film and show in any of these categories.
+fn in_any(idx: &Index, cats: &[&Category]) -> HashSet<i64> {
+    idx.facets
+        .iter()
+        .filter(|f| cats.iter().any(|c| c.matches(f)))
+        .map(|f| f.id)
+        .collect()
+}
+
+pub async fn hidden_titles(pool: &PgPool, profile: i64) -> Result<Option<Arc<Hidden>>, ApiError> {
+    let ids = hidden_categories(pool, profile).await?;
+    let cats: Vec<&Category> = ids.iter().filter_map(|i| by_id(i)).collect();
+    if cats.is_empty() {
+        return Ok(None);
+    }
+    let u = discover::universe(pool).await?;
+    let idx = index(pool, &u).await?;
+    let set = in_any(&idx, &cats);
+    if set.is_empty() {
+        return Ok(None);
+    }
+    let mut sorted: Vec<i64> = set.iter().copied().collect();
+    sorted.sort_unstable();
+    let list: Vec<String> = sorted.iter().map(i64::to_string).collect();
+    let sql = format!(" AND t.id <> ALL('{{{}}}'::bigint[])", list.join(","));
+    Ok(Some(Arc::new(Hidden { ids: set, sql })))
+}
+
+/// The titles in all of these categories (the ids come from the apps: unknown ones are an error),
+/// for narrowing a library or a search.
+pub async fn titles_in_all(pool: &PgPool, wanted: &[String]) -> Result<HashSet<i64>, ApiError> {
+    let mut cats = vec![];
+    for w in wanted {
+        cats.push(by_id(w).ok_or_else(|| ApiError::bad_request("no such category"))?);
+    }
+    let u = discover::universe(pool).await?;
+    let idx = index(pool, &u).await?;
+    Ok(idx
+        .facets
+        .iter()
+        .filter(|f| cats.iter().all(|c| c.matches(f)))
+        .map(|f| f.id)
+        .collect())
+}
+
+/// `categories=action,british` as the apps send it.
+pub fn parse_list(s: Option<&str>) -> Vec<String> {
+    s.unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|x| !x.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HideRow {
+    id: &'static str,
+    name: &'static str,
+    group: &'static str,
+    hidden: bool,
+}
+
+async fn hide_rows(pool: &PgPool, profile: i64) -> Result<Json<serde_json::Value>, ApiError> {
+    let hidden = hidden_categories(pool, profile).await?;
+    let rows: Vec<HideRow> = CATEGORIES
+        .iter()
+        .filter(|c| hideable(c))
+        .map(|c| HideRow {
+            id: c.id,
+            name: c.name,
+            group: c.group.name(),
+            hidden: hidden.iter().any(|h| h == c.id),
+        })
+        .collect();
+    Ok(Json(serde_json::json!({ "categories": rows })))
+}
+
+/// Everything a profile may hide, and what it has hidden.
+async fn hidden_list(
+    State(state): State<ApiState>,
+    a: Authed,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    hide_rows(state.catalog.pool(), a.profile.0).await
+}
+
+#[derive(Deserialize)]
+struct HiddenBody {
+    ids: Vec<String>,
+}
+
+/// Replace the hide list.
+async fn hidden_set(
+    State(state): State<ApiState>,
+    a: Authed,
+    Json(b): Json<HiddenBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    for i in &b.ids {
+        if !by_id(i).is_some_and(hideable) {
+            return Err(ApiError::bad_request("that category can't be hidden"));
+        }
+    }
+    let pool = state.catalog.pool();
+    let mut tx = pool.begin().await?;
+    sqlx::query("DELETE FROM profile_hidden_categories WHERE profile_id = $1")
+        .bind(a.profile.0)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO profile_hidden_categories (profile_id, category_id)
+         SELECT $1, c FROM unnest($2::text[]) c ON CONFLICT DO NOTHING",
+    )
+    .bind(a.profile.0)
+    .bind(&b.ids)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    hide_rows(pool, a.profile.0).await
 }
 
 // ---- Home -------------------------------------------------------------------------------------
@@ -1948,5 +2345,74 @@ mod tests {
         );
         assert_eq!(count(&shows, "britain"), Some(1));
         assert!(all.iter().all(|g| g.id != Group::More));
+    }
+
+    #[test]
+    fn finer_categories_come_from_keywords_and_genre_pairs() {
+        let g = |ids: &[&str]| {
+            ids.iter()
+                .fold(0u32, |a, i| a | 1 << genre_index(i).unwrap())
+        };
+        let facet = |genres: u32, kw: &[&str]| {
+            let kw: Vec<String> = kw.iter().map(|k| k.to_string()).collect();
+            let (moods, themes) = tone(genres, &kw);
+            Facet {
+                genres,
+                moods,
+                themes,
+                ..base()
+            }
+        };
+        let undead = facet(g(&["horror"]), &["zombie apocalypse"]);
+        assert!(by_id("zombies").unwrap().matches(&undead));
+        assert!(!by_id("ghosts").unwrap().matches(&undead));
+        assert!(!by_id("slashers").unwrap().matches(&undead));
+        let romcom = facet(g(&["romance", "comedy"]), &[]);
+        assert!(by_id("rom-coms").unwrap().matches(&romcom));
+        assert!(!by_id("action-comedies").unwrap().matches(&romcom));
+        let spy = facet(g(&["thriller"]), &["espionage"]);
+        assert!(by_id("spies").unwrap().matches(&spy));
+        let who = facet(g(&["mystery", "crime"]), &[]);
+        assert!(by_id("mysteries").unwrap().matches(&who));
+        let toon = Facet {
+            origin: Some("US".into()),
+            ..facet(g(&["animation"]), &[])
+        };
+        assert!(by_id("animation").unwrap().matches(&toon));
+        assert!(!by_id("anime").unwrap().matches(&toon));
+    }
+
+    #[test]
+    fn only_tastes_can_be_hidden_and_a_hidden_category_takes_all_its_titles() {
+        assert!(hideable(by_id("anime").unwrap()));
+        assert!(hideable(by_id("britain").unwrap()));
+        assert!(hideable(by_id("dark").unwrap()));
+        assert!(!hideable(by_id("under-90").unwrap()));
+        assert!(!hideable(by_id("80s").unwrap()));
+        let mut idx = Index::default();
+        let animation = 1 << genre_index("animation").unwrap();
+        let comedy = 1 << genre_index("comedy").unwrap();
+        for (id, genres, origin) in [
+            (1, animation, "JP"),
+            (2, animation | comedy, "JP"),
+            (3, comedy, "GB"),
+        ] {
+            idx.by_id.insert(id, idx.facets.len());
+            idx.facets.push(Facet {
+                id,
+                genres,
+                origin: Some(origin.into()),
+                ..base()
+            });
+        }
+        let anime = by_id("anime").unwrap();
+        assert_eq!(in_any(&idx, &[anime]), HashSet::from([1, 2]));
+        let britain = by_id("britain").unwrap();
+        assert_eq!(in_any(&idx, &[anime, britain]), HashSet::from([1, 2, 3]));
+        assert!(in_any(&idx, &[]).is_empty());
+        assert_eq!(
+            parse_list(Some(" anime, british ,,")),
+            vec!["anime".to_string(), "british".to_string()]
+        );
     }
 }

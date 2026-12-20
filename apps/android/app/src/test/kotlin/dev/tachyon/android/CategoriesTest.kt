@@ -65,4 +65,14 @@ class PickRequestTest {
         )
         org.junit.Assert.assertEquals(listOf("searching", null), row.items.map { it.requested })
     }
+
+    @Test
+    fun pillsAreGenresMoodsAndPlacesWithThePickedFirst() {
+        fun g(id: String, vararg ids: String) = dev.tachyon.android.data.CategoryGroup(id, id, ids.map { dev.tachyon.android.data.CategoryRef(it, it, 1) })
+        val pills = dev.tachyon.android.data.CategoryPills.pills(listOf(g("genres", "action", "zombies"), g("moods", "dark"), g("length", "under-90"), g("madeIn", "korea")))
+        assertEquals(listOf("action", "zombies", "dark", "korea"), pills.map { it.id })
+        assertEquals(listOf("dark", "action", "zombies", "korea"), dev.tachyon.android.data.CategoryPills.ordered(pills, listOf("dark")).map { it.id })
+        assertEquals(listOf("a", "b"), dev.tachyon.android.data.CategoryPills.toggled(listOf("a"), "b"))
+        assertEquals(listOf("b"), dev.tachyon.android.data.CategoryPills.toggled(listOf("a", "b"), "a"))
+    }
 }

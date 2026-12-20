@@ -203,5 +203,23 @@ namespace Tachyon.Core.Tests
             await vm.OpensInAsync("last", null);
             Assert.Equal("last", SettingsVm.OpensIn(s.Store.Current));
         }
+
+        const string Hide = "{\"categories\":[{\"id\":\"anime\",\"name\":\"Anime\",\"group\":\"Genres\",\"hidden\":true},{\"id\":\"dark\",\"name\":\"Dark\",\"group\":\"Moods\",\"hidden\":false}]}";
+
+        [Fact]
+        public async Task The_hide_list_is_read_and_saved_whole()
+        {
+            var before = CategoryPills.HiddenVersion;
+            var h = new StubHandler().Json(Hide).Json(Hide);
+            var vm = Vm(h, out _);
+            await vm.LoadHideAsync();
+            Assert.Equal(new[] { true, false }, vm.HideRows.Select(r => r.Hidden).ToArray());
+            await vm.ToggleHiddenAsync("dark");
+            var sent = h.Requests[1];
+            Assert.Equal("PUT", sent.Method.Method);
+            Assert.Equal("/api/v1/categories/hidden", sent.Uri.AbsolutePath);
+            Assert.Equal("{\"ids\":[\"anime\",\"dark\"]}", sent.Body.Replace(" ", "").Replace("\r", "").Replace("\n", ""));
+            Assert.True(CategoryPills.HiddenVersion > before, "cached screens read again");
+        }
     }
 }

@@ -188,12 +188,14 @@ public final class TachyonClient: @unchecked Sendable {
 
     public func libraries() async throws -> [Library] { try await get("/libraries") }
 
-    public func libraryTitles(id: String, filter: LibraryFilter = .all, sort: LibrarySort = .added, cursor: String? = nil, limit: Int = 60) async throws -> Page<TitleCard> {
+    public func libraryTitles(id: String, filter: LibraryFilter = .all, sort: LibrarySort = .added, cursor: String? = nil, limit: Int = 60, categories: [String] = []) async throws -> Page<TitleCard> {
         try await get("/libraries/\(Self.segment(id))/titles", query: [
             "filter": filter.rawValue,
             "sort": sort.rawValue,
             "limit": String(limit),
             "cursor": cursor,
+            // only titles in all of these categories
+            "categories": categories.isEmpty ? nil : categories.joined(separator: ","),
         ])
     }
 
@@ -209,8 +211,8 @@ public final class TachyonClient: @unchecked Sendable {
         return e
     }
 
-    public func search(_ q: String) async throws -> [TitleCard] {
-        let r: SearchResponse = try await get("/search", query: ["q": q])
+    public func search(_ q: String, categories: [String] = []) async throws -> [TitleCard] {
+        let r: SearchResponse = try await get("/search", query: ["q": q, "categories": categories.isEmpty ? nil : categories.joined(separator: ",")])
         return r.items
     }
 

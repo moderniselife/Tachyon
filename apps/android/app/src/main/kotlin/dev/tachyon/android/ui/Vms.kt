@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -15,6 +16,7 @@ import dev.tachyon.android.util.Urls
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 class VmFactory<T : ViewModel>(private val make: () -> T) : ViewModelProvider.Factory {
@@ -109,7 +111,11 @@ class AuthVm(private val app: AppContainer) : ViewModel() {
 class HomeVm(private val app: AppContainer) : ViewModel() {
     var state by mutableStateOf<Load<HomeData>>(Load.Loading)
     var libraries by mutableStateOf<List<Library>>(emptyList())
-    init { refresh() }
+    init {
+        refresh()
+        // a category was hidden or brought back in Settings
+        viewModelScope.launch { snapshotFlow { app.hiddenVersion }.drop(1).collect { refresh() } }
+    }
     fun refresh() {
         viewModelScope.launch {
             if (state is Load.Err) state = Load.Loading
@@ -133,14 +139,31 @@ class LibraryVm(private val app: AppContainer, private val libraryId: String) : 
     var error by mutableStateOf<String?>(null); private set
     var done by mutableStateOf(false); private set
     var name by mutableStateOf<String?>(null); private set
+    /** Category pills: only titles in all the picked ones, and the pills this library offers. */
+    var categories by mutableStateOf<List<String>>(emptyList()); private set
+    var pills by mutableStateOf<List<CategoryRef>>(emptyList()); private set
 
-    private val pager = Pager { cursor -> app.api.libraryTitles(libraryId, filter, sort, cursor) }
+    private val pager = Pager { cursor -> app.api.libraryTitles(libraryId, filter, sort, cursor, categories = categories) }
     private var job: Job? = null
 
     init {
         reload()
+        loadPills()
         viewModelScope.launch { runCatching { name = app.api.libraries().firstOrNull { it.id == libraryId }?.name } }
+        viewModelScope.launch { snapshotFlow { app.hiddenVersion }.drop(1).collect { loadPills(); reload() } }
     }
+
+    private fun loadPills() {
+        viewModelScope.launch {
+            runCatching {
+                val kind = if (app.api.libraries().firstOrNull { it.id == libraryId }?.kind == "movies") "movies" else "shows"
+                pills = CategoryPills.pills(app.api.categories(kind))
+            }
+        }
+    }
+
+    fun toggleCategory(id: String) { categories = CategoryPills.toggled(categories, id); reload() }
+    fun clearCategories() { if (categories.isNotEmpty()) { categories = emptyList(); reload() } }
 
     fun applyFilter(f: String) { if (f != filter) { filter = f; reload() } }
     fun applySort(s: String) { if (s != sort) { sort = s; reload() } }
@@ -322,6 +345,20 @@ class SearchVm(val app: AppContainer) : ViewModel() {
     var results by mutableStateOf<Load<List<TitleCard>>?>(null)
         private set
     private var job: Job? = null
+    /** Category pills under the chips: only titles in all of them (the library's, not TMDB's). */
+    var categories by mutableStateOf<List<String>>(emptyList())
+        private set
+    var pills by mutableStateOf<List<CategoryRef>>(emptyList())
+        private set
+
+    init {
+        loadPills()
+        viewModelScope.launch { snapshotFlow { app.hiddenVersion }.drop(1).collect { loadPills(); onQuery(query) } }
+    }
+
+    private fun loadPills() { viewModelScope.launch { runCatching { pills = CategoryPills.pills(app.api.categories("all")) } } }
+    fun toggleCategory(id: String) { categories = CategoryPills.toggled(categories, id); onQuery(query) }
+    fun clearCategories() { if (categories.isNotEmpty()) { categories = emptyList(); onQuery(query) } }
     /** What it looks through: "video" (films and shows), "music", "audiobook" or "ebook". The
      *  chips stay while typing and the search keeps to the chosen kind. */
     var kind by mutableStateOf("video")
@@ -456,8 +493,9 @@ class SearchVm(val app: AppContainer) : ViewModel() {
                 if (liveOn == null) liveOn = runCatching { app.api.liveStatus().let { it.enabled && it.canPlay } }.getOrDefault(false)
                 if (liveOn == true) runCatching { app.api.liveChannelPage(q.trim(), limit = 8) }.getOrNull() else null
             }
-            val tmdb = async { runCatching { app.api.requestSearch(q.trim()) }.getOrNull() }
-            val r = loading { app.api.search(q.trim()) }
+            // titles outside the library have no categories, so a narrowed search leaves them out
+            val tmdb = async { if (categories.isEmpty()) runCatching { app.api.requestSearch(q.trim()) }.getOrNull() else null }
+            val r = loading { app.api.search(q.trim(), categories) }
             val l = live.await()
             outside = tmdb.await().orEmpty().filter { it.titleId == null }
             channels = l?.items.orEmpty()
@@ -471,9 +509,26 @@ class SettingsVm(private val app: AppContainer) : ViewModel() {
     var status by mutableStateOf<Load<ServerStatus>>(Load.Loading)
     /** The profile's subtitle language and always-on subtitles (kept on the server). */
     var prefs by mutableStateOf<dev.tachyon.android.data.Preferences?>(null)
+    /** Every category this profile may hide, and which it has (Settings > Hide categories). */
+    var hideRows by mutableStateOf<List<HideRow>>(emptyList())
+    var hideSaving by mutableStateOf(false)
+    var hideError by mutableStateOf<String?>(null)
     init {
         viewModelScope.launch { status = loading { app.api.status() } }
         viewModelScope.launch { prefs = runCatching { app.api.preferences() }.getOrNull() }
+        viewModelScope.launch { runCatching { hideRows = app.api.hiddenCategories() }.onFailure { hideError = friendly(it) } }
+    }
+    fun toggleHidden(id: String) = saveHidden(CategoryPills.toggled(hideRows.filter { it.hidden }.map { it.id }, id))
+    fun showEverything() = saveHidden(emptyList())
+    private fun saveHidden(ids: List<String>) {
+        if (hideSaving) return
+        hideSaving = true; hideError = null
+        viewModelScope.launch {
+            runCatching { app.api.setHiddenCategories(ids) }
+                .onSuccess { hideRows = it; app.hiddenVersion += 1 }
+                .onFailure { hideError = friendly(it) }
+            hideSaving = false
+        }
     }
     fun setSubtitleLanguage(code: String) { viewModelScope.launch { runCatching { app.api.setPreferences(subtitleLanguage = code) }.onSuccess { prefs = it } } }
     fun setAutoSubtitles(on: Boolean) { viewModelScope.launch { runCatching { app.api.setPreferences(autoSubtitles = on) }.onSuccess { prefs = it } } }

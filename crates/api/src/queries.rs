@@ -42,6 +42,8 @@ pub(crate) struct Q<'a> {
     pub badges: std::sync::Arc<crate::badges::BadgeConfig>,
     /// Parental limit as a minimum age (`parental.rs`); None = no limit.
     pub max_age: Option<i32>,
+    /// Titles in the categories this profile hid (Settings > Hide categories); `None` = none.
+    pub hidden: Option<std::sync::Arc<crate::categories::Hidden>>,
     /// Friends' Plex servers, for versions that live on one.
     pub friends: Option<std::sync::Arc<tachyon_plexfriends::PlexFriends>>,
     /// An admin reviewing titles hidden for their language (`X-Tachyon-Show-Hidden: 1`).
@@ -367,12 +369,16 @@ impl Q<'_> {
 
     /// SQL for top-level titles (`t`) allowed by the parental limit ("" without one).
     pub(crate) fn rating_sql(&self) -> String {
-        match self.max_age {
+        let mut sql = match self.max_age {
             Some(age) => format!(
                 " AND coalesce(tachyon_rating_age(t.metadata->>'contentRating'), 99) <= {age}"
             ),
             None => String::new(),
+        };
+        if let Some(h) = &self.hidden {
+            sql.push_str(&h.sql);
         }
+        sql
     }
 
     /// 404 unless the title belongs to a library the caller may see and fits their rating limit.
@@ -403,8 +409,18 @@ impl Q<'_> {
         }
     }
 
-    /// The ids the caller may see, in the given order.
+    /// The ids the caller may see, in the given order; titles in a category they hid are left out.
     pub async fn visible(&self, ids: Vec<i64>) -> Result<Vec<i64>, ApiError> {
+        let mut ids = ids;
+        if let Some(h) = &self.hidden {
+            ids.retain(|i| !h.ids.contains(i));
+        }
+        self.visible_unhidden(ids).await
+    }
+
+    /// The same, but titles in hidden categories stay: for a title the person asked for by name
+    /// (reporting a problem with it, a request they made).
+    pub async fn visible_unhidden(&self, ids: Vec<i64>) -> Result<Vec<i64>, ApiError> {
         let ids = if self.show_hidden || ids.is_empty() {
             ids
         } else {
@@ -681,6 +697,7 @@ impl Q<'_> {
             .collect())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn library_titles(
         &self,
         lib: i64,
@@ -689,6 +706,7 @@ impl Q<'_> {
         sort: Sort,
         limit: i64,
         offset: i64,
+        only: Option<&[i64]>,
     ) -> Result<(Vec<TitleCard>, bool), ApiError> {
         if !self.lib_ok(lib) {
             return Err(ApiError::not_found("no such library"));
@@ -696,7 +714,7 @@ impl Q<'_> {
         let playable = self.playable();
         let sql = format!(
             "SELECT t.id FROM titles t
-             WHERE t.library_id = $1 AND t.kind IN ('movie', 'show') AND ($2::bigint IS NOT NULL) AND {playable} {}{}
+             WHERE t.library_id = $1 AND t.kind IN ('movie', 'show') AND ($2::bigint IS NOT NULL) AND ($5::bigint[] IS NULL OR t.id = ANY($5)) AND {playable} {}{}
              ORDER BY {} LIMIT $3 OFFSET $4",
             filter.sql(),
             self.rating_sql(),
@@ -707,6 +725,7 @@ impl Q<'_> {
             .bind(profile.0)
             .bind(limit + 1)
             .bind(offset)
+            .bind(only)
             .fetch_all(self.pool)
             .await?;
         let more = ids.len() as i64 > limit;

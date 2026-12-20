@@ -154,14 +154,16 @@ class ApiClient(
     // ---- browsing ----
     suspend fun home() = get("/home", HomeData.serializer())
     suspend fun libraries() = get("/libraries", ListSerializer(Library.serializer()))
-    suspend fun libraryTitles(id: String, filter: String, sort: String, cursor: String?, limit: Int = 60) =
-        get("/libraries/$id/titles", Page.serializer(TitleCard.serializer()), mapOf("filter" to filter, "sort" to sort, "limit" to limit.toString(), "cursor" to cursor))
+    /** [categories]: only titles in all of these category ids. */
+    suspend fun libraryTitles(id: String, filter: String, sort: String, cursor: String?, limit: Int = 60, categories: List<String> = emptyList()) =
+        get("/libraries/$id/titles", Page.serializer(TitleCard.serializer()), mapOf("filter" to filter, "sort" to sort, "limit" to limit.toString(), "cursor" to cursor, "categories" to categories.takeIf { it.isNotEmpty() }?.joinToString(",")))
     suspend fun title(id: String) = get("/titles/$id", TitleDetail.serializer())
     suspend fun children(id: String) = get("/titles/$id/children", ListSerializer(TitleCard.serializer()))
     suspend fun next(id: String): TitleCard? = call("GET", "/titles/$id/next") { t ->
         if (t.isBlank() || t.trim() == "null") null else json.decodeFromString(TitleCard.serializer(), t)
     }
-    suspend fun search(q: String) = get("/search", SearchResult.serializer(), mapOf("q" to q)).items
+    suspend fun search(q: String, categories: List<String> = emptyList()) =
+        get("/search", SearchResult.serializer(), mapOf("q" to q, "categories" to categories.takeIf { it.isNotEmpty() }?.joinToString(","))).items
     suspend fun status() = get("/status", ServerStatus.serializer())
 
     // ---- playback ----
@@ -341,6 +343,12 @@ class ApiClient(
 
     /** kind: all, shows or movies. */
     suspend fun categories(kind: String = "all") = get("/categories", CategoryGroups.serializer(), mapOf("kind" to kind)).groups
+
+    /** Everything this profile may hide, and what it has hidden. */
+    suspend fun hiddenCategories() = get("/categories/hidden", HideRows.serializer()).categories
+    /** Replaces the profile's hide list. */
+    suspend fun setHiddenCategories(ids: List<String>): List<HideRow> =
+        call("PUT", "/categories/hidden", emptyMap(), "{\"ids\":" + json.encodeToString(ListSerializer(kotlinx.serialization.serializer<String>()), ids) + "}") { json.decodeFromString(HideRows.serializer(), it).categories }
 
     suspend fun category(id: String, kind: String = "all", with: String? = null, sort: String = "best", limit: Int = 24, cursor: String? = null) =
         get("/categories/${java.net.URLEncoder.encode(id, "UTF-8").replace("+", "%20")}", CategoryPage.serializer(),

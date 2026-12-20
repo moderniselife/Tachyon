@@ -512,6 +512,238 @@ async fn categories_list_page_and_home_rows() {
     t.finish().await;
 }
 
+/// Hiding categories (Settings): a profile's hide list takes its titles out of Home, the
+/// libraries (with paging), search and the sheet, and the library and search can be narrowed by
+/// category (all of several). Runs with rows: comedies, anime and a title that is both.
+#[tokio::test]
+async fn hidden_categories_leave_every_list_and_categories_narrow_them() {
+    let Some(t) = T::new().await else { return };
+    let lib = t
+        .cat
+        .upsert_library("Movies", LibraryKind::Movies, &json!({}))
+        .await
+        .unwrap();
+    let mut anime = vec![];
+    for i in 0..3 {
+        let mut m = meta(&["Animation"], &[], 7.5);
+        m["originCountry"] = json!(["JP"]);
+        anime.push(
+            movie(
+                &t,
+                lib,
+                &format!("Cartoon {i}"),
+                2010 + i,
+                300 + i as i64,
+                m,
+            )
+            .await,
+        );
+    }
+    // a funny anime is in both
+    let mut m = meta(&["Animation", "Comedy"], &[], 7.5);
+    m["originCountry"] = json!(["JP"]);
+    movie(&t, lib, "Cartoon Funny", 2015, 310, m).await;
+    for i in 0..4 {
+        let mut m = meta(&["Comedy"], &[], 7.0);
+        if i < 3 {
+            m["originCountry"] = json!(["GB"]);
+        }
+        movie(
+            &t,
+            lib,
+            &format!("Cartoon Fan {i}"),
+            2000 + i,
+            100 + i as i64,
+            m,
+        )
+        .await;
+    }
+    // Vampire films: keywords make a finer category than "Horror"
+    for i in 0..2 {
+        let mut m = meta(&["Horror"], &[], 6.5);
+        m["keywords"] = json!(["zombie", "slasher"]);
+        movie(&t, lib, &format!("Undead {i}"), 1990 + i, 400 + i as i64, m).await;
+    }
+    let count = |v: &Value| v["items"].as_array().unwrap().len();
+    let lib_path = |q: &str| format!("/libraries/{}/titles{q}", lib.0);
+
+    // everything shows, and what can be hidden is offered
+    let (s, all) = t.call("GET", &lib_path(""), None).await;
+    assert_eq!(s, StatusCode::OK, "{all}");
+    assert_eq!(count(&all), 10);
+    let (s, h) = t.call("GET", "/categories/hidden", None).await;
+    assert_eq!(s, StatusCode::OK, "{h}");
+    let offered: Vec<&str> = h["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    assert!(
+        offered.contains(&"anime") && offered.contains(&"zombies"),
+        "{offered:?}"
+    );
+    assert!(!offered.contains(&"under-90"), "a length is not a taste");
+    assert!(h["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|c| c["hidden"] == false));
+
+    // the pills on a library: finer categories from keywords, with counts
+    let (_, sheet) = t.call("GET", "/categories?kind=movies", None).await;
+    let n = |id: &str| -> Option<i64> {
+        sheet["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|g| g["items"].as_array().unwrap().iter())
+            .find(|c| c["id"] == id)
+            .and_then(|c| c["count"].as_i64())
+    };
+    assert_eq!(n("zombies"), Some(2), "{sheet}");
+    assert_eq!(n("slashers"), Some(2));
+    assert_eq!(n("rom-coms"), None, "nothing to show");
+    assert_eq!(n("anime"), Some(4));
+    assert_eq!(n("animation"), None, "all the animation here is Japanese");
+
+    // narrowing a library by category: one, several (all of them), and paged
+    let (_, v) = t.call("GET", &lib_path("?categories=anime"), None).await;
+    assert_eq!(count(&v), 4, "{v}");
+    let (_, v) = t
+        .call("GET", &lib_path("?categories=anime,comedies"), None)
+        .await;
+    assert_eq!(count(&v), 1, "both: the funny anime only {v}");
+    let (_, v) = t
+        .call("GET", &lib_path("?categories=comedies,britain"), None)
+        .await;
+    assert_eq!(count(&v), 3);
+    let (_, v) = t
+        .call("GET", &lib_path("?categories=zombies&limit=1"), None)
+        .await;
+    assert_eq!(count(&v), 1);
+    assert_eq!(v["nextCursor"], "1");
+    let (s, _) = t.call("GET", &lib_path("?categories=nope"), None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // search narrowed the same way
+    let (_, v) = t.call("GET", "/search?q=Cartoon", None).await;
+    assert_eq!(count(&v), 8, "{v}");
+    let (_, v) = t
+        .call("GET", "/search?q=Cartoon&categories=anime", None)
+        .await;
+    assert_eq!(count(&v), 4, "{v}");
+    let (_, v) = t
+        .call("GET", "/search?q=Cartoon&categories=anime,comedies", None)
+        .await;
+    assert_eq!(count(&v), 1);
+
+    // hide Anime: gone from the library (the count pages correctly), search, Home and the sheet
+    let (s, v) = t
+        .call("PUT", "/categories/hidden", Some(json!({"ids": ["anime"]})))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(v["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["id"] == "anime" && c["hidden"] == true));
+    let (_, v) = t.call("GET", &lib_path(""), None).await;
+    assert_eq!(count(&v), 6, "{v}");
+    let (_, v) = t.call("GET", &lib_path("?limit=4"), None).await;
+    assert_eq!((count(&v), v["nextCursor"].as_str()), (4, Some("4")));
+    let (_, v) = t.call("GET", &lib_path("?limit=4&cursor=4"), None).await;
+    assert_eq!((count(&v), v["nextCursor"].clone()), (2, Value::Null));
+    let (_, v) = t.call("GET", "/search?q=Cartoon", None).await;
+    assert_eq!(count(&v), 4, "{v}");
+    assert!(!v.to_string().contains("Cartoon Funny") && !v.to_string().contains("Cartoon 0"));
+    let (_, home) = t.call("GET", "/home", None).await;
+    let text = home.to_string();
+    assert!(text.contains("Cartoon Fan"), "{text}");
+    assert!(
+        !text.contains("Cartoon Funny") && !text.contains("\"Cartoon 0\""),
+        "{text}"
+    );
+    let (_, sheet) = t.call("GET", "/categories", None).await;
+    assert!(!sheet.to_string().contains("\"anime\""), "{sheet}");
+    let (_, p) = t.call("GET", "/categories/anime", None).await;
+    assert_eq!(p["libraryCount"], 0);
+    // a title asked for by name still opens
+    let (s, _) = t
+        .call("GET", &format!("/titles/{}", anime[0].0), None)
+        .await;
+    assert_eq!(s, StatusCode::OK);
+
+    // it is this profile's: another profile on the account hides something else
+    let other: i64 = sqlx::query_scalar(
+        "INSERT INTO profiles (user_id, name) SELECT user_id, 'Other' FROM profiles LIMIT 1 RETURNING id",
+    )
+    .fetch_one(t.cat.pool())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO profile_hidden_categories (profile_id, category_id) VALUES ($1, 'comedies')",
+    )
+    .bind(other)
+    .execute(t.cat.pool())
+    .await
+    .unwrap();
+    let (_, v) = t.call("GET", &lib_path(""), None).await;
+    assert_eq!(count(&v), 6, "the other profile's list doesn't touch ours");
+    let (_, h) = t.call("GET", "/categories/hidden", None).await;
+    let hidden: Vec<&str> = h["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["hidden"] == true)
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(hidden, ["anime"]);
+
+    // only taste categories can be hidden; the list is replaced, and empty brings everything back
+    let (s, _) = t
+        .call(
+            "PUT",
+            "/categories/hidden",
+            Some(json!({"ids": ["under-90"]})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = t
+        .call("PUT", "/categories/hidden", Some(json!({"ids": ["nope"]})))
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (_, v) = t
+        .call(
+            "PUT",
+            "/categories/hidden",
+            Some(json!({"ids": ["zombies", "horror"]})),
+        )
+        .await;
+    assert_eq!(
+        v["categories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["hidden"] == true)
+            .count(),
+        2
+    );
+    let (_, v) = t.call("GET", &lib_path(""), None).await;
+    assert_eq!(count(&v), 8, "anime is back, the undead are gone {v}");
+    let (_, v) = t
+        .call("PUT", "/categories/hidden", Some(json!({"ids": []})))
+        .await;
+    assert!(v["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|c| c["hidden"] == false));
+    let (_, v) = t.call("GET", &lib_path(""), None).await;
+    assert_eq!(count(&v), 10);
+    t.finish().await;
+}
+
 #[tokio::test]
 async fn new_hot_for_you_coming_and_arrived() {
     let Some(t) = T::new().await else { return };

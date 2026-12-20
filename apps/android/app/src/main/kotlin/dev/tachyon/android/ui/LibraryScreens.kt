@@ -68,6 +68,7 @@ fun LibraryScreen(vm: LibraryVm, libraries: List<Library>, libraryId: String, on
                     val movies = libraries.firstOrNull { it.id == libraryId }?.kind == "movies"
                     items(LibraryFilters.all.filter { !movies || (it.first != "binge-ready" && it.first != "returning") }, key = { it.first }) { (k, label) -> Chip(label, vm.filter == k) { vm.applyFilter(k) } }
                 }
+                CategoryPillsRow(vm.pills, vm.categories, FocusRoom, vm::toggleCategory, vm::clearCategories)
                 LazyRow(Modifier.holdSides(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = FocusRoom, horizontal = FocusRoom), verticalAlignment = Alignment.CenterVertically) {
                     item { Text("Sort", color = TColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(end = 4.dp)) }
                     items(LibraryFilters.sorts, key = { it.first }) { (k, label) -> Chip(label, vm.sort == k) { vm.applySort(k) } }
@@ -78,7 +79,7 @@ fun LibraryScreen(vm: LibraryVm, libraries: List<Library>, libraryId: String, on
         if (vm.loading) item(span = { GridItemSpan(maxLineSpan) }) { Box(Modifier.fillMaxWidth().height(64.dp)) { Spinner() } }
         vm.error?.let { err -> item(span = { GridItemSpan(maxLineSpan) }) { Column { Text(err, color = TColors.Muted2); TButton("Try again", vm::loadMore, primary = true) } } }
         if (vm.items.isEmpty() && !vm.loading && vm.error == null) item(span = { GridItemSpan(maxLineSpan) }) {
-            Text("Nothing matches this filter.", color = TColors.Muted, modifier = Modifier.padding(vertical = 24.dp))
+            Text(if (vm.categories.isEmpty()) "Nothing matches this filter." else "Nothing matches these categories.", color = TColors.Muted, modifier = Modifier.padding(vertical = 24.dp))
         }
     }
 }
@@ -114,6 +115,7 @@ fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((Strin
         if (kinds.size > 1) LazyRow(Modifier.holdSides(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom)) {
             items(kinds, key = { it.first }) { (k, label) -> Chip(label, kind == k) { vm.chooseKind(k) } }
         }
+        if (kind == "video") CategoryPillsRow(vm.pills, vm.categories, pad, vm::toggleCategory, vm::clearCategories)
         if (vm.query.isNotBlank() && kind != "video") {
             KindResults(vm, kind, onOpenAlbum, onOpenBook, onOpenArtist, chips)
             return@Column

@@ -609,6 +609,72 @@ async fn smart_rules_are_evaluated_in_sql() {
     t.finish().await;
 }
 
+fn continue_titles(home: &Value) -> Vec<String> {
+    home["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["id"] == "continue")
+        .flat_map(|r| r["items"].as_array().unwrap().iter())
+        .map(|i| {
+            i["showTitle"]
+                .as_str()
+                .or_else(|| i["title"].as_str())
+                .unwrap()
+                .to_owned()
+        })
+        .collect()
+}
+
+/// "Mark watched" counts as watched: a film, or a whole show, stays out of Continue watching
+/// (it used to bring the show back at episode one). Finishing one episode of a show still offers
+/// the next one.
+#[tokio::test]
+async fn marked_watched_stays_out_of_continue_watching() {
+    let mut t = t!();
+    let w = world(&t).await;
+    t.admin().await;
+    assert!(continue_titles(&t.get("/home").await).is_empty());
+
+    // one episode finished: the show is up next, at the second episode
+    t.send("POST", &format!("/titles/{}/watched", w.bb_eps[0].0), None)
+        .await;
+    let home = t.get("/home").await;
+    assert_eq!(continue_titles(&home), ["Breaking Bad"]);
+    let row = home["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "continue")
+        .unwrap();
+    assert_eq!(row["items"][0]["id"], w.bb_eps[1].0.to_string());
+
+    // the film and the whole show marked watched: nothing to continue
+    t.send("POST", &format!("/titles/{}/watched", w.heat.0), None)
+        .await;
+    t.send("POST", &format!("/titles/{}/watched", w.bb.0), None)
+        .await;
+    let home = t.get("/home").await;
+    assert!(
+        continue_titles(&home).is_empty(),
+        "marked watched is watched: {home}"
+    );
+    assert_eq!(t.get(&format!("/titles/{}", w.bb.0)).await["watched"], true);
+
+    // unmarking one episode puts the show back, at that episode
+    t.send(
+        "DELETE",
+        &format!("/titles/{}/watched", w.bb_eps[1].0),
+        None,
+    )
+    .await;
+    t.send("POST", &format!("/titles/{}/watched", w.bb_eps[0].0), None)
+        .await;
+    let home = t.get("/home").await;
+    assert_eq!(continue_titles(&home), ["Breaking Bad"]);
+    t.finish().await;
+}
+
 #[tokio::test]
 async fn collections_manual_tmdb_and_home_rows() {
     let mut t = t!();

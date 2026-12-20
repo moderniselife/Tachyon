@@ -7,11 +7,28 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 
 private val Context.dataStore by preferencesDataStore("tachyon")
 
 val ACCENTS = listOf(0xFFA8B8FF, 0xFF7FE3CC, 0xFFFFC48A, 0xFFFF9CCB)
+
+/**
+ * A server this device knows but is not showing right now, with its own sign-in so switching back needs no new
+ * login. The server being used is kept in the plain keys below (so nothing else in the app changed); it joins this
+ * list when you switch away from it.
+ */
+@Serializable
+data class SavedServer(
+    val url: String,
+    val token: String? = null,
+    val profileId: String? = null,
+    val user: User? = null,
+    val profiles: List<Profile> = emptyList(),
+) {
+    val signedIn get() = !token.isNullOrBlank()
+}
 
 data class Settings(
     val serverUrl: String? = null,
@@ -20,6 +37,8 @@ data class Settings(
     val accent: Long = ACCENTS[0],
     val user: User? = null,
     val profiles: List<Profile> = emptyList(),
+    /** The other servers this device knows (the current one is `serverUrl`). */
+    val savedServers: List<SavedServer> = emptyList(),
     /** Turn loud titles down to a common level (PlaySession.loudness). */
     val evenOutVolume: Boolean = true,
     /** Show the Google Cast button in the phone player. */
@@ -46,6 +65,66 @@ class SettingsStore(private val context: Context) {
         val showCast = booleanPreferencesKey("show_cast")
         val wifiOnly = booleanPreferencesKey("download_wifi_only")
         val askProfile = booleanPreferencesKey("ask_profile_on_launch")
+        val servers = stringPreferencesKey("servers")
+    }
+
+    private fun androidx.datastore.preferences.core.Preferences.saved(): List<SavedServer> =
+        this[K.servers]?.let { runCatching { TachyonJson.decodeFromString(ListSerializer(SavedServer.serializer()), it) }.getOrNull() }.orEmpty()
+
+    private fun androidx.datastore.preferences.core.MutablePreferences.putSaved(list: List<SavedServer>) {
+        if (list.isEmpty()) remove(K.servers) else this[K.servers] = TachyonJson.encodeToString(ListSerializer(SavedServer.serializer()), list)
+    }
+
+    /** The server in use, as a saved entry (null when none is set). */
+    private fun androidx.datastore.preferences.core.Preferences.current(): SavedServer? {
+        val url = this[K.server]?.takeIf { it.isNotBlank() } ?: return null
+        return SavedServer(
+            url, this[K.token], this[K.profile],
+            this[K.user]?.let { runCatching { TachyonJson.decodeFromString(User.serializer(), it) }.getOrNull() },
+            this[K.profiles]?.let { runCatching { TachyonJson.decodeFromString(ListSerializer(Profile.serializer()), it) }.getOrNull() }.orEmpty(),
+        )
+    }
+
+    private fun androidx.datastore.preferences.core.MutablePreferences.activate(s: SavedServer?) {
+        remove(K.server); remove(K.token); remove(K.profile); remove(K.user); remove(K.profiles)
+        if (s == null) return
+        this[K.server] = s.url
+        s.token?.let { this[K.token] = it }
+        s.profileId?.let { this[K.profile] = it }
+        s.user?.let { this[K.user] = TachyonJson.encodeToString(User.serializer(), it) }
+        if (s.profiles.isNotEmpty()) this[K.profiles] = TachyonJson.encodeToString(ListSerializer(Profile.serializer()), s.profiles)
+    }
+
+    /** Puts the server in use on the list (replacing an older entry of the same address). */
+    private fun androidx.datastore.preferences.core.MutablePreferences.parkCurrent() {
+        val cur = current() ?: return
+        putSaved(saved().filter { it.url != cur.url } + cur)
+    }
+
+    /** Switch to a server on the list: the one in use goes on the list with its sign-in, this one's sign-in comes back. */
+    suspend fun switchServer(url: String) {
+        context.dataStore.edit {
+            val target = it.saved().firstOrNull { s -> s.url == url } ?: return@edit
+            it.parkCurrent()
+            it.putSaved(it.saved().filter { s -> s.url != url })
+            it.activate(target)
+        }
+    }
+
+    /** "Add a server": the one in use goes on the list and the connect screen opens. */
+    suspend fun addServer() = context.dataStore.edit { it.parkCurrent(); it.activate(null) }
+
+    /** Removes a server and its sign-in from this device: the one in use (then the connect screen opens), or one on the list. */
+    suspend fun removeServer(url: String) = context.dataStore.edit {
+        if (it[K.server] == url) it.activate(null)
+        it.putSaved(it.saved().filter { s -> s.url != url })
+    }
+
+    /** The account an invite made on [url]: the server in use goes on the list, this one becomes the one in use. */
+    suspend fun joinServer(url: String, res: LoginResponse) = context.dataStore.edit {
+        it.parkCurrent()
+        it.putSaved(it.saved().filter { s -> s.url != url })
+        it.activate(SavedServer(url, res.token, null, res.user, res.profiles))
     }
 
     val flow: Flow<Settings> = context.dataStore.data.map { p ->
@@ -56,6 +135,7 @@ class SettingsStore(private val context: Context) {
             accent = p[K.accent]?.toLongOrNull() ?: ACCENTS[0],
             user = p[K.user]?.let { runCatching { TachyonJson.decodeFromString(User.serializer(), it) }.getOrNull() },
             profiles = p[K.profiles]?.let { runCatching { TachyonJson.decodeFromString(ListSerializer(Profile.serializer()), it) }.getOrNull() }.orEmpty(),
+            savedServers = p.saved(),
             evenOutVolume = p[K.evenOut] ?: true,
             showCast = p[K.showCast] ?: true,
             downloadWifiOnly = p[K.wifiOnly] ?: true,
@@ -63,7 +143,11 @@ class SettingsStore(private val context: Context) {
         )
     }
 
-    suspend fun setServer(url: String) = context.dataStore.edit { it[K.server] = url }
+    /** A server picked on the connect screen. If it is one already on the list, its sign-in comes back. */
+    suspend fun setServer(url: String) = context.dataStore.edit {
+        val known = it.saved().firstOrNull { s -> s.url == url }
+        if (known != null) { it.putSaved(it.saved().filter { s -> s.url != url }); it.activate(known) } else it[K.server] = url
+    }
 
     suspend fun setLogin(res: LoginResponse) = context.dataStore.edit {
         it[K.token] = res.token

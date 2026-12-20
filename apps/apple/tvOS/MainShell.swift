@@ -176,6 +176,15 @@ private struct TopBar: View {
                 .foregroundStyle(Palette.ink2)
                 .fixedSize()
                 .accessibilityHidden(true)
+            Button { app.showServers = true } label: {
+                Image(systemName: "server.rack")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(Palette.ink)
+                    .frame(width: 56, height: 56)
+                    .background(Palette.surface2, in: Circle())
+            }
+            .buttonStyle(FocusRingStyle(radius: 28))
+            .accessibilityLabel("Switch server")
             Button { app.switchProfile() } label: {
                 ProfileAvatar(profile: app.profile, size: 56, fontSize: 22)
             }

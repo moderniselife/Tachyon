@@ -18,6 +18,40 @@ namespace Tachyon.Xbox
             }
         }
 
+        const string ListKey = "servers";
+
+        /// <summary>Every server this console knows (the one in use too), including the one from before the list existed.</summary>
+        public static System.Collections.Generic.List<string> Known
+        {
+            get
+            {
+                var list = new System.Collections.Generic.List<string>();
+                if (ApplicationData.Current.LocalSettings.Values[ListKey] is string raw)
+                    foreach (var s in raw.Split('\n')) if (s.Length > 0 && !list.Contains(s)) list.Add(s);
+                var cur = Url;
+                if (!string.IsNullOrEmpty(cur) && !list.Contains(cur)) list.Add(cur);
+                return list;
+            }
+        }
+
+        /// <summary>Makes a server the one in use and puts it on the list.</summary>
+        public static void Use(string server)
+        {
+            var list = Known;
+            if (!list.Contains(server)) list.Add(server);
+            ApplicationData.Current.LocalSettings.Values[ListKey] = string.Join("\n", list);
+            Url = server;
+        }
+
+        /// <summary>Takes a server off the list. The web view keeps each server's sign-in per address; the caller clears it.</summary>
+        public static void Forget(string server)
+        {
+            var list = Known;
+            list.Remove(server);
+            ApplicationData.Current.LocalSettings.Values[ListKey] = string.Join("\n", list);
+            if (Url == server) Url = null;
+        }
+
         /// <summary>"192.168.1.20" becomes "http://192.168.1.20:8790"; an explicit scheme or port is kept.</summary>
         public static string Normalize(string input)
         {

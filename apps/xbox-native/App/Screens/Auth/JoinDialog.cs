@@ -47,9 +47,7 @@ namespace Tachyon.XboxNative.SignIn
                 try
                 {
                     var res = await AppSession.Api.InviteSignupAsync(invite.Server, invite.Code, user.Text.Trim(), pass.Password);
-                    AppSession.Store.ClearServer();
-                    AppSession.Store.SetServer(invite.Server);
-                    AppSession.Store.SetLogin(res);
+                    AppSession.Store.JoinServer(invite.Server, res);
                     ok = true;
                 }
                 catch (Exception ex)

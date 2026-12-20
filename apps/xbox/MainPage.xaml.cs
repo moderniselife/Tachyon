@@ -96,6 +96,7 @@ namespace Tachyon.Xbox
                 case "pause": _player.Pause(); break;
                 case "resume": _player.Resume(); break;
                 case "seek": _player.Seek(msg.GetNamedNumber("positionMs", 0)); break;
+                case "servers": Frame.Navigate(typeof(SetupPage)); break;
                 case "log": AppLog.Write(msg.GetNamedString("text", "")); break;
             }
         }

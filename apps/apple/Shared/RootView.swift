@@ -31,6 +31,12 @@ struct RootView: View {
                 await app.loadTaste()
             }
         }
+        .sheet(isPresented: $bindable.showServers) {
+            ServersView()
+                .environment(app)
+                .environment(\.accent, app.accentColor)
+                .preferredColorScheme(.dark)
+        }
         .sheet(item: $bindable.pendingInvite) { invite in
             JoinView(invite: invite)
                 .environment(app)

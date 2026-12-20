@@ -118,13 +118,26 @@ private fun ErrorBox(message: String) {
 
 
 @Composable
-fun ConnectScreen(vm: ConnectVm, onConnected: () -> Unit) {
+fun ConnectScreen(vm: ConnectVm, saved: List<dev.tachyon.android.data.SavedServer> = emptyList(), onUse: (String) -> Unit = {}, onConnected: () -> Unit) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     CenteredForm {
         Logo()
         Spacer(Modifier.height(8.dp))
         Text("Connect to your server", style = MaterialTheme.typography.headlineMedium)
+        if (saved.isNotEmpty()) {
+            Text("Your servers", color = TColors.Muted, fontSize = 15.sp)
+            saved.forEach { s ->
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(TColors.Fill1)
+                        .tvClickable(14f, LocalIsTv.current) { onUse(s.url) }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    Text(serverLabel(s.url), color = TColors.Text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (s.signedIn) "Signed in" else "Not signed in", color = TColors.Muted, fontSize = 13.sp)
+                }
+            }
+        }
         if (vm.found.isNotEmpty() || vm.scanning) {
             Text(if (vm.found.isEmpty()) "Looking for servers on your network..." else "Servers on your network", color = TColors.Muted, fontSize = 15.sp)
             vm.found.forEach { s ->
@@ -181,7 +194,7 @@ fun JoinScreen(vm: JoinVm, signedInTo: String?, onCancel: () -> Unit, onJoined: 
         Text("Pick a username and password for your account on this server.", color = TColors.Muted, fontSize = 15.sp)
         Text("Server: ${vm.invite.address}", color = TColors.Muted, fontSize = 12.sp)
         if (signedInTo != null) {
-            Text("You are signed in to $signedInTo on this device. Joining signs you out of it here.", color = TColors.Muted, fontSize = 14.sp)
+            Text("You are signed in to $signedInTo on this device. It stays in your list of servers; you can switch back any time.", color = TColors.Muted, fontSize = 14.sp)
         }
         if (vm.usable != false) {
             TTextField(user, { user = it }, "Username", Modifier.focusRequester(focus), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next))
@@ -242,10 +255,13 @@ fun ProfileGate(app: dev.tachyon.android.AppContainer, settings: Settings, onCan
     LaunchedEffect(vm.done) { if (vm.done) onDone() }
     val scope = rememberCoroutineScope()
     var addError by remember { mutableStateOf<String?>(null) }
+    var switching by remember { mutableStateOf(false) }
+    if (switching) ServerSwitchDialog(app.store, settings) { switching = false }
     // the profile this device's session already belongs to carries on without its PIN again
     val pick: (Profile) -> Unit = { p -> if (p.id == settings.profileId) onDone() else vm.pick(p) }
     if (vm.target?.hasPin == true) PinPad(vm) else ProfilePicker(
         settings, onPick = pick, onCancel = onCancel, error = vm.error ?: addError, busy = vm.busy,
+        onSwitchServer = { switching = true },
         onDefault = { id ->
             scope.launch {
                 addError = null
@@ -279,7 +295,7 @@ fun ProfileGate(app: dev.tachyon.android.AppContainer, settings: Settings, onCan
 }
 
 @Composable
-fun ProfilePicker(settings: Settings, onPick: (Profile) -> Unit, onCancel: (() -> Unit)? = null, error: String? = null, busy: Boolean = false, onAdd: ((String, String?) -> Unit)? = null, onDefault: ((String?) -> Unit)? = null, onRename: ((Profile, String?, String?, String?) -> Unit)? = null) {
+fun ProfilePicker(settings: Settings, onPick: (Profile) -> Unit, onCancel: (() -> Unit)? = null, error: String? = null, busy: Boolean = false, onAdd: ((String, String?) -> Unit)? = null, onDefault: ((String?) -> Unit)? = null, onRename: ((Profile, String?, String?, String?) -> Unit)? = null, onSwitchServer: (() -> Unit)? = null) {
     val tv = LocalIsTv.current
     var adding by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<Profile?>(null) }
@@ -395,6 +411,7 @@ fun ProfilePicker(settings: Settings, onPick: (Profile) -> Unit, onCancel: (() -
                 }
             }
             error?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 14.sp) }
+            if (onSwitchServer != null) TButton("Switch server", onSwitchServer)
             if (onCancel != null) TButton("Cancel", onCancel)
         }
     }

@@ -103,9 +103,7 @@ class JoinVm(private val app: AppContainer, val invite: dev.tachyon.android.data
             busy = true; error = null
             try {
                 val res = app.api.inviteSignup(invite.server, invite.code, username.trim(), password)
-                app.store.clearServer()
-                app.store.setServer(invite.server)
-                app.store.setLogin(res)
+                app.store.joinServer(invite.server, res)
                 onDone()
             } catch (e: ApiException) {
                 error = when (e.status) {
@@ -550,6 +548,7 @@ class SearchVm(val app: AppContainer) : ViewModel() {
 
 class SettingsVm(private val app: AppContainer) : ViewModel() {
     suspend fun hideTree(parent: String, cursor: String? = null) = app.api.categoryTree(parent, "all", cursor)
+    val store get() = app.store
     var status by mutableStateOf<Load<ServerStatus>>(Load.Loading)
     /** The profile's subtitle language and always-on subtitles (kept on the server). */
     var prefs by mutableStateOf<dev.tachyon.android.data.Preferences?>(null)
@@ -630,7 +629,7 @@ class SettingsVm(private val app: AppContainer) : ViewModel() {
         viewModelScope.launch { runCatching { app.api.discordUnlink() }.onSuccess { discord = discord?.copy(linked = false, discordId = null, linkedAt = null) } }
     }
     fun signOut() { viewModelScope.launch { app.store.signOut() } }
-    fun changeServer() { viewModelScope.launch { app.store.clearServer() } }
+    fun changeServer() { viewModelScope.launch { app.store.addServer() } }
     fun selectProfile(id: String) { viewModelScope.launch { app.store.setProfile(id) } }
 }
 

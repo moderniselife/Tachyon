@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using Tachyon.Core;
+using Tachyon.XboxNative.Shell;
 using Tachyon.XboxNative.Services;
 using Windows.System;
 using Windows.UI;
@@ -42,6 +43,14 @@ namespace Tachyon.XboxNative.SignIn
             switching = e.Parameter as string == Switching;
             CancelButton.Visibility = switching ? Visibility.Visible : Visibility.Collapsed;
             BuildPicker();
+        }
+
+        async void OnSwitchServer(object sender, RoutedEventArgs e)
+        {
+            if (!await ServersDialog.RunAsync()) return;
+            AppSession.PickedThisLaunch = false;
+            AppSession.StartChecked = false;
+            ShellPage.Current.GoTop(RouteTable.Auth);
         }
 
         // ---- the picker ----

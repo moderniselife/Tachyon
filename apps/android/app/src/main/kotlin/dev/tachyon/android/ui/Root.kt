@@ -57,7 +57,8 @@ fun TachyonRoot(app: AppContainer) {
                     }
                     s.serverUrl.isNullOrBlank() -> {
                         val vm: ConnectVm = viewModel(factory = VmFactory { ConnectVm(app) })
-                        ConnectScreen(vm) { }
+                        val scope = rememberCoroutineScope()
+                        ConnectScreen(vm, saved = s.savedServers, onUse = { url -> scope.launch { app.store.switchServer(url) } }) { }
                     }
                     s.token.isNullOrBlank() -> {
                         val vm: AuthVm = viewModel(key = s.serverUrl, factory = VmFactory { AuthVm(app) })

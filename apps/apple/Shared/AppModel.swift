@@ -248,6 +248,7 @@ final class AppModel {
         }
         client = c
         settings.serverURL = url.absoluteString
+        serversRevision += 1
         serverText = url.absoluteString
         // A saved token for this server may still be good.
         if let token = tokens.token(for: url.absoluteString) {
@@ -466,12 +467,65 @@ final class AppModel {
         Task { await refreshSetupFlag() }
     }
 
+    /// "Add a server" / "Use a different server": the connect screen opens. The server in use stays on the list with its
+    /// sign-in, so nothing is lost (Remove on the Servers screen is what signs out of one).
     func changeServer() {
-        signOut()
-        settings.serverURL = nil
-        client = nil
+        leaveServer()
         phase = .needsServer
     }
+
+    /// Whether the Servers screen (switch, add, remove) shows.
+    var showServers = false
+
+    /// Bumped whenever the list changes, so the screens that show it redraw (the list itself is in UserDefaults).
+    private var serversRevision = 0
+    var knownServers: [String] { _ = serversRevision; return settings.knownServers }
+    var currentServer: String? { _ = serversRevision; return settings.serverURL }
+
+    /// Stops what plays and lets go of the server in use, keeping its sign-in and its chosen profile for later.
+    private func leaveServer() {
+        music.stop()
+        audiobook.stop()
+        if let server = settings.serverURL {
+            settings.rememberServer(server) // a device from before the list: this makes the list real before the address goes
+            settings.setProfileId(settings.profileId, for: server)
+        }
+        settings.serverURL = nil
+        settings.profileId = nil
+        client = nil
+        user = nil
+        profile = nil
+        profiles = []
+        libraries = []
+        liveStatus = nil
+        requestsStatus = nil
+        errorMessage = nil
+    }
+
+    /// Opens a server on the list with the sign-in it already has.
+    func switchServer(to url: String) async {
+        guard url != settings.serverURL else { return }
+        leaveServer()
+        settings.serverURL = url
+        serversRevision += 1
+        settings.profileId = settings.profileId(for: url)
+        phase = .launching
+        await bootstrap()
+    }
+
+    /// Removes a server from this device and signs out of it; the others keep their sign-ins.
+    func removeServer(_ url: String) {
+        let active = url == settings.serverURL
+        if active { leaveServer() }
+        tokens.setToken(nil, for: url)
+        tokens.setToken(nil, for: ProfileUnlocker.boundKey(server: url))
+        settings.forgetServer(url)
+        serversRevision += 1
+        if active { phase = .needsServer }
+    }
+
+    /// True when a server on the list has a sign-in kept.
+    func isSignedIn(to url: String) -> Bool { tokens.token(for: url) != nil }
 
     /// Call from any screen when a request fails: a 401 drops back to sign-in.
     func handle(_ error: Error) {
@@ -591,9 +645,10 @@ final class AppModel {
         let c = TachyonClient(baseURL: url)
         do {
             let resp = try await c.inviteSignup(code: invite.code, username: username.trimmingCharacters(in: .whitespaces), password: password)
-            signOut()
+            leaveServer()
             client = c
             settings.serverURL = url.absoluteString
+            serversRevision += 1
             serverText = url.absoluteString
             needsTwoFactorCode = false
             apply(resp, keepToken: false)

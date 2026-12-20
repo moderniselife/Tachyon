@@ -158,3 +158,49 @@ namespace Tachyon.Core.Tests
         }
     }
 }
+
+namespace Tachyon.Core.Tests
+{
+    public class ServerListTests
+    {
+        static LoginResponse Login(string token, string name) => new LoginResponse
+        {
+            Token = token, User = new User { Name = name }, Profiles = new System.Collections.Generic.List<Profile> { new Profile { Id = "p-" + name, Name = name } },
+        };
+
+        [Fact]
+        public void Switching_gives_each_server_its_own_sign_in_back()
+        {
+            var store = new SessionStore(new MemoryKeyValueStore(), new MemoryKeyValueStore());
+            store.SetServer("http://a:8790"); store.SetLogin(Login("tok-a", "Ann")); store.SetProfile("p-Ann");
+            store.JoinServer("http://b:8790", Login("tok-b", "Bob"));
+            Assert.Equal("http://b:8790", store.Current.ServerUrl);
+            Assert.Equal("tok-b", store.Current.Token);
+            Assert.Equal("http://a:8790", Assert.Single(store.OtherServers).Url);
+
+            store.SwitchServer("http://a:8790");
+            Assert.Equal("tok-a", store.Current.Token);
+            Assert.Equal("p-Ann", store.Current.ProfileId);
+            Assert.Equal("Ann", store.Current.User.Name);
+            Assert.Equal("http://b:8790", Assert.Single(store.OtherServers).Url);
+            store.SwitchServer("http://b:8790");
+            Assert.Equal("tok-b", store.Current.Token);
+        }
+
+        [Fact]
+        public void Removing_a_server_signs_out_of_that_one_only_and_adding_keeps_the_current()
+        {
+            var store = new SessionStore(new MemoryKeyValueStore(), new MemoryKeyValueStore());
+            store.SetServer("http://a:8790"); store.SetLogin(Login("tok-a", "Ann"));
+            store.AddServer();
+            Assert.Null(store.Current.ServerUrl);
+            store.SetServer("http://b:8790"); store.SetLogin(Login("tok-b", "Bob"));
+            store.RemoveServer("http://a:8790");
+            Assert.Empty(store.OtherServers);
+            Assert.Equal("tok-b", store.Current.Token);
+            store.AddServer();
+            store.SetServer("http://a:8790");   // gone: needs a new sign-in
+            Assert.Null(store.Current.Token);
+        }
+    }
+}

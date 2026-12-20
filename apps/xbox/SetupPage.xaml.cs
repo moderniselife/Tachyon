@@ -23,7 +23,34 @@ namespace Tachyon.Xbox
         {
             Address.Text = ServerStore.Url ?? "";
             if (e.Parameter is string err && err.Length > 0) ShowError(err);
+            BuildKnown();
             if (ServerStore.Url != null) LoadWall(ServerStore.Url);
+        }
+
+        /// <summary>Your servers: pick one (its own sign-in comes back), or remove it (signed out of that server only).</summary>
+        void BuildKnown()
+        {
+            KnownList.Children.Clear();
+            var servers = ServerStore.Known;
+            KnownBox.Visibility = servers.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            foreach (var s in servers)
+            {
+                var server = s;
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+                var pick = new Button { Content = server.Replace("https://", "").Replace("http://", "") + (server == ServerStore.Url ? "  (in use)" : ""), FontSize = 24, Padding = new Thickness(20, 12, 20, 12) };
+                pick.Click += (a, b) => { ServerStore.Use(server); Frame.Navigate(typeof(MainPage)); };
+                var del = new Button { Content = "Remove", FontSize = 24, Padding = new Thickness(20, 12, 20, 12) };
+                del.Click += async (a, b) =>
+                {
+                    var ask = new ContentDialog { Title = "Remove " + server + "?", Content = "You are signed out of that server only. The others keep their sign-ins.", PrimaryButtonText = "Remove", CloseButtonText = "Keep it" };
+                    if (await ask.ShowAsync() != ContentDialogResult.Primary) return;
+                    ServerStore.Forget(server);
+                    BuildKnown();
+                };
+                row.Children.Add(pick);
+                row.Children.Add(del);
+                KnownList.Children.Add(row);
+            }
         }
 
         void ShowError(string text)
@@ -89,7 +116,7 @@ namespace Tachyon.Xbox
                 {
                     // Any HTTP answer means a server is there; the web UI shows sign-in itself.
                 }
-                ServerStore.Url = server;
+                ServerStore.Use(server);
                 Frame.Navigate(typeof(MainPage));
             }
             catch (Exception)

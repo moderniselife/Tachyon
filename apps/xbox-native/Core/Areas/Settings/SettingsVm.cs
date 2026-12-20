@@ -223,7 +223,7 @@ namespace Tachyon.Core
         public void SignOut() => store.SignOut();
 
         /// <summary>Signs out and forgets the server (the next screen asks for an address).</summary>
-        public void ChangeServer() => store.ClearServer();
+        public void ChangeServer() => store.AddServer();
 
         // ---- Discord ----
 

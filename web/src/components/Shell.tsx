@@ -18,6 +18,7 @@ import { useMusicPlayer } from '../lib/musicPlayer';
 import { Menu, type MenuItem } from './Menu';
 import { groupLibraries } from '../lib/navPins';
 import { profileMark } from '../lib/profileLook';
+import { serverSwitcher } from '../lib/serverSwitch';
 
 const ShellCtx = createContext<{ slot: HTMLElement | null }>({ slot: null });
 export const useTopbarSlot = () => useContext(ShellCtx).slot;
@@ -25,12 +26,14 @@ export const useTopbarSlot = () => useContext(ShellCtx).slot;
 function AccountMenu({ tab = false }: { tab?: boolean }) {
   const { profile, user, logout } = useAuth();
   const initial = profileMark(profile ?? { name: user?.name });
+  const switchServer = serverSwitcher();
   return (
     <Menu
       heading={profile?.name ?? user?.name ?? 'Account'}
       items={[
         { key: 'mine', label: 'My Stuff', href: '/mine' },
         { key: 'profiles', label: 'Switch profile', href: '/profiles' },
+        ...(switchServer ? [{ key: 'server', label: 'Switch server', onSelect: switchServer }] : []),
         { key: 'settings', label: 'Settings', href: '/settings' },
         ...(user?.admin ? [{ key: 'admin', label: 'Server admin', href: '/admin' }] : []),
         { key: 'out', label: 'Sign out', onSelect: logout },

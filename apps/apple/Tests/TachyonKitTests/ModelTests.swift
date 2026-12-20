@@ -195,3 +195,39 @@ final class InviteLinkTests: XCTestCase {
         }
     }
 }
+
+final class ServerListTests: XCTestCase {
+    private func settings() -> AppSettings {
+        let name = "test.servers.\(UUID().uuidString)"
+        let d = UserDefaults(suiteName: name)!
+        d.removePersistentDomain(forName: name)
+        return AppSettings(defaults: d)
+    }
+
+    func testTheServerFromBeforeTheListIsOnTheListWithoutAnyStep() {
+        let d = UserDefaults(suiteName: "test.old.\(UUID().uuidString)")!
+        d.set("http://192.168.1.20:8790", forKey: "tachyon.server") // what an older version stored
+        XCTAssertEqual(AppSettings(defaults: d).knownServers, ["http://192.168.1.20:8790"])
+    }
+
+    func testServersJoinTheListOnceAndKeepTheirOwnProfile() {
+        let s = settings()
+        s.serverURL = "http://a:8790"
+        s.serverURL = "https://b.example.com"
+        s.serverURL = "http://a:8790"
+        XCTAssertEqual(s.knownServers, ["http://a:8790", "https://b.example.com"])
+        s.setProfileId("p1", for: "http://a:8790")
+        XCTAssertEqual(s.profileId(for: "http://a:8790"), "p1")
+        XCTAssertNil(s.profileId(for: "https://b.example.com"))
+    }
+
+    func testForgettingOneLeavesTheOthers() {
+        let s = settings()
+        s.serverURL = "http://a:8790"
+        s.serverURL = "http://b:8790"
+        s.forgetServer("http://b:8790")
+        XCTAssertEqual(s.knownServers, ["http://a:8790"])
+        XCTAssertNil(s.serverURL)
+        XCTAssertEqual(ServerList.label("https://tv.example.com/"), "tv.example.com")
+    }
+}

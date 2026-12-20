@@ -45,3 +45,31 @@ document.getElementById('f').addEventListener('submit', async (e) => {
     button.textContent = 'Connect';
   }
 });
+
+// Your servers: switch to one (its own sign-in comes back), or remove it (signs out of that server only).
+async function showKnown() {
+  const { current, servers } = await window.tachyonDesktop.servers();
+  const box = document.getElementById('known');
+  const list = document.getElementById('known-list');
+  list.textContent = '';
+  box.hidden = servers.length === 0;
+  for (const s of servers) {
+    const row = document.createElement('div');
+    row.style.cssText = 'display: flex; gap: 8px';
+    const pick = document.createElement('button');
+    pick.type = 'button';
+    pick.textContent = s.replace(/^https?:\/\//, '') + (s === current ? '  (in use)' : '');
+    pick.onclick = () => window.tachyonDesktop.switchTo(s);
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.textContent = 'Remove';
+    del.onclick = async () => {
+      if (!confirm('Remove ' + s + ' from this app? You are signed out of that server only.')) return;
+      await window.tachyonDesktop.remove(s);
+      showKnown();
+    };
+    row.append(pick, del);
+    list.appendChild(row);
+  }
+}
+showKnown();

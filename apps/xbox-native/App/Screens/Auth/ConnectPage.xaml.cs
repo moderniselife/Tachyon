@@ -19,7 +19,7 @@ namespace Tachyon.XboxNative.SignIn
             vm.Browse = ServerBrowser.BrowseAsync;
             Hint.Text = "Pick your server if it is listed, or type the address you open Tachyon at in a browser. A bare address like 192.168.1.20 uses port " + Urls.DefaultPort + ".";
             Example.Text = "e.g. 192.168.1.20 or http://tachyon.local:" + Urls.DefaultPort;
-            Loaded += (s, e) => { Address.Focus(FocusState.Programmatic); Scan(); };
+            Loaded += (s, e) => { ServersButton.Visibility = AppSession.Store.OtherServers.Count > 0 ? Visibility.Visible : Visibility.Collapsed; Address.Focus(FocusState.Programmatic); Scan(); };
         }
 
         void Refresh()
@@ -51,6 +51,11 @@ namespace Tachyon.XboxNative.SignIn
             var ok = await task;
             Refresh();
             if (ok) AuthNav.Continue(Frame);
+        }
+
+        async void OnServers(object sender, RoutedEventArgs e)
+        {
+            if (await ServersDialog.RunAsync()) AuthNav.Continue(Frame);
         }
 
         async void OnInvite(object sender, RoutedEventArgs e)

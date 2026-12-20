@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { mediaUrl } from '../api/client';
 import { usePerson } from '../api/hooks';
@@ -7,6 +6,7 @@ import { IconBack } from '../components/Icons';
 import { RichText } from '../components/RichText';
 import { PosterCard } from '../components/Cards';
 import { usePageTitle } from '../lib/usePageTitle';
+import { usePageState } from '../lib/pageState';
 
 type Dept = 'all' | 'cast' | 'crew';
 
@@ -35,7 +35,7 @@ export default function Person() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const { data: p, isError, refetch } = usePerson(id);
-  const [dept, setDept] = useState<Dept>('all');
+  const [dept, setDept] = usePageState<Dept>('dept', 'all');
   usePageTitle(p?.name);
   if (isError) {
     return (

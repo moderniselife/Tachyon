@@ -5,6 +5,7 @@ import type { EpisodeCard, TitleCard } from '../api/types';
 import { fmtLeft } from '../lib/format';
 import { isEpisode } from '../api/types';
 import { Art } from './Art';
+import { usePageScrollX } from '../lib/pageState';
 import { Badge } from './Badge';
 import { Skel } from './Skeleton';
 import { IconChevronRight, IconChevronDown, IconInfo } from './Icons';
@@ -137,6 +138,7 @@ export function PosterSkeleton({ caption = false }: { caption?: boolean }) {
 /** Horizontally scrolling row with a heading. */
 export function Row({ title, id, children, className = '', href, subtitle }: { title: string; id: string; children: ReactNode; className?: string; href?: string; subtitle?: string }) {
   const scroller = useRef<HTMLDivElement>(null);
+  usePageScrollX(id, scroller);
   const { mode } = useSettings();
   // what this row showed, and what happened with it (recommendations learn from it)
   useRowImpressions(scroller, id);

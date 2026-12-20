@@ -27,6 +27,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -412,7 +413,7 @@ fun CategoryScreen(vm: CategoryState, open: (TitleCard) -> Unit, onBack: () -> U
     val inset = LocalTopInset.current
     var sortMenu by remember { mutableStateOf(false) }
     // the first rows only, until "Show all" (a new filter or sort starts folded again)
-    var showAll by remember(vm.kind, vm.chip, vm.sort) { mutableStateOf(false) }
+    var showAll by rememberSaveable(vm.kind, vm.chip, vm.sort) { mutableStateOf(false) }
     when (val s = vm.page) {
         Load.Loading -> Spinner()
         is Load.Err -> ErrorView(s.message, vm::refresh)

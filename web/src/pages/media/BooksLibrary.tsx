@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useBooks, useContinueReading } from '../../api/media';
 import type { Library } from '../../api/types';
@@ -9,6 +8,7 @@ import { Menu } from '../../components/Menu';
 import { usePageTitle } from '../../lib/usePageTitle';
 import { BookTile, SquareSkeleton } from './MediaCards';
 import { useInfiniteSentinel } from './useInfiniteSentinel';
+import { usePageState } from '../../lib/pageState';
 
 const KINDS = [
   { value: '', label: 'All' },
@@ -36,7 +36,7 @@ export default function BooksLibrary({ lib }: { lib: Library }) {
   const kind = KINDS.find((k) => k.value === params.get('kind'))?.value ?? '';
   const filter = FILTERS.find((f) => f.value === params.get('filter'))?.value ?? '';
   const sort = SORTS.find((s) => s.value === params.get('sort'))?.value ?? 'title';
-  const [q, setQ] = useState('');
+  const [q, setQ] = usePageState('q', '');
   const books = useBooks(lib.id, kind, filter, sort, q.trim());
   const cont = useContinueReading(lib.id);
   const sentinel = useInfiniteSentinel(!!books.hasNextPage, books.isFetchingNextPage, () => void books.fetchNextPage(), books.data);

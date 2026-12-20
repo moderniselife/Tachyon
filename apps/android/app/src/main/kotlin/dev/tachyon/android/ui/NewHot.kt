@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -111,12 +112,12 @@ fun NewHotScreen(app: AppContainer, vm: NewHotVm, actions: ChartActions, onOpenT
     val tv = LocalIsTv.current
     val pad = if (tv) 48.dp else 20.dp
     // 2 For you, 0 Top 10, 3 Coming soon, 1 Requested
-    var tab by remember { mutableStateOf(2) }
-    var allTop by remember { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableStateOf(2) }
+    var allTop by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(tab) { if (tab == 2) vm.pickDays(7) else if (tab == 3) vm.pickDays(60) }
     val forYouActions = ForYouActions(onOpenTitle, actions.openTmdb, vm::act)
-    var service by remember { mutableStateOf<String?>(null) }
-    var films by remember { mutableStateOf(false) }
+    var service by rememberSaveable { mutableStateOf<String?>(null) }
+    var films by rememberSaveable { mutableStateOf(false) }
     var regionMenu by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val requestsOn = (vm.requests as? Load.Ok)?.value != null

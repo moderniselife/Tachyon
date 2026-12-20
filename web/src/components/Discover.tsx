@@ -1,4 +1,4 @@
-import { useState, type MouseEvent } from 'react';
+import { type MouseEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useLibraries } from '../api/hooks';
 import { MediaDiscover } from '../pages/media/Picks';
@@ -10,6 +10,7 @@ import { Badge } from './Badge';
 import { PlayLink } from './PlayLink';
 import { PosterSkeleton } from './Cards';
 import { IconClose, IconInfo, IconPlay, IconShuffle } from './Icons';
+import { usePageState } from '../lib/pageState';
 
 /** The line under a card that says why it's there. */
 function Why({ text }: { text?: string | null }) {
@@ -138,8 +139,8 @@ export function SearchKinds({ kinds, kind, onKind }: { kinds: [DiscoverKind, str
 
 /** Search before anything is typed: a page of suggestions built from the profile's taste. */
 export function Discover({ kind: shown }: { kind: DiscoverKind }) {
-  const [pick, setPick] = useState(0);
-  const [genre, setGenre] = useState<string | null>(null);
+  const [pick, setPick] = usePageState('discoverPick', 0);
+  const [genre, setGenre] = usePageState<string | null>('discoverGenre', null);
   const d = useDiscover(pick, genre);
   const page = d.data;
   const choose = (g: string | null) => {

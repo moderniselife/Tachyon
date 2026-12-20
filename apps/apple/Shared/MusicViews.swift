@@ -50,7 +50,7 @@ struct MusicView: View {
             .padding(.bottom, 40)
         }
         .ambientPage()
-        .task(id: app.refreshToken) {
+        .loadTask(id: app.refreshToken) {
             albums.reset()
             artists.reset()
             await loadAlbums()

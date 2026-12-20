@@ -386,7 +386,7 @@ struct YouTubeView: View {
             .padding(.bottom, 40)
         }
         .ambientPage()
-        .task(id: "\(tab)|\(query)|\(app.refreshToken)|\(status.available)") { await load() }
+        .loadTask(id: "\(tab)|\(query)|\(app.refreshToken)|\(status.available)") { await load() }
         #if os(iOS)
         .refreshable { await load() }
         #endif

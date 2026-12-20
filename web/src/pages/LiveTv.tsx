@@ -10,6 +10,7 @@ import { NetworksView } from '../livetv/NetworksView';
 import { ProgrammeSheet } from '../livetv/ProgrammeSheet';
 import { floorToStep, progressAt } from '../lib/guide';
 import { usePageTitle } from '../lib/usePageTitle';
+import { usePageState } from '../lib/pageState';
 
 const HOUR = 3600_000;
 
@@ -63,7 +64,7 @@ export default function LiveTv() {
     if (pages.hasNextPage && !pages.isFetchingNextPage) void pages.fetchNextPage();
   }, [pages]);
   const sentinel = useInfiniteSentinel(!!pages.hasNextPage, pages.isFetchingNextPage, more, list.length);
-  const [dayOffset, setDayOffset] = useState(0);
+  const [dayOffset, setDayOffset] = usePageState('dayOffset', 0);
   const [sel, setSel] = useState<{ p: Programme; c: Channel } | null>(null);
 
   const startMs = useMemo(() => {

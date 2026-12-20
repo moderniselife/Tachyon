@@ -6,6 +6,7 @@ import { useCollections } from '../api/hooks';
 import type { CollectionSummary } from '../api/types';
 import { Art } from '../components/Art';
 import { usePageTitle } from '../lib/usePageTitle';
+import { usePageState } from '../lib/pageState';
 
 export function CollectionTile({ c }: { c: CollectionSummary }) {
   const art = c.art[0];
@@ -24,10 +25,10 @@ export function CollectionTile({ c }: { c: CollectionSummary }) {
 }
 
 export default function Collections() {
-  const [text, setText] = useState('');
+  const [text, setText] = usePageState('text', '');
   const [q, setQ] = useState('');
-  const [sort, setSort] = useState<'titles' | 'name'>('titles');
-  const [all, setAll] = useState(false);
+  const [sort, setSort] = usePageState<'titles' | 'name'>('sort', 'titles');
+  const [all, setAll] = usePageState('all', false);
   // search as you type, without a request per key
   useEffect(() => {
     const t = setTimeout(() => setQ(text.trim()), 250);

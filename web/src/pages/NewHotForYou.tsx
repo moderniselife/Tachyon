@@ -7,6 +7,7 @@ import { tmdbHref } from '../api/tmdb';
 import { Art } from '../components/Art';
 import { PosterCard } from '../components/Cards';
 import { IconBell, IconCheck, IconPlus } from '../components/Icons';
+import { usePageState } from '../lib/pageState';
 
 /** The category chips under the tabs; they filter everything below. */
 export function ChipBar({ data, chip, onChip }: { data?: NewHotForYou; chip: string; onChip: (c: string) => void }) {
@@ -101,7 +102,7 @@ const STATUS: Record<TopEntry['status'], { label: string; cls: string }> = {
 };
 
 function TopList({ top }: { top: NonNullable<NewHotForYou['top']> }) {
-  const [all, setAll] = useState(false);
+  const [all, setAll] = usePageState('all', false);
   const shown = all ? top.items : top.items.slice(0, 4);
   return (
     <section className="nhf-sec" aria-labelledby="nhf-top">

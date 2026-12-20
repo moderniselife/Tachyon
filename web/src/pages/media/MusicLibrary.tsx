@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAlbums, useArtists, useMusicSearch } from '../../api/media';
 import type { Library } from '../../api/types';
@@ -11,6 +10,7 @@ import { MusicResults, musicHits } from './MusicResults';
 import { PlaylistsTab } from './MusicPlaylists';
 import { MusicPicks } from './Picks';
 import { useInfiniteSentinel } from './useInfiniteSentinel';
+import { usePageState } from '../../lib/pageState';
 
 const SORTS = [
   { value: 'title', label: 'Title' },
@@ -25,7 +25,7 @@ export default function MusicLibrary({ lib }: { lib: Library }) {
   const tabParam = params.get('tab');
   const tab = tabParam === 'artists' || tabParam === 'playlists' || tabParam === 'albums' ? tabParam : 'foryou';
   const sort = SORTS.find((s) => s.value === params.get('sort'))?.value ?? 'title';
-  const [q, setQ] = useState('');
+  const [q, setQ] = usePageState('q', '');
   const searching = q.trim().length > 1;
   const albums = useAlbums(lib.id, sort, '');
   const artists = useArtists(lib.id, '');

@@ -27,7 +27,7 @@ struct WatchlistView: View {
             .padding(.bottom, 40)
         }
         .ambientPage()
-        .task(id: app.refreshToken) { await reload() }
+        .loadTask(id: app.refreshToken) { await reload() }
         #if os(iOS)
         .refreshable { await reload() }
         #endif
@@ -105,7 +105,7 @@ struct CollectionsView: View {
             .padding(.bottom, 40)
         }
         .ambientPage()
-        .task(id: "\(app.refreshToken)|\(query)|\(byName)") { await reload() }
+        .loadTask(id: "\(app.refreshToken)|\(query)|\(byName)") { await reload() }
         .task(id: app.refreshToken) { charts = (try? await app.client?.charts()) ?? [] }
         #if os(iOS)
         .refreshable { await reload() }
@@ -180,7 +180,7 @@ struct CollectionView: View {
             .padding(.bottom, 40)
         }
         .ambientPage()
-        .task(id: app.refreshToken) { await reload() }
+        .loadTask(id: app.refreshToken) { await reload() }
         .pushedScreen()
     }
 
@@ -235,7 +235,7 @@ struct PlaylistsView: View {
             .padding(.bottom, 40)
         }
         .ambientPage()
-        .task(id: app.refreshToken) { await reload() }
+        .loadTask(id: app.refreshToken) { await reload() }
         #if os(iOS)
         .refreshable { await reload() }
         #endif

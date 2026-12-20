@@ -429,7 +429,7 @@ struct CategoryView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         #endif
-        .task(id: "\(id)|\(kind)|\(chip ?? "")|\(sort)") { showAll = false; await load() }
+        .loadTask(id: "\(id)|\(kind)|\(chip ?? "")|\(sort)") { showAll = false; await load() }
     }
 
     private func header(_ p: CategoryPage) -> some View {

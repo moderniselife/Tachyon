@@ -123,6 +123,23 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  relay:
+    name: Sign-in relay (typecheck, test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: relay
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: relay/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
   installer:
     name: Installer (shellcheck, dry run)
     runs-on: ubuntu-latest

@@ -58,6 +58,11 @@ const PW: &str = "correct horse battery";
 
 impl T {
     async fn new() -> Option<Self> {
+        Self::with_config_url(Some("https://tachyon.example.org")).await
+    }
+
+    /// `config_url` is the public_url in the config file (None: not set there).
+    async fn with_config_url(config_url: Option<&str>) -> Option<Self> {
         let url = match std::env::var("TACHYON_TEST_DATABASE_URL") {
             Ok(u) if !u.is_empty() => u,
             _ => {
@@ -98,7 +103,7 @@ impl T {
         let mail = Arc::new(Outbox::default());
         let state = ApiState::new(cat.clone(), tokens.clone(), Arc::new(Hooks))
             .with_remote(RemoteConfig {
-                public_url: Some("https://tachyon.example.org".into()),
+                public_url: config_url.map(str::to_owned),
                 ..Default::default()
             })
             .with_mailer(mail.clone());
@@ -882,5 +887,66 @@ async fn asks_passed_on_by_the_relay_do_not_lock_each_other_out() {
         }
     }
     assert!(limited);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn the_public_address_saved_in_the_admin_panel_is_used_for_links_and_the_relay() {
+    // nothing in the config file: the address only exists as an admin setting
+    let Some(t) = T::with_config_url(None).await else {
+        return;
+    };
+    let admin = t.setup().await;
+    let (s, _) = t
+        .call(
+            "PUT",
+            "/me/email",
+            Some(&admin),
+            Some(json!({ "email": "joe@example.com" })),
+        )
+        .await;
+    assert_eq!(
+        s,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "no address anywhere yet"
+    );
+    let (s, v) = t
+        .call(
+            "PUT",
+            "/admin/settings",
+            Some(&admin),
+            Some(json!({ "public_url": "https://admin.example.org/" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    t.add_email(&admin, "joe@example.com").await;
+    let sent = t.mail.0.lock().unwrap().last().unwrap().2.clone();
+    assert!(
+        sent.contains("https://admin.example.org/confirm-email?token="),
+        "{sent}"
+    );
+    t.turn_on(&admin).await;
+    let (s, _) = t
+        .call(
+            "POST",
+            "/auth/email/link",
+            None,
+            Some(json!({ "email": "joe@example.com" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let sent = t.mail.0.lock().unwrap().last().unwrap().2.clone();
+    assert!(
+        sent.contains("https://admin.example.org/email-sign-in?token="),
+        "{sent}"
+    );
+    // and the server registers itself with the relay under that address
+    let (url, seen) = mock_relay(Default::default()).await;
+    t.point_at(&admin, &url).await;
+    assert_eq!(tachyon_api::relay::sync(&t.state).await.unwrap(), 1);
+    assert_eq!(
+        seen.lock().unwrap()[0].1["server"],
+        "https://admin.example.org"
+    );
     t.finish().await;
 }

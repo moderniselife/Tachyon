@@ -123,7 +123,7 @@ async fn setup(st: &ApiState) -> Option<Setup> {
     let raw = crate::admin::setting(&st.catalog, "email_relay_url").await;
     Some(Setup {
         relay: endpoint(raw.as_str().unwrap_or(""))?,
-        server: server_address(st.remote.public_url.as_deref())?,
+        server: server_address(st.public_url().await.as_deref())?,
     })
 }
 
@@ -216,7 +216,7 @@ pub async fn sync(st: &ApiState) -> Result<usize, String> {
     // turned off, or pointed at another relay: take everything off the old one
     if let Some(old) = was.as_deref() {
         if now.as_ref().map(|s| s.relay.as_str()) != Some(old) {
-            if let Some(server) = server_address(st.remote.public_url.as_deref()) {
+            if let Some(server) = server_address(st.public_url().await.as_deref()) {
                 let kp = key(st).await?;
                 for e in &emails {
                     call(&kp, old, "/v1/unregister", e, &server).await?;

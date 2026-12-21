@@ -706,6 +706,7 @@ async fn mock_relay(fail: Arc<std::sync::atomic::AtomicBool>) -> (String, Seen) 
     let app = Router::new()
         .route("/v1/register", axum::routing::post(handle))
         .route("/v1/unregister", axum::routing::post(handle))
+        .route("/v1/deliver", axum::routing::post(handle))
         .with_state((seen.clone(), fail));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -948,5 +949,78 @@ async fn the_public_address_saved_in_the_admin_panel_is_used_for_links_and_the_r
         seen.lock().unwrap()[0].1["server"],
         "https://admin.example.org"
     );
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn with_a_relay_the_relay_sends_the_sign_in_link_and_the_server_does_not() {
+    let Some(t) = T::new().await else { return };
+    let admin = t.setup().await;
+    t.turn_on(&admin).await;
+    t.add_email(&admin, "joe@example.com").await;
+    let (url, seen) = mock_relay(Default::default()).await;
+    t.point_at(&admin, &url).await;
+    // not registered with the relay yet: this server's own sender is still used
+    let ask = || {
+        t.call_from(
+            "POST",
+            "/auth/email/link",
+            None,
+            Some(json!({ "email": "joe@example.com", "pairCode": "ab2c3d" })),
+            RELAY_IP,
+        )
+    };
+    let before = t.mail.0.lock().unwrap().len();
+    let (s, _) = ask().await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(t.mail.0.lock().unwrap().len(), before + 1);
+
+    assert_eq!(tachyon_api::relay::sync(&t.state).await.unwrap(), 1);
+    let before = t.mail.0.lock().unwrap().len();
+    let (s, v) = ask().await;
+    assert_eq!(s, StatusCode::OK);
+    // the answer carries no link: only the relay gets it, signed
+    assert_eq!(v["ok"], true);
+    assert!(!v.to_string().contains("token"), "{v}");
+    until("the relay is handed the link", || {
+        seen.lock().unwrap().iter().any(|(p, _)| p == "/v1/deliver")
+    })
+    .await;
+    assert_eq!(
+        t.mail.0.lock().unwrap().len(),
+        before,
+        "the server sent nothing itself"
+    );
+    let sent: Vec<Value> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(p, _)| p == "/v1/deliver")
+        .map(|(_, b)| b.clone())
+        .collect();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["email"], "joe@example.com");
+    assert_eq!(sent[0]["server"], "https://tachyon.example.org");
+    assert_eq!(sent[0]["name"], "Tachyon");
+    let link = sent[0]["link"].as_str().unwrap();
+    assert!(
+        link.starts_with("https://tachyon.example.org/email-sign-in?token="),
+        "{link}"
+    );
+    assert!(link.ends_with("&pair=AB2C3D"), "{link}");
+    // and the link works
+    let tok: String = link["https://tachyon.example.org/email-sign-in?token=".len()..]
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .collect();
+    let (s, v) = t
+        .call(
+            "POST",
+            "/auth/email/redeem",
+            None,
+            Some(json!({ "token": tok })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
     t.finish().await;
 }

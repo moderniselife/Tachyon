@@ -135,7 +135,7 @@ struct HomeHeader: View {
                     .fill(.ultraThinMaterial)
                     .overlay(LinearGradient(colors: [Palette.night.opacity(0.55), Palette.night.opacity(0.2)], startPoint: .top, endPoint: .bottom))
                     .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.75), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
-                    .ignoresSafeArea(edges: .top)
+                    .ignoresSafeArea(edges: [.top, .horizontal])
                     .transition(.opacity)
             }
         }

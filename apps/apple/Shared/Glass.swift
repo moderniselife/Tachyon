@@ -93,6 +93,34 @@ struct AmbientBackdrop: View {
     private var source: String? { art.flatMap { $0.backdrop ?? $0.thumb ?? $0.poster } }
 
     var body: some View {
+        #if os(iOS)
+        // Sized to the window, not to the page: a foldable's outer display puts the tab bar on a
+        // side edge, and the page's frame (and its safe area) then stops short of that edge.
+        GeometryReader { geo in
+            let frame = geo.frame(in: .global)
+            let window = Self.windowSize
+            layers
+                .frame(width: max(window.width, geo.size.width), height: max(window.height, geo.size.height))
+                .offset(x: -frame.minX, y: -frame.minY)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        #else
+        layers
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
+        #endif
+    }
+
+    #if os(iOS)
+    private static var windowSize: CGSize {
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        return (windows.first(where: \.isKeyWindow) ?? windows.first)?.bounds.size ?? .zero
+    }
+    #endif
+
+    private var layers: some View {
         ZStack {
             Palette.night
             if let art {
@@ -113,8 +141,6 @@ struct AmbientBackdrop: View {
             LinearGradient(colors: [Palette.night.opacity(0.2), Palette.night.opacity(0.92)], startPoint: .top, endPoint: .bottom)
         }
         .animation(.easeInOut(duration: 0.9), value: source)
-        .ignoresSafeArea()
-        .accessibilityHidden(true)
     }
 }
 

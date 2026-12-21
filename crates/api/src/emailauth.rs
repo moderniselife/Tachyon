@@ -7,8 +7,9 @@
 //!
 //! Links hold a random token; only its SHA-256 is stored (`email_tokens`). What the server answers
 //! never depends on whether an address has an account, so addresses can't be probed. Sending goes
-//! through [`Mailer`]; until a real one is plugged in (`ApiState::with_mailer`), [`LogMailer`] sends
-//! nothing and only notes that it would have.
+//! through the sign-in relay when this server has one (the relay mails the link, see `relay`), else through
+//! [`Mailer`]; until a real one is plugged in (`ApiState::with_mailer`), [`LogMailer`] sends nothing and only
+//! notes that it would have.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -457,8 +458,9 @@ async fn send_link(
         .filter(|c| c.len() == 6)
         .map(|c| format!("&pair={c}"))
         .unwrap_or_default();
+    let link = format!("{base}/email-sign-in?token={token}{pair}");
     let text = format!(
-        "Open this link to sign in to {name}:\n{base}/email-sign-in?token={token}{pair}\n\nIt works once, for {SIGN_IN_MINUTES} minutes. If you did not ask for it, ignore this email: nobody can sign in without it.\n"
+        "Open this link to sign in to {name}:\n{link}\n\nIt works once, for {SIGN_IN_MINUTES} minutes. If you did not ask for it, ignore this email: nobody can sign in without it.\n"
     );
     log_event(
         st.catalog.pool(),
@@ -469,7 +471,16 @@ async fn send_link(
         None,
     )
     .await;
-    if let Err(e) = st
+    // With a relay the relay sends it (in the background, so how long it takes says nothing about the address);
+    // without one, this server's own sender does.
+    if crate::relay::in_use(&st).await {
+        let (st, to) = (st.clone(), email.clone());
+        tokio::spawn(async move {
+            if let Err(e) = crate::relay::deliver(&st, &to, &name, &link).await {
+                tracing::warn!(error = %e, "handing the sign-in link to the relay failed");
+            }
+        });
+    } else if let Err(e) = st
         .mailer
         .send(&email, &format!("Sign in to {name}"), &text)
         .await

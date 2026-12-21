@@ -10,3 +10,7 @@ compatibility_date = "2025-01-01"
 binding = "RELAY"
 id = "d28495f3b6514f6cb7efeaafa4e47e56"
 # the namespace is called tachyon-relay in the Cloudflare dashboard
+
+# Sends the sign-in mail, from signin@tachyon.mojolayers.com (Cloudflare Email Service, set up for that domain).
+[[send_email]]
+name = "EMAIL"

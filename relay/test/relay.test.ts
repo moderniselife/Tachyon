@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import relay, { cleanServerUrl, LIMITS, SAME_REPLY, verified, type Env } from '../src/index';
 import vector from './vector.json';
+import { cleanName, linkOn } from '../src/mail';
 import { b64, emailKey, normaliseEmail, NotConfigured, open, requirePepper, seal } from '../src/crypto';
 
 const PEPPER = 'p'.repeat(40);
@@ -62,9 +63,11 @@ describe('the relay', () => {
   let kv: FakeKV;
   let env: Env;
   let fetched: { url: string; body: unknown }[];
+  let sent: { from: string; to: string; subject: string; text: string; html: string }[];
   beforeEach(() => {
     kv = new FakeKV();
-    env = { RELAY: kv as unknown as KVNamespace, EMAIL_PEPPER: PEPPER };
+    sent = [];
+    env = { RELAY: kv as unknown as KVNamespace, EMAIL_PEPPER: PEPPER, EMAIL: { send: async (m) => { sent.push(m); } } };
     fetched = [];
     vi.stubGlobal('fetch', async (url: string, init: RequestInit) => { fetched.push({ url, body: JSON.parse(String(init.body)) }); return new Response('{}'); });
   });
@@ -154,6 +157,102 @@ describe('the relay', () => {
     await c.done();
     expect(fetched.length).toBe(0);
     expect([...kv.data.keys()].filter((k) => k.startsWith('e:'))).toEqual([]);
+  });
+
+  const deliver = async (kp: CryptoKeyPair, body: Record<string, unknown>) => {
+    const raw = JSON.stringify(body);
+    return relay.fetch(post('/v1/deliver', raw, await headersFor(kp, raw)), env, ctx());
+  };
+
+  describe('sending the sign-in link', () => {
+    const SERVER = 'https://media.example.org';
+    const link = `${SERVER}/email-sign-in?token=abc123&pair=AB2C3D`;
+
+    it('mails the link to the email asked for, in the fixed template, from the relay address', async () => {
+      const { kp } = await register('Amy@Example.com', SERVER);
+      const res = await deliver(kp, { email: ' AMY@example.com ', server: SERVER, name: 'Amy\'s <b>TV</b> & co', link });
+      expect(res.status).toBe(200);
+      expect(sent.length).toBe(1);
+      const m = sent[0];
+      expect(m.from).toBe('signin@tachyon.mojolayers.com');
+      expect(m.to).toBe('amy@example.com');
+      expect(m.subject).toBe('Sign in to Amy\'s <b>TV</b> & co');
+      expect(m.text).toContain(link);
+      expect(m.html).toContain(`href="${link.replace("&", "&amp;")}"`);
+      // the name is escaped in the page and cannot add markup
+      expect(m.html).not.toContain('<b>');
+      expect(m.html).toContain('Amy&#39;s &lt;b&gt;TV&lt;/b&gt; &amp; co');
+    });
+
+    it('does not take a name that could break the subject line', () => {
+      expect(cleanName('Home\r\nBcc: x@y.z')).toBe('Home Bcc: x@y.z');
+      expect(cleanName('x'.repeat(200)).length).toBe(60);
+      expect(cleanName(undefined)).toBe('your Tachyon server');
+    });
+
+    it('refuses a link that is not on the server it was registered under', async () => {
+      const { kp } = await register('amy@example.com', SERVER);
+      for (const bad of [
+        'https://evil.example.net/email-sign-in?token=x',
+        `${SERVER}.evil.example.net/x`,
+        'https://media.example.org@evil.example.net/x',
+        `${SERVER}@evil.example.net/x`,
+        'http://media.example.org/x',
+        `${SERVER}`,
+        `${SERVER}/x" onclick="y`,
+        `${SERVER}/x y`,
+        `${SERVER}/x<script>`,
+        'javascript:alert(1)',
+        42,
+        null,
+      ]) {
+        const res = await deliver(kp, { email: 'amy@example.com', server: SERVER, link: bad });
+        expect(res.status, String(bad)).toBe(400);
+      }
+      expect(sent.length).toBe(0);
+      expect(linkOn(SERVER, link)).toBe(link);
+    });
+
+    it('only mails an email that the server is registered for, and only for the server that signed', async () => {
+      const { kp } = await register('amy@example.com', SERVER);
+      // another email the server never registered
+      expect((await deliver(kp, { email: 'ben@example.com', server: SERVER, link })).status).toBe(404);
+      // a server that registered a different email
+      const other = await register('ben@example.com', 'https://other.example.org');
+      expect((await deliver(other.kp, { email: 'amy@example.com', server: 'https://other.example.org', link: 'https://other.example.org/x' })).status).toBe(404);
+      // someone else's key for this server, an unsigned call, and a call about a server that never registered
+      const stranger = (await sign('x')).kp;
+      expect((await deliver(stranger, { email: 'amy@example.com', server: SERVER, link })).status).toBe(403);
+      expect((await relay.fetch(post('/v1/deliver', { email: 'amy@example.com', server: SERVER, link }), env, ctx())).status).toBe(401);
+      expect((await deliver(stranger, { email: 'amy@example.com', server: 'https://never.example.org', link: 'https://never.example.org/x' })).status).toBe(403);
+      expect(sent.length).toBe(0);
+    });
+
+    it('sends no more than the limit an hour to one email, however many servers it is on', async () => {
+      const servers = ['https://one.example.org', 'https://two.example.org', 'https://three.example.org'];
+      const kps: CryptoKeyPair[] = [];
+      for (const s of servers) kps.push((await register('amy@example.com', s)).kp);
+      let refused = 0;
+      for (let i = 0; i < LIMITS.sendPerEmail + 3; i++) {
+        const k = i % servers.length;
+        const res = await deliver(kps[k], { email: 'amy@example.com', server: servers[k], link: `${servers[k]}/x` });
+        if (res.status === 429) refused++;
+      }
+      expect(sent.length).toBe(LIMITS.sendPerEmail);
+      expect(refused).toBe(3);
+    });
+
+    it('says so when the relay has no way to send mail', async () => {
+      const { kp } = await register('amy@example.com', SERVER);
+      delete env.EMAIL;
+      expect((await deliver(kp, { email: 'amy@example.com', server: SERVER, link })).status).toBe(503);
+    });
+
+    it('says so when sending fails, and does not say it was sent', async () => {
+      const { kp } = await register('amy@example.com', SERVER);
+      env.EMAIL = { send: async () => { throw new Error('boom'); } };
+      expect((await deliver(kp, { email: 'amy@example.com', server: SERVER, link })).status).toBe(502);
+    });
   });
 
   it('refuses server addresses it could be tricked into calling', () => {

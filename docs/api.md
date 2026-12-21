@@ -851,7 +851,7 @@ The QR holds `tachyon://pair?s=<server URL>&c=<code>`. The TV's session is on th
 
 ### Email sign-in
 
-An email on an account is used only once its link has been opened. Passwords stay optional: an admin can create an account with an `email` and no `password` (its hash is `!`, which matches nothing), and that person signs in by email only. The `email_signin_enabled` setting (off by default) turns sign-in links on or off; the server's `public_url` must be set, because the links point at it. Mail goes through the `Mailer` trait (`ApiState::with_mailer`); until a real sender is plugged in, nothing is sent.
+An email on an account is used only once its link has been opened. Passwords stay optional: an admin can create an account with an `email` and no `password` (its hash is `!`, which matches nothing), and that person signs in by email only. The `email_signin_enabled` setting (off by default) turns sign-in links on or off; the server's `public_url` must be set, because the links point at it. Sign-in links go out through the sign-in relay when `email_relay_url` is set and this server is registered with it (the relay mails them, so the server needs no mail setup); otherwise, and for confirmation links, mail goes through the `Mailer` trait (`ApiState::with_mailer`) and, until a real sender is plugged in, nothing is sent.
 
 - `GET /me/email` (signed in): `{email, confirmed, pending, signInEnabled}`. `PUT /me/email {email}` mails a confirmation link (`202`, same body); five a hour at most. `DELETE /me/email` removes it (`409` for an account with no password: it would lock them out).
 - `GET /admin/users/{id}/email`, `PUT` and `DELETE`: the same for an admin on someone else's account (admins only).

@@ -8,8 +8,12 @@
 //! server's own Ed25519 key (made on first use, kept in `relay_key`, shown nowhere) over `"<time ms>.<body>"`.
 //! The relay does the hashing and sealing; the server sends it the email and its own public address.
 //!
-//! The relay passes a sign-in ask back as an ordinary `POST /auth/email/link`, so the link is made and mailed
-//! here, through the same sender as any other (see `emailauth`).
+//! The relay passes a sign-in ask back as an ordinary `POST /auth/email/link`. The link is made here, but the
+//! relay sends the mail: the server hands the link back to the relay (`POST /v1/deliver`, signed with the same key,
+//! see [`deliver`]), so a server needs no mail setup of its own. The relay mails it only to the email asked for,
+//! only for a server registered for that email, and only for a link on that server's own address. (The link is
+//! not returned in the answer to the relay's ask: the ask carries no secret, so anyone could make it.) A server with
+//! no relay still sends through [`crate::emailauth::Mailer`], which by default sends nothing.
 
 use std::time::Duration;
 
@@ -90,7 +94,17 @@ async fn call(
     email: &str,
     server: &str,
 ) -> Result<(), String> {
-    let body = json!({ "email": email, "server": server }).to_string();
+    post(kp, relay, path, json!({ "email": email, "server": server })).await
+}
+
+/// One signed call to the relay.
+async fn post(
+    kp: &Ed25519KeyPair,
+    relay: &str,
+    path: &str,
+    body: serde_json::Value,
+) -> Result<(), String> {
+    let body = body.to_string();
     let time = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|e| e.to_string())?
@@ -125,6 +139,28 @@ async fn setup(st: &ApiState) -> Option<Setup> {
         relay: endpoint(raw.as_str().unwrap_or(""))?,
         server: server_address(st.public_url().await.as_deref())?,
     })
+}
+
+/// Whether sign-in links go through a relay: one is set and this server has registered with it.
+pub async fn in_use(st: &ApiState) -> bool {
+    public_url(st).await.is_some()
+}
+
+/// Hands a sign-in link to the relay to mail to `email`. The link must start with this server's own address (the
+/// relay checks too). `Ok(false)`: no relay is in use, so the caller sends it some other way.
+pub async fn deliver(st: &ApiState, email: &str, name: &str, link: &str) -> Result<bool, String> {
+    let (Some(want), true) = (setup(st).await, in_use(st).await) else {
+        return Ok(false);
+    };
+    let kp = key(st).await?;
+    post(
+        &kp,
+        &want.relay,
+        "/v1/deliver",
+        json!({ "email": email, "server": want.server, "name": name, "link": link }),
+    )
+    .await?;
+    Ok(true)
 }
 
 /// A confirmed email: tell the relay (in the background; the daily run catches up if this fails).

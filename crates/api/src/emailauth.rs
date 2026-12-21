@@ -108,10 +108,10 @@ async fn enabled(st: &ApiState) -> bool {
         .unwrap_or(false)
 }
 
-fn link_base(st: &ApiState) -> Option<String> {
-    st.remote
-        .public_url
-        .as_deref()
+/// The address the links in the mail start with: the public URL saved in the admin panel, else the config file's.
+async fn link_base(st: &ApiState) -> Option<String> {
+    st.public_url()
+        .await
         .map(|u| u.trim_end_matches('/').to_owned())
         .filter(|u| !u.is_empty())
 }
@@ -151,7 +151,7 @@ pub(crate) async fn ask_to_confirm(st: &ApiState, user: i64, email: &str) -> Res
 
 async fn start_confirm(st: &ApiState, user: i64, email: &str) -> Result<(), ApiError> {
     let email = normalise(email)?;
-    let base = link_base(st).ok_or_else(|| {
+    let base = link_base(st).await.ok_or_else(|| {
         ApiError::unavailable("set this server's public address (public_url) before adding emails: the link in the mail needs it")
     })?;
     let recent: i64 = sqlx::query_scalar("SELECT count(*) FROM email_tokens WHERE user_id = $1 AND kind = 'confirm' AND created_at > now() - interval '1 hour'")
@@ -440,7 +440,7 @@ async fn send_link(
     .bind(&email)
     .fetch_optional(st.catalog.pool())
     .await?;
-    let (Some(user), Some(base)) = (user, link_base(&st)) else {
+    let (Some(user), Some(base)) = (user, link_base(&st).await) else {
         return Ok(same());
     };
     // only the newest link works

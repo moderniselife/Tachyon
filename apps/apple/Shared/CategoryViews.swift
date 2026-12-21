@@ -561,7 +561,7 @@ struct CategoryView: View {
                 }
                 .frame(height: Metrics.pick(330, pad: 440, tv: 600))
                 .clipped()
-                .ignoresSafeArea(edges: .top)
+                .ignoresSafeArea(edges: [.top, .horizontal])
                 .accessibilityHidden(true)
             }
         }

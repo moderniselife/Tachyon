@@ -546,6 +546,7 @@ struct TmdbTitleView: View {
                     .clipped()
                     .ignoresSafeArea(edges: .top)
             }
+            .ignoresSafeArea(edges: .horizontal)
             ScrollView {
                 VStack(spacing: 0) {
                     Color.clear

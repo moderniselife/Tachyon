@@ -763,6 +763,8 @@ async fn emails_are_told_to_the_relay_as_they_are_confirmed_changed_and_removed(
         seen.lock().unwrap()[0].1["server"],
         "https://tachyon.example.org"
     );
+    // its name goes along, for the confirmation email the relay sends to the owner
+    assert_eq!(seen.lock().unwrap()[0].1["name"], "Tachyon");
     let (_, v) = t.call("GET", "/auth/email", None, None).await;
     assert_eq!(v["relayUrl"], Value::Null, "email sign-in is still off");
     t.turn_on(&admin).await;

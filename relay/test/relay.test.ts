@@ -63,20 +63,32 @@ describe('the relay', () => {
   let kv: FakeKV;
   let env: Env;
   let fetched: { url: string; body: unknown }[];
-  let sent: { from: string; to: string; subject: string; text: string; html: string }[];
+  type Mail = { from: string; to: string; subject: string; text: string; html: string };
+  let sent: Mail[];
+  /** The confirmation mails ("... wants to let you sign in with this email"), kept apart from the sign-in links. */
+  let asked: Mail[];
   beforeEach(() => {
     kv = new FakeKV();
     sent = [];
-    env = { RELAY: kv as unknown as KVNamespace, EMAIL_PEPPER: PEPPER, EMAIL: { send: async (m) => { sent.push(m); } } };
+    asked = [];
+    env = { RELAY: kv as unknown as KVNamespace, EMAIL_PEPPER: PEPPER, EMAIL: { send: async (m) => { (m.subject.includes('wants to let you sign in') ? asked : sent).push(m); } } };
     fetched = [];
     vi.stubGlobal('fetch', async (url: string, init: RequestInit) => { fetched.push({ url, body: JSON.parse(String(init.body)) }); return new Response('{}'); });
   });
 
-  const register = async (email: string, server: string, kp?: CryptoKeyPair) => {
-    const body = JSON.stringify({ email, server });
+  /** Registers an email like a server does; `confirm: true` (the default) then opens "Confirm" in the mail the owner got. */
+  const register = async (email: string, server: string, kp?: CryptoKeyPair, opts: { confirm?: boolean; name?: string } = {}) => {
+    const body = JSON.stringify({ email, server, ...(opts.name ? { name: opts.name } : {}) });
     const k = kp ?? (await sign(body)).kp;
-    return { kp: k, res: await relay.fetch(post('/v1/register', body, await headersFor(k, body)), env, ctx()) };
+    const res = await relay.fetch(post('/v1/register', body, await headersFor(k, body)), env, ctx());
+    if (res.status === 200 && opts.confirm !== false) {
+      const mail = asked.filter((m) => m.to === normaliseEmail(email)).pop();
+      if (mail) expect((await answer(tokenIn(mail), 'confirm')).status).toBe(200);
+    }
+    return { kp: k, res };
   };
+  const tokenIn = (m: Mail) => /#t=([0-9a-f]{64})/.exec(m.text)![1];
+  const answer = (token: string, action: string) => relay.fetch(post('/v1/confirm', { token, action }), env, ctx());
 
   it('refuses everything but the home page when it has no pepper', async () => {
     const e = { RELAY: kv as unknown as KVNamespace } as Env;
@@ -157,6 +169,138 @@ describe('the relay', () => {
     await c.done();
     expect(fetched.length).toBe(0);
     expect([...kv.data.keys()].filter((k) => k.startsWith('e:'))).toEqual([]);
+  });
+
+  describe('confirming an email before anything is forwarded', () => {
+    const SERVER = 'https://media.example.org';
+    const ask = async (email = 'amy@example.com') => {
+      const c = ctx();
+      const res = await relay.fetch(post('/v1/signin', { email }), env, c);
+      await c.done();
+      return res;
+    };
+
+    it('emails the owner when a server first registers, and forwards nothing until they confirm', async () => {
+      const { kp } = await register('Amy@Example.com', SERVER, undefined, { confirm: false, name: 'Amy\'s <i>TV</i>' });
+      expect(asked.length).toBe(1);
+      const m = asked[0];
+      expect(m.to).toBe('amy@example.com');
+      expect(m.from).toBe('signin@tachyon.mojolayers.com');
+      expect(m.subject).toBe('Amy\'s <i>TV</i> wants to let you sign in with this email');
+      expect(m.html).not.toContain('<i>');
+      expect(m.html).toContain('This wasn&#39;t me');
+      expect(m.text).toContain('https://relay.test/confirm#t=');
+      expect(m.text).toContain(SERVER);
+      // not confirmed: no sign-in is passed on, and no link is mailed
+      await ask();
+      expect(fetched.length).toBe(0);
+      expect((await deliver(kp, { email: 'amy@example.com', server: SERVER, link: `${SERVER}/x` })).status).toBe(404);
+      expect(sent.length).toBe(0);
+      // confirmed: both work
+      expect((await answer(tokenIn(m), 'confirm')).status).toBe(200);
+      await ask('amy@example.com');
+      expect(fetched.length).toBe(1);
+      expect((await deliver(kp, { email: 'amy@example.com', server: SERVER, link: `${SERVER}/x` })).status).toBe(200);
+      expect(sent.length).toBe(1);
+    });
+
+    it('does not ask again when an already confirmed email is registered again', async () => {
+      const { kp } = await register('amy@example.com', SERVER);
+      expect(asked.length).toBe(1);
+      await register('amy@example.com', SERVER, kp, { confirm: false });
+      await register('amy@example.com', SERVER, kp, { confirm: false });
+      expect(asked.length).toBe(1);
+      await ask();
+      expect(fetched.length).toBe(1);
+    });
+
+    it('does not nag about an unconfirmed email on every daily registration, but asks again after a day', async () => {
+      const { kp } = await register('amy@example.com', SERVER, undefined, { confirm: false });
+      await register('amy@example.com', SERVER, kp, { confirm: false });
+      expect(asked.length).toBe(1);
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(Date.now() + 21 * 3_600_000);
+      try {
+        // a signature made now, since the relay only takes fresh ones
+        await register('amy@example.com', SERVER, kp, { confirm: false });
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(asked.length).toBe(2);
+    });
+
+    it('"This wasn\'t me" deletes the entry and keeps that server out for 30 days, but not another server', async () => {
+      const { kp } = await register('amy@example.com', SERVER, undefined, { confirm: false });
+      expect((await answer(tokenIn(asked[0]), 'deny')).status).toBe(200);
+      expect([...kv.data.keys()].filter((k) => k.startsWith('e:'))).toEqual([]);
+      // the same server tries again: accepted quietly, kept nowhere, nothing mailed
+      const again = await register('amy@example.com', SERVER, kp, { confirm: false });
+      expect(again.res.status).toBe(200);
+      expect(asked.length).toBe(1);
+      expect([...kv.data.keys()].filter((k) => k.startsWith('e:'))).toEqual([]);
+      await ask();
+      expect(fetched.length).toBe(0);
+      // the block ends after 30 days (the store expires the key), and another server was never blocked
+      const block = [...kv.data.keys()].find((k) => k.startsWith('b:'))!;
+      kv.data.delete(block);
+      expect((await register('amy@example.com', SERVER, kp, { confirm: false })).res.status).toBe(200);
+      expect(asked.length).toBe(2);
+      await register('amy@example.com', 'https://other.example.org', undefined, { confirm: false });
+      expect(asked.length).toBe(3);
+    });
+
+    it('sets the 30 days and the 7 days on what it stores', async () => {
+      const puts: Record<string, number | undefined> = {};
+      const put = kv.put.bind(kv);
+      kv.put = async (k: string, v: string, o?: { expirationTtl?: number }) => { puts[k.slice(0, 2)] = o?.expirationTtl ?? puts[k.slice(0, 2)]; await put(k, v); };
+      await register('amy@example.com', SERVER, undefined, { confirm: false });
+      expect(puts['t:']).toBe(7 * 86400);
+      await answer(tokenIn(asked[0]), 'deny');
+      expect(puts['b:']).toBe(30 * 86400);
+    });
+
+    it('a link works once, and only a real token works', async () => {
+      await register('amy@example.com', SERVER, undefined, { confirm: false });
+      const t = tokenIn(asked[0]);
+      expect((await answer('0'.repeat(64), 'confirm')).status).toBe(404);
+      expect((await answer('nonsense', 'confirm')).status).toBe(404);
+      expect((await answer(t, 'confirm')).status).toBe(200);
+      expect((await answer(t, 'deny')).status).toBe(404);
+      await ask();
+      expect(fetched.length).toBe(1);
+    });
+
+    it('limits confirmation emails per email and per server', async () => {
+      for (let i = 0; i < LIMITS.confirmPerEmail + 2; i++) await register('amy@example.com', `https://s${i}.example.org`, undefined, { confirm: false });
+      expect(asked.length).toBe(LIMITS.confirmPerEmail);
+      // the rest are kept, to be asked again later (not forwarded)
+      expect([...kv.data.keys()].filter((k) => k.startsWith('e:')).length).toBe(1);
+      asked.length = 0;
+      const body = (e: string) => JSON.stringify({ email: e, server: 'https://busy.example.org' });
+      const kp = (await sign('x')).kp;
+      for (let i = 0; i < LIMITS.confirmPerServer + 4; i++) {
+        const b = body(`u${i}@example.com`);
+        await relay.fetch(post('/v1/register', b, await headersFor(kp, b)), env, ctx());
+      }
+      expect(asked.length).toBe(LIMITS.confirmPerServer);
+    });
+
+    it('stores no token, email or server address in the clear', async () => {
+      await register('amy@example.com', SERVER, undefined, { confirm: false });
+      const token = tokenIn(asked[0]);
+      await answer(token, 'deny');
+      await register('ben@example.com', SERVER, undefined, { confirm: false }).catch(() => undefined);
+      const everything = JSON.stringify([...kv.data.entries()]).toLowerCase();
+      for (const secret of ['amy', 'ben@', 'example', token]) expect(everything).not.toContain(secret);
+    });
+
+    it('serves a page that does nothing until a button is pressed', async () => {
+      const res = await relay.fetch(new Request('https://relay.test/confirm'), env, ctx());
+      const html = await res.text();
+      expect(res.headers.get('referrer-policy')).toBe('no-referrer');
+      expect(html).toContain('location.hash');
+      expect(html).toContain("addEventListener('click'");
+    });
   });
 
   const deliver = async (kp: CryptoKeyPair, body: Record<string, unknown>) => {

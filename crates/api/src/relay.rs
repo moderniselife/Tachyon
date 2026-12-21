@@ -6,7 +6,8 @@
 //! of them again every day (so a relay that lost its data, or a server newly pointed at it, catches up), and
 //! removes them all when the setting is cleared or points elsewhere. Every call is signed with this
 //! server's own Ed25519 key (made on first use, kept in `relay_key`, shown nowhere) over `"<time ms>.<body>"`.
-//! The relay does the hashing and sealing; the server sends it the email and its own public address.
+//! The relay does the hashing and sealing; the server sends it the email, its own public address and its name.
+//! The relay then asks the email's owner to confirm the server, and forwards nothing for the email until they do.
 //!
 //! The relay passes a sign-in ask back as an ordinary `POST /auth/email/link`. The link is made here, but the
 //! relay sends the mail: the server hands the link back to the relay (`POST /v1/deliver`, signed with the same key,
@@ -93,8 +94,14 @@ async fn call(
     path: &str,
     email: &str,
     server: &str,
+    name: Option<&str>,
 ) -> Result<(), String> {
-    post(kp, relay, path, json!({ "email": email, "server": server })).await
+    let mut body = json!({ "email": email, "server": server });
+    if let Some(name) = name {
+        // shown to the email's owner when the relay asks them to confirm this server
+        body["name"] = json!(name);
+    }
+    post(kp, relay, path, body).await
 }
 
 /// One signed call to the relay.
@@ -131,13 +138,17 @@ async fn post(
 struct Setup {
     relay: String,
     server: String,
+    /// The server's name, as the person who gets the confirmation email sees it.
+    name: String,
 }
 
 async fn setup(st: &ApiState) -> Option<Setup> {
     let raw = crate::admin::setting(&st.catalog, "email_relay_url").await;
+    let name = crate::admin::setting(&st.catalog, "server_name").await;
     Some(Setup {
         relay: endpoint(raw.as_str().unwrap_or(""))?,
         server: server_address(st.public_url().await.as_deref())?,
+        name: name.as_str().unwrap_or("Tachyon").to_owned(),
     })
 }
 
@@ -169,7 +180,16 @@ pub fn registered(st: &ApiState, email: &str) {
     tokio::spawn(async move {
         let Some(s) = setup(&st).await else { return };
         let Ok(kp) = key(&st).await else { return };
-        if let Err(e) = call(&kp, &s.relay, "/v1/register", &email, &s.server).await {
+        if let Err(e) = call(
+            &kp,
+            &s.relay,
+            "/v1/register",
+            &email,
+            &s.server,
+            Some(&s.name),
+        )
+        .await
+        {
             tracing::warn!(error = %e, "registering an email with the sign-in relay failed; the daily run retries");
         }
     });
@@ -221,7 +241,7 @@ async fn flush_removals(st: &ApiState) -> Result<(), String> {
         .await
         .map_err(|e| e.to_string())?;
         if still == 0 {
-            call(&kp, &s.relay, "/v1/unregister", &email, &s.server).await?;
+            call(&kp, &s.relay, "/v1/unregister", &email, &s.server, None).await?;
         }
         sqlx::query("DELETE FROM relay_removals WHERE email = $1")
             .bind(&email)
@@ -255,7 +275,7 @@ pub async fn sync(st: &ApiState) -> Result<usize, String> {
             if let Some(server) = server_address(st.public_url().await.as_deref()) {
                 let kp = key(st).await?;
                 for e in &emails {
-                    call(&kp, old, "/v1/unregister", e, &server).await?;
+                    call(&kp, old, "/v1/unregister", e, &server, None).await?;
                 }
             }
             sqlx::query("UPDATE relay_key SET registered_url = NULL WHERE id")
@@ -271,7 +291,7 @@ pub async fn sync(st: &ApiState) -> Result<usize, String> {
     let kp = key(st).await?;
     flush_removals(st).await?;
     for e in &emails {
-        call(&kp, &s.relay, "/v1/register", e, &s.server).await?;
+        call(&kp, &s.relay, "/v1/register", e, &s.server, Some(&s.name)).await?;
     }
     sqlx::query("UPDATE relay_key SET registered_url = $1 WHERE id")
         .bind(&s.relay)

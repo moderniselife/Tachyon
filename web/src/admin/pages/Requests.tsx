@@ -5,6 +5,7 @@ import { requestParts, statusLabel, useMyRequests, type MediaRequest } from '../
 import { usePageTitle } from '../../lib/usePageTitle';
 import { errorMessage, useAct } from '../api';
 import { Async, Card, Field, PageHeader, Pill, Toggle } from '../ui';
+import PrivateTrackers, { type PrivateTracker } from './PrivateTrackers';
 import ReleasePicker from './ReleasePicker';
 
 interface Quality {
@@ -27,6 +28,8 @@ export interface RequestsConfig {
   indexer: { kind: string; url: string; hasKey: boolean };
   client: { kind: string; url: string; username: string; hasPassword: boolean; category: string };
   quality: Quality;
+  /** Missing from servers older than this page. */
+  trackers?: PrivateTracker[];
 }
 
 type TestResult = { ok: boolean; error?: string; version?: string; results?: number } | null;
@@ -80,6 +83,7 @@ export default function Requests() {
   const [ix, setIx] = useState({ kind: 'schrodrive', url: '', apiKey: '' });
   const [cl, setCl] = useState({ kind: 'schrodrive', url: '', username: '', password: '', category: '' });
   const [q, setQ] = useState({ resolution: '1080', maxMovieGb: '30', maxEpisodeGb: '6', exclude: '' });
+  const [trackers, setTrackers] = useState<PrivateTracker[]>([]);
   useEffect(() => {
     const d = cfg.data;
     if (!d) return;
@@ -94,6 +98,7 @@ export default function Requests() {
     setIx({ kind: d.indexer.kind || 'schrodrive', url: d.indexer.url, apiKey: '' });
     setCl({ kind: d.client.kind || 'schrodrive', url: d.client.url, username: d.client.username, password: '', category: d.client.category });
     setQ({ resolution: String(d.quality.resolution), maxMovieGb: String(d.quality.maxMovieGb), maxEpisodeGb: String(d.quality.maxEpisodeGb), exclude: d.quality.exclude.join(', ') });
+    setTrackers(d.trackers ?? []);
   }, [cfg.data]);
   const save = useAct((b: Record<string, unknown>) => api.put<RequestsConfig>('/admin/requests/config', b), [['admin', 'requests'], ['requests']], 'Requests settings saved.');
   const decide = useAct(({ id, action }: { id: string; action: 'approve' | 'decline' | 'retry' }) => api.post(`/admin/requests/${id}/${action}`, {}), [['requests']], 'Request updated.');
@@ -115,6 +120,7 @@ export default function Requests() {
       maxEpisodeGb: numberOr(q.maxEpisodeGb, 6),
       exclude: q.exclude.split(',').map((s) => s.trim()).filter(Boolean),
     },
+    trackers,
   });
   const native = mode === 'native';
   return (
@@ -180,6 +186,8 @@ export default function Requests() {
               <div className="ad-form-actions">
                 <TestButton label="Test indexer" body={() => ({ ...body(), target: 'indexer' })} describe={(r) => `Answered · ${r.results ?? 0} results for a test search`} />
               </div>
+              <h3 className="ad-subhead">Private trackers</h3>
+              <PrivateTrackers value={trackers} onChange={setTrackers} />
               <h3 className="ad-subhead">Download client</h3>
               <Field label="Kind" hint="qBittorrent’s API also works for rdt-client and Decypharr.">
                 <select className="ad-input" value={cl.kind} onChange={(e) => setCl({ ...cl, kind: e.target.value })}>

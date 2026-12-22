@@ -16,6 +16,18 @@ pub struct Release {
     /// A .torrent URL, for download clients that can fetch one.
     pub link: Option<String>,
     pub indexer: Option<String>,
+    /// The private tracker it is from (`trackers::Tracker::id`), which has to be asked for the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tracker: Option<String>,
+    /// Only for when nothing else fits: downloading it costs ratio and disk space.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub last: bool,
+    /// Downloading it doesn't count against the ratio.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub freeleech: bool,
+    /// What the tracker says it has to be seeded for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub need: Option<crate::trackers::Need>,
 }
 
 /// What a request wants from a release.
@@ -360,6 +372,13 @@ pub fn score(r: &Release, q: &Quality) -> i64 {
     if w.iter().any(|x| x == "proper" || x == "repack") {
         s += 5;
     }
+    if r.freeleech {
+        s += 10;
+    }
+    // Below anything else that fits, whatever it scores
+    if r.last {
+        s -= 10_000;
+    }
     // Remuxes and full discs are huge for little gain when streaming.
     if w.iter().any(|x| x == "remux" || x == "bdmv" || x == "iso") {
         s -= 25;
@@ -625,8 +644,7 @@ mod tests {
             size: (gb * 1e9) as u64,
             seeders,
             magnet: Some("magnet:?xt=urn:btih:x".into()),
-            link: None,
-            indexer: None,
+            ..Default::default()
         }
     }
     #[test]

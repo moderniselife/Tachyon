@@ -1274,7 +1274,22 @@ Requests for titles the library doesn't have. `mode` picks who does the work:
 | `GET /requests/{id}/releases?part=&q=` | For people who manage requests: what the indexer has for a native request that found nothing fitting, best first. `part` is `S01E02` or `S01` (shows); `q` searches other words. Each release has `title`, `size`, `seeders`, `indexer`, `fits` and, when it doesn't, `why`. |
 | `POST /requests/{id}/release` | Sends the release picked from that list (`{ part?, q?, title, indexer? }`) to the download client even if it doesn't fit the quality settings; the request then waits for it to arrive. `409` if it is no longer listed. |
 | `GET /admin/requests/config`, `PUT /admin/requests/config` | `{enabled, mode, url, hasKey, autoApprove, indexer: {kind, url, hasKey}, client: {kind, url, username, hasPassword, category}, quality: {resolution, maxMovieGb, maxEpisodeGb, exclude}}`. `PUT` takes any part, with secrets as `apiKey`, `indexer.apiKey`, `client.password` (write-only; empty clears, missing keeps). |
-| `POST /admin/requests/test` | `{target?: "indexer"\|"client", ...unsaved settings}`: tests Seerr (default), the indexer (`{ok, results}`) or the download client (`{ok, version}`), with `{ok: false, error}` on failure. |
+| `POST /admin/requests/test` | `{target?: "indexer"\|"client"\|"tracker", ...unsaved settings}`: tests Seerr (default), the indexer (`{ok, results}`) or the download client (`{ok, version}`), with `{ok: false, error}` on failure. |
+
+`trackers` in the config are private trackers, searched along with the indexer: `[{id, name, kind: "torznab"\|"unit3d"\|"gazelle", url, hasKey, enabled, always, ratio, hours, both, keepRatio}]`. `PUT` replaces the list; `apiKey` is only sent to set it, and has to be given again when the address moves to another host. Testing with `target: "tracker"` takes `tracker`, its place in the list. Their releases are handed over as `.torrent` files, never as links or magnets.
+
+### Downloads (SchroDrive's own torrents)
+
+Passed through from SchroDrive (0.16 or newer) when it is the download client.
+
+| Route | |
+|---|---|
+| `GET /admin/torrents` | `{configured, enabled, status, torrents, trackers}`. `need` is what a private torrent's tracker asks for (`{ratio, minutes, both}`), `needMet` whether that is done. |
+| `POST /admin/torrents` | `{magnet}` or `{torrent}` (a base64 `.torrent` file). |
+| `POST /admin/torrents/{hash}/pause\|resume` | |
+| `DELETE /admin/torrents/{hash}?files=&keepOwing=` | `files=true` deletes its files too. With `keepOwing=true` one that still owes its tracker seeding goes after that (`{removed: false}`). |
+| `PUT /admin/torrent-limits` | `{downKbps, upKbps}`, 0 for none, until SchroDrive restarts. |
+| `PUT /admin/torrent-trackers/{host}` | `{name, ratio, minutes, both, keepRatio, siteUp?, siteDown?}`: a tracker's rules, and your totals on its site in bytes. |
 
 ### Music requests
 

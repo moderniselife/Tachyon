@@ -1157,7 +1157,11 @@ pub fn pick<'a>(
             Some((r, format))
         })
         .collect();
-    ok.sort_by(|a, b| a.1.cmp(&b.1).then(b.0.seeders.cmp(&a.0.seeders)));
+    ok.sort_by(|a, b| {
+        (a.0.last.cmp(&b.0.last))
+            .then(a.1.cmp(&b.1))
+            .then(b.0.seeders.cmp(&a.0.seeders))
+    });
     ok.into_iter().next()
 }
 

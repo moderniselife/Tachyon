@@ -43,9 +43,16 @@ struct Settings {
     indexer: crate::fulfil::Indexer,
     client: crate::fulfil::Client,
     quality: crate::releases::Quality,
+    /// Private trackers, searched along with the indexer.
+    trackers: Vec<crate::trackers::Tracker>,
 }
 
 impl Settings {
+    /// Searching and sending both need the trackers; they are stored once.
+    fn share_trackers(&mut self) {
+        self.indexer.trackers = self.trackers.clone();
+        self.client.trackers = self.trackers.clone();
+    }
     fn native(&self) -> bool {
         self.mode == "native"
     }
@@ -56,8 +63,24 @@ async fn settings(pool: &PgPool) -> Result<Settings, ApiError> {
         .bind(KEY)
         .fetch_optional(pool)
         .await?;
-    Ok(v.and_then(|v| serde_json::from_value(v).ok())
-        .unwrap_or_default())
+    let mut s: Settings = v
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    s.share_trackers();
+    Ok(s)
+}
+
+/// Where SchroDrive is, when it is the download client or the indexer.
+pub(crate) async fn schrodrive_url(pool: &PgPool) -> Result<Option<String>, ApiError> {
+    let s = settings(pool).await?;
+    let found = [
+        (&s.client.kind, &s.client.url),
+        (&s.indexer.kind, &s.indexer.url),
+    ]
+    .into_iter()
+    .find(|(k, u)| *k == "schrodrive" && !u.is_empty())
+    .map(|(_, u)| u.trim_end_matches('/').to_string());
+    Ok(found)
 }
 
 /// The native indexer, download client and quality settings, when native fulfilment is set up
@@ -101,6 +124,7 @@ fn public(s: &Settings) -> Value {
         "indexer": { "kind": s.indexer.kind, "url": s.indexer.url, "hasKey": !s.indexer.api_key.is_empty() },
         "client": { "kind": s.client.kind, "url": s.client.url, "username": s.client.username, "hasPassword": !s.client.password.is_empty(), "category": s.client.category },
         "quality": s.quality,
+        "trackers": s.trackers.iter().map(|t| t.public()).collect::<Vec<_>>(),
     })
 }
 
@@ -1350,6 +1374,11 @@ fn merged(cur: &Settings, b: &Value) -> Result<Settings, ApiError> {
         }
         s.quality = q;
     }
+    if let Some(v) = b.get("trackers") {
+        s.trackers =
+            crate::trackers::merged(&s.trackers, v).map_err(|e| ApiError::bad_request(&e))?;
+    }
+    s.share_trackers();
     Ok(s)
 }
 
@@ -1381,6 +1410,22 @@ async fn admin_test(
                 Ok(n) => json!({ "ok": true, "results": n }),
                 Err(e) => json!({ "ok": false, "error": e }),
             }))
+        }
+        // `tracker` is its place in the list that was sent
+        Some("tracker") => {
+            let i = b.get("tracker").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let t = s
+                .trackers
+                .get(i)
+                .ok_or_else(|| ApiError::bad_request("no such tracker"))?;
+            let cat = if t.kind == "gazelle" { "3000" } else { "2000" };
+            let words = if t.kind == "gazelle" { "love" } else { "2024" };
+            return Ok(Json(
+                match crate::trackers::search(t, words, &[cat]).await {
+                    Ok(rs) => json!({ "ok": true, "results": rs.len() }),
+                    Err(e) => json!({ "ok": false, "error": e }),
+                },
+            ));
         }
         Some("client") => {
             return Ok(Json(match crate::fulfil::test_client(&s.client).await {

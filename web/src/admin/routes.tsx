@@ -18,6 +18,7 @@ const Review = lazy(() => import('./pages/Review'));
 const Languages = lazy(() => import('./pages/Languages'));
 const Copies = lazy(() => import('./pages/Copies'));
 const Duplicates = lazy(() => import('./pages/Duplicates'));
+const Downloads = lazy(() => import('./pages/Downloads'));
 const Requests = lazy(() => import('./pages/Requests'));
 const Notifications = lazy(() => import('./pages/Notifications'));
 const Automation = lazy(() => import('./pages/Automation'));
@@ -55,6 +56,7 @@ export default function AdminRoutes() {
         <Route path="languages" element={<Languages />} />
         <Route path="copies" element={<Copies />} />
         <Route path="duplicates" element={<Duplicates />} />
+        <Route path="downloads" element={<Downloads />} />
         <Route path="requests" element={<Requests />} />
         <Route path="notifications" element={<Notifications />} />
         <Route path="automation" element={<Automation />} />

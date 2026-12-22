@@ -68,10 +68,10 @@ namespace Tachyon.XboxNative.SignIn
                 };
                 var stack = new StackPanel { Spacing = 8 };
                 stack.Children.Add(avatar);
-                stack.Children.Add(new TextBlock { Text = p.Name, FontSize = 22, FontWeight = Windows.UI.Text.FontWeights.Medium, HorizontalAlignment = HorizontalAlignment.Center });
+                stack.Children.Add(new TextBlock { Text = p.Name, FontSize = 26, FontWeight = Windows.UI.Text.FontWeights.Medium, HorizontalAlignment = HorizontalAlignment.Center });
                 if (p.HasPin) stack.Children.Add(Small("PIN"));
                 if (p.IsDefault) stack.Children.Add(Small("Opens first"));
-                // the focus lift (1.08 and the white outline) comes with the card style
+                // the focus outline comes with the card style
                 var button = new Button { Content = stack, Padding = new Thickness(16), Style = (Style)Application.Current.Resources["CardButtonStyle"] };
                 button.Click += (s, e) => OnPick(profile);
                 ProfileRow.Children.Add(button);
@@ -84,7 +84,7 @@ namespace Tachyon.XboxNative.SignIn
                 Background = new SolidColorBrush(Color.FromArgb(13, 255, 255, 255)),
                 Child = new TextBlock { Text = "+", FontSize = 54, FontWeight = Windows.UI.Text.FontWeights.Light, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
             });
-            add.Children.Add(new TextBlock { Text = "Add profile", FontSize = 22, Opacity = 0.7, HorizontalAlignment = HorizontalAlignment.Center });
+            add.Children.Add(new TextBlock { Text = "Add profile", FontSize = 26, Opacity = 0.7, HorizontalAlignment = HorizontalAlignment.Center });
             var addButton = new Button { Content = add, Padding = new Thickness(16), Style = (Style)Application.Current.Resources["CardButtonStyle"] };
             addButton.Click += OnAddProfile;
             ProfileRow.Children.Add(addButton);
@@ -102,7 +102,7 @@ namespace Tachyon.XboxNative.SignIn
             foreach (var p in settings.Profiles)
             {
                 var target = p;
-                var b = new Button { Content = p.Name, FontSize = 20, MinHeight = 48, Padding = new Thickness(24, 0, 24, 0), Style = (Style)Application.Current.Resources["TButtonStyle"] };
+                var b = new Button { Content = p.Name, FontSize = 24, MinHeight = 64, Padding = new Thickness(24, 0, 24, 0), Style = (Style)Application.Current.Resources["TButtonStyle"] };
                 b.Click += async (s, e) =>
                 {
                     var edit = await RenameProfileDialog.AskAsync(target);
@@ -117,7 +117,7 @@ namespace Tachyon.XboxNative.SignIn
             PickerError.Visibility = message == null ? Visibility.Collapsed : Visibility.Visible;
         }
 
-        static TextBlock Small(string text) => new TextBlock { Text = text, FontSize = 14, Opacity = 0.55, HorizontalAlignment = HorizontalAlignment.Center };
+        static TextBlock Small(string text) => new TextBlock { Text = text, FontSize = 20, Opacity = 0.7, HorizontalAlignment = HorizontalAlignment.Center };
 
         Button DefaultButton(string label, bool selected, string id)
         {

@@ -16,7 +16,7 @@
                     <local:TProgressBar x:Name="Bar" VerticalAlignment="Bottom" Visibility="Collapsed" />
                 </Grid>
             </Button>
-            <!-- Search: the Play / Request chip, a button of its own (Down from the poster reaches it, Up goes back) -->
+            <!-- Search: the Play / Request chip, a button of its own for a mouse -->
             <Border x:Name="ChipHost" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8" Visibility="Collapsed" />
         </Grid>
         <StackPanel Spacing="2">

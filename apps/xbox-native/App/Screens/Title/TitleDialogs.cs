@@ -80,19 +80,20 @@ namespace Tachyon.XboxNative.Titles
 
         static UIElement Scroll(StackPanel list) => new ScrollViewer
         {
-            Content = list, MaxHeight = 640, Width = 720, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            Content = list, MaxHeight = 640, Width = 752, Padding = new Thickness(16), VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
             VerticalScrollMode = ScrollMode.Enabled, HorizontalScrollMode = ScrollMode.Disabled, IsTabStop = false,
         };
 
         /// <summary>The "More" menu. Returns the chosen key: version, shuffle, playlist, wrong:&lt;id&gt;|&lt;label&gt;, report; null when closed.</summary>
-        public static Task<string> MoreAsync(TitleDetail d, TitleVersion chosen, IList<KeyValuePair<string, string>> targets)
+        public static Task<string> MoreAsync(TitleDetail d, TitleVersion chosen, IList<KeyValuePair<string, string>> targets, bool? disliked = null)
         {
             return ChooseAsync<string>("More", pick =>
             {
-                var list = new StackPanel { Spacing = 16, Width = 720 };
+                var list = new StackPanel { Spacing = 16 };
                 if (chosen != null) list.Children.Add(Row("Version: " + chosen.Label, () => pick("version")));
                 if (d.Kind == "show") list.Children.Add(Row("Shuffle", () => pick("shuffle")));
                 list.Children.Add(Row("Add to playlist", () => pick("playlist")));
+                if (disliked != null) list.Children.Add(Row(disliked.Value ? "✓ Not for me (undo)" : "Not for me", () => pick("dislike"), disliked.Value));
                 if (d.Playable || d.Next != null)
                 {
                     var heading = Label("Wrong language");
@@ -109,12 +110,41 @@ namespace Tachyon.XboxNative.Titles
             });
         }
 
+        /// <summary>What can be done with one episode. Returns watched, love, rate or download; null when closed.</summary>
+        public static Task<string> EpisodeAsync(string heading, bool watched, bool loved, int stars, string download)
+        {
+            return ChooseAsync<string>(heading, pick =>
+            {
+                var list = new StackPanel { Spacing = 16 };
+                list.Children.Add(Row(watched ? "✓ Watched (undo)" : "Mark watched", () => pick("watched"), watched));
+                list.Children.Add(Row(loved ? "♥ Loved (undo)" : "♡ Love this", () => pick("love"), loved));
+                list.Children.Add(Row(stars > 0 ? "Your rating: " + new string('★', stars) : "☆ Rate", () => pick("rate"), stars > 0));
+                list.Children.Add(Row(download, () => pick("download")));
+                return Scroll(list);
+            });
+        }
+
+        /// <summary>One of a short list (a filter, a sort). Returns the picked key; null when closed.</summary>
+        public static Task<string> PickAsync(string title, IEnumerable<KeyValuePair<string, string>> options, string selected)
+        {
+            return ChooseAsync<string>(title, pick =>
+            {
+                var list = new StackPanel { Spacing = 16 };
+                foreach (var o in options)
+                {
+                    var key = o.Key;
+                    list.Children.Add(Row((key == selected ? "✓ " : "") + o.Value, () => pick(key), key == selected));
+                }
+                return Scroll(list);
+            });
+        }
+
         /// <summary>The versions of a movie or episode, grouped by edition. Returns the picked file id.</summary>
         public static Task<string> VersionAsync(IList<TitleVersion> versions, string selectedFileId)
         {
             return ChooseAsync<string>("Version", pick =>
             {
-                var list = new StackPanel { Spacing = 12, Width = 720 };
+                var list = new StackPanel { Spacing = 16 };
                 var groups = TitleLogic.GroupByEdition(versions);
                 foreach (var g in groups)
                 {

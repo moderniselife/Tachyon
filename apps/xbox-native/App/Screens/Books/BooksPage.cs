@@ -32,7 +32,7 @@ namespace Tachyon.XboxNative.BookScreens
             {
                 Text = "Books", Style = RequestUi.Res<Style>("PageTitleStyle"), Foreground = RequestUi.Res<Brush>("InkBrush"), Margin = new Thickness(0, 0, 0, 12),
             });
-            header.Children.Add(Chips.Scroller(chipRow));
+            header.Children.Add(Chips.Scroller(chipRow, 96, 96));
             Content = grid;
         }
 

@@ -14,8 +14,8 @@ using Windows.UI.Xaml.Navigation;
 namespace Tachyon.XboxNative.Home
 {
     /// <summary>
-    /// Home, ported from Android's HomeScreen.kt (TV): the billboard with Play and More info and the chips (Shows, Movies,
-    /// Categories), then the rows in the server's order with one Top 10, the mood tiles and the weekend band where the
+    /// Home, ported from Android's HomeScreen.kt (TV): the billboard with Play, More info and Categories (Shows and Movies are in the
+    /// top bar), then the rows in the server's order with one Top 10, the mood tiles and the weekend band where the
     /// server puts them. Cards report what they showed (impressions). Kept alive when you open a title, so Back returns
     /// to where you were; it refreshes quietly each time it comes back.
     /// </summary>
@@ -28,7 +28,6 @@ namespace Tachyon.XboxNative.Home
         readonly HomeVm vm = new HomeVm(AppSession.Api);
         string rendered;
         bool focusedOnce;
-        ContentPresenter chipsHost;
 
         public HomePage()
         {
@@ -48,7 +47,6 @@ namespace Tachyon.XboxNative.Home
             // the view model works off the UI thread
             var _ = Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
             {
-                if (e.PropertyName == nameof(HomeVm.Libraries)) { UpdateChips(); return; }
                 UpdateState();
             });
         }
@@ -83,7 +81,6 @@ namespace Tachyon.XboxNative.Home
         void Build(HomeData data)
         {
             Blocks.Children.Clear();
-            chipsHost = null;
             var hero = data.Hero;
             Button firstFocus = null;
             ShellPage_SetAmbient(hero?.Art);
@@ -97,8 +94,12 @@ namespace Tachyon.XboxNative.Home
             }
             else
             {
-                Blocks.Children.Add(new Border { Height = 8 });
-                Blocks.Children.Add(Chips(new Thickness(Gutter, 0, Gutter, 0), HorizontalAlignment.Left));
+                // under the bar, which Home runs up behind
+                var categories = CategoriesButton();
+                categories.Margin = new Thickness(Gutter, 152, Gutter, 0);
+                categories.HorizontalAlignment = HorizontalAlignment.Left;
+                Blocks.Children.Add(categories);
+                firstFocus = categories;
             }
 
             var plan = HomeLayout.Plan(data);
@@ -158,34 +159,28 @@ namespace Tachyon.XboxNative.Home
         FrameworkElement Billboard(Hero hero, out Button playButton)
         {
             var screen = Window.Current.Bounds.Height;
-            var height = Math.Max(600, screen * 0.62);
-            var ground = Windows.UI.Color.FromArgb(255, 0x0B, 0x0C, 0x10);
+            var height = Math.Max(720, screen * 0.74);
 
             var root = new Grid { Height = height };
+            CalmScrollView.SetWhole(root, true);   // back up on Play, all of the billboard shows
 
-            // the art fades into the page's own wash below it, with a scrim behind the text
-            var art = new ArtBox { ImageUrl = HomeNav.Backdrop(hero.Art), Bg = hero.Art?.Bg, Title = "", DecodeWidth = 1920, IsHitTestVisible = false };
+            // the art fades into the page's own wash below it, darker behind the words
+            var art = new FadingArt();
+            art.SetArt(HomeNav.Backdrop(hero.Art));
             root.Children.Add(art);
-            var side = new LinearGradientBrush { StartPoint = new Windows.Foundation.Point(0, 0), EndPoint = new Windows.Foundation.Point(0.94, 0) };
-            side.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0xC7, ground.R, ground.G, ground.B), Offset = 0 });
-            side.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0, ground.R, ground.G, ground.B), Offset = 1 });
-            root.Children.Add(new Border { Background = side, IsHitTestVisible = false });
-            var down = new LinearGradientBrush { StartPoint = new Windows.Foundation.Point(0, 0), EndPoint = new Windows.Foundation.Point(0, 1) };
-            down.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0, ground.R, ground.G, ground.B), Offset = 0.45 });
-            down.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0x99, ground.R, ground.G, ground.B), Offset = 0.8 });
-            down.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0xEB, ground.R, ground.G, ground.B), Offset = 1 });
-            root.Children.Add(new Border { Background = down, IsHitTestVisible = false });
 
             var column = new StackPanel
             {
                 Spacing = 20, VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Left,
                 Margin = new Thickness(Gutter, 0, 0, 144 - 0), MaxWidth = 1150,
             };
+            // a long name gets two smaller lines instead of pushing the top one off the screen
+            var longTitle = (hero.Title ?? "").Length > 20;
             var badge = (HomeBadge(hero.Badge));
             if (badge != null) column.Children.Add(badge);
             column.Children.Add(new TextBlock
             {
-                Text = hero.Title, Style = (Style)Application.Current.Resources["HeroTitleStyle"], FontSize = 112, LineHeight = 116,
+                Text = hero.Title, Style = (Style)Application.Current.Resources["HeroTitleStyle"], FontSize = longTitle ? 76 : 104, LineHeight = longTitle ? 82 : 108,
                 Foreground = (Brush)Application.Current.Resources["InkBrush"], MaxLines = 2, TextWrapping = TextWrapping.WrapWholeWords, TextTrimming = TextTrimming.CharacterEllipsis,
             });
             var meta = HomeLayout.MetaLine(hero);
@@ -194,11 +189,11 @@ namespace Tachyon.XboxNative.Home
             if (!string.IsNullOrWhiteSpace(hero.Overview))
                 column.Children.Add(new TextBlock
                 {
-                    Text = hero.Overview, FontSize = 30, LineHeight = 42, MaxLines = 3, TextWrapping = TextWrapping.WrapWholeWords,
+                    Text = hero.Overview, FontSize = 28, LineHeight = 38, MaxLines = longTitle ? 2 : 3, TextWrapping = TextWrapping.WrapWholeWords,
                     TextTrimming = TextTrimming.CharacterEllipsis, Foreground = (Brush)Application.Current.Resources["Ink2Brush"],
                 });
 
-            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 24, Margin = new Thickness(0, 12, 0, 0) };
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 24, Margin = new Thickness(0, 8, 0, 0) };
             var play = new Button { Style = (Style)Application.Current.Resources["PrimaryButtonStyle"], Content = HomeLayout.ResumeLine(hero) };
             var target = HomeLayout.PlayTarget(hero);
             play.Click += (s, e) => { if (target != null) HomeNav.Play(target); else HomeNav.OpenTitle(hero.Id); };
@@ -206,13 +201,9 @@ namespace Tachyon.XboxNative.Home
             more.Click += (s, e) => HomeNav.OpenTitle(hero.Id);
             buttons.Children.Add(play);
             buttons.Children.Add(more);
+            buttons.Children.Add(CategoriesButton());
             column.Children.Add(buttons);
             root.Children.Add(column);
-
-            // the chips sit top right, over the art
-            chipsHost = new ContentPresenter { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 48, Gutter, 0) };
-            chipsHost.Content = ChipRow();
-            root.Children.Add(chipsHost);
 
             playButton = play;
             return root;
@@ -232,39 +223,15 @@ namespace Tachyon.XboxNative.Home
             };
         }
 
-        // ---- the chips: Shows, Movies, Categories (a TV leaves out All: Home is where it is) ----
-
-        FrameworkElement Chips(Thickness margin, HorizontalAlignment align)
-        {
-            chipsHost = new ContentPresenter { Margin = margin, HorizontalAlignment = align, Content = ChipRow() };
-            return chipsHost;
-        }
-
-        void UpdateChips()
-        {
-            if (chipsHost != null) chipsHost.Content = ChipRow();
-        }
-
-        FrameworkElement ChipRow()
-        {
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
-            var shows = vm.ShowsLibrary;
-            var movies = vm.MoviesLibrary;
-            if (shows != null) row.Children.Add(Chip("Shows", false, () => HomeNav.OpenLibrary(shows.Id)));
-            if (movies != null) row.Children.Add(Chip("Movies", false, () => HomeNav.OpenLibrary(movies.Id)));
-            row.Children.Add(Chip("Categories", true, OpenCategories));
-            return new GlassPanel { CornerRadius = new CornerRadius(40), Padding = new Thickness(8), Content = row };
-        }
-
-        static ToggleButton Chip(string label, bool chevron, Action click)
+        Button CategoriesButton()
         {
             var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            content.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
-            if (chevron) content.Children.Add(new TIcon { Glyph = "Down", Size = 26, VerticalAlignment = VerticalAlignment.Center });
-            var chip = new ToggleButton { Style = (Style)Application.Current.Resources["ChipStyle"], Content = content, IsChecked = false };
-            Windows.UI.Xaml.Automation.AutomationProperties.SetName(chip, label);
-            chip.Click += (s, e) => { chip.IsChecked = false; click(); };
-            return chip;
+            content.Children.Add(new TextBlock { Text = "Categories", VerticalAlignment = VerticalAlignment.Center });
+            content.Children.Add(new TIcon { Glyph = "Down", Size = 26, VerticalAlignment = VerticalAlignment.Center });
+            var b = new Button { Style = (Style)Application.Current.Resources["TButtonStyle"], Content = content };
+            Windows.UI.Xaml.Automation.AutomationProperties.SetName(b, "Categories");
+            b.Click += (s, e) => OpenCategories();
+            return b;
         }
 
         async void OpenCategories()

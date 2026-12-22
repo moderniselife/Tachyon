@@ -72,7 +72,7 @@
 
         <ListView x:Name="RowList" Grid.Row="1" SelectionMode="None" IsItemClickEnabled="False" IsTabStop="False"
                   ItemContainerStyle="{StaticResource BareListItemStyle}" ItemTemplate="{StaticResource RowTemplate}"
-                  ContainerContentChanging="OnContainerContentChanging" Padding="96,0,0,120">
+                  ContainerContentChanging="OnContainerContentChanging" Padding="96,12,0,120">
             <ListView.Footer>
                 <StackPanel Margin="0,0,96,0" MinHeight="120" Spacing="16">
                     <Grid x:Name="Busy" Height="120" Visibility="Collapsed"><design:Spinner /></Grid>

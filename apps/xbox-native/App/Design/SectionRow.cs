@@ -6,7 +6,8 @@ namespace Tachyon.XboxNative.Design
 {
     /// <summary>
     /// A titled row (Section in Components.kt). The row's title is its "See all": give it a
-    /// TitleClicked handler and the title becomes a focusable button with a small chevron. Put the
+    /// TitleClicked handler and the title becomes a button with a small chevron, for a mouse. The D-pad passes it by (a stop
+    /// between every two rows doubles the presses down a page); rows end in a "See all" card for that. Put the
     /// cards in a horizontal ScrollViewer (RowScrollerStyle) holding a StackPanel (RowStackStyle).
     /// </summary>
     public sealed class SectionRow : ContentControl
@@ -23,6 +24,7 @@ namespace Tachyon.XboxNative.Design
         public SectionRow()
         {
             Style = Ui.Resource<Style>("SectionRowStyle");
+            CalmScrollView.SetWhole(this, true);
         }
 
         protected override void OnApplyTemplate()

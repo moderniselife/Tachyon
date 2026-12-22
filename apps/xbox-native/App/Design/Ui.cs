@@ -33,6 +33,28 @@ namespace Tachyon.XboxNative.Design
         public static CubicBezierEasingFunction Ease(Compositor c) =>
             c.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.8f), new Vector2(0.2f, 1f));
 
+        /// <summary>The controller's Menu button, a right click or Shift+F10 on an element (or anything in it).</summary>
+        public static void OnMenu(UIElement el, Action open) => el.ContextRequested += (s, e) => { e.Handled = true; open(); };
+
+        /// <summary>
+        /// Calls <paramref name="handler"/> when something inside a scroller asks to be scrolled to. It listens on the scroller's content:
+        /// the scroller's own inner part answers the request before it reaches the ScrollViewer itself, so a handler there never ran.
+        /// </summary>
+        public static void OnBringIntoView(Windows.UI.Xaml.Controls.ScrollViewer sv, Action<Windows.UI.Xaml.Controls.ScrollViewer, BringIntoViewRequestedEventArgs> handler)
+        {
+            UIElement listening = null;
+            Windows.Foundation.TypedEventHandler<UIElement, BringIntoViewRequestedEventArgs> on = (s, e) => handler(sv, e);
+            void Listen()
+            {
+                if (ReferenceEquals(listening, sv.Content)) return;
+                if (listening != null) listening.BringIntoViewRequested -= on;
+                listening = sv.Content as UIElement;
+                if (listening != null) listening.BringIntoViewRequested += on;
+            }
+            sv.RegisterPropertyChangedCallback(Windows.UI.Xaml.Controls.ContentControl.ContentProperty, (s, p) => Listen());
+            Listen();
+        }
+
         /// <summary>Fades an element's composition opacity (160 ms, the design's ease-out).</summary>
         public static void Fade(UIElement el, float to, int ms = 160)
         {

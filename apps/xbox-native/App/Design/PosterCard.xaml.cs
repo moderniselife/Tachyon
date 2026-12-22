@@ -63,6 +63,7 @@ namespace Tachyon.XboxNative.Design
         {
             InitializeComponent();
             RoundedClip.Apply(Face, 14);
+            Hit.ContextRequested += (s, e) => { if (chipButton == null || Busy) return; e.Handled = true; ChipClick?.Invoke(this, new RoutedEventArgs()); };
             Refresh();
         }
 
@@ -98,16 +99,13 @@ namespace Tachyon.XboxNative.Design
             if (pillView != null) { Face.Children.Remove(pillView); pillView = null; }
             if (chipButton != null) { chipButton.Click -= OnChip; chipButton = null; ChipHost.Child = null; }
             ChipHost.Visibility = Visibility.Collapsed;
-            Hit.XYFocusDown = null;
             if (!string.IsNullOrEmpty(Pill))
             {
                 if (Interactive && (Pill == "play" || Pill == "request"))
                 {
-                    // the chip is its own focus target: Down from the poster reaches it, Up goes back
-                    chipButton = new Button { Style = Application.Current.Resources["CardButtonStyle"] as Style, Content = SearchPill.Make(Pill, true, Busy), IsEnabled = !Busy };
+                    // for a mouse. The D-pad goes from poster to poster (the title's page has the same button); Menu on the poster presses it.
+                    chipButton = new Button { Style = Application.Current.Resources["CardButtonStyle"] as Style, Content = SearchPill.Make(Pill, true, Busy), IsEnabled = !Busy, IsTabStop = false };
                     chipButton.Click += OnChip;
-                    chipButton.XYFocusUp = Hit;
-                    Hit.XYFocusDown = chipButton;
                     AutomationProperties.SetName(chipButton, string.IsNullOrEmpty(ChipLabel) ? (Pill == "play" ? "Play " : "Request ") + Title : ChipLabel);
                     ChipHost.Child = chipButton;
                     ChipHost.Visibility = Visibility.Visible;

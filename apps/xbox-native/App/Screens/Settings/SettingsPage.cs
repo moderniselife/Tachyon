@@ -372,11 +372,7 @@ namespace Tachyon.XboxNative.SettingsScreens
         }
 
         static FrameworkElement Scroller(StackPanel row)
-        {
-            var s = Chips.Scroller(row);
-            s.Margin = new Thickness(RequestUi.Gutter, 0, RequestUi.Gutter, 0);
-            return s;
-        }
+            => Chips.Scroller(row);
 
         Button Button(string key, string label, Action click, bool primary)
         {

@@ -127,6 +127,9 @@ namespace Tachyon.XboxNative.SearchScreens
             }
             Chips.Select(kindRow, vm.ShownKind);
             KindChips.Visibility = kinds.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+            // Categories follows on the same line, or starts it when there is only one kind
+            kindRow.Padding = new Thickness(96, 12, 12, 12);
+            categoryRow.Padding = new Thickness(kinds.Count > 1 ? 12 : 96, 12, 96, 12);
         }
 
         // Categories: a button that opens the same sheet as Home's, and what is picked as chips that take it off.
@@ -395,7 +398,7 @@ namespace Tachyon.XboxNative.SearchScreens
         UIElement PickCard(DiscoverPick p)
         {
             var host = new Grid { Height = 420, Margin = new Thickness(96, 0, 96, 0) };
-            var art = new ArtBox { ImageUrl = CardItem.Media(p.Art?.Backdrop ?? p.Art?.Thumb, 1280), Bg = p.Art?.Bg, Title = "", Shade = true, DecodeWidth = 1280 };
+            var art = new ArtBox { ImageUrl = CardItem.Media(p.Art?.Backdrop ?? p.Art?.Thumb, 1920), Bg = p.Art?.Bg, Title = "", Shade = true, DecodeWidth = 1920 };
             host.Children.Add(art);
             RoundedClip.Apply(host, 24);
             // the picture fades to night on the left, where the words are
@@ -414,13 +417,13 @@ namespace Tachyon.XboxNative.SearchScreens
                 },
                 IsHitTestVisible = false,
             });
-            var text = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(48), Spacing = 10, MaxWidth = 900 };
+            var text = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(48), Spacing = 10 };
             text.Children.Add(new TextBlock { Text = "Tonight's pick", Style = Res<Style>("MetaStyle"), FontWeight = Windows.UI.Text.FontWeights.SemiBold });
-            text.Children.Add(new TextBlock { Text = p.Title, Style = Res<Style>("PageTitleStyle"), Foreground = Res<Brush>("InkBrush"), MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.Wrap });
+            text.Children.Add(new TextBlock { Text = p.Title, Style = Res<Style>("PageTitleStyle"), Foreground = Res<Brush>("InkBrush"), MaxWidth = 900, HorizontalAlignment = HorizontalAlignment.Left, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.Wrap });
             var why = string.Join(" · ", new[] { p.Reason, p.Meta }.Where(x => !string.IsNullOrWhiteSpace(x)));
             if (why.Length > 0) text.Children.Add(new TextBlock { Text = why, Style = Res<Style>("MetaStyle"), TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap });
             if (!string.IsNullOrWhiteSpace(p.Overview))
-                text.Children.Add(new TextBlock { Text = p.Overview, Style = Res<Style>("MetaStyle"), MaxLines = 2, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis });
+                text.Children.Add(new TextBlock { Text = p.Overview, Style = Res<Style>("MetaStyle"), MaxWidth = 900, HorizontalAlignment = HorizontalAlignment.Left, MaxLines = 2, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis });
 
             pickButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Margin = new Thickness(0, 8, 0, 0) };
             if (p.Playable)

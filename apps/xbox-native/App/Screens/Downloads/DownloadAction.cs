@@ -20,48 +20,43 @@ namespace Tachyon.XboxNative.DownloadScreens
     {
         /// <summary>The round icon button of the title page's row.</summary>
         public static Button Icon(string titleId, string key, long? durationMs, long? originalBytes, string fileId) =>
-            Make(titleId, key, false, durationMs, originalBytes, fileId);
+            Make(titleId, key, durationMs, originalBytes, fileId);
 
-        /// <summary>The small pill of an episode's row.</summary>
-        public static Button Pill(string titleId, string key, long? durationMs, long? originalBytes, string fileId) =>
-            Make(titleId, key, true, durationMs, originalBytes, fileId);
-
-        static Button Make(string titleId, string key, bool pill, long? durationMs, long? originalBytes, string fileId)
+        static Button Make(string titleId, string key, long? durationMs, long? originalBytes, string fileId)
         {
-            var b = new Button { Style = RequestUi.Res<Style>(pill ? "TButtonStyle" : "IconButtonStyle"), Tag = key };
-            if (pill) { b.FontSize = 24; b.MinHeight = 52; b.Padding = new Thickness(24, 0, 24, 0); }
+            var b = new Button { Style = RequestUi.Res<Style>("IconButtonStyle"), Tag = key };
             var store = OfflineHost.Controller.Store;
-            Action refresh = () => Apply(b, pill, store.ForTitle(titleId));
+            Action refresh = () => Apply(b, store.ForTitle(titleId));
             Action changed = () => { var _ = b.Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () => refresh()); };
             b.Loaded += (s, e) => { store.Changed -= changed; store.Changed += changed; refresh(); };
             b.Unloaded += (s, e) => store.Changed -= changed;
             refresh();
-            b.Click += async (s, e) =>
-            {
-                if (store.ForTitle(titleId) != null) { ShellPage.Current.Go(RouteTable.Downloads); return; }
-                var quality = await DownloadDialog.PickAsync(durationMs, originalBytes);
-                if (quality == null) return;
-                var problem = await OfflineHost.Controller.RequestAsync(titleId, quality, fileId, durationMs, null, originalBytes);
-                if (problem != null) await TDialog.ConfirmAsync("Couldn't start the download", problem, "OK", "Close");
-            };
+            b.Click += async (s, e) => await PressAsync(titleId, durationMs, originalBytes, fileId);
             return b;
         }
 
-        static void Apply(Button b, bool pill, OfflineItem item)
+        /// <summary>What the button would do: asks for a quality and starts, or opens Downloads when it is there already.</summary>
+        public static async Task PressAsync(string titleId, long? durationMs, long? originalBytes, string fileId)
         {
-            var label = item == null ? "Download" : item.Done ? "Downloaded" : DownloadLogic.Status(item);
+            if (OfflineHost.Controller.Store.ForTitle(titleId) != null) { ShellPage.Current.Go(RouteTable.Downloads); return; }
+            var quality = await DownloadDialog.PickAsync(durationMs, originalBytes);
+            if (quality == null) return;
+            var problem = await OfflineHost.Controller.RequestAsync(titleId, quality, fileId, durationMs, null, originalBytes);
+            if (problem != null) await TDialog.ConfirmAsync("Couldn't start the download", problem, "OK", "Close");
+        }
+
+        /// <summary>"Download", how far it is, or "Downloaded" (an episode's menu).</summary>
+        public static string Label(string titleId) => Label(OfflineHost.Controller.Store.ForTitle(titleId));
+
+        static string Label(OfflineItem item) => item == null ? "Download" : item.Done ? "Downloaded" : DownloadLogic.Status(item);
+
+        static void Apply(Button b, OfflineItem item)
+        {
+            var label = Label(item);
             var accent = item != null ? RequestUi.Res<Brush>("AccentBrush") : RequestUi.Res<Brush>("InkBrush");
-            if (pill)
-            {
-                b.Content = label;
-                b.Foreground = item != null ? accent : RequestUi.Res<Brush>("Ink2Brush");
-            }
-            else
-            {
-                b.Content = new TIcon { Glyph = item != null && item.Done ? "Check" : "Download", Size = 30 };
-                b.Foreground = accent;
-                Windows.UI.Xaml.Automation.AutomationProperties.SetName(b, label);
-            }
+            b.Content = new TIcon { Glyph = item != null && item.Done ? "Check" : "Download", Size = 30 };
+            b.Foreground = accent;
+            Windows.UI.Xaml.Automation.AutomationProperties.SetName(b, label);
         }
     }
 

@@ -153,6 +153,18 @@ namespace Tachyon.Core
             return string.Join(" · ", parts);
         }
 
+        /// <summary>The line under an episode with what this profile did to it: "✓ Watched · ♥ · ★★★★ · 50m · Ready".</summary>
+        public static string EpisodeState(TitleCard ep, bool loved, int stars)
+        {
+            var parts = new List<string>();
+            if (ep.Watched) parts.Add("✓ Watched");
+            if (loved) parts.Add("♥");
+            if (stars > 0) parts.Add("You: " + new string('★', stars));
+            var line = EpisodeSubline(ep);
+            if (line.Length > 0) parts.Add(line);
+            return string.Join(" · ", parts);
+        }
+
         /// <summary>The episode's heading: "S02 E05  Title".</summary>
         public static string EpisodeHeading(TitleCard ep) =>
             string.Join("  ", new[] { ep.Code, ep.Title }.Where(s => !string.IsNullOrEmpty(s)));

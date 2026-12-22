@@ -39,6 +39,7 @@ namespace Tachyon.Core.Tests.Title
             Assert.Equal("S01 E03  The You You Are", TitleLogic.EpisodeHeading(eps[1]));
             Assert.Equal("50m · ★ 8.5 · Ready · 40 min left", TitleLogic.EpisodeSubline(eps[1]));
             Assert.Equal("50m", TitleLogic.EpisodeSubline(eps[0]));
+            Assert.Equal((eps[0].Watched ? "✓ Watched · " : "") + "♥ · You: ★★★ · 50m", TitleLogic.EpisodeState(eps[0], true, 3));
             Assert.Empty(await api.TitleChildrenAsync("s2"));
         }
 

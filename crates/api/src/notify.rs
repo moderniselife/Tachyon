@@ -50,12 +50,25 @@ pub const PLAY_KINDS: [(&str, &str); 4] = [
     ("play.stop", "Playback stopped"),
 ];
 
+/// Steps a request goes through after it is approved. They only reach Discord and the webhook (never
+/// the bell or email, which would be noise for the requester), and only when the admin lists them
+/// in a channel's types: an empty list means "every request event" and never these.
+pub const PROGRESS_KINDS: [(&str, &str); 2] = [
+    ("request_searching", "A request is being searched for"),
+    ("request_downloading", "A request was sent to download"),
+];
+
 fn is_play(kind: &str) -> bool {
     PLAY_KINDS.iter().any(|x| x.0 == kind)
 }
 
+/// Events a channel only gets when its types list them by name.
+fn opt_in(kind: &str) -> bool {
+    is_play(kind) || PROGRESS_KINDS.iter().any(|x| x.0 == kind)
+}
+
 pub fn known_kind(k: &str) -> bool {
-    KINDS.iter().any(|x| x.0 == k) || is_play(k)
+    KINDS.iter().any(|x| x.0 == k) || opt_in(k)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -146,7 +159,7 @@ fn public(c: &Config) -> Value {
         "smtp": { "enabled": c.smtp.enabled, "host": c.smtp.host, "port": c.smtp.port, "user": c.smtp.user, "hasPassword": !c.smtp.password.is_empty(), "from": c.smtp.from, "security": c.smtp.security },
         "discord": { "enabled": c.discord.enabled, "hasUrl": !c.discord.url.is_empty(), "username": c.discord.username, "types": c.discord.types },
         "webhook": { "enabled": c.webhook.enabled, "url": c.webhook.url, "hasAuthHeader": !c.webhook.auth_header.is_empty(), "template": if c.webhook.template.is_empty() { DEFAULT_TEMPLATE } else { &c.webhook.template }, "types": c.webhook.types },
-        "kinds": KINDS.iter().map(|k| json!({ "kind": k.0, "label": k.1, "audience": k.2 })).chain(PLAY_KINDS.iter().map(|k| json!({ "kind": k.0, "label": k.1, "audience": "automation" }))).collect::<Vec<_>>(),
+        "kinds": KINDS.iter().map(|k| json!({ "kind": k.0, "label": k.1, "audience": k.2 })).chain(PROGRESS_KINDS.iter().map(|k| json!({ "kind": k.0, "label": k.1, "audience": "admin" }))).chain(PLAY_KINDS.iter().map(|k| json!({ "kind": k.0, "label": k.1, "audience": "automation" }))).collect::<Vec<_>>(),
     })
 }
 
@@ -362,6 +375,7 @@ pub fn label(kind: &str) -> &'static str {
     KINDS
         .iter()
         .map(|k| (k.0, k.1))
+        .chain(PROGRESS_KINDS)
         .chain(PLAY_KINDS)
         .find(|k| k.0 == kind)
         .map(|k| k.1)
@@ -653,7 +667,7 @@ fn http() -> reqwest::Client {
 }
 
 fn wants_type(list: &[String], kind: &str) -> bool {
-    if is_play(kind) {
+    if opt_in(kind) {
         return list.iter().any(|k| k == kind);
     }
     list.is_empty() || list.iter().any(|k| k == kind)
@@ -725,13 +739,40 @@ pub async fn emit_play(pool: &PgPool, kind: &str, session: &Value) {
     }
 }
 
+/// The Discord card: the admin-facing sentence (`channel_message`, which says who asked) when the
+/// event has one, and who asked and what kind of thing it is as fields.
+fn discord_embed(ev: &Event, color: u32) -> Value {
+    let description = ev
+        .vars
+        .get("channel_message")
+        .filter(|m| !m.is_empty())
+        .unwrap_or(&ev.message);
+    let mut embed = json!({ "title": ev.subject, "description": description, "color": color, "footer": { "text": label(&ev.kind) } });
+    let mut fields = Vec::new();
+    if let Some(w) = ev
+        .vars
+        .get("requestedBy_username")
+        .filter(|w| !w.is_empty())
+    {
+        fields.push(json!({ "name": "Requested by", "value": w, "inline": true }));
+    }
+    if let Some(t) = ev.vars.get("media_type").filter(|t| !t.is_empty()) {
+        fields.push(json!({ "name": "Type", "value": t, "inline": true }));
+    }
+    if !fields.is_empty() {
+        embed["fields"] = json!(fields);
+    }
+    embed
+}
+
 pub async fn send_discord(c: &Config, ev: &Event) -> Result<(), String> {
     let color = match ev.kind.as_str() {
         "request_approved" | "request_available" | "issue_resolved" => 0x4ADE80,
+        "request_searching" | "request_downloading" => 0xFFB84D,
         "request_declined" | "request_failed" | "issue_created" => 0xFF453A,
         _ => 0x8AA9FF,
     };
-    let mut embed = json!({ "title": ev.subject, "description": ev.message, "color": color, "footer": { "text": label(&ev.kind) } });
+    let mut embed = discord_embed(ev, color);
     if let Some(l) = ev.abs_link(c).filter(|l| l.starts_with("http")) {
         embed["url"] = json!(l);
     }
@@ -1177,5 +1218,32 @@ mod tests {
         assert_eq!(body["session"]["title"], "Pilot");
         let out = render_template(r#"{"s":"{{play_state}}","t":"{{play_title}}"}"#, &ev.vars);
         assert_eq!(out, r#"{"s":"paused","t":"Pilot"}"#);
+    }
+
+    #[test]
+    fn request_steps_are_opt_in_and_the_card_names_who_asked() {
+        let none: Vec<String> = vec![];
+        assert!(!wants_type(&none, "request_searching"));
+        assert!(!wants_type(&none, "request_downloading"));
+        let on = vec!["request_downloading".to_string()];
+        assert!(wants_type(&on, "request_downloading") && !wants_type(&on, "request_searching"));
+        assert!(known_kind("request_searching") && !known_kind("request_bogus"));
+        let c = merged(
+            &Config::default(),
+            &json!({"discord": {"url": "https://d/x", "enabled": true, "types": ["request_searching"]}}),
+        )
+        .unwrap();
+        assert!(public(&c).to_string().contains("request_downloading"));
+        let mut ev = sample_event();
+        ev.vars
+            .insert("channel_message".into(), "Ann asked for Dune.".into());
+        let e = discord_embed(&ev, 1);
+        assert_eq!(e["description"], "Ann asked for Dune.");
+        assert_eq!(e["fields"][0]["name"], "Requested by");
+        assert_eq!(e["fields"][0]["value"], "joe");
+        assert_eq!(
+            label("request_searching"),
+            "A request is being searched for"
+        );
     }
 }

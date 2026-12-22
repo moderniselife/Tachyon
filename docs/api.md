@@ -1498,6 +1498,15 @@ your own the body is `{"event", "at", "session"}` as above; a template can use `
 `{{play_season}}`, `{{play_episode}}`, `{{play_positionMs}}`, `{{play_reason}}` and the other
 `play_` fields.
 
+Request events go to the Discord channel and the webhook too (Admin, Notifications), for films,
+shows, music and books: `request_pending` (asked, waiting), `request_approved` (also sent for a
+request approved on the spot), `request_declined`, `request_available` (downloaded and in the
+library), `request_failed`, and two progress steps that are off unless ticked, like playback:
+`request_searching` and `request_downloading` (sent to the download client). Each is sent once
+per step, not on retries. The Discord card and the template variables name who asked
+(`requestedBy_username`); `channel_message` is a sentence for admins that includes the name. The
+progress steps never go to the bell or email.
+
 A Home Assistant `rest` sensor (in `configuration.yaml`) and an automation that dims the lights:
 
 ```yaml

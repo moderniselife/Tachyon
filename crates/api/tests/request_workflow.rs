@@ -1464,3 +1464,87 @@ async fn notify_me_and_lists_for_what_isnt_here_yet() {
     );
     t.finish().await;
 }
+
+#[tokio::test]
+async fn music_and_book_requests_reach_discord_per_step() {
+    let t = t!();
+    let (ann, _tok) = t.user("ann").await;
+    let ann_id: i64 = ann.parse().unwrap();
+    let hooks: Hooks3 = Arc::default();
+    async fn hook(
+        State(h): State<Hooks3>,
+        uri: axum::http::Uri,
+        Json(b): Json<Value>,
+    ) -> StatusCode {
+        h.lock().unwrap().push((uri.path().to_string(), None, b));
+        StatusCode::NO_CONTENT
+    }
+    let base = serve(
+        Router::new()
+            .route("/discord", axum::routing::post(hook))
+            .with_state(hooks.clone()),
+    )
+    .await;
+    // Approved and searching are ticked; "available" is not.
+    t.ok_as(
+        &t.token,
+        "PUT",
+        "/admin/notifications/config",
+        Some(
+            json!({"discord": {"enabled": true, "url": format!("{base}/discord"),
+            "types": ["request_approved", "request_searching", "request_downloading"]}}),
+        ),
+    )
+    .await;
+    let pool = t.cat.pool();
+    let new: i64 = sqlx::query_scalar(
+        "INSERT INTO extra_requests (kind, ext_id, title, creator, user_id, status) VALUES ('album', 'x1', 'OK Computer', 'Radiohead', $1, 'approved') RETURNING id",
+    )
+    .bind(ann_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let old: i64 = sqlx::query_scalar(
+        "INSERT INTO extra_requests (kind, ext_id, title, creator, user_id, status, created_at) VALUES ('album', 'x2', 'Kid A', 'Radiohead', $1, 'approved', now() - interval '2 days') RETURNING id",
+    )
+    .bind(ann_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    use tachyon_api::music_requests::notify_extra;
+    notify_extra(pool, new, "request_approved", Some(ann_id), true).await;
+    notify_extra(pool, old, "request_approved", Some(ann_id), true).await; // asked again: no repeat
+    notify_extra(pool, new, "request_searching", None, false).await;
+    notify_extra(pool, new, "request_downloading", None, false).await;
+    notify_extra(pool, new, "request_available", None, false).await; // not ticked
+    for _ in 0..50 {
+        if hooks.lock().unwrap().len() >= 3 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let h = hooks.lock().unwrap().clone();
+    let mut titles: Vec<String> = h
+        .iter()
+        .map(|x| x.2["embeds"][0]["title"].as_str().unwrap().to_string())
+        .collect();
+    titles.sort();
+    assert_eq!(
+        titles,
+        vec![
+            "Approved: OK Computer by Radiohead",
+            "Downloading: OK Computer by Radiohead",
+            "Searching: OK Computer by Radiohead"
+        ]
+    );
+    let fields = h[0].2["embeds"][0]["fields"].to_string();
+    assert!(
+        fields.contains("Requested by") && fields.contains("ann"),
+        "{fields}"
+    );
+    assert!(!h
+        .iter()
+        .any(|x| x.2.to_string().contains("http://") && x.2.to_string().contains("discord\"")));
+    t.finish().await;
+}

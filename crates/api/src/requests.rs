@@ -976,6 +976,22 @@ async fn native_create(
         )
         .await;
     }
+    // Approved on the spot: the Discord channel still hears that someone asked.
+    if row.1 == "approved"
+        && matches!(
+            before.as_deref(),
+            None | Some("declined" | "failed" | "available")
+        )
+    {
+        notify_request(
+            state.catalog.pool(),
+            row.0,
+            "request_approved",
+            Some(a.user),
+            None,
+        )
+        .await;
+    }
     Ok(Json(
         json!({ "id": row.0.to_string(), "title": title, "status": row.1, "lifecycle": crate::reqperm::lifecycle(&row.1, false) }),
     ))
@@ -1726,6 +1742,18 @@ async fn try_notify_request(
         None => title.clone(),
     };
     let (subject, message, recipients, link) = match kind {
+        "request_searching" => (
+            format!("Searching: {shown}"),
+            format!("Looking for {what}."),
+            Vec::new(),
+            "/requests".to_string(),
+        ),
+        "request_downloading" => (
+            format!("Downloading: {shown}"),
+            format!("{} was sent to the download client.", capital(&what)),
+            Vec::new(),
+            "/requests".to_string(),
+        ),
         "request_pending" => (
             format!("New request: {shown}"),
             format!("{who} asked for {what}."),
@@ -1778,6 +1806,7 @@ async fn try_notify_request(
         vars: Default::default(),
         raw_body: None,
     };
+    let channel_message = channel_sentence(kind, &who, &what, reason);
     for (k, v) in [
         ("media_type", media_type),
         ("media_tmdbid", tmdb_id.to_string()),
@@ -1785,11 +1814,45 @@ async fn try_notify_request(
         ("request_id", id.to_string()),
         ("requestedBy_username", who),
         ("decline_reason", reason.unwrap_or("").to_string()),
+        ("channel_message", channel_message),
     ] {
         ev.vars.insert(k.into(), v);
     }
     crate::notify::emit(pool, ev).await;
     Ok(())
+}
+
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
+}
+
+/// The sentence for an admin's Discord channel, which names who asked (the notification itself is
+/// written to the requester: "Your request ...").
+pub(crate) fn channel_sentence(kind: &str, who: &str, what: &str, reason: Option<&str>) -> String {
+    match kind {
+        "request_pending" => format!("{who} asked for {what}."),
+        "request_approved" => format!("The request from {who} for {what} was approved."),
+        "request_declined" => match reason {
+            Some(r) => format!("The request from {who} for {what} was declined: {r}"),
+            None => format!("The request from {who} for {what} was declined."),
+        },
+        "request_searching" => format!("Looking for {what}, asked for by {who}."),
+        "request_downloading" => {
+            format!(
+                "{} (asked for by {who}) was sent to the download client.",
+                capital(what)
+            )
+        }
+        "request_available" => format!("{} (asked for by {who}) is ready to watch.", capital(what)),
+        "request_failed" => {
+            format!("Nothing could be downloaded for {what} (asked for by {who}) yet.")
+        }
+        _ => String::new(),
+    }
 }
 
 /// "the movie Dune", "season 1 and 2 of Foo" in a notification sentence.
@@ -1918,6 +1981,7 @@ pub async fn tick(
                     .bind(ARRIVAL_HOURS as i32)
                     .execute(pool)
                     .await?;
+                notify_request(pool, job.id, "request_downloading", None, None).await;
                 continue;
             }
         }
@@ -1927,6 +1991,10 @@ pub async fn tick(
         .bind(job.id)
         .execute(pool)
         .await?;
+        // Once per approval: retries and "waiting for it to air" come back with a detail or a status.
+        if announce_search(&job.status, job.detail.as_deref()) {
+            notify_request(pool, job.id, "request_searching", None, None).await;
+        }
         let mut tried: Vec<String> = serde_json::from_value(job.tried.clone()).unwrap_or_default();
         let present = if job.media_type == "tv" {
             crate::missing::present_episodes(pool, job.tmdb_id).await?
@@ -1950,6 +2018,9 @@ pub async fn tick(
                     .bind(ARRIVAL_HOURS as i32)
                     .execute(pool)
                     .await?;
+                if job.status != "sent" {
+                    notify_request(pool, job.id, "request_downloading", None, None).await;
+                }
             }
             // Asked for a season that isn't out yet: wait for it (looked at twice a day), not a failure.
             Err(e) if e == NOT_AIRED => {
@@ -1993,6 +2064,12 @@ pub async fn tick(
         }
     }
     Ok(())
+}
+
+/// Whether starting on a request is news: the first look after an approval, not a retry and not
+/// the look after "waiting for it to air".
+fn announce_search(status: &str, detail: Option<&str>) -> bool {
+    status == "approved" && detail.is_none()
 }
 
 /// `fulfil_one`'s answer when what was asked for hasn't aired yet.
@@ -2278,6 +2355,31 @@ async fn mark_part_arrivals(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn discord_sentences_name_who_asked() {
+        let t = |k, r| channel_sentence(k, "ann", "the movie", r);
+        assert_eq!(t("request_pending", None), "ann asked for the movie.");
+        assert_eq!(
+            t("request_declined", Some("too big")),
+            "The request from ann for the movie was declined: too big"
+        );
+        assert_eq!(
+            t("request_downloading", None),
+            "The movie (asked for by ann) was sent to the download client."
+        );
+        assert!(t("request_failed", None).contains("ann"));
+        assert_eq!(t("nope", None), "");
+    }
+
+    #[test]
+    fn a_search_is_announced_once_per_approval() {
+        assert!(announce_search("approved", None));
+        assert!(!announce_search("approved", Some("Waiting for it to air")));
+        assert!(!announce_search("searching", None));
+        assert!(!announce_search("failed", None));
+        assert!(!announce_search("sent", Some("Sent x")));
+    }
+
     #[test]
     fn talk_and_news_shows_are_fetched_by_air_date() {
         let show = |genres: &[&str], counts: &[i32]| {

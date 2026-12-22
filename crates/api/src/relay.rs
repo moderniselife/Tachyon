@@ -175,10 +175,13 @@ pub async fn deliver(st: &ApiState, email: &str, name: &str, link: &str) -> Resu
 }
 
 /// A confirmed email: tell the relay (in the background; the daily run catches up if this fails).
-pub fn registered(st: &ApiState, email: &str) {
+/// Whether a relay is set is decided now, when the email is confirmed, not whenever the background
+/// task runs: an email confirmed with no relay is left to the first sync once one is set, which
+/// otherwise could register it a second time.
+pub async fn registered(st: &ApiState, email: &str) {
+    let Some(s) = setup(st).await else { return };
     let (st, email) = (st.clone(), email.to_owned());
     tokio::spawn(async move {
-        let Some(s) = setup(&st).await else { return };
         let Ok(kp) = key(&st).await else { return };
         if let Err(e) = call(
             &kp,

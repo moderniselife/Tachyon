@@ -362,7 +362,7 @@ async fn confirm(
     if let Some(old) = old.filter(|o| *o != email) {
         crate::relay::removed(&st, &old).await;
     }
-    crate::relay::registered(&st, &email);
+    crate::relay::registered(&st, &email).await;
     log_event(
         st.catalog.pool(),
         Some(user),

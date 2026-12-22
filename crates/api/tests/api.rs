@@ -501,6 +501,27 @@ async fn browse_play_and_resume() {
     assert!(p["next"].is_null());
     let hits = t.get("/search?q=matrx").await;
     assert_eq!(hits["items"][0]["title"], "The Matrix");
+    // What is left of a misread file name (never matched, no file) is not a result; a film that is
+    // matched but has no file yet still is.
+    for (name, tmdb) in [("The Matrx", None), ("The Matrix Untold", Some(1_234_567))] {
+        t.cat
+            .upsert_movie(&NewTitle {
+                tmdb_id: tmdb,
+                ..NewTitle::new(name)
+            })
+            .await
+            .unwrap();
+    }
+    let hits = t.get("/search?q=matrix").await;
+    let names: Vec<&str> = hits["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["title"].as_str())
+        .collect();
+    assert!(names.contains(&"The Matrix"), "{names:?}");
+    assert!(names.contains(&"The Matrix Untold"), "{names:?}");
+    assert!(!names.contains(&"The Matrx"), "{names:?}");
     // What a client types is a client error, never a 500: a NUL in a search, a playlist with one.
     let (s, _) = t.call("GET", "/search?q=%00", None).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);

@@ -1,0 +1,6 @@
+<!-- The page is built in code (CollectionPage.cs). This file must exist all the same: a Frame can only open a page that has one
+     (the XAML compiler lists it for the native build), and opening one that doesn't ends the app at once. -->
+<Page
+    x:Class="Tachyon.XboxNative.ListScreens.CollectionPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" />

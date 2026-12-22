@@ -18,7 +18,7 @@ namespace Tachyon.XboxNative.YouTubeScreens
     /// Continue watching, Subscriptions and Recommended on Home. A video opens the player. Before YouTube is signed in (a TV has
     /// no way to paste cookies) it says where to sign in, and Check again asks once more.
     /// </summary>
-    public sealed class YouTubePage : Page
+    public sealed partial class YouTubePage : Page
     {
         readonly ScrollViewer scroll = new ScrollViewer { Style = RequestUi.Res<Style>("PageScrollerStyle") };
         readonly StackPanel body = new StackPanel { Spacing = 28, Padding = new Thickness(0, 24, 0, 120) };

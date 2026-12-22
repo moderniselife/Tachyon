@@ -16,7 +16,7 @@ namespace Tachyon.XboxNative.MusicScreens
     /// One album (AlbumScreen in Android's MusicScreens.kt): its cover, artist (opens the artist), year, genre and length, Play and
     /// Shuffle, and the tracks (press one to play the album from there). The parameter is the album id.
     /// </summary>
-    public sealed class AlbumPage : Page
+    public sealed partial class AlbumPage : Page
     {
         readonly StackPanel body = new StackPanel { Spacing = 20, Padding = new Thickness(0, 24, 0, 120) };
         readonly RequestUi.FocusKeeper focus = new RequestUi.FocusKeeper();

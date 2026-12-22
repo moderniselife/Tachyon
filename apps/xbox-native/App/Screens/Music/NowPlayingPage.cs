@@ -15,7 +15,7 @@ namespace Tachyon.XboxNative.MusicScreens
     /// Now Playing (NowPlayingScreen in Android's MusicScreens.kt): the cover, track, artist and album, a seek bar with the time,
     /// Previous, Pause or Play, Next and Stop, and the queue (press a track to jump to it). Back closes it; the music carries on.
     /// </summary>
-    public sealed class NowPlayingPage : Page
+    public sealed partial class NowPlayingPage : Page
     {
         readonly StackPanel body = new StackPanel { Spacing = 24, Padding = new Thickness(0, 24, 0, 120) };
         readonly RequestUi.FocusKeeper focus = new RequestUi.FocusKeeper();

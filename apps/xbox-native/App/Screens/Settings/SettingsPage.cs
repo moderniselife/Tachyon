@@ -24,7 +24,7 @@ namespace Tachyon.XboxNative.SettingsScreens
     /// Everything is a button the D-pad reaches in reading order; A presses, B goes back.
     /// Plex and other history imports, YouTube sign-in, accent colour and profile PINs and rating limits are not here yet.
     /// </summary>
-    public sealed class SettingsPage : Page
+    public sealed partial class SettingsPage : Page
     {
         readonly ScrollViewer scroll = new ScrollViewer { Style = RequestUi.Res<Style>("PageScrollerStyle") };
         readonly StackPanel body = new StackPanel { Spacing = 20, Padding = new Thickness(0, 24, 0, 120) };

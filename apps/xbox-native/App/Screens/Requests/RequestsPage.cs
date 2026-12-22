@@ -19,7 +19,7 @@ namespace Tachyon.XboxNative.RequestScreens
     /// account's requests stand. Search's "Request it" opens it with the text typed there (the navigation parameter, a string).
     /// With Music and Books tabs (when the server has them), as on Android TV: MusicBookUi builds those two.
     /// </summary>
-    public sealed class RequestsPage : Page
+    public sealed partial class RequestsPage : Page
     {
         readonly TextBox box = new TextBox
         {

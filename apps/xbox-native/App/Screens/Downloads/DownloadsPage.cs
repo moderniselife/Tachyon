@@ -21,7 +21,7 @@ namespace Tachyon.XboxNative.DownloadScreens
     /// on it comes from the device's own store, so it opens and plays with no network. Each row has the title, how far it is, and
     /// Play (once it is on the device), Retry (a failed one) and Remove or Cancel (after a question).
     /// </summary>
-    public sealed class DownloadsPage : Page
+    public sealed partial class DownloadsPage : Page
     {
         sealed class Row
         {

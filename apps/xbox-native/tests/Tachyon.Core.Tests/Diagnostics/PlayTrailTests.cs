@@ -43,6 +43,17 @@ namespace Tachyon.Core.Tests.Diagnostics
         }
 
         [Fact]
+        public void A_crash_while_a_screen_opens_is_told_apart_from_one_while_playing()
+        {
+            var note = PlayBreadcrumb.Opening("newhot", "510/1024 MB", "1.0.223.0");
+            Assert.Equal("opening newhot [510/1024 MB] version 1.0.223.0", note);
+            Assert.True(PlayBreadcrumb.WasOpening(note));
+            Assert.False(PlayBreadcrumb.WasPlaying(note));
+            Assert.False(PlayBreadcrumb.WasOpening("running"));
+            Assert.Equal(PlaySafety.Normal, PlaySafety.After(PlaySafety.Normal, note));
+        }
+
+        [Fact]
         public void The_lightest_step_asks_for_1080p_h264_without_hdr()
         {
             var full = new DeviceProfile { Containers = new List<string> { "mkv" }, VideoCodecs = new List<string> { "hevc", "h264" }, AudioCodecs = new List<string> { "eac3" }, MaxHeight = 2160, Hdr = true, Hls = true };

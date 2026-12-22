@@ -11,7 +11,7 @@ using Windows.UI.Xaml.Navigation;
 namespace Tachyon.XboxNative.YouTubeScreens
 {
     /// <summary>One YouTube channel's recent videos (YouTubeChannelScreen in Android's ui/YouTube.kt). The parameter is the channel id.</summary>
-    public sealed class ChannelVideosPage : Page
+    public sealed partial class ChannelVideosPage : Page
     {
         readonly ScrollViewer scroll = new ScrollViewer { Style = RequestUi.Res<Style>("PageScrollerStyle") };
         readonly StackPanel body = new StackPanel { Spacing = 28, Padding = new Thickness(0, 24, 0, 120) };

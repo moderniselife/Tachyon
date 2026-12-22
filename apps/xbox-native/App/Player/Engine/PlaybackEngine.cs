@@ -234,6 +234,10 @@ namespace Tachyon.XboxNative.Player.Engine
 
             // If the console ends the app now there is no error to catch: leave a note for the next start (RunMarker).
             RunMarker.Step(PlayBreadcrumb.Describe(session, plan.IsHls, options.StartMs ?? session.StartMs, DateTime.UtcNow));
+            // the TV goes to 4K and HDR before the first frame (and back to normal for a title that has neither)
+            var copy = session.Versions.FirstOrDefault(v => v.FileId == session.FileId);
+            await TvMode.ForAsync(TvModeLogic.Want(session.Method, copy == null ? null : copy.Hdr, copy == null ? null : copy.Resolution));
+            if (gen != _openGeneration) { Quietly(_api.PlaybackStopAsync(session.Id, 0)); return; }
             MediaSource source;
             var uri = new Uri(plan.Url);
             if (plan.IsHls)
@@ -986,6 +990,7 @@ namespace Tachyon.XboxNative.Player.Engine
             _session = null;
             _nextUp.Clear();
             TearDownPlayer();
+            TvMode.Reset();
             if (Remote(s)) Quietly(_api.PlaybackStopAsync(s.Id, pos));
             if (yt != null) Quietly(_api.YouTubeStopAsync(yt));
         }

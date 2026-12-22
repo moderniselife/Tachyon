@@ -1133,6 +1133,16 @@ async fn search(
         let inside = categories::titles_in(state.catalog.pool(), &wanted, how).await?;
         ids.retain(|i| inside.contains(i));
     }
+    // A film that was never matched and has no file left is what remains of a misread file name
+    // ("Raya and the Last Drago"): its page has nothing to play, and it can hide the real film.
+    let empty: Vec<i64> = sqlx::query_scalar(
+        "SELECT t.id FROM titles t WHERE t.id = ANY($1) AND t.kind = 'movie' AND t.tmdb_id IS NULL
+           AND NOT EXISTS (SELECT 1 FROM files f WHERE f.title_id = t.id)",
+    )
+    .bind(&ids)
+    .fetch_all(state.catalog.pool())
+    .await?;
+    ids.retain(|i| !empty.contains(i));
     ids.truncate(60);
     let q = state.qa(&a).await?;
     let ids = q.visible(ids).await?;

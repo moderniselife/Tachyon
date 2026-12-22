@@ -17,7 +17,7 @@ namespace Tachyon.XboxNative.BookScreens
     /// One book (BookScreen in Android's MediaScreens.kt): cover, title, author, series, facts, how far you are, and Read
     /// (ebooks and comics, in the web reader) or Listen / Resume listening (audiobooks). The parameter is the book id.
     /// </summary>
-    public sealed class BookPage : Page
+    public sealed partial class BookPage : Page
     {
         readonly ScrollViewer scroll = new ScrollViewer { Style = RequestUi.Res<Style>("PageScrollerStyle") };
         readonly StackPanel body = new StackPanel { Spacing = 24, Padding = new Thickness(RequestUi.Gutter, 32, RequestUi.Gutter, 120) };

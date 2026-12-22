@@ -324,6 +324,10 @@ async fn play_picks_by_health_then_capability_then_score_and_honours_file_id() {
     // ...but a client that plays everything still gets the best one
     let (_, p) = t.call("POST", &path, Some(json!({"profile": {"containers": ["mkv", "mp4"], "videoCodecs": ["h264", "hevc"], "audioCodecs": ["aac", "truehd"], "hdr": true}}))).await;
     assert_eq!(p["fileId"], s.remux.0.to_string(), "{p}");
+    // nothing plays as it is, but the best copy only needs its sound converted: it plays, not a
+    // worse copy that nobody has looked at yet
+    let (_, p) = t.call("POST", &path, Some(json!({"profile": {"containers": ["mkv", "mp4"], "videoCodecs": ["h264", "hevc"], "audioCodecs": ["ac3"], "hdr": true, "hls": true}}))).await;
+    assert_eq!(p["fileId"], s.remux.0.to_string(), "{p}");
     // an explicit fileId wins over everything, as a string or a number
     let (st, p) = t
         .call("POST", &path, Some(json!({"fileId": s.low.0.to_string()})))

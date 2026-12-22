@@ -16,7 +16,7 @@ namespace Tachyon.XboxNative.ListScreens
     /// One playlist (PlaylistScreen in Android's Screens2.kt): Play all and Shuffle, its entries (press one to play from there),
     /// Remove on each, and Delete. The parameter is the playlist's id.
     /// </summary>
-    public sealed class PlaylistPage : Page
+    public sealed partial class PlaylistPage : Page
     {
         readonly StackPanel body = new StackPanel { Spacing = 20, Padding = new Thickness(0, 24, 0, 120) };
         readonly RequestUi.FocusKeeper focus = new RequestUi.FocusKeeper();

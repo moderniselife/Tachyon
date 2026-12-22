@@ -20,7 +20,7 @@ namespace Tachyon.XboxNative.NewHotScreens
     /// what everyone here watches, what just arrived), Top 10 from one service's own chart, Coming soon, and the account's
     /// requests. The country sits on the title line and sets all of them.
     /// </summary>
-    public sealed class NewHotPage : Page
+    public sealed partial class NewHotPage : Page
     {
         readonly ScrollViewer scroll = new ScrollViewer { Style = RequestUi.Res<Style>("PageScrollerStyle") };
         readonly StackPanel body = new StackPanel { Spacing = 28, Padding = new Thickness(0, 24, 0, 120) };

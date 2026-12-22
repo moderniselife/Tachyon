@@ -13,7 +13,7 @@ using Windows.UI.Xaml.Navigation;
 namespace Tachyon.XboxNative.ListScreens
 {
     /// <summary>One collection (CollectionScreen in Android's Screens2.kt): its titles, with Play all and Shuffle. The parameter is the collection's id.</summary>
-    public sealed class CollectionPage : Page
+    public sealed partial class CollectionPage : Page
     {
         readonly PosterGrid grid = new PosterGrid();
         readonly TextBlock name = new TextBlock { Text = "Collection", Style = RequestUi.Res<Style>("PageTitleStyle"), Foreground = RequestUi.Res<Brush>("InkBrush") };

@@ -804,6 +804,7 @@ mod tests {
             size: 4_000_000_000,
             seeders,
             last,
+            link: Some("https://t.example/dl/1".into()),
             ..Default::default()
         };
         let want = Want::Movie {
@@ -816,7 +817,8 @@ mod tests {
             r("Film.2024.720p.WEB", 1, false),
         ];
         let q = Quality::default();
-        assert_eq!(pick(&rs, &want, &q, &[]).0.unwrap().seeders, 1);
+        let got = pick(&rs, &want, &q, &[]);
+        assert_eq!(got.0.map(|r| r.seeders), Some(1), "{:?}", got.1);
         assert_eq!(pick(&rs[..1], &want, &q, &[]).0.unwrap().seeders, 500);
     }
 }

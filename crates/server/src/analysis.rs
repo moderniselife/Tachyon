@@ -94,6 +94,7 @@ pub fn spawn(app: Arc<App>, catalog: Catalog, port: u16, s: Settings, tasks: Arc
             app.bg_meter.clone(),
             Arc::new(move || active_files(&a)),
             Arc::new(move |name| b.sources.get(name).map(|s| source_state(s))),
+            tasks.clone(),
         )
     };
     tokio::spawn(async move {
@@ -107,6 +108,15 @@ pub fn spawn(app: Arc<App>, catalog: Catalog, port: u16, s: Settings, tasks: Arc
         let lane = |kind, setting, max_viewers| {
             pacing.lane(kind, Ceiling::from_setting(setting), max_viewers)
         };
+        for (kind, setting) in [
+            ("trickplay", s.trickplay_per_hour),
+            ("loudness", s.loudness_per_hour),
+            ("markers", s.markers_per_hour),
+        ] {
+            if setting == Some(0) {
+                pacing.show_off(kind);
+            }
+        }
         if s.trickplay_per_hour != Some(0) {
             tokio::spawn(trickplay_loop(
                 catalog.clone(),
@@ -245,6 +255,7 @@ async fn trickplay_loop(
         let cand = match next_trickplay(&catalog).await {
             Ok(Some(c)) => c,
             Ok(None) => {
+                lane.idle();
                 tokio::time::sleep(Duration::from_secs(300)).await;
                 continue;
             }
@@ -492,6 +503,7 @@ async fn markers_loop(
                 )
                 .await
                 {
+                    lane.idle();
                     tokio::time::sleep(IDLE_LOOK).await;
                 }
                 continue;
@@ -801,6 +813,7 @@ async fn loudness_loop(
         let (file, source, path, duration_ms) = match next_loudness(&catalog).await {
             Ok(Some(c)) => c,
             Ok(None) => {
+                lane.idle();
                 tokio::time::sleep(Duration::from_secs(600)).await;
                 continue;
             }

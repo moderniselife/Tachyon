@@ -3,7 +3,14 @@ import { useRunTask, useTasks } from '../api';
 import { fmtDateTime, fmtRelative, fmtSchedule } from '../format';
 import { Async, Card, DataTable, Empty, PageHeader, Pill, useNow, type Column } from '../ui';
 import { fmtSeconds } from '../../lib/format';
-import type { TaskInfo } from '../types';
+import type { TaskInfo, TaskPace } from '../types';
+
+/** The pace line under an analysis job: what it is doing, how fast, and what holds it back. */
+export function paceLine(p: TaskPace): string {
+  const rate = p.perHour != null && p.state !== 'off' ? ` · about ${Math.round(p.perHour).toLocaleString()} an hour` : '';
+  const cap = p.mode === 'ceiling' && p.ceilingPerHour != null ? ` (ceiling ${p.ceilingPerHour.toLocaleString()} an hour)` : '';
+  return `${p.message}${rate}${cap}`;
+}
 
 export default function Tasks() {
   usePageTitle('Scheduled tasks');
@@ -11,7 +18,7 @@ export default function Tasks() {
   const run = useRunTask();
   const now = useNow(5000);
   const columns: Column<TaskInfo>[] = [
-    { key: 'name', header: 'Task', cell: (t) => <div className="ad-cell-stack"><strong>{t.name}</strong><span>{t.description}</span></div> },
+    { key: 'name', header: 'Task', cell: (t) => <div className="ad-cell-stack"><strong>{t.name}</strong><span>{t.description}</span>{t.pace && <span className="ad-pace" data-limit={t.pace.limit ?? ''}>{paceLine(t.pace)}</span>}</div> },
     { key: 'schedule', header: 'Schedule', cell: (t) => fmtSchedule(t.schedule, t.intervalSecs) },
     {
       key: 'last',

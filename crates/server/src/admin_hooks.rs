@@ -11,7 +11,7 @@ use chrono::{DateTime, Utc};
 use futures::StreamExt;
 use serde_json::{json, Value};
 use tachyon_api::admin::{
-    record_probe, AdminHooks, ConfigEntry, ProbeResult, SourceInfo, SyncJob, TaskInfo,
+    record_probe, AdminHooks, ConfigEntry, PaceInfo, ProbeResult, SourceInfo, SyncJob, TaskInfo,
 };
 use tachyon_catalog::Catalog;
 use tachyon_ingest::{IngestStats, Ingester, LibraryRules};
@@ -34,6 +34,7 @@ struct TaskRec {
     running: bool,
     started: Option<Instant>,
     runnable: bool,
+    pace: Option<PaceInfo>,
 }
 
 /// What the background loops report, for "Scheduled tasks".
@@ -66,6 +67,7 @@ impl Tasks {
                 running: false,
                 started: None,
                 runnable,
+                pace: None,
             },
         );
     }
@@ -108,6 +110,13 @@ impl Tasks {
         }
     }
 
+    /// How a background analysis job is pacing itself (shown with the task).
+    pub fn set_pace(&self, id: &str, pace: PaceInfo) {
+        if let Some(t) = self.inner.lock().unwrap().get_mut(id) {
+            t.pace = Some(pace);
+        }
+    }
+
     /// The next run is due at `at` (before the first run, or after a wait).
     pub fn schedule_at(&self, id: &str, at: DateTime<Utc>) {
         if let Some(t) = self.inner.lock().unwrap().get_mut(id) {
@@ -115,7 +124,7 @@ impl Tasks {
         }
     }
 
-    fn list(&self) -> Vec<TaskInfo> {
+    pub(crate) fn list(&self) -> Vec<TaskInfo> {
         self.inner
             .lock()
             .unwrap()
@@ -139,6 +148,7 @@ impl Tasks {
                 }
                 .into(),
                 runnable: t.runnable,
+                pace: t.pace.clone(),
             })
             .collect()
     }

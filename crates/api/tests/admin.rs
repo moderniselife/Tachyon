@@ -12,7 +12,9 @@ use chrono::Utc;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use tachyon_api::admin::{AdminHooks, ConfigEntry, ProbeResult, SourceInfo, SyncJob, TaskInfo};
+use tachyon_api::admin::{
+    AdminHooks, ConfigEntry, PaceInfo, ProbeResult, SourceInfo, SyncJob, TaskInfo,
+};
 use tachyon_api::logbuf::{Level, LogBuffer};
 use tachyon_api::{auth::Tokens, router, ApiState, MediaHooks};
 use tachyon_catalog::*;
@@ -81,19 +83,43 @@ impl AdminHooks for Admin {
             .collect())
     }
     fn tasks(&self) -> Vec<TaskInfo> {
-        vec![TaskInfo {
-            id: "reconcile".into(),
-            name: "Re-sync sources".into(),
-            description: "".into(),
-            schedule: "interval".into(),
-            interval_secs: Some(43_200),
-            last_run: None,
-            last_duration_ms: None,
-            last_result: None,
-            next_run: None,
-            state: "idle".into(),
-            runnable: true,
-        }]
+        vec![
+            TaskInfo {
+                id: "reconcile".into(),
+                name: "Re-sync sources".into(),
+                description: "".into(),
+                schedule: "interval".into(),
+                interval_secs: Some(43_200),
+                last_run: None,
+                last_duration_ms: None,
+                last_result: None,
+                next_run: None,
+                state: "idle".into(),
+                runnable: true,
+                pace: None,
+            },
+            TaskInfo {
+                id: "markers".into(),
+                name: "Intro and credits detection".into(),
+                description: "".into(),
+                schedule: "continuous".into(),
+                interval_secs: None,
+                last_run: None,
+                last_duration_ms: None,
+                last_result: None,
+                next_run: None,
+                state: "idle".into(),
+                runnable: false,
+                pace: Some(PaceInfo {
+                    mode: "automatic".into(),
+                    state: "waiting".into(),
+                    limit: Some("viewers".into()),
+                    message: "Waiting: someone is watching".into(),
+                    per_hour: Some(42.0),
+                    ..Default::default()
+                }),
+            },
+        ]
     }
     fn run_task(&self, id: &str) -> std::result::Result<(), String> {
         if id == "reconcile" {
@@ -1201,6 +1227,84 @@ async fn library_access_hides_titles_from_the_client_api() {
         ids(&get(&only, "/libraries".into()).await.1),
         ["Shows", "Movies"],
         "admins see every library"
+    );
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn analysis_ceilings_are_blank_zero_or_a_number() {
+    let mut t = t!();
+    t.setup_admin().await;
+    let find = |v: &Value, k: &str| {
+        v["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["key"] == k)
+            .cloned()
+            .unwrap()
+    };
+    let keys = [
+        "trickplay_per_hour",
+        "markers_per_hour",
+        "loudness_per_hour",
+    ];
+    // blank (automatic) is the default and says it may be left blank
+    let v = t.get("/admin/settings").await;
+    for k in keys {
+        let s = find(&v, k);
+        assert_eq!(s["value"], Value::Null, "{k}");
+        assert_eq!(s["default"], Value::Null, "{k}");
+        assert_eq!(s["nullable"], true, "{k}");
+    }
+    assert_eq!(find(&v, "index_workers")["nullable"], false);
+    // a number, 0 (off), and back to blank (null or an empty string)
+    for (sent, back) in [
+        (json!(40), json!(40)),
+        (json!(0), json!(0)),
+        (Value::Null, Value::Null),
+        (json!(25), json!(25)),
+        (json!(""), Value::Null),
+        (json!("  "), Value::Null),
+    ] {
+        let body = json!({"trickplay_per_hour": sent, "markers_per_hour": sent, "loudness_per_hour": sent});
+        let (s, r) = t.call("PUT", "/admin/settings", Some(body)).await;
+        assert_eq!(s, StatusCode::OK, "{sent}: {r}");
+        let v = t.get("/admin/settings").await;
+        for k in keys {
+            assert_eq!(find(&v, k)["value"], back, "{k} after {sent}");
+        }
+        // what the server reads at start: a blank is saved, and beats the config file
+        let saved = tachyon_api::admin::saved_settings(&t.cat).await;
+        for k in keys {
+            assert_eq!(saved.get(k), Some(&back), "{k} saved after {sent}");
+        }
+    }
+    // not blank-able, or not a number: refused
+    for bad in [
+        json!({"index_workers": null}),
+        json!({"markers_per_hour": "lots"}),
+        json!({"markers_per_hour": -1}),
+        json!({"markers_per_hour": 1.5}),
+    ] {
+        let (s, v) = t.call("PUT", "/admin/settings", Some(bad.clone())).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{bad}: {v}");
+    }
+    // the tasks list carries each job's pace
+    let tasks = t.get("/admin/tasks").await;
+    let markers = tasks["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "markers")
+        .unwrap();
+    assert_eq!(markers["pace"]["mode"], "automatic");
+    assert_eq!(markers["pace"]["limit"], "viewers");
+    assert_eq!(markers["pace"]["message"], "Waiting: someone is watching");
+    assert_eq!(markers["pace"]["perHour"], 42.0);
+    assert!(
+        tasks["tasks"][0].get("pace").is_none(),
+        "no pace on other tasks"
     );
     t.finish().await;
 }

@@ -119,7 +119,8 @@ const settingDefs: SettingItem[] = [
   { key: 'transcode_threads', label: 'Transcode threads', group: 'playback', type: 'int', description: '0 lets ffmpeg decide.', value: 0, default: 0, restart: false, min: 0, max: 64, options: [] },
   { key: 'segment_mb', label: 'Read-ahead segment size (MB)', group: 'streaming', type: 'int', description: 'How much of a file is fetched from a source in one piece while streaming.', value: 8, default: 8, fileValue: 8, saved: false, restart: true, min: 1, max: 512, options: [] },
   { key: 'prefetch_segments', label: 'Segments fetched ahead', group: 'streaming', type: 'int', description: 'How many pieces are fetched ahead of the one being played.', value: 4, default: 4, restart: true, min: 0, max: 64, options: [] },
-  { key: 'trickplay_per_hour', label: 'Scrub previews per hour', group: 'analysis', type: 'int', description: 'Files that get scrub-preview thumbnails each hour (0 = off).', value: 12, default: 12, restart: true, min: 0, max: 10000, options: [] },
+  { key: 'markers_per_hour', label: 'Intro and credits checks: most per hour', group: 'analysis', type: 'int', description: 'Most episodes and films analysed each hour for skip-intro and credits markers. Leave blank for automatic, which paces itself to what the server and its sources can sustain. 0 = off.', value: null, default: null, nullable: true, restart: true, min: 0, max: 10000, options: [] },
+  { key: 'trickplay_per_hour', label: 'Scrub previews: most per hour', group: 'analysis', type: 'int', description: 'Most files started for scrub-preview thumbnails each hour. Leave blank for automatic: the next one starts when the last finishes, unless viewers, the source\'s request budget, bandwidth, the CPU or recent errors say wait. 0 = off.', value: null, default: null, nullable: true, restart: true, min: 0, max: 10000, options: [] },
   { key: 'guide_refresh_hours', label: 'Refresh the guide every (hours)', group: 'livetv', type: 'number', description: 'How often channel lineups and the programme guide are refreshed.', value: 6, default: 6, restart: true, min: 0, max: 168, options: [] },
   { key: 'metadata_language', label: 'Metadata language', group: 'library', type: 'string', description: 'Language for titles and summaries from TMDB.', value: 'en-US', default: 'en-US', restart: true, min: null, max: null, options: [] },
   { key: 'canary_enabled', label: 'Health checks', group: 'health', type: 'bool', description: 'Every few minutes play a movie and an episode, tune each live TV tuner and time the main pages.', value: true, default: true, restart: false, min: null, max: null, options: [] },
@@ -188,6 +189,7 @@ const tasks: TaskInfo[] = [
   { id: 'index', name: 'Media indexer', description: 'Probes new files for streams, duration and metadata.', schedule: 'continuous', intervalSecs: null, lastRun: ago(40), lastDurationMs: null, lastResult: 'Running: 2,314 queued', nextRun: null, state: 'running', runnable: false },
   { id: 'health', name: 'Source health checks', description: 'Probe every source and record latency.', schedule: 'interval', intervalSecs: 60, lastRun: ago(22), lastDurationMs: 640, lastResult: '3 healthy, 1 down', nextRun: ahead(38), state: 'idle', runnable: true },
   { id: 'assign', name: 'Refresh library assignment', description: 'Re-evaluate library rules for every title.', schedule: 'manual', intervalSecs: null, lastRun: ago(86400 * 2), lastDurationMs: 4_200, lastResult: '0 titles moved', nextRun: null, state: 'idle', runnable: true },
+  { id: 'markers', name: 'Intro and credits detection', description: 'Finds the intro and credits of episodes, and where the credits of films start.', schedule: 'continuous', intervalSecs: null, lastRun: ago(90), lastDurationMs: 4_000, lastResult: 'season 12: 8 of 8 episodes got markers', nextRun: null, state: 'idle', runnable: false, pace: { mode: 'automatic', ceilingPerHour: null, state: 'waiting', limit: 'viewers', message: 'Waiting: someone is watching', perHour: 41 } },
   { id: 'cache', name: 'Clean image cache', description: 'Remove cached artwork that is no longer referenced.', schedule: 'manual', intervalSecs: null, lastRun: null, lastDurationMs: null, lastResult: null, nextRun: null, state: 'idle', runnable: true },
 ];
 
@@ -574,7 +576,7 @@ export function handleAdmin(method: string, path: string, q: URLSearchParams, bo
     for (const [k, v] of Object.entries(b as Record<string, SettingValue>)) {
       const def = settingDefs.find((s) => s.key === k);
       if (!def) return err(400, 'bad_request', `Unknown setting: ${k}`);
-      if (def.type === 'int' && (typeof v !== 'number' || (def.min !== null && v < def.min) || (def.max !== null && v > def.max))) return err(400, 'bad_request', `${def.label} must be between ${def.min} and ${def.max}`);
+      if (def.type === 'int' && !(def.nullable && v === null) && (typeof v !== 'number' || (def.min !== null && v < def.min) || (def.max !== null && v > def.max))) return err(400, 'bad_request', `${def.label} must be between ${def.min} and ${def.max}`);
       if (def.value !== v) {
         def.value = v;
         def.saved = true;

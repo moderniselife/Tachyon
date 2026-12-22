@@ -25,11 +25,15 @@
 //!
 //! Everything here is O(1) per decision: a few counters, a 60-slot ring, no queries.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use tachyon_api::admin::PaceInfo;
+
+use crate::admin_hooks::Tasks;
 
 /// What a `*_per_hour` setting says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +70,19 @@ pub enum Limit {
 }
 
 impl Limit {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Viewers => "viewers",
+            Self::Errors => "errors",
+            Self::Requests => "requests",
+            Self::Cpu => "cpu",
+            Self::SlowReads => "slow_reads",
+            Self::Bandwidth => "bandwidth",
+            Self::Ceiling => "ceiling",
+            Self::Off => "off",
+        }
+    }
+
     /// In plain words, for the admin panel. `source` names the source for request limits.
     pub fn message(self, source: Option<&str>) -> String {
         let on = |what: &str| match source {
@@ -496,6 +513,7 @@ pub struct Pacing {
     errors: Mutex<HashMap<String, ErrorState>>,
     viewers: Viewers,
     sources: SourceLookup,
+    tasks: Arc<Tasks>,
 }
 
 struct Running<'a>(&'a AtomicUsize);
@@ -514,7 +532,12 @@ impl Drop for Running<'_> {
 }
 
 impl Pacing {
-    pub fn new(meter: Arc<BgMeter>, viewers: Viewers, sources: SourceLookup) -> Arc<Self> {
+    pub fn new(
+        meter: Arc<BgMeter>,
+        viewers: Viewers,
+        sources: SourceLookup,
+        tasks: Arc<Tasks>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             meter,
             cpu: Mutex::new(CpuSampler::new()),
@@ -522,7 +545,22 @@ impl Pacing {
             errors: Mutex::new(HashMap::new()),
             viewers,
             sources,
+            tasks,
         })
+    }
+
+    /// Shows a job that is switched off (a ceiling of 0) in the admin panel.
+    pub fn show_off(&self, kind: &'static str) {
+        self.tasks.set_pace(
+            kind,
+            PaceInfo {
+                mode: "off".into(),
+                state: "off".into(),
+                limit: Some(Limit::Off.code().into()),
+                message: Limit::Off.message(None),
+                ..Default::default()
+            },
+        );
     }
 
     pub fn lane(
@@ -539,6 +577,7 @@ impl Pacing {
             last_start: None,
             last_finish: None,
             last_limit: None,
+            starts: VecDeque::new(),
         }
     }
 
@@ -561,7 +600,12 @@ pub struct Lane {
     last_start: Option<Duration>,
     last_finish: Option<Duration>,
     last_limit: Option<Limit>,
+    /// When jobs started in the last hour (capped), for the pace shown in the admin panel.
+    starts: VecDeque<Duration>,
 }
+
+/// Most start times kept for the pace shown.
+const STARTS_KEPT: usize = 10_000;
 
 /// A season someone is watching is worked through at least this fast, whatever the ceiling.
 const WATCHED_GAP: Duration = Duration::from_secs(30);
@@ -616,7 +660,46 @@ impl Lane {
         }
     }
 
+    /// Tells the admin panel how this lane is doing.
+    fn publish(&mut self, state: &str, limit: Option<Limit>, message: String) {
+        let now = self.p.meter.now();
+        while self
+            .starts
+            .front()
+            .is_some_and(|t| now.saturating_sub(*t) > Duration::from_secs(3600))
+        {
+            self.starts.pop_front();
+        }
+        // a server that started minutes ago has not had an hour to show
+        let window = now.as_secs_f64().clamp(300.0, 3600.0);
+        let (mode, ceiling_per_hour) = match self.ceiling {
+            Ceiling::Auto => ("automatic", None),
+            Ceiling::Off => ("off", None),
+            Ceiling::PerHour(n) => ("ceiling", Some(n)),
+        };
+        self.p.tasks.set_pace(
+            self.kind,
+            PaceInfo {
+                mode: mode.into(),
+                ceiling_per_hour,
+                state: state.into(),
+                limit: limit.map(|l| l.code().into()),
+                message,
+                per_hour: Some((self.starts.len() as f64 * 3600.0 / window * 10.0).round() / 10.0),
+            },
+        );
+    }
+
+    /// Nothing to analyse right now (the loop is looking again later).
+    pub fn idle(&mut self) {
+        self.last_limit = None;
+        self.publish("idle", None, "Idle: nothing waiting".into());
+    }
+
     fn note(&mut self, limit: Option<Limit>, source: Option<&str>) {
+        if let Some(l) = limit {
+            self.publish("waiting", Some(l), l.message(source));
+        }
         if self.last_limit != limit {
             self.last_limit = limit;
             match limit {
@@ -634,7 +717,13 @@ impl Lane {
         source: Option<&str>,
         job: impl Future<Output = T>,
     ) -> Option<T> {
-        self.last_start = Some(self.p.meter.now());
+        let now = self.p.meter.now();
+        self.last_start = Some(now);
+        self.starts.push_back(now);
+        if self.starts.len() > STARTS_KEPT {
+            self.starts.pop_front();
+        }
+        self.publish("running", None, "Running".into());
         let _running = Running::new(&self.p.running);
         let watch = async {
             loop {
@@ -667,13 +756,16 @@ impl Lane {
     pub fn done(&mut self, source: Option<&str>, outcome: Outcome) {
         let now = self.p.meter.now();
         self.last_finish = Some(now);
-        let mut errors = self.p.errors.lock().unwrap();
-        let st = errors.entry(source.unwrap_or("").to_owned()).or_default();
-        match outcome {
-            Outcome::Ok => st.success(),
-            Outcome::SourceError => st.error(now),
-            Outcome::FileError => {}
+        {
+            let mut errors = self.p.errors.lock().unwrap();
+            let st = errors.entry(source.unwrap_or("").to_owned()).or_default();
+            match outcome {
+                Outcome::Ok => st.success(),
+                Outcome::SourceError => st.error(now),
+                Outcome::FileError => {}
+            }
         }
+        self.publish("idle", None, "Ready for the next one".into());
     }
 
     /// A failed job: a source error when it timed out or the source is pushing back or failing.
@@ -1153,6 +1245,7 @@ mod tests {
                     ..Default::default()
                 })
             }),
+            Arc::new(Tasks::default()),
         )
     }
 
@@ -1224,5 +1317,61 @@ mod tests {
         let t = tokio::time::Instant::now();
         lane.wait_turn(Some("other"), false).await;
         assert!(t.elapsed() < S(5));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_admin_panel_is_told_what_holds_a_lane_back() {
+        let viewers = Arc::new(AtomicUsize::new(1));
+        let tasks = Arc::new(Tasks::default());
+        tasks.register("markers", "Markers", "", "continuous", None, false);
+        let p = Pacing::new(
+            Arc::new(BgMeter::default()),
+            {
+                let v = viewers.clone();
+                Arc::new(move || v.load(Ordering::Relaxed))
+            },
+            Arc::new(|_| {
+                Some(SourceState {
+                    rpm: Some(100),
+                    used_last_minute: 95,
+                    ..Default::default()
+                })
+            }),
+            tasks.clone(),
+        );
+        let pace = |t: &Tasks| t.list().remove(0).pace.unwrap();
+        let mut lane = p.lane("markers", Ceiling::PerHour(30), 0);
+        // someone is watching
+        let waiter = tokio::spawn(async move {
+            lane.wait_turn(Some("RealDebrid"), false).await;
+            lane
+        });
+        tokio::time::sleep(S(2)).await;
+        let a = pace(&tasks);
+        assert_eq!(
+            (a.state.as_str(), a.limit.as_deref()),
+            ("waiting", Some("viewers"))
+        );
+        assert_eq!(a.message, "Waiting: someone is watching");
+        assert_eq!((a.mode.as_str(), a.ceiling_per_hour), ("ceiling", Some(30)));
+        // they leave: the source's budget is nearly used up
+        viewers.store(0, Ordering::Relaxed);
+        tokio::time::sleep(S(40)).await;
+        let a = pace(&tasks);
+        assert_eq!(a.limit.as_deref(), Some("requests"));
+        assert_eq!(a.message, "Limited by RealDebrid requests");
+        waiter.abort();
+        // a lane that runs and finishes says so, and counts its starts
+        let mut lane = p.lane("markers", Ceiling::Auto, 5);
+        assert_eq!(lane.run(None, async { 1 }).await, Some(1));
+        assert_eq!(pace(&tasks).state, "running");
+        lane.done(None, Outcome::Ok);
+        let a = pace(&tasks);
+        assert_eq!(a.state, "idle");
+        assert_eq!(a.per_hour, Some(12.0)); // one start in a window of five minutes
+        lane.idle();
+        assert_eq!(pace(&tasks).message, "Idle: nothing waiting");
+        p.show_off("markers");
+        assert_eq!(pace(&tasks).message, "Off in Settings");
     }
 }

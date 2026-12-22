@@ -262,7 +262,7 @@ export interface NewInviteInput {
   note?: string;
 }
 
-export type SettingValue = string | number | boolean;
+export type SettingValue = string | number | boolean | null;
 
 export interface SettingItem {
   key: string;
@@ -280,6 +280,8 @@ export interface SettingItem {
   min: number | null;
   max: number | null;
   options: string[];
+  /** A whole number that may be left blank (null), which means automatic. */
+  nullable?: boolean;
   /** Secrets only: whether a key is in use (saved here or in the config file). The key itself never comes back. */
   isSet?: boolean;
   /** Secrets only: the saved key's last characters, to tell keys apart. */
@@ -340,6 +342,20 @@ export interface TaskInfo {
   nextRun: string | null;
   state: 'idle' | 'running' | 'disabled';
   runnable: boolean;
+  /** Background analysis jobs: how fast they go and what holds them back. */
+  pace?: TaskPace;
+}
+
+export interface TaskPace {
+  mode: 'automatic' | 'ceiling' | 'off';
+  ceilingPerHour: number | null;
+  state: 'running' | 'waiting' | 'idle' | 'off';
+  /** What holds the job back: viewers, errors, requests, cpu, slow_reads, bandwidth, ceiling. */
+  limit: string | null;
+  /** The same in plain words, for example "Waiting: someone is watching". */
+  message: string;
+  /** Jobs started per hour at the current pace. */
+  perHour: number | null;
 }
 
 export type LogLevel = 'TRACE' | 'DEBUG' | 'INFO' | 'WARN' | 'ERROR';

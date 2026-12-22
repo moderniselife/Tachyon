@@ -2983,6 +2983,7 @@ dependencies = [
  "image",
  "libc",
  "percent-encoding",
+ "quick-xml",
  "rand 0.8.8",
  "reqwest",
  "ring",

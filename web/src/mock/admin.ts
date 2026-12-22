@@ -638,9 +638,21 @@ export function handleAdmin(method: string, path: string, q: URLSearchParams, bo
     return ok({ lines: lines.slice(-limit) });
   }
   if (method === 'GET' && p === '/duplicates') return ok(duplicates(Number(q.get('offset')) || 0, Number(q.get('limit')) || 25));
+  if (method === 'GET' && p === '/torrents') return ok(torrents);
+  if (p.startsWith('/torrents') || p.startsWith('/torrent-')) return ok({ ok: true, removed: true });
   if (method === 'GET' && p === '/about') return ok(about());
   return err(404, 'not_found', `No mock admin route for ${method} ${path}`);
 }
+
+const torrents = {
+  configured: true, enabled: true, status: { interface: 'wg0', freeBytes: 4.2e12, downLimitKbps: 0, upLimitKbps: 5000 },
+  trackers: [{ host: 'tracker.example.org', name: 'Example Tracker', ratio: 1, minutes: 4320, both: false, keepRatio: 1, overall: 0.82, torrents: 2, owing: 1, recovering: true }],
+  torrents: [
+    { hash: 'a'.repeat(40), name: 'Night.Harbour.2024.1080p.WEB-DL', state: 'downloading', error: null, private: true, size: 6.1e9, done: 2.4e9, finished: false, ratio: 0, seededSecs: 0, need: { ratio: 1, minutes: 4320, both: false }, needMet: false, leaving: false, downBps: 18.4e6, upBps: 2e5, peers: 14 },
+    { hash: 'b'.repeat(40), name: 'The.Long.Orchard.S02.1080p.WEB-DL', state: 'seeding', error: null, private: true, size: 21.5e9, done: 21.5e9, finished: true, ratio: 0.41, seededSecs: 93_600, need: { ratio: 1, minutes: 4320, both: false }, needMet: false, leaving: false, downBps: 0, upBps: 1.2e6, peers: 3 },
+    { hash: 'c'.repeat(40), name: 'Open.Archive.Documentary.720p', state: 'done', error: null, private: false, size: 1.4e9, done: 1.4e9, finished: true, ratio: 1.02, seededSecs: 40_000, need: null, needMet: true, leaving: false, downBps: 0, upBps: 0, peers: 0 },
+  ],
+};
 
 function duplicates(offset: number, limit: number): DuplicateReport {
   const copy = (n: number, label: string, size: number, score: number, redundant: boolean): DuplicateCopy => ({

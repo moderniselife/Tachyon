@@ -27,6 +27,29 @@ Open **Requests**, type in **Find a film or series to request**, and choose **Re
 
 The page also lists **Your requests** with their status, and **Remove** cancels one. If your quota applies it says how much is left, for example "2 of 5 movie requests left this week".
 
+## Private trackers
+
+Tachyon can search your private torrent trackers as well as the indexer. It needs SchroDrive 0.16 or newer as the download client, with `LOCAL_TORRENTS_ENABLED=true`; qBittorrent works too.
+
+On **Admin, Requests**, under **Private trackers**, choose **Add a private tracker**:
+
+| Type | Address and key |
+| --- | --- |
+| **Torznab feed** | Works for any tracker you have in Prowlarr or Jackett. Prowlarr: `http://host:9696/3/api`, where 3 is the tracker's number there. Jackett: **Copy Torznab Feed**. The key is Prowlarr's or Jackett's own. |
+| **UNIT3D site** | The site's address, and the API token from your profile there. |
+| **Gazelle music site** | The site's address (Redacted, Orpheus), and an API key that may use torrents. Only searched for music, audiobooks and books. |
+
+**Test** checks the address and key. Press **Save** at the bottom of the page when you are done.
+
+- A private tracker is only used when nothing else fits, because each download costs ratio and disk space. **Use it like any other source** changes that.
+- Tachyon fetches the `.torrent` file and gives that to SchroDrive, which downloads and seeds it on its own disk. Nothing from a private tracker goes to a debrid service.
+- Under **What it asks for**, copy the tracker's rules: the ratio and hours for each torrent, and an overall ratio to stay above. SchroDrive seeds until they are met.
+- If the same tracker is also in the Prowlarr or Jackett that your indexer uses, take it out there. Otherwise its releases can also be sent to debrid.
+
+Many trackers only allow certain programs. Check that yours allows SchroDrive (it says so honestly) or use qBittorrent as the download client.
+
+**Admin, Downloads** shows what SchroDrive is downloading and seeding itself, what each torrent still owes its tracker, and your overall ratio on each. You can add, pause and remove torrents and set speed limits there. Removing one that still owes seeding offers to wait until it is done.
+
 ## Quotas
 
 A quota is a number of requests per number of days. Set the defaults on **Admin, Requests** with **Default film limit** and **Default season limit** (leave them empty for no limit; the number of days starts at 7). Override them for one person under **Users & Invites**.

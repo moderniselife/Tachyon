@@ -525,3 +525,11 @@ body:has(.ad-shell) .ambient { display: none; }
 .ad-qr { display: flex; justify-content: center; margin: 14px 0; }
 .ad-qr-img { width: 200px; height: 200px; border-radius: 8px; }
 .ad-warn { border: 1px solid rgba(255,69,58,.35); background: rgba(255,69,58,.12); border-radius: 12px; padding: 10px 14px; font-size: 14px; }
+
+.tor-row { flex-wrap: nowrap; }
+.tor-what { flex: 1; min-width: 0; }
+.tor-what .ad-bar { display: block; width: 100%; max-width: none; height: 5px; margin: 8px 0 6px; background: rgba(255, 255, 255, 0.12); border-radius: 3px; overflow: hidden; }
+.tor-what .ad-bar i { display: block; height: 100%; }
+.tor-row .ad-small, .ad-token-row .ad-small { max-width: none; }
+.tor-name { overflow-wrap: anywhere; }
+@media (max-width: 800px) { .tor-row { flex-wrap: wrap; } .tor-what { flex-basis: 100%; } }

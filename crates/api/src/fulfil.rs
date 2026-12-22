@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::releases::{magnet_from_hash, Release};
+use crate::trackers::{self, Tracker};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -17,6 +18,9 @@ pub struct Indexer {
     pub kind: String,
     pub url: String,
     pub api_key: String,
+    /// Private trackers searched along with it. Kept in the requests settings, not here.
+    #[serde(skip)]
+    pub trackers: Vec<Tracker>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -29,10 +33,18 @@ pub struct Client {
     pub password: String,
     /// qBittorrent category (rdt-client and Decypharr route by it).
     pub category: String,
+    /// The same private trackers, to fetch what they found.
+    #[serde(skip)]
+    pub trackers: Vec<Tracker>,
 }
 
 impl Indexer {
+    /// Whether there is anything to search: the indexer itself, or a private tracker.
     pub fn ready(&self) -> bool {
+        self.main_ready() || self.trackers.iter().any(Tracker::ready)
+    }
+
+    fn main_ready(&self) -> bool {
         !self.url.is_empty()
             && (self.kind == "schrodrive"
                 || (matches!(self.kind.as_str(), "prowlarr" | "jackett")
@@ -95,6 +107,7 @@ pub fn release_from(v: &Value) -> Option<Release> {
         link,
         indexer: s(v, &["indexer", "Tracker", "tracker"]),
         title,
+        ..Default::default()
     })
 }
 
@@ -115,10 +128,32 @@ pub async fn search_in(ix: &Indexer, q: &str, cat: &str) -> Result<Vec<Release>,
         .map(str::trim)
         .filter(|c| !c.is_empty())
         .collect();
+    let main = async {
+        if ix.main_ready() {
+            search_main(ix, q, &cats).await
+        } else {
+            Ok(vec![])
+        }
+    };
+    let (main, private) = tokio::join!(main, trackers::search_all(&ix.trackers, q, &cats));
+    match main {
+        Ok(mut rs) => {
+            rs.extend(private);
+            Ok(rs)
+        }
+        Err(e) if private.is_empty() => Err(e),
+        Err(e) => {
+            tracing::warn!("indexer: {e}; using the private trackers' results");
+            Ok(private)
+        }
+    }
+}
+
+async fn search_main(ix: &Indexer, q: &str, cats: &[&str]) -> Result<Vec<Release>, String> {
     if ix.kind == "schrodrive" && cats.len() > 1 {
         let mut all: Vec<Release> = vec![];
         let mut last_err = None;
-        for c in &cats {
+        for c in cats {
             match search_one(ix, q, &[c]).await {
                 Ok(rs) => {
                     for r in rs {
@@ -138,7 +173,7 @@ pub async fn search_in(ix: &Indexer, q: &str, cat: &str) -> Result<Vec<Release>,
             _ => Ok(all),
         };
     }
-    search_one(ix, q, &cats).await
+    search_one(ix, q, cats).await
 }
 
 async fn search_one(ix: &Indexer, q: &str, cats: &[&str]) -> Result<Vec<Release>, String> {
@@ -208,6 +243,14 @@ pub async fn send(cl: &Client, r: &Release) -> Result<(), String> {
 pub async fn send_as(cl: &Client, r: &Release, category: Option<&str>) -> Result<(), String> {
     let c = http()?;
     let base = cl.url.trim_end_matches('/');
+    if let Some(id) = &r.tracker {
+        let t = cl
+            .trackers
+            .iter()
+            .find(|t| &t.id == id)
+            .ok_or("the private tracker it is from was removed")?;
+        return send_private(&c, base, cl, t, r, category).await;
+    }
     match cl.kind.as_str() {
         "schrodrive" => {
             let magnet = r
@@ -275,6 +318,87 @@ pub async fn send_as(cl: &Client, r: &Release, category: Option<&str>) -> Result
     }
 }
 
+/// Hands over a private tracker's release as its `.torrent` file.
+async fn send_private(
+    c: &reqwest::Client,
+    base: &str,
+    cl: &Client,
+    t: &Tracker,
+    r: &Release,
+    category: Option<&str>,
+) -> Result<(), String> {
+    match cl.kind.as_str() {
+        "schrodrive" => {
+            // Asked first: a download from the tracker shouldn't be spent on nothing
+            let res = c
+                .get(format!("{base}/api/local-torrents"))
+                .send()
+                .await
+                .map_err(|e| format!("SchroDrive unreachable: {}", e.without_url()))?;
+            let old = res.status().as_u16() == 404;
+            let v: Value =
+                serde_json::from_slice(&res.bytes().await.unwrap_or_default()).unwrap_or_default();
+            if old || v.get("enabled").is_none() && v.get("error").is_none() {
+                return Err("private trackers need SchroDrive 0.16 or newer".into());
+            }
+            if v["enabled"].as_bool() == Some(false) {
+                return Err("private trackers need SchroDrive's local torrents: set LOCAL_TORRENTS_ENABLED=true there".into());
+            }
+            if let Some(e) = s(&v, &["error"]) {
+                return Err(format!("SchroDrive: {e}"));
+            }
+            let file = trackers::fetch(t, r).await?;
+            let res = c
+                .post(format!("{base}/api/local-torrents"))
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(trackers::for_schrodrive(t, r, &file, category).to_string())
+                .send()
+                .await
+                .map_err(|e| format!("SchroDrive unreachable: {}", e.without_url()))?;
+            let st = res.status();
+            let v: Value =
+                serde_json::from_slice(&res.bytes().await.unwrap_or_default()).unwrap_or_default();
+            if st.is_success() && v["ok"].as_bool() == Some(true) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "SchroDrive answered {st}{}",
+                    s(&v, &["error"])
+                        .map(|m| format!(": {m}"))
+                        .unwrap_or_default()
+                ))
+            }
+        }
+        "qbittorrent" => {
+            let sid = qbit_login(c, base, cl).await?;
+            let file = trackers::fetch(t, r).await?;
+            let (kind, body) = trackers::for_qbittorrent(t, r, &file, &cl.category);
+            let mut req = c
+                .post(format!("{base}/api/v2/torrents/add"))
+                .header(reqwest::header::CONTENT_TYPE, kind)
+                .body(body);
+            if let Some(sid) = &sid {
+                req = req.header(reqwest::header::COOKIE, format!("SID={sid}"));
+            }
+            let res = req
+                .send()
+                .await
+                .map_err(|e| format!("download client unreachable: {}", e.without_url()))?;
+            let st = res.status();
+            let text = res.text().await.unwrap_or_default();
+            if st.is_success() && !text.trim().eq_ignore_ascii_case("fails.") {
+                Ok(())
+            } else {
+                Err(format!(
+                    "download client answered {st} {}",
+                    text.trim().chars().take(120).collect::<String>()
+                ))
+            }
+        }
+        other => Err(format!("unknown client kind {other:?}")),
+    }
+}
+
 /// qBittorrent login; `None` when the client needs none (local bypass, or a bridge without auth).
 async fn qbit_login(
     c: &reqwest::Client,
@@ -312,10 +436,13 @@ async fn qbit_login(
 
 /// Checks that the indexer answers (with a harmless search).
 pub async fn test_indexer(ix: &Indexer) -> Result<usize, String> {
-    if !ix.ready() {
+    if !ix.main_ready() {
         return Err("set the indexer's kind, URL and API key".into());
     }
-    search(ix, "big buck bunny", true).await.map(|v| v.len())
+    let cat = category(true).to_string();
+    search_main(ix, "big buck bunny", &[&cat])
+        .await
+        .map(|v| v.len())
 }
 
 /// Checks that the download client answers and accepts the login, without adding anything.
@@ -395,6 +522,7 @@ mod tests {
             kind: "schrodrive".into(),
             url: format!("http://{addr}"),
             api_key: String::new(),
+            ..Default::default()
         };
         let got = search_in(&ix, "James Clear Atomic Habits", "7020,7000")
             .await
@@ -455,7 +583,8 @@ mod tests {
         assert!(Indexer {
             kind: "prowlarr".into(),
             url: "http://p".into(),
-            api_key: "k".into()
+            api_key: "k".into(),
+            ..Default::default()
         }
         .ready());
         assert!(!Client {

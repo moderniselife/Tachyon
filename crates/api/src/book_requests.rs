@@ -667,7 +667,8 @@ pub fn pick_book<'a>(
         })
         .collect();
     ok.sort_by(|a, b| {
-        a.2.cmp(&b.2)
+        (a.0.last.cmp(&b.0.last))
+            .then(a.2.cmp(&b.2))
             .then(a.1.cmp(&b.1))
             .then(b.0.seeders.cmp(&a.0.seeders))
     });

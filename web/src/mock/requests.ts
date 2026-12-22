@@ -18,7 +18,12 @@ let config = {
   autoApprove: false,
   indexer: { kind: 'schrodrive', url: 'http://192.168.1.124:8978', hasKey: false },
   client: { kind: 'schrodrive', url: 'http://192.168.1.124:8978', username: '', hasPassword: false, category: '' },
+  autoApproveAdmins: true,
+  perAccount: false,
+  movieQuota: { limit: 0, days: 0 },
+  seriesQuota: { limit: 0, days: 0 },
   quality: { resolution: 1080, maxMovieGb: 30, maxEpisodeGb: 6, exclude: [] as string[] },
+  trackers: [] as unknown[],
 };
 type Req = Record<string, unknown> & { id: string; status: string; detail: string | null };
 const defaultRequests: Req[] = [

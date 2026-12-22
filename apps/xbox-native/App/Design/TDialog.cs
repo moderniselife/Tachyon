@@ -18,7 +18,7 @@ namespace Tachyon.XboxNative.Design
         public static async Task<bool> ConfirmAsync(string title, string message, string yes = "OK", string no = "Cancel")
         {
             var text = new TextBlock { Text = message, TextWrapping = TextWrapping.WrapWholeWords, FontSize = 24, MaxWidth = 720, Foreground = Ui.Resource<Brush>("Ink2Brush") };
-            return await Show(title, text, yes, no) == ContentDialogResult.Primary;
+            return await Show(title, text, yes, no, ContentDialogButton.None) == ContentDialogResult.Primary;
         }
 
         /// <summary>Asks for one line of text. Null when cancelled.</summary>
@@ -32,7 +32,7 @@ namespace Tachyon.XboxNative.Design
             return result == ContentDialogResult.Primary ? box.Text.Trim() : null;
         }
 
-        static async Task<ContentDialogResult> Show(string title, UIElement content, string primary, string close)
+        static async Task<ContentDialogResult> Show(string title, UIElement content, string primary, string close, ContentDialogButton main = ContentDialogButton.Primary)
         {
             if (open) return ContentDialogResult.None;
             open = true;
@@ -43,8 +43,8 @@ namespace Tachyon.XboxNative.Design
                     Title = title,
                     Content = content,
                     PrimaryButtonText = primary,
-                    CloseButtonText = close,
-                    DefaultButton = ContentDialogButton.Primary,
+                    CloseButtonText = close ?? "",   // empty: no second button
+                    DefaultButton = main,   // a default button gets the system accent look, so only the text prompt has one (Enter sends it)
                     Background = Ui.Brush(0xF5121319),
                     Foreground = Ui.Resource<Brush>("InkBrush"),
                     FontFamily = Ui.Resource<FontFamily>("GeistFont"),

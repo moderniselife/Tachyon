@@ -82,7 +82,7 @@ namespace Tachyon.XboxNative.Services
                 await Task.Delay(1500);   // let Home settle first
                 await Design.TDialog.ConfirmAsync("Tachyon closed while playing",
                     "These were the last steps. They were also sent to your server's log (search it for \"app crash\").\n\n" + PlayTrail.Tail(note, 12)
-                    + "\n\nPlayback mode for the next try: " + PlaySafety.Name(PlaySafe.Step), "OK", "Close");
+                    + "\n\nPlayback mode for the next try: " + PlaySafety.Name(PlaySafe.Step), "OK", null);
             }
             catch (Exception) { }
         }

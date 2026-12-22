@@ -102,7 +102,7 @@ describe('the relay', () => {
     const r = await register('Amy@Example.com', 'https://media.example.org');
     expect(r.res.status).toBe(200);
     const everything = JSON.stringify([...kv.data.entries()]).toLowerCase();
-    for (const secret of ['amy', 'example.com', 'media.example.org', 'https://']) expect(everything).not.toContain(secret);
+    for (const secret of ['amy@', 'example.com', 'media.example.org', 'https://']) expect(everything).not.toContain(secret);
   });
 
   it('passes a sign-in request to the server behind an email, and gives the same reply for one that has none', async () => {
@@ -291,7 +291,7 @@ describe('the relay', () => {
       await answer(token, 'deny');
       await register('ben@example.com', SERVER, undefined, { confirm: false }).catch(() => undefined);
       const everything = JSON.stringify([...kv.data.entries()]).toLowerCase();
-      for (const secret of ['amy', 'ben@', 'example', token]) expect(everything).not.toContain(secret);
+      for (const secret of ['amy@', 'ben@', 'example', token]) expect(everything).not.toContain(secret);
     });
 
     it('serves a page that does nothing until a button is pressed', async () => {

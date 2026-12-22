@@ -46,7 +46,7 @@ function TestButton({ channel, body, to }: { channel: 'email' | 'discord' | 'web
 function Types({ kinds, value, onChange }: { kinds: Kind[]; value: string[]; onChange: (v: string[]) => void }) {
   return (
     <fieldset className="ad-fieldset">
-      <legend>Send these (none ticked sends every request and issue event; playback events are only sent when ticked)</legend>
+      <legend>Send these (none ticked sends every request and issue event; playback and search or download progress events are only sent when ticked)</legend>
       <div className="ad-checks">
         {kinds.map((k) => (
           <label key={k.kind} className="ad-check">
@@ -59,7 +59,7 @@ function Types({ kinds, value, onChange }: { kinds: Kind[]; value: string[]; onC
   );
 }
 
-const VARS = 'notification_type, event, subject, message, image, link, media_type, media_tmdbid, media_title, request_id, requestedBy_username, decline_reason, issue_id, issue_type, reportedBy_username, comment_message';
+const VARS = 'notification_type, event, subject, message, image, link, media_type, media_tmdbid, media_title, request_id, requestedBy_username, channel_message, decline_reason, issue_id, issue_type, reportedBy_username, comment_message';
 
 export default function Notifications() {
   usePageTitle('Notifications');

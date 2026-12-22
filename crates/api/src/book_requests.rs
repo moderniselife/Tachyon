@@ -409,6 +409,9 @@ async fn create(
     .bind(status)
     .fetch_one(pool)
     .await?;
+    if status == "approved" {
+        crate::music_requests::notify_extra(pool, id, "request_approved", Some(a.user), true).await;
+    }
     if status == "pending" {
         if let Ok(recipients) = crate::notify::managers(pool, true).await {
             let what = if kind == "audiobook" {
@@ -712,6 +715,9 @@ pub async fn tick(pool: &PgPool) -> Result<(), ApiError> {
             .bind(&done)
             .execute(pool)
             .await?;
+        for id in &done {
+            crate::music_requests::notify_extra(pool, *id, "request_available", None, false).await;
+        }
     }
     let Some(f) = crate::requests::fulfiller(pool).await? else {
         return Ok(());
@@ -726,6 +732,10 @@ pub async fn tick(pool: &PgPool) -> Result<(), ApiError> {
     .fetch_all(pool)
     .await?;
     for job in jobs {
+        if job.status == "approved" {
+            crate::music_requests::notify_extra(pool, job.id, "request_searching", None, false)
+                .await;
+        }
         let tried: Vec<String> = serde_json::from_value(job.tried.clone()).unwrap_or_default();
         let author = job.creator.clone().unwrap_or_default();
         let (cats, extra): (&str, &[&str]) = if job.kind == "audiobook" {
@@ -785,6 +795,16 @@ pub async fn tick(pool: &PgPool) -> Result<(), ApiError> {
                     .bind(ARRIVAL_HOURS)
                     .execute(pool)
                     .await?;
+                    if job.status != "sent" {
+                        crate::music_requests::notify_extra(
+                            pool,
+                            job.id,
+                            "request_downloading",
+                            None,
+                            false,
+                        )
+                        .await;
+                    }
                 }
                 Err(e) => {
                     sqlx::query("UPDATE extra_requests SET status = 'failed', detail = $2, attempts = $3, next_try_at = now() + $4, updated_at = now() WHERE id = $1")
@@ -794,6 +814,16 @@ pub async fn tick(pool: &PgPool) -> Result<(), ApiError> {
                         .bind(backoff(attempts))
                         .execute(pool)
                         .await?;
+                    if job.status != "failed" {
+                        crate::music_requests::notify_extra(
+                            pool,
+                            job.id,
+                            "request_failed",
+                            None,
+                            false,
+                        )
+                        .await;
+                    }
                 }
             },
             None => {
@@ -817,6 +847,16 @@ pub async fn tick(pool: &PgPool) -> Result<(), ApiError> {
                     .bind(backoff(attempts))
                     .execute(pool)
                     .await?;
+                if status == "failed" && job.status != "failed" {
+                    crate::music_requests::notify_extra(
+                        pool,
+                        job.id,
+                        "request_failed",
+                        None,
+                        false,
+                    )
+                    .await;
+                }
             }
         }
     }

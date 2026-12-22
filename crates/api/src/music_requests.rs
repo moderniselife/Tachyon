@@ -411,6 +411,9 @@ async fn create(
                 .ok_or_else(|| ApiError::not_found("MusicBrainz has no such album"))?;
             let id = insert(pool, &a, &album, status, None).await?;
             notify_pending(pool, status, &album.title, &album.artist, a.user).await;
+            if let (Some(id), "approved") = (id, status) {
+                notify_extra(pool, id, "request_approved", Some(a.user), true).await;
+            }
             Ok(Json(
                 json!({ "id": id.map(|i| i.to_string()), "status": status, "title": album.title }),
             ))
@@ -448,6 +451,9 @@ async fn create(
                 }
             }
             notify_pending(pool, status, &name, "every studio album", a.user).await;
+            if status == "approved" {
+                notify_extra(pool, parent, "request_approved", Some(a.user), true).await;
+            }
             Ok(Json(
                 json!({ "id": parent.to_string(), "status": status, "title": name, "albums": added }),
             ))
@@ -479,6 +485,9 @@ async fn create(
             .fetch_optional(pool)
             .await?;
             notify_pending(pool, status, &song.title, &song.artist, a.user).await;
+            if let (Some(id), "approved") = (id, status) {
+                notify_extra(pool, id, "request_approved", Some(a.user), true).await;
+            }
             Ok(Json(
                 json!({ "id": id.map(|i| i.to_string()), "status": status, "title": song.title }),
             ))
@@ -799,6 +808,125 @@ async fn album_page(
     })))
 }
 
+/// What an extra request (music or a book) is called in a sentence.
+fn extra_noun(kind: &str) -> &'static str {
+    match kind {
+        "album" => "album",
+        "artist" => "artist",
+        "track" => "song",
+        "audiobook" => "audiobook",
+        "ebook" => "e-book",
+        _ => "request",
+    }
+}
+
+/// The Discord and webhook event for a music or book request reaching `kind` (one of the
+/// `request_*` kinds). Nobody gets it in the app or by email: only the admin's channels.
+#[allow(clippy::too_many_arguments)]
+fn extra_event(
+    kind: &str,
+    id: i64,
+    req_kind: &str,
+    title: &str,
+    creator: Option<&str>,
+    cover: Option<String>,
+    who: &str,
+    actor: Option<i64>,
+) -> Option<crate::notify::Event> {
+    let noun = extra_noun(req_kind);
+    let by = creator
+        .filter(|c| !c.is_empty() && *c != title)
+        .map(|c| format!(" by {c}"))
+        .unwrap_or_default();
+    let (prefix, message) = match kind {
+        "request_approved" => (
+            "Approved",
+            format!("The {noun} request from {who} was approved."),
+        ),
+        "request_declined" => (
+            "Declined",
+            format!("The {noun} request from {who} was declined."),
+        ),
+        "request_searching" => (
+            "Searching",
+            format!("Looking for the {noun}, asked for by {who}."),
+        ),
+        "request_downloading" => (
+            "Downloading",
+            format!("The {noun} (asked for by {who}) was sent to the download client."),
+        ),
+        "request_available" => (
+            "Available",
+            format!("The {noun} (asked for by {who}) is in the library."),
+        ),
+        "request_failed" => (
+            "Couldn't get",
+            format!("Nothing could be downloaded for the {noun} (asked for by {who}) yet."),
+        ),
+        _ => return None,
+    };
+    let mut ev = crate::notify::Event {
+        kind: kind.into(),
+        subject: format!("{prefix}: {title}{by}"),
+        message: message.clone(),
+        link: Some("/requests".into()),
+        image: cover,
+        recipients: Vec::new(),
+        actor,
+        vars: Default::default(),
+        raw_body: None,
+    };
+    for (k, v) in [
+        ("media_type", req_kind.to_string()),
+        ("media_title", title.to_string()),
+        ("request_id", id.to_string()),
+        ("requestedBy_username", who.to_string()),
+        ("channel_message", message),
+    ] {
+        ev.vars.insert(k.into(), v);
+    }
+    Some(ev)
+}
+
+/// Tells the admin's Discord channel and webhook what happened to a music or book request (best
+/// effort). `fresh_only` skips a request that isn't new, so asking again for something already
+/// there doesn't repeat "approved".
+pub async fn notify_extra(
+    pool: &PgPool,
+    id: i64,
+    kind: &str,
+    actor: Option<i64>,
+    fresh_only: bool,
+) {
+    type R = (String, String, Option<String>, Option<String>, String);
+    let row: Result<Option<R>, _> = sqlx::query_as(
+        "SELECT r.kind, r.title, r.creator, r.cover, u.name FROM extra_requests r JOIN users u ON u.id = r.user_id
+          WHERE r.id = $1 AND (NOT $2 OR r.created_at > now() - interval '1 minute')",
+    )
+    .bind(id)
+    .bind(fresh_only)
+    .fetch_optional(pool)
+    .await;
+    match row {
+        Ok(Some((req_kind, title, creator, cover, who))) => {
+            if let Some(ev) = extra_event(
+                kind,
+                id,
+                &req_kind,
+                &title,
+                creator.as_deref(),
+                cover,
+                &who,
+                actor,
+            ) {
+                crate::notify::emit(pool, ev).await;
+            }
+        }
+        Ok(None) => {}
+        Err(e) => tracing::warn!("request notification: {e}"),
+    }
+}
+
 /// People who manage requests hear about one that waits for them.
 async fn notify_pending(pool: &PgPool, status: &str, title: &str, by: &str, actor: i64) {
     if status != "pending" {
@@ -891,6 +1019,11 @@ pub(crate) async fn set_status(
         return Err(ApiError::forbidden("you can't approve or decline requests"));
     }
     let id: i64 = id.parse().map_err(|_| ApiError::bad_request("bad id"))?;
+    let before: Option<String> =
+        sqlx::query_scalar("SELECT status FROM extra_requests WHERE id = $1")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?;
     let n = sqlx::query(
         "UPDATE extra_requests SET status = $2, attempts = 0, next_try_at = NULL, updated_at = now()
           WHERE (id = $1 OR parent_id = $1) AND status IN ('pending', 'failed', 'declined', 'approved')",
@@ -902,6 +1035,14 @@ pub(crate) async fn set_status(
     .rows_affected();
     if n == 0 {
         return Err(ApiError::not_found("no such request waiting"));
+    }
+    if before.as_deref() != Some(status) {
+        let kind = if status == "approved" {
+            "request_approved"
+        } else {
+            "request_declined"
+        };
+        notify_extra(pool, id, kind, Some(a.user), false).await;
     }
     Ok(Json(json!({ "ok": true, "status": status })))
 }
@@ -1069,6 +1210,9 @@ pub async fn tick(pool: &PgPool) -> Result<(), ApiError> {
             .bind(&done)
             .execute(pool)
             .await?;
+            for id in &done {
+                notify_extra(pool, *id, "request_available", None, false).await;
+            }
         }
     }
     // songs: done when the library has a song of that title by that artist
@@ -1104,17 +1248,24 @@ pub async fn tick(pool: &PgPool) -> Result<(), ApiError> {
             .bind(&done)
             .execute(pool)
             .await?;
+            for id in &done {
+                notify_extra(pool, *id, "request_available", None, false).await;
+            }
         }
     }
     // an artist request is done when all its albums are
-    sqlx::query(
+    let artists: Vec<i64> = sqlx::query_scalar(
         "UPDATE extra_requests p SET status = 'available', updated_at = now()
           WHERE p.kind = 'artist' AND p.status IN ('approved', 'searching', 'sent')
             AND NOT EXISTS (SELECT 1 FROM extra_requests c WHERE c.parent_id = p.id AND c.status NOT IN ('available', 'declined'))
-            AND EXISTS (SELECT 1 FROM extra_requests c WHERE c.parent_id = p.id)",
+            AND EXISTS (SELECT 1 FROM extra_requests c WHERE c.parent_id = p.id)
+          RETURNING p.id",
     )
-    .execute(pool)
+    .fetch_all(pool)
     .await?;
+    for id in artists {
+        notify_extra(pool, id, "request_available", None, false).await;
+    }
     let Some(f) = crate::requests::fulfiller(pool).await? else {
         return Ok(());
     };
@@ -1129,6 +1280,9 @@ pub async fn tick(pool: &PgPool) -> Result<(), ApiError> {
     .fetch_all(pool)
     .await?;
     for job in jobs {
+        if job.status == "approved" {
+            notify_extra(pool, job.id, "request_searching", None, false).await;
+        }
         let artist = job.creator.clone().unwrap_or_default();
         let tried: Vec<String> = serde_json::from_value(job.tried.clone()).unwrap_or_default();
         let mut found = None;
@@ -1184,6 +1338,9 @@ pub async fn tick(pool: &PgPool) -> Result<(), ApiError> {
                     .bind(ARRIVAL_HOURS as i32)
                     .execute(pool)
                     .await?;
+                    if job.status != "sent" {
+                        notify_extra(pool, job.id, "request_downloading", None, false).await;
+                    }
                 }
                 Err(e) => {
                     sqlx::query("UPDATE extra_requests SET status = 'failed', detail = $2, attempts = $3, next_try_at = now() + $4, updated_at = now() WHERE id = $1")
@@ -1193,6 +1350,9 @@ pub async fn tick(pool: &PgPool) -> Result<(), ApiError> {
                         .bind(backoff(attempts))
                         .execute(pool)
                         .await?;
+                    if job.status != "failed" {
+                        notify_extra(pool, job.id, "request_failed", None, false).await;
+                    }
                 }
             },
             None => {
@@ -1214,6 +1374,9 @@ pub async fn tick(pool: &PgPool) -> Result<(), ApiError> {
                     .bind(backoff(attempts))
                     .execute(pool)
                     .await?;
+                if status == "failed" && job.status != "failed" {
+                    notify_extra(pool, job.id, "request_failed", None, false).await;
+                }
             }
         }
     }
@@ -1291,6 +1454,38 @@ async fn watch_artists(pool: &PgPool, auto: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extra_requests_make_admin_only_events_naming_the_requester() {
+        let ev = extra_event(
+            "request_downloading",
+            7,
+            "album",
+            "OK Computer",
+            Some("Radiohead"),
+            None,
+            "ann",
+            None,
+        )
+        .unwrap();
+        assert_eq!(ev.subject, "Downloading: OK Computer by Radiohead");
+        assert!(ev.recipients.is_empty());
+        assert_eq!(ev.vars["requestedBy_username"], "ann");
+        assert!(ev.vars["channel_message"].contains("ann"));
+        let a = extra_event(
+            "request_approved",
+            8,
+            "artist",
+            "Radiohead",
+            Some("Radiohead"),
+            None,
+            "ann",
+            Some(1),
+        )
+        .unwrap();
+        assert_eq!(a.subject, "Approved: Radiohead");
+        assert!(extra_event("request_pending", 1, "album", "x", None, None, "a", None).is_none());
+    }
 
     fn r(title: &str, seeders: u32) -> Release {
         Release {

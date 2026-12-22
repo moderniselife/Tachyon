@@ -28,13 +28,11 @@ namespace Tachyon.XboxNative.Design
         static void OnChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
             if (!(d is ScrollViewer sv)) return;
-            sv.BringIntoViewRequested -= OnBringIntoView;
-            if ((bool)e.NewValue) sv.BringIntoViewRequested += OnBringIntoView;
+            if ((bool)e.NewValue) Ui.OnBringIntoView(sv, OnBringIntoView);
         }
 
-        static void OnBringIntoView(UIElement sender, BringIntoViewRequestedEventArgs e)
+        static void OnBringIntoView(ScrollViewer sv, BringIntoViewRequestedEventArgs e)
         {
-            var sv = (ScrollViewer)sender;
             if (e.TargetElement == null || sv.ViewportHeight <= 0 || ReferenceEquals(e.TargetElement, sv)) return;
             var rect = e.TargetElement.TransformToVisual(sv).TransformBounds(e.TargetRect);
             for (DependencyObject at = e.TargetElement; at != null && !ReferenceEquals(at, sv); at = Windows.UI.Xaml.Media.VisualTreeHelper.GetParent(at))

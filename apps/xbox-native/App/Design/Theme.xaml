@@ -270,6 +270,7 @@
 
     <!-- A poster or landscape card's hit area: no surface, the art is the button. -->
     <Style x:Key="CardButtonStyle" TargetType="Button">
+        <Setter Property="FontFamily" Value="{StaticResource GeistFont}" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Padding" Value="0" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />

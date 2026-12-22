@@ -25,11 +25,16 @@ namespace Tachyon.XboxNative.Design
         {
             if (!(d is Control c)) return;
             c.GotFocus -= OnGotFocus; c.LostFocus -= OnLostFocus;
+            c.BringIntoViewRequested -= OnBringIntoView;
             c.PointerEntered -= OnPointerEntered; c.PointerExited -= OnPointerExited;
             if (!(bool)e.NewValue) return;
             c.GotFocus += OnGotFocus; c.LostFocus += OnLostFocus;
+            c.BringIntoViewRequested += OnBringIntoView;
             c.PointerEntered += OnPointerEntered; c.PointerExited += OnPointerExited;
         }
+
+        /// <summary>Lists and grids too: whatever scrolls to a focused control jumps to it instead of gliding.</summary>
+        static void OnBringIntoView(UIElement sender, BringIntoViewRequestedEventArgs e) => e.AnimationDesired = false;
 
         static void OnGotFocus(object sender, RoutedEventArgs e)
         {

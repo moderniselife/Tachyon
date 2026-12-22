@@ -78,15 +78,30 @@ namespace Tachyon.XboxNative.Services
                 var now = FocusManager.GetFocusedElement();
                 path.Add(Name(now));
                 if (!moved || ReferenceEquals(before, now)) break;
-                await Task.Delay(350);
+                await Task.Delay(60);
+                var early = Top(now, shell);
+                await Task.Delay(500);
+                var late = Top(now, shell);
+                if (Math.Abs(early - late) > 2) Log("GLIDE " + name + ": " + Name(now) + " at " + (int)early + " after 60 ms, " + (int)late + " at rest");
+                if (late < 0 || late + ((FrameworkElement)now).ActualHeight > shell.ActualHeight) Log("HALF OFF " + name + ": " + Name(now) + " at " + (int)late);
                 if (i == 3) await Shot(shell, name + "-2");
                 if (i == 8) await Shot(shell, name + "-3");
             }
             await Shot(shell, name + "-9");
+            if (name == "home")
+            {
+                var held = System.Diagnostics.Stopwatch.StartNew(); var last = "";
+                for (var i = 0; i < 24; i++) { FocusManager.TryMoveFocus(FocusNavigationDirection.Right); await Task.Delay(40); last = Name(FocusManager.GetFocusedElement()); }
+                await Task.Delay(400);
+                Log("RIGHT x24 in " + held.ElapsedMilliseconds + " ms: ends on " + last);
+                await Shot(shell, "home-right");
+            }
             Log("DPAD " + name + " avg " + (total / Math.Max(1, n)).ToString("0.0") + " ms, worst " + worst.ToString("0.0") + " ms: " + string.Join("  >  ", path));
             Spills(shell, name + " (scrolled)");
             Log("COUNT " + name + ": " + Count(shell) + " elements, " + (Windows.System.MemoryManager.AppMemoryUsage >> 20) + " MB");
         }
+
+        static double Top(object o, FrameworkElement root) => o is FrameworkElement f ? f.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point(0, 0)).Y : 0;
 
         static string Name(object o)
         {

@@ -26,17 +26,16 @@ namespace Tachyon.XboxNative.Design
         {
             if (!(d is ScrollViewer sv)) return;
             sv.PointerWheelChanged -= OnWheel;
-            sv.BringIntoViewRequested -= OnBringIntoView;
             if (!(bool)e.NewValue) return;
             sv.PointerWheelChanged += OnWheel;
-            sv.BringIntoViewRequested += OnBringIntoView;
+            Ui.OnBringIntoView(sv, OnBringIntoView);
         }
 
         const double Peek = 96;
 
-        static void OnBringIntoView(UIElement sender, BringIntoViewRequestedEventArgs e)
+        static void OnBringIntoView(ScrollViewer sv, BringIntoViewRequestedEventArgs e)
         {
-            if (ReferenceEquals(e.TargetElement, sender)) return;
+            if (ReferenceEquals(e.TargetElement, sv.Content)) return;
             e.AnimationDesired = false;
             var r = e.TargetRect;
             e.TargetRect = new Windows.Foundation.Rect(r.X - Peek, r.Y, r.Width + Peek * 2, r.Height);

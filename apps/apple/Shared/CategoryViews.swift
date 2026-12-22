@@ -115,6 +115,8 @@ struct CategorySheet: View {
     @State private var levelNext: String?
     @State private var levelState = Loadable<TreeLevel>()
     @State private var found: [TreeNode]?
+    /// Apple TV: after "Show more", focus goes to the first new category, not the button that moved down.
+    @FocusState private var focusedChip: String?
 
     init(kind: String = "all", selected: Binding<[String]>? = nil, onClose: @escaping () -> Void) {
         self.onClose = onClose
@@ -288,6 +290,7 @@ struct CategorySheet: View {
                 .overlay(Capsule().strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
             }
             .buttonStyle(FocusRingStyle(radius: Metrics.pick(18, tv: 30)))
+            .focused($focusedChip, equals: c.id)
             .accessibilityLabel(plain ? c.name : (path + [c.name]).joined(separator: ", ") + ", \(c.count) titles")
             .accessibilityAddTraits(on ? [.isButton, .isSelected] : [.isButton])
             if c.hasChildren {
@@ -332,6 +335,12 @@ struct CategorySheet: View {
         if let l = try? await client.categoryTree(parent: here.id, kind: kind, cursor: cursor) {
             level += l.items
             levelNext = l.nextCursor
+            #if os(tvOS)
+            if let first = l.items.first?.id {
+                await Task.yield()
+                focusedChip = first
+            }
+            #endif
         }
     }
 
@@ -523,6 +532,9 @@ struct CategoryView: View {
     @State private var asked: Set<String> = []
     /// The library shows its first rows until "Show all" (the design: three rows on a phone).
     @State private var showAll = false
+    /// Apple TV: focus follows the "Show all" / "Show more" button, which moves to the end of the
+    /// longer list and dragged the page to the bottom. Focus goes to the first new title instead.
+    @FocusState private var focusedTitle: String?
 
     private static let sorts = [("best", "Best rated"), ("newest", "Newest"), ("added", "Recently added"), ("name", "A to Z")]
     private var items: [TitleCard] { (page.value?.items ?? []) + more }
@@ -660,6 +672,7 @@ struct CategoryView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .buttonStyle(FocusRingStyle(radius: Metrics.pick(7, tv: 10)))
+                        .focused($focusedTitle, equals: t.id)
                         .accessibilityLabel("\(t.title), \(CategoryText.kindYear(t))")
                     }
                 }
@@ -667,7 +680,15 @@ struct CategoryView: View {
             let folded = !showAll && p.libraryCount > shown.count
             if folded || cursor != nil {
                 Button {
-                    if folded { showAll = true; if items.count < p.libraryCount { Task { await loadMore() } } } else { Task { await loadMore() } }
+                    if folded {
+                        let before = shown.count
+                        showAll = true
+                        focusTitle(at: before)
+                        if items.count < p.libraryCount { Task { await loadMore() } }
+                    } else {
+                        let before = items.count
+                        Task { await loadMore(); focusTitle(at: before) }
+                    }
                 } label: {
                     Text(loadingMore ? "Loading\u{2026}" : folded || p.libraryCount - items.count <= 200 ? "Show all \(p.libraryCount.formatted())" : "Show more")
                         .bodyText(Metrics.pick(14, tv: 22), weight: 600)
@@ -730,6 +751,17 @@ struct CategoryView: View {
         more = []
         await page.run(app: app) { try await $0.category(id, kind: k, with: c, sort: s) }
         cursor = page.value?.nextCursor
+    }
+
+    private func focusTitle(at index: Int) {
+        #if os(tvOS)
+        guard items.indices.contains(index) else { return }
+        let id = items[index].id
+        Task { @MainActor in
+            await Task.yield()
+            focusedTitle = id
+        }
+        #endif
     }
 
     private func loadMore() async {

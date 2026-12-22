@@ -528,6 +528,23 @@ fun CategoryScreen(vm: CategoryState, open: (TitleCard) -> Unit, onBack: () -> U
             val items = p.items + vm.more
             val columns = if (tv) 7 else 3
             val shown = if (showAll) items else items.take(columns * if (tv) 2 else 3)
+            // After "Show all" / "Show more", a TV's focus goes to the first new title, not the pill
+            // that moved to the end of the longer list (which dragged the page to the bottom).
+            var focusFrom by remember { mutableStateOf<Int?>(null) }
+            var focusId by remember { mutableStateOf<String?>(null) }
+            val focusNew = remember { androidx.compose.ui.focus.FocusRequester() }
+            LaunchedEffect(focusFrom, shown.size) {
+                val from = focusFrom ?: return@LaunchedEffect
+                if (shown.size > from) { focusId = shown[from].id; focusFrom = null }
+            }
+            LaunchedEffect(focusId) {
+                if (focusId == null) return@LaunchedEffect
+                repeat(5) {
+                    androidx.compose.runtime.withFrameNanos { }
+                    if (runCatching { focusNew.requestFocus() }.isSuccess) { focusId = null; return@LaunchedEffect }
+                }
+                focusId = null
+            }
             val backdrop = items.firstOrNull { it.art.backdrop != null }?.art
             val heroHeight = if (tv) 300.dp else 330.dp
             LazyVerticalGrid(
@@ -602,7 +619,7 @@ fun CategoryScreen(vm: CategoryState, open: (TitleCard) -> Unit, onBack: () -> U
                 // the poster carries the name; under it just "Series · 2024" (the design)
                 items(shown, key = { it.id }) { c ->
                     Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = "${c.title}, ${CategoryText.kindYear(c)}" }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ArtBox(c.art, c.title, ArtKind.Poster, Modifier.fillMaxWidth().aspectRatio(2f / 3f).rememberFocus(focusKey("grid", c.id)).tvClickable(7f, tv) { open(c) }, corner = 7.dp, titleSize = if (tv) 14 else 13)
+                        ArtBox(c.art, c.title, ArtKind.Poster, Modifier.fillMaxWidth().aspectRatio(2f / 3f).rememberFocus(focusKey("grid", c.id)).then(if (tv && c.id == focusId) Modifier.focusRequester(focusNew) else Modifier).tvClickable(7f, tv) { open(c) }, corner = 7.dp, titleSize = if (tv) 14 else 13)
                         Text(CategoryText.kindYear(c), color = TColors.Text.copy(alpha = 0.68f), fontSize = if (tv) 14.sp else 12.sp, maxLines = 1)
                     }
                 }
@@ -615,6 +632,7 @@ fun CategoryScreen(vm: CategoryState, open: (TitleCard) -> Unit, onBack: () -> U
                             else -> "Show more"
                         }
                         SoftPill(label) {
+                            if (tv) focusFrom = if (folded) shown.size else items.size
                             if (folded) { showAll = true; if (items.size < p.libraryCount) vm.loadMore() } else vm.loadMore()
                         }
                     }

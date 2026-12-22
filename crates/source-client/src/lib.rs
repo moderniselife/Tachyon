@@ -30,7 +30,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 pub mod learn;
 pub mod limit;
-pub use limit::{background, background_while_idle};
+pub use limit::{background, background_while_idle, is_background};
 
 /// Characters escaped in a path segment.
 const SEGMENT: &AsciiSet = &CONTROLS
@@ -424,6 +424,11 @@ impl Source {
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         }
         self.limit.acquire().await;
+    }
+
+    /// The request budget in force, requests per minute (`None` = no limit set or learned).
+    pub fn requests_per_minute(&self) -> Option<u32> {
+        self.limit.requests_per_minute()
     }
 
     /// The settings in force now (the config's, or what [`Source::tune`] last set).

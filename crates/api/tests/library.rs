@@ -1700,3 +1700,114 @@ async fn films_are_picked_for_credits_detection_and_chapters_give_markers() {
     );
     t.finish().await;
 }
+
+#[tokio::test]
+async fn the_analysis_backlog_counts_what_each_job_would_pick() {
+    let mut t = t!();
+    let w = world(&t).await;
+    t.admin().await;
+    let pool = &t.cat.pool().clone();
+    let file_of = |title: TitleId| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT id FROM files WHERE title_id = $1")
+                .bind(title.0)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    let index = |file: i64| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query("INSERT INTO index_entries (file_id, kind, bytes, location) VALUES ($1, 'open_index', 10, 'x')")
+                .bind(file)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+    let count = || tachyon_api::analysis_backlog(pool);
+    let b = |trickplay, markers_episodes, markers_films, loudness| tachyon_api::AnalysisBacklog {
+        trickplay,
+        markers_episodes,
+        markers_films,
+        loudness,
+    };
+    // nothing is indexed yet: nothing is waiting (the jobs only touch indexed files)
+    assert_eq!(count().await.unwrap(), b(0, 0, 0, 0));
+
+    // two indexed films
+    let (heat, alien) = (file_of(w.heat).await, file_of(w.alien).await);
+    index(heat).await;
+    index(alien).await;
+    assert_eq!(count().await.unwrap(), b(2, 0, 2, 2));
+    // both episodes of one season indexed: the season is worth analysing (two readable episodes)
+    let eps = [file_of(w.bb_eps[0]).await, file_of(w.bb_eps[1]).await];
+    index(eps[0]).await;
+    assert_eq!(
+        count().await.unwrap(),
+        b(3, 0, 2, 3),
+        "one readable episode is not enough for a season"
+    );
+    index(eps[1]).await;
+    assert_eq!(count().await.unwrap(), b(4, 2, 2, 4));
+    // an episode with markers is no longer waiting; the other still is (the season has two)
+    sqlx::query("INSERT INTO media_markers (title_id, source) VALUES ($1, 'audio')")
+        .bind(w.bb_eps[0].0)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(count().await.unwrap(), b(4, 1, 2, 4));
+    // a film too short for credits, and one already looked at
+    sqlx::query("UPDATE files SET duration_ms = 600000 WHERE id = $1")
+        .bind(heat)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO media_markers (title_id, source) VALUES ($1, 'black')")
+        .bind(w.alien.0)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(count().await.unwrap(), b(4, 1, 0, 4));
+    // thumbnails: done, or failed lately (not again for a week), or failed long ago (again)
+    for (file, title, status, days) in [
+        (heat, w.heat.0, "ready", 0),
+        (alien, w.alien.0, "failed", 1),
+        (eps[0], w.bb_eps[0].0, "failed", 8),
+    ] {
+        sqlx::query("INSERT INTO trickplay (file_id, title_id, status, interval_ms, tile_width, tile_height, tile_columns, tile_rows, thumb_count, sheet_count, created_at) VALUES ($1, $2, $3, 10000, 160, 90, 10, 10, 100, 1, now() - make_interval(days => $4))")
+            .bind(file)
+            .bind(title)
+            .bind(status)
+            .bind(days)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    assert_eq!(count().await.unwrap(), b(2, 1, 0, 4));
+    // loudness: measured, or failed lately, or failed long ago
+    for (file, error, days) in [
+        (heat, None, 0),
+        (alien, Some("no audio"), 1),
+        (eps[0], Some("no audio"), 8),
+    ] {
+        sqlx::query("INSERT INTO file_loudness (file_id, integrated_lufs, error, measured_at) VALUES ($1, -23, $2, now() - make_interval(days => $3))")
+            .bind(file)
+            .bind(error)
+            .bind(days)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    assert_eq!(count().await.unwrap(), b(2, 1, 0, 2));
+    // a file that is gone is not waiting
+    sqlx::query("UPDATE files SET state = 'missing' WHERE id = $1")
+        .bind(eps[1])
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(count().await.unwrap(), b(1, 0, 0, 1));
+    t.finish().await;
+}

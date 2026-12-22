@@ -11,7 +11,8 @@ use chrono::{DateTime, Utc};
 use futures::StreamExt;
 use serde_json::{json, Value};
 use tachyon_api::admin::{
-    record_probe, AdminHooks, ConfigEntry, ProbeResult, SourceInfo, SyncJob, TaskInfo,
+    record_probe, AdminHooks, BacklogInfo, ConfigEntry, PaceInfo, ProbeResult, SourceInfo, SyncJob,
+    TaskInfo,
 };
 use tachyon_catalog::Catalog;
 use tachyon_ingest::{IngestStats, Ingester, LibraryRules};
@@ -34,13 +35,30 @@ struct TaskRec {
     running: bool,
     started: Option<Instant>,
     runnable: bool,
+    pace: Option<PaceInfo>,
 }
 
 /// What the background loops report, for "Scheduled tasks".
 #[derive(Default)]
 pub struct Tasks {
     inner: Mutex<BTreeMap<&'static str, TaskRec>>,
+    backlog: Mutex<BacklogCache>,
 }
+
+/// The analysis backlog, counted now and then (never per job) and only while the admin panel
+/// is being looked at.
+#[derive(Default)]
+struct BacklogCache {
+    counted: Option<(DateTime<Utc>, tachyon_api::AnalysisBacklog)>,
+    /// When a count was last tried, even if it failed.
+    tried: Option<Instant>,
+    /// When the tasks were last listed.
+    wanted: Option<Instant>,
+}
+
+/// How often the backlog is counted at most, and how long after the panel was last open.
+const BACKLOG_EVERY: Duration = Duration::from_secs(900);
+const BACKLOG_WANTED_FOR: Duration = Duration::from_secs(600);
 
 impl Tasks {
     pub fn register(
@@ -66,6 +84,7 @@ impl Tasks {
                 running: false,
                 started: None,
                 runnable,
+                pace: None,
             },
         );
     }
@@ -108,6 +127,39 @@ impl Tasks {
         }
     }
 
+    /// Whether the backlog should be counted now: the panel was looked at lately and the last
+    /// count (or try) is older than fifteen minutes.
+    pub fn backlog_due(&self) -> bool {
+        let b = self.backlog.lock().unwrap();
+        b.wanted.is_some_and(|w| w.elapsed() < BACKLOG_WANTED_FOR)
+            && b.tried.is_none_or(|t| t.elapsed() >= BACKLOG_EVERY)
+    }
+
+    /// The age of the last count, if any.
+    pub fn backlog_age(&self) -> Option<Duration> {
+        self.backlog
+            .lock()
+            .unwrap()
+            .counted
+            .map(|(at, _)| (Utc::now() - at).to_std().unwrap_or_default())
+    }
+
+    /// A count was tried (done: its result, else `None`).
+    pub fn set_backlog(&self, counted: Option<tachyon_api::AnalysisBacklog>) {
+        let mut b = self.backlog.lock().unwrap();
+        b.tried = Some(Instant::now());
+        if let Some(c) = counted {
+            b.counted = Some((Utc::now(), c));
+        }
+    }
+
+    /// How a background analysis job is pacing itself (shown with the task).
+    pub fn set_pace(&self, id: &str, pace: PaceInfo) {
+        if let Some(t) = self.inner.lock().unwrap().get_mut(id) {
+            t.pace = Some(pace);
+        }
+    }
+
     /// The next run is due at `at` (before the first run, or after a wait).
     pub fn schedule_at(&self, id: &str, at: DateTime<Utc>) {
         if let Some(t) = self.inner.lock().unwrap().get_mut(id) {
@@ -115,7 +167,12 @@ impl Tasks {
         }
     }
 
-    fn list(&self) -> Vec<TaskInfo> {
+    pub(crate) fn list(&self) -> Vec<TaskInfo> {
+        let counted = {
+            let mut b = self.backlog.lock().unwrap();
+            b.wanted = Some(Instant::now());
+            b.counted
+        };
         self.inner
             .lock()
             .unwrap()
@@ -139,9 +196,44 @@ impl Tasks {
                 }
                 .into(),
                 runnable: t.runnable,
+                pace: t.pace.clone().map(|mut p| {
+                    p.backlog = counted.and_then(|(at, b)| backlog_of(id, &p, b, at));
+                    p
+                }),
             })
             .collect()
     }
+}
+
+/// What waits for the job `id`, and how long it takes at its current pace.
+fn backlog_of(
+    id: &str,
+    pace: &PaceInfo,
+    b: tachyon_api::AnalysisBacklog,
+    at: DateTime<Utc>,
+) -> Option<BacklogInfo> {
+    let (waiting, episodes, films) = match id {
+        "trickplay" => (b.trickplay, None, None),
+        "loudness" => (b.loudness, None, None),
+        "markers" => (
+            b.markers_episodes + b.markers_films,
+            Some(b.markers_episodes),
+            Some(b.markers_films),
+        ),
+        _ => return None,
+    };
+    let waiting = waiting.max(0) as u64;
+    Some(BacklogInfo {
+        waiting,
+        episodes: episodes.map(|n| n.max(0) as u64),
+        films: films.map(|n| n.max(0) as u64),
+        eta_secs: if pace.state == "off" {
+            None
+        } else {
+            crate::pacing::eta_secs(waiting, pace.per_hour)
+        },
+        counted_at: Some(at),
+    })
 }
 
 // ---- the hooks ----------------------------------------------------------------------------
@@ -823,14 +915,14 @@ pub fn config_entries(cfg: &crate::Config) -> Vec<ConfigEntry> {
         e("auto_index", json!(cfg.auto_index), "Build an index in the background the first time a file is opened."),
         e("index_workers", json!(cfg.index_workers), "Config-file value; the Settings page overrides it once saved."),
         e("reconcile_hours", json!(cfg.reconcile_hours), "Config-file value; the Settings page overrides it once saved."),
-        e("trickplay_per_hour", json!(cfg.trickplay_per_hour), "Files that get scrub-preview thumbnails per hour (0 = off)."),
+        e("trickplay_per_hour", json!(cfg.trickplay_per_hour), "Most files started for scrub-preview thumbnails per hour (blank = automatic, 0 = off)."),
         e("posters_per_hour", json!(cfg.posters_per_hour), "Titles without a poster that get one made from the video, per hour (0 = off)."),
-        e("markers_per_hour", json!(cfg.markers_per_hour), "Episodes and films analysed per hour for intro and credits markers (0 = off)."),
+        e("markers_per_hour", json!(cfg.markers_per_hour), "Most episodes and films analysed per hour for intro and credits markers (blank = automatic, 0 = off)."),
         e("public_url", cfg.public_url.clone().map(Value::from).unwrap_or(Value::Null), "Where people reach this server from outside. The Remote access page can override it."),
         e("trusted_proxies", cfg.trusted_proxies.clone().map(|v| json!(v)).unwrap_or(json!(["127.0.0.0/8", "::1/128"])), "Reverse proxies whose X-Forwarded-For is believed (default: this machine only)."),
         e("remote_max_bitrate_kbps", json!(cfg.remote_max_bitrate_kbps), "Bitrate cap for clients outside the local network (0 = none). The Settings page overrides it once saved."),
         e("update_check", json!(cfg.update_check), "Ask GitHub for the latest release every 12 hours."),
-        e("loudness_per_hour", json!(cfg.loudness_per_hour), "Files measured per hour for volume levelling (0 = off)."),
+        e("loudness_per_hour", json!(cfg.loudness_per_hour), "Most files measured per hour for volume levelling (blank = automatic, 0 = off)."),
         e("probe_per_minute", json!(cfg.playback.probe_per_minute), "Files probed per minute by the background worker (0 = off)."),
         e("guide_refresh_hours", json!(cfg.livetv.guide_refresh_hours), "Hours between lineup and guide refreshes."),
         e("dvr_pad_before_secs", json!(cfg.livetv.dvr_pad_before_secs), "Seconds recorded before a programme starts."),

@@ -10,10 +10,13 @@ import type { ConfigEntry, SettingItem, SettingsResponse, SettingValue } from '.
 
 type Draft = Record<string, string | boolean>;
 
-const shown = (s: SettingItem, draft: Draft): string | boolean => draft[s.key] ?? (s.type === 'bool' ? Boolean(s.value) : String(s.value));
+const shown = (s: SettingItem, draft: Draft): string | boolean => draft[s.key] ?? (s.type === 'bool' ? Boolean(s.value) : s.value === null ? '' : String(s.value));
 
 export function settingError(s: SettingItem, v: string | boolean): string | null {
-  if (s.type === 'int' || s.type === 'number') return validateNumber(String(v), { min: s.min, max: s.max, int: s.type === 'int' });
+  if (s.type === 'int' || s.type === 'number') {
+    if (s.nullable && String(v).trim() === '') return null;
+    return validateNumber(String(v), { min: s.min, max: s.max, int: s.type === 'int' });
+  }
   if (s.key === 'public_url') return validatePublicUrl(String(v));
   if (s.type === 'string' && s.key === 'server_name' && !String(v).trim()) return 'Enter a name.';
   if (s.type === 'secret' && /\s/.test(String(v).trim())) return 'An API key has no spaces in it.';
@@ -23,7 +26,7 @@ export function settingError(s: SettingItem, v: string | boolean): string | null
 /** What to send for a changed field, typed as the server expects. */
 export function toValue(s: SettingItem, v: string | boolean): SettingValue {
   if (s.type === 'bool') return Boolean(v);
-  if (s.type === 'int' || s.type === 'number') return Number(v);
+  if (s.type === 'int' || s.type === 'number') return s.nullable && String(v).trim() === '' ? null : Number(v);
   return String(v).trim();
 }
 
@@ -38,9 +41,9 @@ export function changedValues(items: SettingItem[], draft: Draft): Record<string
   return out;
 }
 
-/** A value as people read it: On/Off, "none" for empty. */
-export function showValue(v: SettingValue | null | undefined): string {
-  if (v === null || v === undefined || v === '') return 'not set';
+/** A value as people read it: On/Off, "none" for empty ("automatic" for a number that may be left blank). */
+export function showValue(v: SettingValue | null | undefined, nullable = false): string {
+  if (v === null || v === undefined || v === '') return nullable ? 'automatic' : 'not set';
   if (typeof v === 'boolean') return v ? 'On' : 'Off';
   return String(v);
 }
@@ -51,7 +54,7 @@ function Default({ s }: { s: SettingItem }) {
   const fromFile = s.fileValue !== undefined && s.fileValue !== null;
   return (
     <p className="ad-hint cf-default">
-      {fromFile ? 'Config file' : 'Default'}: <span className="ad-mono">{showValue(s.default)}</span>
+      {fromFile ? 'Config file' : 'Default'}: <span className="ad-mono">{showValue(s.default, s.nullable)}</span>
       {s.saved && (
         <button type="button" className="btn btn-sm focusable cf-reset" disabled={reset.isPending} onClick={() => reset.mutate(s.key)} aria-label={`Reset ${s.label} to ${fromFile ? 'the config file value' : 'its default'}`}>
           Reset
@@ -122,7 +125,7 @@ function Input({ s, draft, setDraft, show }: { s: SettingItem; draft: Draft; set
             {s.options.map((o) => <option key={o} value={o}>{o}</option>)}
           </select>
         ) : (
-          <input className="field ad-input" value={String(v)} onChange={(e) => set(e.target.value)} inputMode={s.type === 'string' ? undefined : 'decimal'} spellCheck={false} />
+          <input className="field ad-input" value={String(v)} onChange={(e) => set(e.target.value)} inputMode={s.type === 'string' ? undefined : 'decimal'} placeholder={s.nullable ? 'Automatic' : undefined} spellCheck={false} />
         )}
       </Field>
       {badge}

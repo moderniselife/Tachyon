@@ -5,12 +5,16 @@ import { requestParts, statusLabel, useMyRequests, type MediaRequest } from '../
 import { usePageTitle } from '../../lib/usePageTitle';
 import { errorMessage, useAct } from '../api';
 import { Async, Card, Field, PageHeader, Pill, Toggle, TableWrap } from '../ui';
+import SearchBanner from '../SearchBanner';
+import PrivateTrackers, { type PrivateTracker } from './PrivateTrackers';
 import ReleasePicker from './ReleasePicker';
 
 interface Quality {
   resolution: number;
   maxMovieGb: number;
   maxEpisodeGb: number;
+  /** Missing from servers older than this page. */
+  minSeeders?: number;
   exclude: string[];
 }
 
@@ -27,6 +31,8 @@ export interface RequestsConfig {
   indexer: { kind: string; url: string; hasKey: boolean };
   client: { kind: string; url: string; username: string; hasPassword: boolean; category: string };
   quality: Quality;
+  /** Missing from servers older than this page. */
+  trackers?: PrivateTracker[];
 }
 
 type TestResult = { ok: boolean; error?: string; version?: string; results?: number } | null;
@@ -88,7 +94,8 @@ export default function Requests() {
   const [sq, setSq] = useState({ limit: '', days: '' });
   const [ix, setIx] = useState({ kind: 'schrodrive', url: '', apiKey: '' });
   const [cl, setCl] = useState({ kind: 'schrodrive', url: '', username: '', password: '', category: '' });
-  const [q, setQ] = useState({ resolution: '1080', maxMovieGb: '30', maxEpisodeGb: '6', exclude: '' });
+  const [q, setQ] = useState({ resolution: '1080', maxMovieGb: '30', maxEpisodeGb: '6', minSeeders: '3', exclude: '' });
+  const [trackers, setTrackers] = useState<PrivateTracker[]>([]);
   useEffect(() => {
     const d = cfg.data;
     if (!d) return;
@@ -102,7 +109,8 @@ export default function Requests() {
     setSq({ limit: d.seriesQuota.limit ? String(d.seriesQuota.limit) : '', days: d.seriesQuota.days ? String(d.seriesQuota.days) : '' });
     setIx({ kind: d.indexer.kind || 'schrodrive', url: d.indexer.url, apiKey: '' });
     setCl({ kind: d.client.kind || 'schrodrive', url: d.client.url, username: d.client.username, password: '', category: d.client.category });
-    setQ({ resolution: String(d.quality.resolution), maxMovieGb: String(d.quality.maxMovieGb), maxEpisodeGb: String(d.quality.maxEpisodeGb), exclude: d.quality.exclude.join(', ') });
+    setQ({ resolution: String(d.quality.resolution), maxMovieGb: String(d.quality.maxMovieGb), maxEpisodeGb: String(d.quality.maxEpisodeGb), minSeeders: String(d.quality.minSeeders ?? 3), exclude: d.quality.exclude.join(', ') });
+    setTrackers(d.trackers ?? []);
   }, [cfg.data]);
   const save = useAct((b: Record<string, unknown>) => api.put<RequestsConfig>('/admin/requests/config', b), [['admin', 'requests'], ['requests']], 'Requests settings saved.');
   const decide = useAct(({ id, action }: { id: string; action: 'approve' | 'decline' | 'retry' }) => api.post(`/admin/requests/${id}/${action}`, {}), [['requests']], 'Request updated.');
@@ -122,8 +130,10 @@ export default function Requests() {
       resolution: Number(q.resolution),
       maxMovieGb: numberOr(q.maxMovieGb, 30),
       maxEpisodeGb: numberOr(q.maxEpisodeGb, 6),
+      minSeeders: Math.round(numberOr(q.minSeeders, 3)),
       exclude: q.exclude.split(',').map((s) => s.trim()).filter(Boolean),
     },
+    trackers,
   });
   const native = mode === 'native';
   return (
@@ -132,6 +142,7 @@ export default function Requests() {
         title="Requests"
         subtitle="Let people request films and series that aren’t here yet. Tachyon can do it on its own (an indexer plus a download client such as SchroDrive), or hand requests to Seerr."
       />
+      <SearchBanner />
       <Card title="Queue">
         <Async q={all}>
           {(d) =>
@@ -240,6 +251,8 @@ export default function Requests() {
               <div className="ad-form-actions">
                 <TestButton label="Test indexer" body={() => ({ ...body(), target: 'indexer' })} describe={(r) => `Answered · ${r.results ?? 0} results for a test search`} />
               </div>
+              <h3 className="ad-subhead">Private trackers</h3>
+              <PrivateTrackers value={trackers} onChange={setTrackers} />
               <h3 className="ad-subhead">Download client</h3>
               <Field label="Kind" hint="qBittorrent’s API also works for rdt-client and Decypharr.">
                 <select className="ad-input" value={cl.kind} onChange={(e) => setCl({ ...cl, kind: e.target.value })}>
@@ -280,6 +293,9 @@ export default function Requests() {
               </Field>
               <Field label="Largest episode (GB)" hint="Season packs may be this times their episode count. 0 for no limit.">
                 <input className="ad-input" inputMode="decimal" value={q.maxEpisodeGb} onChange={(e) => setQ({ ...q, maxEpisodeGb: e.target.value })} />
+              </Field>
+              <Field label="Fewest seeders" hint="Releases with fewer are a last resort. A season is put together from its episodes before a pack like that. 0 for no minimum.">
+                <input className="ad-input" inputMode="numeric" value={q.minSeeders} onChange={(e) => setQ({ ...q, minSeeders: e.target.value })} />
               </Field>
               <Field label="Skip releases with these words" hint="Comma separated. Cams, telesyncs, screeners and samples are always skipped.">
                 <input className="ad-input" value={q.exclude} onChange={(e) => setQ({ ...q, exclude: e.target.value })} placeholder="dubbed, hardsubs" />

@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use crate::admin::AdminAuthed;
-use crate::releases::{pick_with, query, LangPref, Release, Want};
+use crate::releases::{pick_healthy, pick_with, LangPref, Release, Want};
 use crate::{ApiError, ApiState};
 
 const KEY: &str = "languages";
@@ -565,6 +565,7 @@ struct TitleInfo {
     year: Option<i32>,
     orig_title: Option<String>,
     orig_lang: Option<String>,
+    imdb_id: Option<String>,
 }
 
 /// Searches the indexer for what an item needs: a movie, a season pack (whole seasons), else
@@ -574,7 +575,7 @@ async fn find(pool: &PgPool, cfg: &Config, it: &Item) -> Result<Vec<Proposed>, S
         .await
         .map_err(|e| e.message)?
         .ok_or("native requests (indexer and download client) are not set up")?;
-    let t: TitleInfo = sqlx::query_as("SELECT name, year, metadata->>'originalTitle' AS orig_title, metadata->>'originalLanguage' AS orig_lang FROM titles WHERE id = $1")
+    let t: TitleInfo = sqlx::query_as("SELECT name, year, metadata->>'originalTitle' AS orig_title, metadata->>'originalLanguage' AS orig_lang, imdb_id FROM titles WHERE id = $1")
         .bind(it.title_id)
         .fetch_optional(pool)
         .await
@@ -606,7 +607,7 @@ async fn find(pool: &PgPool, cfg: &Config, it: &Item) -> Result<Vec<Proposed>, S
             alt,
             year: t.year,
         };
-        let rs = crate::fulfil::search(&ix, &query(&want), true).await?;
+        let rs = crate::fulfil::search_for(&ix, &want, t.imdb_id.as_deref()).await?;
         let (best, why) = pick_with(&rs, &want, &quality, &tried, Some(&pref));
         add(
             &mut out,
@@ -616,16 +617,21 @@ async fn find(pool: &PgPool, cfg: &Config, it: &Item) -> Result<Vec<Proposed>, S
         return Ok(out);
     };
     let mut why_not = String::new();
+    // A season pack nobody much seeds: only when its episodes can't all be found (as for requests)
+    let mut weak: Option<Release> = None;
     if it.whole {
         let want = Want::Season {
             title: t.name.clone(),
             alt: alt.clone(),
             season,
         };
-        let rs = crate::fulfil::search(&ix, &query(&want), false).await?;
+        let rs = crate::fulfil::search_for(&ix, &want, t.imdb_id.as_deref()).await?;
+        if let Some(r) = pick_healthy(&rs, &want, &quality, &tried, Some(&pref)) {
+            add(&mut out, format!("S{season:02}"), r);
+        }
         let (best, why) = pick_with(&rs, &want, &quality, &tried, Some(&pref));
         match best {
-            Some(r) => add(&mut out, format!("S{season:02}"), r),
+            Some(r) => weak = Some(r.clone()),
             None => why_not = why.unwrap_or_default(),
         }
         if !out.is_empty() {
@@ -642,7 +648,7 @@ async fn find(pool: &PgPool, cfg: &Config, it: &Item) -> Result<Vec<Proposed>, S
             season,
             episode: *ep,
         };
-        let rs = crate::fulfil::search(&ix, &query(&want), false).await?;
+        let rs = crate::fulfil::search_for(&ix, &want, t.imdb_id.as_deref()).await?;
         let (best, why) = pick_with(&rs, &want, &quality, &tried, Some(&pref));
         match best {
             Some(r) => add(&mut out, format!("S{season:02}E{ep:02}"), r),
@@ -651,6 +657,10 @@ async fn find(pool: &PgPool, cfg: &Config, it: &Item) -> Result<Vec<Proposed>, S
             }
             None => {}
         }
+    }
+    if let Some(r) = weak.filter(|_| out.len() < it.episodes.len() || out.is_empty()) {
+        out.clear();
+        add(&mut out, format!("S{season:02}"), &r);
     }
     if out.is_empty() {
         return Err(if why_not.is_empty() {
@@ -900,7 +910,7 @@ async fn act(
             }
             let sent = send_all(pool, &proposal)
                 .await
-                .map_err(|e| ApiError::bad_gateway(&e))?;
+                .map_err(|e| ApiError::outside(&e))?;
             mark_sent(pool, &it, &sent).await?;
         }
         "another" => {

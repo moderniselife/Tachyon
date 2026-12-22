@@ -16,6 +16,18 @@ pub struct Release {
     /// A .torrent URL, for download clients that can fetch one.
     pub link: Option<String>,
     pub indexer: Option<String>,
+    /// The private tracker it is from (`trackers::Tracker::id`), which has to be asked for the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tracker: Option<String>,
+    /// Only for when nothing else fits: downloading it costs ratio and disk space.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub last: bool,
+    /// Downloading it doesn't count against the ratio.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub freeleech: bool,
+    /// What the tracker says it has to be seeded for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub need: Option<crate::trackers::Need>,
 }
 
 /// What a request wants from a release.
@@ -57,6 +69,9 @@ pub struct Quality {
     pub max_movie_gb: f64,
     /// Largest episode (a pack may be this times its episode count), in GB (0 = no limit).
     pub max_episode_gb: f64,
+    /// Fewest seeders worth relying on. A release with fewer is only taken when nothing better
+    /// can be found, and a season is put together from its episodes before a pack like that.
+    pub min_seeders: u32,
     /// Extra words that rule a release out (matched as whole words, any case).
     pub exclude: Vec<String>,
 }
@@ -67,6 +82,7 @@ impl Default for Quality {
             resolution: 1080,
             max_movie_gb: 30.0,
             max_episode_gb: 6.0,
+            min_seeders: 3,
             exclude: Vec::new(),
         }
     }
@@ -356,9 +372,18 @@ pub fn score(r: &Release, q: &Quality) -> i64 {
     s += (((r.seeders as f64 + 1.0).ln() * 8.0) as i64).min(40);
     if r.seeders == 0 {
         s -= 60;
+    } else if r.seeders < q.min_seeders {
+        s -= 45;
     }
     if w.iter().any(|x| x == "proper" || x == "repack") {
         s += 5;
+    }
+    if r.freeleech {
+        s += 10;
+    }
+    // Below anything else that fits, whatever it scores
+    if r.last {
+        s -= 10_000;
     }
     // Remuxes and full discs are huge for little gain when streaming.
     if w.iter().any(|x| x == "remux" || x == "bdmv" || x == "iso") {
@@ -526,6 +551,28 @@ pub fn pick_with<'a>(
     skip: &[String],
     lang: Option<&LangPref>,
 ) -> (Option<&'a Release>, Option<String>) {
+    pick_from(rs, want, q, skip, lang, 0)
+}
+
+/// The best fitting release with enough seeders to rely on.
+pub fn pick_healthy<'a>(
+    rs: &'a [Release],
+    want: &Want,
+    q: &Quality,
+    skip: &[String],
+    lang: Option<&LangPref>,
+) -> Option<&'a Release> {
+    pick_from(rs, want, q, skip, lang, q.min_seeders).0
+}
+
+fn pick_from<'a>(
+    rs: &'a [Release],
+    want: &Want,
+    q: &Quality,
+    skip: &[String],
+    lang: Option<&LangPref>,
+    floor: u32,
+) -> (Option<&'a Release>, Option<String>) {
     let mut reasons: std::collections::HashMap<&'static str, usize> = Default::default();
     let mut best: Option<(&Release, i64)> = None;
     for r in rs {
@@ -535,6 +582,10 @@ pub fn pick_with<'a>(
         }
         if let Some(why) = reject(r, want, q) {
             *reasons.entry(why).or_default() += 1;
+            continue;
+        }
+        if r.seeders < floor {
+            *reasons.entry("too few seeders").or_default() += 1;
             continue;
         }
         let mut sc = score(r, q);
@@ -625,8 +676,7 @@ mod tests {
             size: (gb * 1e9) as u64,
             seeders,
             magnet: Some("magnet:?xt=urn:btih:x".into()),
-            link: None,
-            indexer: None,
+            ..Default::default()
         }
     }
     #[test]
@@ -877,6 +927,35 @@ mod tests {
             ),
             Some("no year after the title")
         );
+    }
+
+    #[test]
+    fn a_pack_nobody_seeds_is_not_relied_on() {
+        let q = Quality::default();
+        let season = Want::Season {
+            title: "Sunshine Girls".into(),
+            alt: vec![],
+            season: 1,
+        };
+        let rs = [
+            r("Sunshine.Girls.2026.S01.1080p.AV1.10bit-MeGusta", 2.5, 1),
+            r("Sunshine Girls 2026 S01E01 1080p WEB h264-ETHEL", 0.8, 28),
+            r("Sunshine Girls 2026 S01E01 2160p WEB h265-X", 2.0, 1),
+        ];
+        assert_eq!(pick_healthy(&rs, &season, &q, &[], None), None);
+        assert_eq!(pick_with(&rs, &season, &q, &[], None).0, Some(&rs[0]));
+        let first = Want::Episode {
+            title: "Sunshine Girls".into(),
+            alt: vec![],
+            season: 1,
+            episode: 1,
+        };
+        assert_eq!(pick_healthy(&rs, &first, &q, &[], None), Some(&rs[1]));
+        let any = Quality {
+            min_seeders: 0,
+            ..q
+        };
+        assert_eq!(pick_healthy(&rs, &season, &any, &[], None), Some(&rs[0]));
     }
 
     #[test]

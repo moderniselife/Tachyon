@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use crate::admin::AdminAuthed;
+use crate::admin::{AdminAuthed, DiagAuthed};
 use crate::missing::Ep;
 use crate::{ApiError, ApiState, Authed};
 
@@ -43,9 +43,18 @@ struct Settings {
     indexer: crate::fulfil::Indexer,
     client: crate::fulfil::Client,
     quality: crate::releases::Quality,
+    /// Private trackers, searched along with the indexer.
+    trackers: Vec<crate::trackers::Tracker>,
 }
 
 impl Settings {
+    /// Searching and sending both need the trackers; they are stored once.
+    fn share_trackers(&mut self) {
+        self.indexer.trackers = self.trackers.clone();
+        self.client.trackers = self.trackers.clone();
+        self.indexer.same_client = self.client.kind == "schrodrive"
+            && self.client.url.trim_end_matches('/') == self.indexer.url.trim_end_matches('/');
+    }
     fn native(&self) -> bool {
         self.mode == "native"
     }
@@ -56,8 +65,24 @@ async fn settings(pool: &PgPool) -> Result<Settings, ApiError> {
         .bind(KEY)
         .fetch_optional(pool)
         .await?;
-    Ok(v.and_then(|v| serde_json::from_value(v).ok())
-        .unwrap_or_default())
+    let mut s: Settings = v
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    s.share_trackers();
+    Ok(s)
+}
+
+/// Where SchroDrive is, when it is the download client or the indexer.
+pub(crate) async fn schrodrive_url(pool: &PgPool) -> Result<Option<String>, ApiError> {
+    let s = settings(pool).await?;
+    let found = [
+        (&s.client.kind, &s.client.url),
+        (&s.indexer.kind, &s.indexer.url),
+    ]
+    .into_iter()
+    .find(|(k, u)| *k == "schrodrive" && !u.is_empty())
+    .map(|(_, u)| u.trim_end_matches('/').to_string());
+    Ok(found)
 }
 
 /// The native indexer, download client and quality settings, when native fulfilment is set up
@@ -101,6 +126,7 @@ fn public(s: &Settings) -> Value {
         "indexer": { "kind": s.indexer.kind, "url": s.indexer.url, "hasKey": !s.indexer.api_key.is_empty() },
         "client": { "kind": s.client.kind, "url": s.client.url, "username": s.client.username, "hasPassword": !s.client.password.is_empty(), "category": s.client.category },
         "quality": s.quality,
+        "trackers": s.trackers.iter().map(|t| t.public()).collect::<Vec<_>>(),
     })
 }
 
@@ -155,27 +181,28 @@ async fn seerr(
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(b.to_string());
     }
-    let res = req.send().await.map_err(|e| {
-        ApiError::bad_gateway(&format!("Seerr is unreachable: {}", e.without_url()))
-    })?;
+    let res = req
+        .send()
+        .await
+        .map_err(|e| ApiError::outside(&format!("Seerr is unreachable: {}", e.without_url())))?;
     let status = res.status();
     let bytes = res
         .bytes()
         .await
-        .map_err(|e| ApiError::bad_gateway(&e.without_url().to_string()))?;
+        .map_err(|e| ApiError::outside(&e.without_url().to_string()))?;
     if !status.is_success() {
         let msg = serde_json::from_slice::<Value>(&bytes)
             .ok()
             .and_then(|v| v.get("message").and_then(Value::as_str).map(str::to_owned))
             .unwrap_or_default();
         return Err(match status.as_u16() {
-            401 | 403 => ApiError::bad_gateway("Seerr refused the API key"),
+            401 | 403 => ApiError::outside("Seerr refused the API key"),
             409 => ApiError::conflict(if msg.is_empty() {
                 "already requested"
             } else {
                 &msg
             }),
-            _ => ApiError::bad_gateway(&format!(
+            _ => ApiError::outside(&format!(
                 "Seerr answered {status}{}",
                 if msg.is_empty() {
                     String::new()
@@ -186,7 +213,7 @@ async fn seerr(
         });
     }
     serde_json::from_slice(&bytes)
-        .map_err(|_| ApiError::bad_gateway("Seerr sent something that isn't JSON"))
+        .map_err(|_| ApiError::outside("Seerr sent something that isn't JSON"))
 }
 
 /// Seerr's `mediaInfo.status`: 1 unknown, 2 pending, 3 processing, 4 partially available, 5 available.
@@ -278,6 +305,7 @@ pub(crate) fn admin_router() -> Router<ApiState> {
     Router::new()
         .route("/requests/config", get(admin_config).put(admin_put_config))
         .route("/requests/test", post(admin_test))
+        .route("/requests/health", get(search_health))
         .route("/requests/:id/:action", post(admin_decide))
 }
 
@@ -572,7 +600,7 @@ async fn tmdb_imdb_hits(state: &ApiState, imdb: &str) -> Result<Vec<SearchHit>, 
         tokio::time::timeout(std::time::Duration::from_secs(5), tmdb.find_imdb(imdb))
             .await
             .map_err(|_| ApiError::timeout("TMDB took too long to answer"))?
-            .map_err(|e| ApiError::bad_gateway(&format!("TMDB: {e}")))?;
+            .map_err(|e| ApiError::outside(&format!("TMDB: {e}")))?;
     let mut hits = Vec::new();
     for (mt, list) in [("movie", movies), ("tv", shows)] {
         for h in list {
@@ -608,7 +636,7 @@ async fn tmdb_hits(state: &ApiState, term: &str) -> Result<Vec<SearchHit>, ApiEr
     let (movies, shows) = tokio::time::timeout(std::time::Duration::from_secs(5), both)
         .await
         .map_err(|_| ApiError::timeout("TMDB took too long to answer"))?;
-    let err = |e: tachyon_metadata::tmdb::TmdbError| ApiError::bad_gateway(&format!("TMDB: {e}"));
+    let err = |e: tachyon_metadata::tmdb::TmdbError| ApiError::outside(&format!("TMDB: {e}"));
     let mut all: Vec<(f64, SearchHit)> = Vec::new();
     for (mt, list) in [("movie", movies.map_err(err)?), ("tv", shows.map_err(err)?)] {
         for h in list {
@@ -905,7 +933,7 @@ async fn native_create(
         tachyon_metadata::tmdb::TmdbError::Status(404, _) => {
             ApiError::not_found("TMDB has no such title")
         }
-        e => ApiError::bad_gateway(&format!("TMDB: {e}")),
+        e => ApiError::outside(&format!("TMDB: {e}")),
     })?;
     let title = d.display_name().to_string();
     let year: Option<i32> = d
@@ -1350,6 +1378,11 @@ fn merged(cur: &Settings, b: &Value) -> Result<Settings, ApiError> {
         }
         s.quality = q;
     }
+    if let Some(v) = b.get("trackers") {
+        s.trackers =
+            crate::trackers::merged(&s.trackers, v).map_err(|e| ApiError::bad_request(&e))?;
+    }
+    s.share_trackers();
     Ok(s)
 }
 
@@ -1368,6 +1401,11 @@ async fn admin_put_config(
     Ok(Json(public(&s)))
 }
 
+/// `GET /admin/requests/health`: whether searching for requests works, and what is wrong if not.
+async fn search_health(_a: DiagAuthed) -> Json<Value> {
+    Json(crate::searchhealth::health().json())
+}
+
 /// Checks `{url?, apiKey?}` (falling back to the saved ones) against Seerr's `/auth/me`.
 async fn admin_test(
     State(state): State<ApiState>,
@@ -1381,6 +1419,22 @@ async fn admin_test(
                 Ok(n) => json!({ "ok": true, "results": n }),
                 Err(e) => json!({ "ok": false, "error": e }),
             }))
+        }
+        // `tracker` is its place in the list that was sent
+        Some("tracker") => {
+            let i = b.get("tracker").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let t = s
+                .trackers
+                .get(i)
+                .ok_or_else(|| ApiError::bad_request("no such tracker"))?;
+            let cat = if t.kind == "gazelle" { "3000" } else { "2000" };
+            let words = if t.kind == "gazelle" { "love" } else { "2024" };
+            return Ok(Json(
+                match crate::trackers::search(t, words, &[cat]).await {
+                    Ok(rs) => json!({ "ok": true, "results": rs.len() }),
+                    Err(e) => json!({ "ok": false, "error": e }),
+                },
+            ));
         }
         Some("client") => {
             return Ok(Json(match crate::fulfil::test_client(&s.client).await {
@@ -1541,7 +1595,7 @@ async fn want_for(
     media_type: &str,
     tmdb_id: i64,
     part: Option<&str>,
-) -> Result<crate::releases::Want, ApiError> {
+) -> Result<(crate::releases::Want, Option<String>), ApiError> {
     use crate::releases::Want;
     let movie = media_type == "movie";
     let d = if movie {
@@ -1549,7 +1603,8 @@ async fn want_for(
     } else {
         tmdb.tv(tmdb_id).await
     }
-    .map_err(|e| ApiError::bad_gateway(&format!("TMDB: {e}")))?;
+    .map_err(|e| ApiError::outside(&format!("TMDB: {e}")))?;
+    let imdb = d.imdb();
     let title = d.display_name().to_string();
     let alt: Vec<String> = d
         .original_title
@@ -1559,19 +1614,16 @@ async fn want_for(
         .cloned()
         .collect();
     if movie {
-        return Ok(Want::Movie {
-            title,
-            alt,
-            year: d
-                .date()
-                .and_then(|x| x.get(..4))
-                .and_then(|y| y.parse().ok()),
-        });
+        let year = d
+            .date()
+            .and_then(|x| x.get(..4))
+            .and_then(|y| y.parse().ok());
+        return Ok((Want::Movie { title, alt, year }, imdb));
     }
     let p = part
         .and_then(parse_part)
         .ok_or_else(|| ApiError::bad_request("Say which episode, like S01E02"))?;
-    Ok(match (p.episode, p.date) {
+    let want = match (p.episode, p.date) {
         (Some(_), Some(date)) => Want::Dated { title, alt, date },
         (Some(episode), None) => Want::Episode {
             title,
@@ -1584,7 +1636,8 @@ async fn want_for(
             alt,
             season: p.season,
         },
-    })
+    };
+    Ok((want, imdb))
 }
 
 /// A hand search for a request: what the indexer returned and what Tachyon was looking for.
@@ -1627,10 +1680,11 @@ async fn find_releases(
     let movie = media_type == "movie";
     let part = part.map(str::trim).filter(|p| !p.is_empty());
     let text = text.map(str::trim).filter(|t| !t.is_empty());
-    let want = if movie || part.is_some() {
-        Some(want_for(tmdb, &media_type, tmdb_id, part).await?)
+    let (want, imdb) = if movie || part.is_some() {
+        let (want, imdb) = want_for(tmdb, &media_type, tmdb_id, part).await?;
+        (Some(want), imdb)
     } else if text.is_some() {
-        None
+        (None, None)
     } else {
         return Err(ApiError::bad_request("Say which episode, like S01E02"));
     };
@@ -1639,9 +1693,11 @@ async fn find_releases(
         (Some(w), None) => crate::releases::query(w),
         (None, None) => String::new(),
     };
-    let releases = crate::fulfil::search(&settings.indexer, &query, movie)
-        .await
-        .map_err(|e| ApiError::bad_gateway(&e))?;
+    let releases = match (&want, text) {
+        (Some(w), None) => crate::fulfil::search_for(&settings.indexer, w, imdb.as_deref()).await,
+        _ => crate::fulfil::search(&settings.indexer, &query, movie).await,
+    }
+    .map_err(|e| ApiError::outside(&e))?;
     Ok(Found {
         releases,
         want,
@@ -1742,7 +1798,7 @@ async fn send_release(
         .ok_or_else(|| ApiError::conflict("That release isn't listed any more; search again"))?;
     crate::fulfil::send(&f.settings.client, r)
         .await
-        .map_err(|e| ApiError::bad_gateway(&e))?;
+        .map_err(|e| ApiError::outside(&e))?;
     let pool = state.catalog.pool();
     let picked = b.part.as_deref().map(str::trim).unwrap_or_default();
     let left: Vec<String> = f
@@ -2221,6 +2277,7 @@ pub async fn tick(
     pool: &PgPool,
     enricher: Option<&tachyon_metadata::Enricher>,
 ) -> Result<(), ApiError> {
+    crate::searchhealth::announce(pool).await;
     // What profiles put on their lists before it was here: on their watchlists now.
     if let Err(e) = crate::wanted::arrivals(pool).await {
         tracing::warn!("list arrivals: {}", e.message);
@@ -2327,6 +2384,17 @@ pub async fn tick(
                     Ok(_) => "nothing to send".to_string(),
                     Err(e) => e,
                 };
+                // "Nothing fits" means something else when the indexers find nothing for anyone
+                let blame = crate::searchhealth::health().blame();
+                let why = match blame {
+                    Some(b)
+                        if why.starts_with("no fitting release")
+                            || why.contains("found nothing") =>
+                    {
+                        format!("{b}; {why}")
+                    }
+                    _ => why,
+                };
                 let why = if job.status == "sent" {
                     format!(
                         "{} never arrived; {why}",
@@ -2394,7 +2462,7 @@ async fn fulfil_one(
     present: &std::collections::HashSet<(i32, i32)>,
     lang: Option<&crate::releases::LangPref>,
 ) -> Result<Vec<String>, String> {
-    use crate::releases::{pick_with, query, Want};
+    use crate::releases::{pick_healthy, pick_with, Want};
     // With language hiding on, releases in the wrong language are ruled out and ones that say
     // they have a wanted language come first (so a foreign-only title is fetched in English).
     let movie = job.media_type == "movie";
@@ -2404,6 +2472,7 @@ async fn fulfil_one(
         tmdb.tv(job.tmdb_id).await
     }
     .map_err(|e| format!("TMDB: {e}"))?;
+    let imdb = d.imdb();
     let title = d.display_name().to_string();
     let alt: Vec<String> = d
         .original_title
@@ -2422,7 +2491,7 @@ async fn fulfil_one(
                 .and_then(|x| x.get(..4))
                 .and_then(|y| y.parse().ok()),
         };
-        let rs = crate::fulfil::search(&s.indexer, &query(&want), true).await?;
+        let rs = crate::fulfil::search_for(&s.indexer, &want, imdb.as_deref()).await?;
         let (best, why) = pick_with(&rs, &want, &s.quality, tried, lang);
         let r = best.ok_or_else(|| why.unwrap_or_default())?;
         crate::fulfil::send(&s.client, r).await?;
@@ -2508,7 +2577,7 @@ async fn fulfil_one(
                 alt: alt.clone(),
                 date,
             };
-            let rs = crate::fulfil::search(&s.indexer, &query(&want), false).await?;
+            let rs = crate::fulfil::search_for(&s.indexer, &want, imdb.as_deref()).await?;
             if let (Some(r), _) = pick_with(&rs, &want, &s.quality, tried, lang) {
                 crate::fulfil::send(&s.client, r).await?;
                 sent.push(r.title.clone());
@@ -2522,7 +2591,7 @@ async fn fulfil_one(
                 season,
                 episode,
             };
-            let rs = crate::fulfil::search(&s.indexer, &query(&want), false).await?;
+            let rs = crate::fulfil::search_for(&s.indexer, &want, imdb.as_deref()).await?;
             match pick_with(&rs, &want, &s.quality, tried, lang) {
                 (Some(r), _) => {
                     crate::fulfil::send(&s.client, r).await?;
@@ -2548,34 +2617,74 @@ async fn fulfil_one(
             season,
         };
         searches += 1;
-        let rs = crate::fulfil::search(&s.indexer, &query(&want), false).await?;
-        if let (Some(r), _) = pick_with(&rs, &want, &s.quality, tried, lang) {
+        let rs = crate::fulfil::search_for(&s.indexer, &want, imdb.as_deref()).await?;
+        if let Some(r) = pick_healthy(&rs, &want, &s.quality, tried, lang) {
             crate::fulfil::send(&s.client, r).await?;
             sent.push(r.title.clone());
             continue;
         }
-        // No pack (often the season still airing): episode by episode, skipping what we have.
-        let mut got = 0;
-        for ep in (1..=episodes.clamp(0, 30)).filter(|ep| !present.contains(&(season, *ep))) {
-            if searches >= 40 {
-                break;
-            }
-            searches += 1;
+        // No pack worth relying on (none yet while a season airs, or nobody seeds the ones there
+        // are): put the season together from its episodes, skipping the ones that are here.
+        let aired: Vec<i32> = match tmdb.season(job.tmdb_id, season).await {
+            Ok(sd) => sd
+                .episodes
+                .iter()
+                .filter(|e| e.air_date.as_deref().is_some_and(|a| a <= today.as_str()))
+                .map(|e| e.episode_number)
+                .collect(),
+            Err(_) => vec![],
+        };
+        let need: Vec<i32> = if aired.is_empty() {
+            (1..=episodes).collect()
+        } else {
+            aired
+        }
+        .into_iter()
+        .filter(|ep| !present.contains(&(season, *ep)))
+        .take(30)
+        .collect();
+        let mut found: Vec<Option<crate::releases::Release>> = Vec::new();
+        for ep in &need {
             let want = Want::Episode {
                 title: title.clone(),
                 alt: alt.clone(),
                 season,
-                episode: ep,
+                episode: *ep,
             };
-            let rs = crate::fulfil::search(&s.indexer, &query(&want), false).await?;
+            // The search for the season usually brought its episodes up as well
+            if let Some(r) = pick_healthy(&rs, &want, &s.quality, tried, lang) {
+                found.push(Some(r.clone()));
+                continue;
+            }
+            if searches >= 40 {
+                break;
+            }
+            searches += 1;
+            let rs = crate::fulfil::search_for(&s.indexer, &want, imdb.as_deref()).await?;
+            found.push(pick_with(&rs, &want, &s.quality, tried, lang).0.cloned());
+        }
+        let have: Vec<_> = found.into_iter().flatten().collect();
+        // A weak pack still beats a season with holes in it
+        if have.len() < need.len() {
             if let (Some(r), _) = pick_with(&rs, &want, &s.quality, tried, lang) {
                 crate::fulfil::send(&s.client, r).await?;
                 sent.push(r.title.clone());
-                got += 1;
+                continue;
             }
         }
-        if got == 0 {
+        if have.is_empty() {
             misses.push(format!("S{season:02}"));
+        }
+        for r in &have {
+            if let Err(e) = crate::fulfil::send(&s.client, r).await {
+                if sent.is_empty() {
+                    return Err(e);
+                }
+                // What was sent has to be remembered; the rest is looked for again next time
+                tracing::warn!("request {}: {}: {e}", job.id, r.title);
+                return Ok(sent);
+            }
+            sent.push(r.title.clone());
         }
     }
     for e in lone {
@@ -2589,7 +2698,7 @@ async fn fulfil_one(
             season: e.season,
             episode: e.episode,
         };
-        let rs = crate::fulfil::search(&s.indexer, &query(&want), false).await?;
+        let rs = crate::fulfil::search_for(&s.indexer, &want, imdb.as_deref()).await?;
         match pick_with(&rs, &want, &s.quality, tried, lang) {
             (Some(r), _) => {
                 crate::fulfil::send(&s.client, r).await?;

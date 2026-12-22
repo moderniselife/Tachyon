@@ -53,6 +53,8 @@ describe('Find', () => {
 
 describe('counts beside pages', () => {
   it('leaves out what is zero or unknown', () => expect(navBadges({ playing: 0, review: undefined })).toEqual({}));
+  it('marks Requests when nothing can be found, and keeps the count', () =>
+    expect(navBadges({ requests: 2, searchBroken: true }).requests).toEqual({ count: 2, bad: true, text: '2 waiting for approval, searching is broken' }));
   it('counts what waits and dots what is broken', () => {
     expect(navBadges({ requests: 1, down: 2, healthFailed: true })).toEqual({
       requests: { count: 1, text: '1 waiting for approval' },

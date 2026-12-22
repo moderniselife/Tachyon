@@ -96,6 +96,48 @@ pub struct TaskInfo {
     /// "idle", "running" or "disabled".
     pub state: String,
     pub runnable: bool,
+    /// For the background analysis jobs: how fast they go and what holds them back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pace: Option<PaceInfo>,
+}
+
+/// How a background analysis job paces itself, for the admin panel.
+#[derive(Debug, Clone, Serialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PaceInfo {
+    /// "automatic" (the server finds its pace), "ceiling" (automatic, capped per hour) or "off".
+    pub mode: String,
+    /// The cap, per hour, when `mode` is "ceiling".
+    pub ceiling_per_hour: Option<u32>,
+    /// "running", "waiting" (something holds it back), "idle" (nothing to do) or "off".
+    pub state: String,
+    /// What holds it back, in a word: viewers, errors, requests, cpu, slow_reads, bandwidth,
+    /// ceiling. `None` when nothing does.
+    pub limit: Option<String>,
+    /// The same in plain words, e.g. "Waiting: someone is watching".
+    pub message: String,
+    /// Jobs started per hour at the current pace (the last hour, scaled while the server is new).
+    pub per_hour: Option<f64>,
+    /// What is waiting, and about how long it takes at the current pace. Absent until counted
+    /// (the server counts when the admin panel is looked at, at most every 15 minutes).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backlog: Option<BacklogInfo>,
+}
+
+/// The work waiting for a background analysis job.
+#[derive(Debug, Clone, Serialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BacklogInfo {
+    /// Items waiting (for intro and credits: episodes and films together).
+    pub waiting: u64,
+    /// Of those, episodes and films (intro and credits only).
+    pub episodes: Option<u64>,
+    pub films: Option<u64>,
+    /// Seconds to get through them at the current pace; `None` when nothing is getting done
+    /// (paused, off) so there is no honest estimate.
+    pub eta_secs: Option<u64>,
+    /// When the library was counted.
+    pub counted_at: Option<DateTime<Utc>>,
 }
 
 /// One config-file setting, read only.
@@ -745,6 +787,8 @@ struct Def {
     min: Option<f64>,
     max: Option<f64>,
     options: &'static [&'static str],
+    /// A whole number that may be left blank (saved as null).
+    nullable: bool,
 }
 
 fn defs() -> Vec<Def> {
@@ -759,6 +803,7 @@ fn defs() -> Vec<Def> {
         min: None,
         max: None,
         options: &[],
+        nullable: false,
     };
     vec![
         d("server_name", "Server name", "general", Ty::String, json!("Tachyon"), false, "Shown in clients and on the dashboard."),
@@ -788,10 +833,10 @@ fn defs() -> Vec<Def> {
         Def { min: Some(0.0), max: Some(600.0), ..d("start_chunk_seconds", "Start chunk length (seconds)", "streaming", Ty::Number, json!(0), true, "Seconds of media saved after each header, sized from the file's bitrate (0 = use the size above). A source's own value wins.") },
         d("auto_index", "Index files when first played", "streaming", Ty::Bool, json!(true), true, "Build a file's index in the background the first time it is opened, so seeking is fast from then on."),
         Def { min: Some(0.0), max: Some(10_000.0), ..d("probe_per_minute", "Files probed per minute", "analysis", Ty::Int, json!(30), true, "How fast the background probe reads each file's streams and codecs (0 = off). Every probe is a request to the source; lower it if your provider limits requests.") },
-        Def { min: Some(0.0), max: Some(10_000.0), ..d("trickplay_per_hour", "Scrub previews per hour", "analysis", Ty::Int, json!(12), true, "Files that get scrub-preview thumbnails each hour (0 = off).") },
+        Def { min: Some(0.0), max: Some(10_000.0), nullable: true, ..d("trickplay_per_hour", "Scrub previews: most per hour", "analysis", Ty::Int, json!(null), true, "Most files started for scrub-preview thumbnails each hour. Leave blank for automatic: the next one starts when the last finishes, unless viewers, the source's request budget, bandwidth, the CPU or recent errors say wait. 0 = off.") },
         Def { min: Some(0.0), max: Some(1_000.0), ..d("posters_per_hour", "Generated posters per hour", "analysis", Ty::Int, json!(40), true, "Titles without a poster that get one made from their video each hour: the best frames, cropped, graded and set with the title. A real poster replaces it when one is found (0 = off).") },
-        Def { min: Some(0.0), max: Some(10_000.0), ..d("markers_per_hour", "Intro and credits checks per hour", "analysis", Ty::Int, json!(30), true, "Episodes analysed each hour for skip-intro and credits markers (0 = off).") },
-        Def { min: Some(0.0), max: Some(10_000.0), ..d("loudness_per_hour", "Volume levelling per hour", "analysis", Ty::Int, json!(20), true, "Files measured each hour so loud and quiet titles play at a similar volume (0 = off).") },
+        Def { min: Some(0.0), max: Some(10_000.0), nullable: true, ..d("markers_per_hour", "Intro and credits checks: most per hour", "analysis", Ty::Int, json!(null), true, "Most episodes and films analysed each hour for skip-intro and credits markers. Leave blank for automatic, which paces itself to what the server and its sources can sustain. 0 = off.") },
+        Def { min: Some(0.0), max: Some(10_000.0), nullable: true, ..d("loudness_per_hour", "Volume levelling: most per hour", "analysis", Ty::Int, json!(null), true, "Most files measured each hour so loud and quiet titles play at a similar volume. Leave blank for automatic. 0 = off.") },
         Def { min: Some(0.0), max: Some(168.0), ..d("guide_refresh_hours", "Refresh the guide every (hours)", "livetv", Ty::Number, json!(6), true, "How often channel lineups and the programme guide are refreshed (0 = only when asked).") },
         Def { min: Some(0.0), max: Some(7200.0), ..d("dvr_pad_before_secs", "Start recordings early (seconds)", "livetv", Ty::Int, json!(60), true, "Extra time recorded before a programme starts, unless a recording says otherwise.") },
         Def { min: Some(0.0), max: Some(7200.0), ..d("dvr_pad_after_secs", "Keep recording after the end (seconds)", "livetv", Ty::Int, json!(180), true, "Extra time recorded after a programme ends.") },
@@ -870,6 +915,10 @@ async fn check_key(key: &str, value: &str) -> Result<bool, String> {
 }
 
 fn validate_setting(d: &Def, v: &Value) -> Result<Value, String> {
+    // a blank number: "automatic" for the settings that allow it
+    if d.nullable && (v.is_null() || v.as_str().is_some_and(|s| s.trim().is_empty())) {
+        return Ok(Value::Null);
+    }
     match d.ty {
         Ty::String => {
             let s = v.as_str().ok_or("must be text")?.trim();
@@ -1026,6 +1075,7 @@ pub fn router() -> Router<ApiState> {
         .merge(crate::charts::admin_router())
         .merge(crate::opensubs::admin_router())
         .merge(crate::versions::admin_router())
+        .merge(crate::torrents::admin_router())
         .merge(crate::copy::admin_router())
         .merge(crate::edit::admin_router())
         .merge(crate::ops::admin_router())
@@ -2171,7 +2221,7 @@ async fn get_settings(
                 "key": d.key, "label": d.label, "group": d.group, "type": d.ty, "description": d.description,
                 "value": saved.get(d.key).or_else(|| config.get(d.key)).unwrap_or(&d.default), "default": config.get(d.key).unwrap_or(&d.default),
                 "fileValue": config.get(d.key), "saved": saved.contains_key(d.key), "restart": d.restart,
-                "min": d.min, "max": d.max, "options": d.options,
+                "min": d.min, "max": d.max, "options": d.options, "nullable": d.nullable,
             })
         })
         .collect();

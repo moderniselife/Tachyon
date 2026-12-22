@@ -139,6 +139,8 @@ th[aria-sort='ascending'] .ad-sort, th[aria-sort='descending'] .ad-sort { opacit
 select.ad-input { appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: calc(100% - 20px) 19px, calc(100% - 14px) 19px; background-size: 6px 6px; background-repeat: no-repeat; padding-right: 36px; }
 .ad-textarea { height: auto; padding: 10px 14px; resize: vertical; font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 13px; line-height: 1.5; width: 100%; }
 .ad-hint { font-size: 13px; color: var(--muted); }
+.ad-pace { font-size: 13px; }
+.ad-pace[data-limit]:not([data-limit='']) { color: var(--muted); }
 .has-error .field { border-color: var(--tone-bad); }
 .ad-form { display: flex; flex-direction: column; gap: 18px; }
 .ad-form-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
@@ -535,6 +537,16 @@ body:has(.ad-shell) .ambient { display: none; }
 .dup-copies .ad-pill { justify-self: start; }
 @media (min-width: 901px) { .dup-copies .ad-pill { justify-self: end; } }
 
+/* Downloads and private trackers: the name and its line of detail, then the buttons. */
+.ad-token-row > div { min-width: 0; }
+.tor-row { flex-wrap: nowrap; }
+.tor-what { flex: 1; }
+.tor-what .ad-bar { display: block; width: 100%; max-width: none; margin: 8px 0 6px; border-radius: 3px; overflow: hidden; }
+.tor-what .ad-bar i { display: block; height: 100%; }
+.ad-token-row .ad-small { max-width: none; }
+.ad-token-row .ad-inline { flex: none; gap: 8px; }
+.tor-name { overflow-wrap: anywhere; font-weight: 600; }
+
 /* ---- lists: hairlines, nothing under the last ---- */
 .ad-lines li, .ad-feed li, .ad-sources li, .ad-np-mini li, .dup-item, .rv-item, .ad-token-row, .ad-jobs li { border-bottom: 1px solid var(--hairline); }
 .ad-lines li:last-child, .ad-feed li:last-child, .ad-sources li:last-child, .ad-np-mini li:last-child, .dup-item:last-child, .rv-item:last-child, .ad-token-row:last-child, .ad-jobs li:last-child { border-bottom: 0; }
@@ -591,7 +603,7 @@ body:has(.ad-shell) .ambient { display: none; }
 .is-list .ad-table td { display: flow-root; width: 100%; padding: 4px 0; border: 0; text-align: right; overflow-wrap: anywhere; }
 .is-list .ad-table td::before { content: attr(data-label); float: left; margin-right: 20px; font-size: 13px; font-weight: 400; color: var(--ink-2); text-align: left; }
 .is-list .ad-table td:first-child { padding: 0 0 6px; font-size: 15px; font-weight: 600; text-align: left; }
-.is-list .ad-table td:first-child .ad-muted, .is-list .ad-table td:first-child small { font-weight: 400; }
+.is-list .ad-table td:first-child .ad-cell-stack > span, .is-list .ad-table td:first-child .ad-muted, .is-list .ad-table td:first-child small { font-weight: 400; }
 .is-list .ad-table td:first-child::before, .is-list .ad-table td[data-label='']::before { content: none; }
 .is-list .ad-table .ad-cell-stack { align-items: flex-end; }
 .is-list .ad-table td:first-child .ad-cell-stack { align-items: flex-start; }
@@ -616,7 +628,7 @@ select.ad-input option { background: #16171c; color: var(--ink); }
 .ad-main textarea, .ad-modal textarea { height: auto; padding: 10px 12px; }
 .ad-label, .ad-fieldset legend { font-size: 14px; font-weight: 500; color: var(--ink); }
 .ad-card .ad-form { gap: 0; }
-.ad-card .ad-form > * { padding: 12px 0; }
+.ad-card .ad-form > :not(dialog) { padding: 12px 0; }
 .ad-card .ad-form > .ad-field, .ad-card .ad-form > .ad-toggle-row, .ad-card .ad-form > .ad-setting { border-bottom: 1px solid var(--hairline); }
 .ad-card .ad-form > .ad-form-actions { padding-bottom: 0; }
 .ad-toggle-row { gap: 24px; }
@@ -711,6 +723,7 @@ select.ad-input option { background: #16171c; color: var(--ink); }
   .ad-update-body { padding-left: 0; }
   .ad-feed strong, .ad-np-mini .ad-np-title { white-space: normal; }
   .ad-link-box, .ad-token-row { flex-wrap: wrap; }
+  .ad-token-row > div { flex: 1 1 100%; }
   .rv-tabs { margin: 0 -20px; padding: 0 20px; scrollbar-width: none; }
 
   /* Dialogs rise from the bottom; side panels take the whole screen. */

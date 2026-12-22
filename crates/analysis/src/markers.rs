@@ -163,30 +163,67 @@ pub async fn scan_tail(
     })
 }
 
-/// Video read from the end of a film to look for the credits (they run longer than an episode's).
+/// The part of a film's end that is searched for credits.
 pub const FILM_TAIL_WINDOW_MS: u64 = 600_000;
 
-/// Decode the video of the last `window_ms` of `input` (no audio) and note where it goes black.
-/// Looser than the episode scan: credits roll as small white text on black, which `pic_th` 0.95
-/// still counts as black.
-pub async fn scan_black(
-    ffmpeg_bin: &str,
-    input: &str,
-    duration_ms: u64,
-    window_ms: u64,
-) -> Result<Vec<(i64, i64)>> {
-    let start = duration_ms.saturating_sub(window_ms);
+/// How far apart the sample frames are.
+pub const SAMPLE_STEP_MS: i64 = 5_000;
+
+/// Most frames one film may cost (a ten minute window at one in five seconds is 120).
+pub const MAX_SAMPLES: usize = 140;
+
+/// One decoded frame: when it is (a seek lands on the keyframe at or before the time asked
+/// for) and whether it is black.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Frame {
+    pub at_ms: i64,
+    pub black: bool,
+}
+
+/// What the ffmpeg log of a one-frame decode says: `showinfo` gives the frame's time (counted
+/// from where the seek was asked to go: a keyframe just before it is a small negative time),
+/// `blackframe` prints a line only for a frame that is (almost) all black.
+pub fn parse_frame(log: &str) -> Option<Frame> {
+    let secs = log
+        .lines()
+        .filter(|l| l.contains("showinfo") && l.contains("pts_time:"))
+        .find_map(|l| {
+            let rest = &l[l.find("pts_time:")? + "pts_time:".len()..];
+            rest.split_whitespace().next()?.parse::<f64>().ok()
+        })?;
+    let black = log
+        .lines()
+        .any(|l| l.contains("blackframe") && l.contains("pblack:"));
+    Some(Frame {
+        at_ms: (secs * 1000.0) as i64,
+        black,
+    })
+}
+
+/// Decodes the single frame at (the keyframe at or before) `at_ms`, without reading anything
+/// else: the seek goes straight to it, the decoder stops after one frame, the picture is
+/// shrunk to a thumbnail and checked for black. `None` when the file has no frame there.
+pub async fn sample_frame(ffmpeg_bin: &str, input: &str, at_ms: i64) -> Result<Option<Frame>> {
     let args: Vec<String> = [
         "-loglevel",
         "info",
         "-threads",
         "1",
+        "-probesize",
+        "2000000",
+        "-analyzeduration",
+        "2000000",
+        "-noaccurate_seek",
         "-ss",
-        &format!("{:.3}", start as f64 / 1000.0),
+        &format!("{:.3}", at_ms.max(0) as f64 / 1000.0),
         "-i",
         input,
+        "-map",
+        "0:v:0",
+        "-frames:v",
+        "1",
         "-vf",
-        "fps=2,scale=160:-2,blackdetect=d=0.4:pic_th=0.95:pix_th=0.10",
+        "scale=96:-2,showinfo,blackframe=amount=95:threshold=32",
         "-an",
         "-sn",
         "-dn",
@@ -197,16 +234,172 @@ pub async fn scan_black(
     .iter()
     .map(|s| s.to_string())
     .collect();
-    let out = ffmpeg::run(ffmpeg_bin, &args, Duration::from_secs(900), 0).await?;
-    Ok(parse_blackdetect(&out.stderr)
-        .into_iter()
-        .map(|(a, b)| {
-            (
-                start as i64 + (a * 1000.0) as i64,
-                start as i64 + (b * 1000.0) as i64,
-            )
-        })
-        .collect())
+    let out = ffmpeg::run(ffmpeg_bin, &args, Duration::from_secs(90), 0).await?;
+    Ok(parse_frame(&out.stderr).map(|f| Frame {
+        at_ms: at_ms.max(0) + f.at_ms,
+        black: f.black,
+    }))
+}
+
+/// What looking for a film's credits found, and what it cost.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FilmScan {
+    pub credits_ms: Option<i64>,
+    /// Frames decoded (each is a few small reads from the source).
+    pub samples: usize,
+}
+
+/// Looks for the credits of a film by sampling single frames, one every five seconds, instead of
+/// decoding the last ten minutes: a seek and one frame each, so a film costs kilobytes where
+/// reading the whole window cost gigabytes.
+///
+/// Same strict rule as before (see [`film_credits`]): black for a minute or more, running to
+/// within 90 s of the end, starting inside the window. To keep the reads few:
+/// 1. Three probe frames at 35, 65 and 95 s before the end. Any black stretch that qualifies
+///    contains one of them, so when none is black the film is done after three frames.
+/// 2. From the black probe nearest the end, frames at five second steps back to where the black
+///    stops (two non-black frames in a row, so one line of text does not break it), then a few
+///    halvings to find the start to about a second, and forward to the end the same way.
+///    Black that reaches the start of the window began earlier: its start is unknown, no marker.
+///
+/// `sample(at_ms)` decodes the frame there. Any error from it ends the scan with that error;
+/// at most [`MAX_SAMPLES`] frames are taken.
+pub async fn scan_film_credits<F, Fut>(
+    duration_ms: i64,
+    window_ms: i64,
+    mut sample: F,
+) -> Result<FilmScan>
+where
+    F: FnMut(i64) -> Fut,
+    Fut: std::future::Future<Output = Result<Option<Frame>>>,
+{
+    // too short to have credits worth skipping
+    if duration_ms < 180_000 {
+        return Ok(FilmScan {
+            credits_ms: None,
+            samples: 0,
+        });
+    }
+    let window_ms = window_ms.min(duration_ms / 2);
+    let window_start = duration_ms - window_ms;
+    let last = duration_ms - 3_000;
+    let mut taken = 0usize;
+    let mut seen: HashMap<i64, Option<Frame>> = HashMap::new();
+    macro_rules! look {
+        ($t:expr) => {{
+            let t: i64 = $t;
+            if let Some(f) = seen.get(&t) {
+                *f
+            } else if taken >= MAX_SAMPLES {
+                None
+            } else {
+                taken += 1;
+                let f = sample(t).await?;
+                seen.insert(t, f);
+                f
+            }
+        }};
+    }
+    let none = |taken| FilmScan {
+        credits_ms: None,
+        samples: taken,
+    };
+    // 1. the probes, nearest the end first
+    let mut seed = None;
+    for back in [35_000, 65_000, 95_000] {
+        let t = duration_ms - back;
+        if t <= window_start + SAMPLE_STEP_MS {
+            continue;
+        }
+        if look!(t).is_some_and(|f| f.black) {
+            seed = Some(t);
+            break;
+        }
+    }
+    let Some(seed) = seed else {
+        return Ok(none(taken));
+    };
+    // 2. back from the seed to where the black stops
+    let mut lo_t = seed;
+    let mut lo_at = seen[&seed].map_or(seed, |f| f.at_ms);
+    let mut non_black_t = None;
+    let mut misses = 0;
+    let mut t = seed - SAMPLE_STEP_MS;
+    while t > window_start {
+        match look!(t) {
+            Some(f) if f.black => {
+                lo_t = t;
+                lo_at = lo_at.min(f.at_ms);
+                misses = 0;
+            }
+            _ => {
+                misses += 1;
+                non_black_t.get_or_insert(t);
+                if misses >= 2 {
+                    break;
+                }
+            }
+        }
+        t -= SAMPLE_STEP_MS;
+    }
+    if misses < 2 {
+        // black all the way to the edge of the window: it began earlier
+        return Ok(none(taken));
+    }
+    // the black starts between the first non-black frame and the earliest black one
+    let mut nb = non_black_t.unwrap_or(lo_t - SAMPLE_STEP_MS);
+    for _ in 0..4 {
+        if lo_t - nb <= 1_500 {
+            break;
+        }
+        let mid = (nb + lo_t) / 2;
+        match look!(mid) {
+            Some(f) if f.black => {
+                lo_t = mid;
+                lo_at = lo_at.min(f.at_ms);
+            }
+            _ => nb = mid,
+        }
+    }
+    // 3. forward from the seed to where the black stops (the end, or a logo)
+    let mut last_black = seen[&seed].map_or(seed, |f| f.at_ms);
+    let mut misses = 0;
+    let mut t = seed + SAMPLE_STEP_MS;
+    while t <= last && misses < 2 {
+        match look!(t) {
+            Some(f) if f.black => {
+                last_black = last_black.max(f.at_ms);
+                misses = 0;
+            }
+            _ => misses += 1,
+        }
+        t += SAMPLE_STEP_MS;
+    }
+    // the black is known to run at least to the last black frame, and probably a little more
+    let end = (last_black + SAMPLE_STEP_MS).min(duration_ms);
+    Ok(FilmScan {
+        credits_ms: film_credits(duration_ms, window_ms, &[(lo_at, end)]),
+        samples: taken,
+    })
+}
+
+/// A film's credits start: from a chapter named like credits when there is one (nothing is
+/// read), else by sampling frames. Returns where they start (if anywhere), how it was found
+/// ("chapters" or "black") and how many frames it took.
+pub async fn film_credits_start<F, Fut>(
+    duration_ms: i64,
+    chapter_credits: Option<i64>,
+    sample: F,
+) -> Result<(Option<i64>, &'static str, usize)>
+where
+    F: FnMut(i64) -> Fut,
+    Fut: std::future::Future<Output = Result<Option<Frame>>>,
+{
+    if let Some(c) = chapter_credits {
+        return Ok((Some(c), "chapters", 0));
+    }
+    let r = scan_film_credits(duration_ms, FILM_TAIL_WINDOW_MS as i64, sample).await?;
+    Ok((r.credits_ms, "black", r.samples))
 }
 
 /// Black stretches closer together than this are one (a line of credits text can break one up).
@@ -526,15 +719,247 @@ mod tests {
                 .any(|(s, _)| (*s - 22_000).abs() < 1_500),
             "{scan:?}"
         );
-        // the film scan sees the same black, from the last 20 s only, with the clip as a "film"
-        let black = scan_black("ffmpeg", clip.to_str().unwrap(), 30_000, 20_000)
+    }
+
+    // ---- sampling a film's last minutes ---------------------------------------------------
+
+    /// A film whose picture is black during `black` (ms), seen through a seek that lands on the
+    /// keyframe two seconds at or before the time asked for.
+    fn timeline(
+        black: Vec<(i64, i64)>,
+        calls: std::sync::Arc<std::sync::Mutex<Vec<i64>>>,
+    ) -> impl FnMut(i64) -> std::future::Ready<Result<Option<Frame>>> {
+        move |t| {
+            calls.lock().unwrap().push(t);
+            let at = t - t % 2_000;
+            std::future::ready(Ok(Some(Frame {
+                at_ms: at,
+                black: black.iter().any(|(s, e)| at >= *s && at < *e),
+            })))
+        }
+    }
+
+    async fn scan(dur: i64, black: Vec<(i64, i64)>) -> FilmScan {
+        let calls = Default::default();
+        scan_film_credits(dur, FILM_TAIL_WINDOW_MS as i64, timeline(black, calls))
+            .await
+            .unwrap()
+    }
+
+    const FILM: i64 = 6_000_000;
+
+    #[tokio::test]
+    async fn sampling_finds_credits_on_black_with_a_few_dozen_frames() {
+        let r = scan(FILM, vec![(5_450_000, 6_000_000)]).await;
+        let at = r.credits_ms.unwrap();
+        assert!((5_448_000..=5_452_000).contains(&at), "{at}");
+        // 110 s of frames at one in five seconds, not a ten minute decode
+        assert!(r.samples <= 125, "{}", r.samples);
+        assert!(r.samples >= 100, "{}", r.samples);
+    }
+
+    #[tokio::test]
+    async fn a_film_without_black_credits_costs_three_frames() {
+        let r = scan(FILM, vec![]).await;
+        assert_eq!(
+            r,
+            FilmScan {
+                credits_ms: None,
+                samples: 3
+            }
+        );
+        // black that stopped over 90 s before the end (a logo follows): still three
+        let r = scan(FILM, vec![(5_700_000, 5_895_000)]).await;
+        assert_eq!(
+            r,
+            FilmScan {
+                credits_ms: None,
+                samples: 3
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn only_when_sure() {
+        // a minute is needed: 40 s of black near the end is not credits
+        assert_eq!(
+            scan(FILM, vec![(5_950_000, 5_990_000)]).await.credits_ms,
+            None
+        );
+        // black that began before the window: the start is not known
+        assert_eq!(
+            scan(FILM, vec![(5_300_000, 6_000_000)]).await.credits_ms,
+            None
+        );
+        // black all through (a broken file) is bounded, and gives nothing
+        let r = scan(FILM, vec![(0, 6_000_000)]).await;
+        assert_eq!(r.credits_ms, None);
+        assert!(r.samples <= MAX_SAMPLES);
+    }
+
+    #[tokio::test]
+    async fn the_last_black_block_counts_and_one_odd_frame_does_not_break_it() {
+        // credits black, a stinger on screen for 30 s, then black again to the end
+        let r = scan(FILM, vec![(5_450_000, 5_700_000), (5_730_000, 6_000_000)]).await;
+        let at = r.credits_ms.unwrap();
+        assert!((5_728_000..=5_732_000).contains(&at), "{at}");
+        // black with a text-heavy frame in the middle (one sample not black)
+        let r = scan(FILM, vec![(5_450_000, 5_801_000), (5_807_000, 6_000_000)]).await;
+        let at = r.credits_ms.unwrap();
+        assert!((5_448_000..=5_452_000).contains(&at), "{at}");
+    }
+
+    #[tokio::test]
+    async fn short_files_chapters_and_errors() {
+        // a short file is not looked at
+        assert_eq!(
+            scan(100_000, vec![(0, 100_000)]).await,
+            FilmScan {
+                credits_ms: None,
+                samples: 0
+            }
+        );
+        // a chapter named credits is taken without decoding anything
+        let r = film_credits_start(FILM, Some(5_400_000), |_| async {
+            panic!("a frame was read although a chapter had the answer");
+            #[allow(unreachable_code)]
+            Ok(None)
+        })
+        .await
+        .unwrap();
+        assert_eq!(r, (Some(5_400_000), "chapters", 0));
+        // otherwise the frames decide
+        let calls = Default::default();
+        let r = film_credits_start(FILM, None, timeline(vec![(5_450_000, 6_000_000)], calls))
             .await
             .unwrap();
-        assert!(
-            black
-                .iter()
-                .any(|(s, e)| (*s - 20_000).abs() < 1_500 && *e >= 29_000),
-            "{black:?}"
+        assert_eq!(r.1, "black");
+        assert!(r.0.is_some());
+        // an error on any frame is the scan's error
+        let e = scan_film_credits(FILM, FILM_TAIL_WINDOW_MS as i64, |_| async {
+            Err::<Option<Frame>, _>(anyhow::anyhow!("source timed out"))
+        })
+        .await
+        .unwrap_err();
+        assert!(e.to_string().contains("timed out"));
+        // a seek past the end of the file gives no frame: not black
+        let r = scan_film_credits(FILM, FILM_TAIL_WINDOW_MS as i64, |_| async { Ok(None) })
+            .await
+            .unwrap();
+        assert_eq!(r.credits_ms, None);
+    }
+
+    #[test]
+    fn reads_a_frame_from_the_log() {
+        let black = "[Parsed_showinfo_1 @ 0x1] n:   0 pts:  120000 pts_time:120   duration:1 fmt:yuv420p\n[Parsed_blackframe_2 @ 0x2] frame:0 pblack:100 pts:120000 t:120.000000 type:I last_keyframe:0\n";
+        assert_eq!(
+            parse_frame(black),
+            Some(Frame {
+                at_ms: 120_000,
+                black: true
+            })
         );
+        let before = "[Parsed_showinfo_1 @ 0x1] n:   0 pts: -2000 pts_time:-2 duration:1\n";
+        assert_eq!(
+            parse_frame(before),
+            Some(Frame {
+                at_ms: -2_000,
+                black: false
+            })
+        );
+        let colour = "[Parsed_showinfo_1 @ 0x1] n:   0 pts: 5 pts_time:0.5 duration:1\n";
+        assert_eq!(
+            parse_frame(colour),
+            Some(Frame {
+                at_ms: 500,
+                black: false
+            })
+        );
+        assert_eq!(
+            parse_frame("Output file is empty, nothing was encoded"),
+            None
+        );
+    }
+
+    /// A clip that is a picture for `picture` seconds, then black for `black` seconds.
+    async fn film_clip(dir: &std::path::Path, picture: u32, black: u32, name: &str) -> String {
+        let path = dir.join(name);
+        let mut args: Vec<String> = ["-loglevel", "error", "-f", "lavfi", "-i"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        args.push(format!("testsrc2=size=160x90:rate=10:duration={picture}"));
+        if black > 0 {
+            args.extend(["-f".into(), "lavfi".into(), "-i".into()]);
+            args.push(format!("color=black:size=160x90:rate=10:duration={black}"));
+            args.extend(["-filter_complex".into(), "concat=n=2:v=1:a=0".into()]);
+        }
+        args.extend(
+            ["-c:v", "libx264", "-g", "20", "-pix_fmt", "yuv420p", "-y"]
+                .iter()
+                .map(|s| s.to_string()),
+        );
+        args.push(path.to_string_lossy().into_owned());
+        ffmpeg::run("ffmpeg", &args, Duration::from_secs(120), 0)
+            .await
+            .unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    #[tokio::test]
+    async fn samples_real_frames_of_generated_clips() {
+        if !ffmpeg::available("ffmpeg").await {
+            eprintln!("SKIP: no ffmpeg");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        // a picture for 120 s, then 90 s of black: credits start at 120 s
+        let black = film_clip(dir.path(), 120, 90, "black.mkv").await;
+        let f = sample_frame("ffmpeg", &black, 60_000)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!f.black && (58_000..=60_000).contains(&f.at_ms), "{f:?}");
+        let f = sample_frame("ffmpeg", &black, 150_000)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(f.black && f.at_ms >= 120_000, "{f:?}");
+        let r = scan_film_credits(210_000, 150_000, |t| {
+            let black = black.clone();
+            async move { sample_frame("ffmpeg", &black, t).await }
+        })
+        .await
+        .unwrap();
+        let at = r.credits_ms.expect("credits on black");
+        assert!((118_000..=122_000).contains(&at), "{at}");
+        assert!(r.samples < 40, "{}", r.samples);
+        // a clip that stays a picture to the end: three frames, nothing found
+        let colour = film_clip(dir.path(), 210, 0, "colour.mkv").await;
+        let r = scan_film_credits(210_000, 150_000, |t| {
+            let colour = colour.clone();
+            async move { sample_frame("ffmpeg", &colour, t).await }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            r,
+            FilmScan {
+                credits_ms: None,
+                samples: 3
+            }
+        );
+        // a file that is not there is an error, not "no credits"
+        let e = sample_frame("ffmpeg", "/nonexistent/film.mkv", 1_000).await;
+        assert!(e.is_err());
+        // a short clip: not looked at
+        let short = film_clip(dir.path(), 20, 10, "short.mkv").await;
+        let r = scan_film_credits(30_000, 150_000, |t| {
+            let short = short.clone();
+            async move { sample_frame("ffmpeg", &short, t).await }
+        })
+        .await
+        .unwrap();
+        assert_eq!(r.samples, 0);
     }
 }

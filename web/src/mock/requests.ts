@@ -22,7 +22,8 @@ let config = {
   seriesQuota: { limit: 0, days: 0 },
   indexer: { kind: 'schrodrive', url: 'http://192.168.1.124:8978', hasKey: false },
   client: { kind: 'schrodrive', url: 'http://192.168.1.124:8978', username: '', hasPassword: false, category: '' },
-  quality: { resolution: 1080, maxMovieGb: 30, maxEpisodeGb: 6, exclude: [] as string[] },
+  quality: { resolution: 1080, maxMovieGb: 30, maxEpisodeGb: 6, minSeeders: 3, exclude: [] as string[] },
+  trackers: [{ id: 'pt1', name: 'Example Tracker', kind: 'unit3d', url: 'https://tracker.example.org', hasKey: true, enabled: true, always: false, ratio: 1, hours: 72, both: false, keepRatio: 1 }] as unknown[],
 };
 type Req = Record<string, unknown> & { id: string; status: string; detail: string | null };
 const defaultRequests: Req[] = [

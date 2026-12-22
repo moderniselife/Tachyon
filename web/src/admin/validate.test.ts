@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changedValues, secretStatus, settingError, toValue } from './pages/Settings';
+import { changedValues, secretStatus, settingError, showValue, toValue } from './pages/Settings';
 import { hasErrors, validateLibrary, validateNumber, validatePassword, validatePublicUrl, validateUsername } from './validate';
 import type { SettingItem } from './types';
 
@@ -46,6 +46,34 @@ describe('validation', () => {
     expect(validatePublicUrl('')).toBeNull();
     expect(validatePublicUrl('ftp://x')).toBeTruthy();
     expect(validatePublicUrl('https://tv.example.com')).toBeNull();
+  });
+});
+
+describe('settings that may be left blank (automatic)', () => {
+  const ceiling = item({ key: 'markers_per_hour', value: null, default: null, nullable: true, min: 0, max: 10000 });
+  it('accepts blank, 0 and a number', () => {
+    expect(settingError(ceiling, '')).toBeNull();
+    expect(settingError(ceiling, '  ')).toBeNull();
+    expect(settingError(ceiling, '0')).toBeNull();
+    expect(settingError(ceiling, '40')).toBeNull();
+    expect(settingError(ceiling, '-1')).toBeTruthy();
+    expect(settingError(ceiling, 'lots')).toBeTruthy();
+    // an ordinary number still needs a value
+    expect(settingError(item({}), '')).toBeTruthy();
+  });
+  it('sends blank as null, and 0 as 0', () => {
+    expect(toValue(ceiling, '')).toBeNull();
+    expect(toValue(ceiling, '0')).toBe(0);
+    expect(toValue(ceiling, '40')).toBe(40);
+    expect(changedValues([ceiling], { markers_per_hour: '' })).toEqual({});
+    expect(changedValues([ceiling], { markers_per_hour: '25' })).toEqual({ markers_per_hour: 25 });
+    const set = item({ key: 'markers_per_hour', value: 25, nullable: true, min: 0 });
+    expect(changedValues([set], { markers_per_hour: '' })).toEqual({ markers_per_hour: null });
+  });
+  it('says automatic for a blank', () => {
+    expect(showValue(null, true)).toBe('automatic');
+    expect(showValue(null)).toBe('not set');
+    expect(showValue(0, true)).toBe('0');
   });
 });
 

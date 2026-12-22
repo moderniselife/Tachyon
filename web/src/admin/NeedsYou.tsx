@@ -32,7 +32,7 @@ export default function NeedsYou({ d }: { d: Dashboard }) {
   const down = d.sources.filter((s) => s.health === 'down');
   const oldest = a.waiting.reduce<(typeof a.waiting)[number] | null>((o, r) => (!o || r.createdAt < o.createdAt ? r : o), null);
   const review = a.proposals + a.matches;
-  const none = !down.length && !a.failedCheck && !a.waiting.length && !review && !a.languages && !d.unassigned.files && !update;
+  const none = !down.length && !a.searchBroken && !a.failedCheck && !a.waiting.length && !review && !a.languages && !d.unassigned.files && !update;
   return (
     <Card title="Needs you" pad={false}>
       {none ? (
@@ -54,6 +54,11 @@ export default function NeedsYou({ d }: { d: Dashboard }) {
               Its files can’t play until it’s back.
             </Need>
           ))}
+          {a.searchBroken && (
+            <Need tone="bad" title={a.searchBroken.title} actions={<Link to="/admin/requests" className="btn btn-sm focusable">Open Requests</Link>}>
+              {a.searchBroken.text}
+            </Need>
+          )}
           {a.failedCheck && (
             <Need tone="bad" title="The latest health check failed" actions={<Link to="/admin/health" className="btn btn-sm focusable">See details</Link>}>
               {failedProbes(a.failedCheck).map((p) => p.name).join(', ')}, {fmtRelative(a.failedCheck.at)}

@@ -1,0 +1,271 @@
+//! The admin panel's Downloads page: SchroDrive's own torrents (what debrid couldn't get, and
+//! everything from private trackers), passed through from SchroDrive's `/api/local-torrents`.
+
+use std::time::Duration;
+
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::routing::{delete, get, post, put};
+use axum::{Json, Router};
+use reqwest::Method;
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+
+use crate::admin::{AdminAuthed, DiagAuthed};
+use crate::{ApiError, ApiState};
+
+pub(crate) fn admin_router() -> Router<ApiState> {
+    Router::new()
+        .route(
+            "/torrents",
+            get(list)
+                .post(add)
+                .layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
+        .route("/torrents/:hash", delete(remove))
+        .route("/torrents/:hash/:action", post(act))
+        .route("/torrent-limits", put(limits))
+        .route("/torrent-trackers/:host", put(tracker))
+}
+
+/// SchroDrive's `snake_case` as this API's `camelCase`, all the way down.
+fn camel(v: Value) -> Value {
+    match v {
+        Value::Object(o) => Value::Object(
+            o.into_iter()
+                .map(|(k, v)| {
+                    let mut up = false;
+                    let k = k.chars().fold(String::new(), |mut s, c| {
+                        if c == '_' {
+                            up = true;
+                        } else if std::mem::take(&mut up) {
+                            s.extend(c.to_uppercase());
+                        } else {
+                            s.push(c);
+                        }
+                        s
+                    });
+                    (k, camel(v))
+                })
+                .collect::<Map<_, _>>(),
+        ),
+        Value::Array(a) => Value::Array(a.into_iter().map(camel).collect()),
+        v => v,
+    }
+}
+
+async fn ask(base: &str, m: Method, path: &str, body: Option<Value>) -> Result<Value, ApiError> {
+    let mut req = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|_| ApiError::outside("Can't reach SchroDrive"))?
+        .request(m, format!("{base}/api/local-torrents{path}"));
+    if let Some(b) = body {
+        req = req
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(b.to_string());
+    }
+    let res = req
+        .send()
+        .await
+        .map_err(|e| ApiError::outside(&format!("Can't reach SchroDrive: {}", e.without_url())))?;
+    let st = res.status();
+    let v: Value =
+        serde_json::from_slice(&res.bytes().await.unwrap_or_default()).unwrap_or_default();
+    if st.is_success() && v["ok"].as_bool() == Some(true) {
+        return Ok(v);
+    }
+    let why = v["error"].as_str();
+    Err(match (st.as_u16(), why) {
+        (404, None) => {
+            ApiError::outside("This needs SchroDrive 0.16 or newer. Update SchroDrive first")
+        }
+        (404, Some(w)) => ApiError::not_found(w),
+        (400..=499, Some(w)) => ApiError::bad_request(w),
+        (_, Some(w)) => ApiError::outside(&format!("SchroDrive: {w}")),
+        _ => ApiError::outside(&format!("SchroDrive answered {st}")),
+    })
+}
+
+async fn base(state: &ApiState) -> Result<String, ApiError> {
+    crate::requests::schrodrive_url(state.catalog.pool())
+        .await?
+        .ok_or_else(|| {
+            ApiError::bad_request("Set SchroDrive as the download client under Requests first")
+        })
+}
+
+fn hash_ok(h: &str) -> Result<&str, ApiError> {
+    if h.len() == 40 && h.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(h)
+    } else {
+        Err(ApiError::not_found("no such torrent"))
+    }
+}
+
+/// `GET /admin/torrents`: `{configured, enabled, status, torrents, trackers}`.
+async fn list(State(state): State<ApiState>, _a: DiagAuthed) -> Result<Json<Value>, ApiError> {
+    let Some(b) = crate::requests::schrodrive_url(state.catalog.pool()).await? else {
+        return Ok(Json(json!({ "configured": false, "enabled": false })));
+    };
+    let mut v = camel(ask(&b, Method::GET, "", None).await?);
+    v["configured"] = json!(true);
+    if let Some(o) = v.as_object_mut() {
+        o.remove("ok");
+    }
+    // Where files are on the server's disk is nothing the page shows
+    for t in v["torrents"].as_array_mut().into_iter().flatten() {
+        if let Some(o) = t.as_object_mut() {
+            o.remove("files");
+            o.remove("path");
+        }
+    }
+    Ok(Json(v))
+}
+
+#[derive(Deserialize)]
+struct Add {
+    magnet: Option<String>,
+    /// A .torrent file, base64.
+    torrent: Option<String>,
+}
+
+async fn add(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+    Json(b): Json<Add>,
+) -> Result<Json<Value>, ApiError> {
+    let body = match (b.torrent, b.magnet) {
+        (Some(t), _) => json!({ "torrent": t }),
+        (None, Some(m)) if m.trim().starts_with("magnet:") => json!({ "magnet": m.trim() }),
+        _ => {
+            return Err(ApiError::bad_request(
+                "Paste a magnet link or choose a .torrent file",
+            ))
+        }
+    };
+    let v = ask(&base(&state).await?, Method::POST, "", Some(body)).await?;
+    Ok(Json(json!({ "hash": v["hash"] })))
+}
+
+/// `POST /admin/torrents/{hash}/pause|resume`.
+async fn act(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+    Path((hash, action)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    if !matches!(action.as_str(), "pause" | "resume") {
+        return Err(ApiError::not_found("unknown action"));
+    }
+    let path = format!("/{}/{action}", hash_ok(&hash)?);
+    ask(&base(&state).await?, Method::POST, &path, Some(json!({}))).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+#[derive(Default)]
+struct RemoveQ {
+    /// Delete its files too.
+    files: bool,
+    /// Finish seeding what its private tracker asks for first.
+    keep_owing: bool,
+}
+
+async fn remove(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+    Path(hash): Path<String>,
+    Query(q): Query<RemoveQ>,
+) -> Result<Json<Value>, ApiError> {
+    let path = format!(
+        "/{}?files={}&keep_owing={}",
+        hash_ok(&hash)?,
+        q.files,
+        q.keep_owing
+    );
+    let v = ask(&base(&state).await?, Method::DELETE, &path, None).await?;
+    Ok(Json(json!({ "removed": v["removed"] })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Limits {
+    down_kbps: f64,
+    up_kbps: f64,
+}
+
+/// `PUT /admin/torrent-limits`: speed limits in kB/s, 0 for none, until SchroDrive restarts.
+async fn limits(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+    Json(l): Json<Limits>,
+) -> Result<Json<Value>, ApiError> {
+    if l.down_kbps < 0.0 || l.up_kbps < 0.0 {
+        return Err(ApiError::bad_request("Limits can't be negative"));
+    }
+    let body = json!({ "down_kbps": l.down_kbps, "up_kbps": l.up_kbps });
+    ask(&base(&state).await?, Method::PUT, "/limits", Some(body)).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Rules {
+    name: String,
+    ratio: Option<f64>,
+    minutes: Option<f64>,
+    #[serde(default)]
+    both: bool,
+    keep_ratio: Option<f64>,
+    site_up: Option<f64>,
+    site_down: Option<f64>,
+}
+
+/// `PUT /admin/torrent-trackers/{host}`: what a private tracker asks for. SchroDrive keeps to it.
+async fn tracker(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+    Path(host): Path<String>,
+    Json(r): Json<Rules>,
+) -> Result<Json<Value>, ApiError> {
+    if host.is_empty()
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-:".contains(&b))
+        || host.starts_with('.')
+    {
+        return Err(ApiError::bad_request("That isn't a tracker's host name"));
+    }
+    let body = json!({
+        "name": r.name, "ratio": r.ratio, "minutes": r.minutes, "both": r.both, "keep_ratio": r.keep_ratio,
+        "site_up": r.site_up, "site_down": r.site_down,
+    });
+    ask(
+        &base(&state).await?,
+        Method::PUT,
+        &format!("/trackers/{host}"),
+        Some(body),
+    )
+    .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn schrodrives_names_become_ours() {
+        assert_eq!(
+            camel(json!({ "down_bps": 1, "a": [{ "need_met": true, "site_up_now": null }] })),
+            json!({ "downBps": 1, "a": [{ "needMet": true, "siteUpNow": null }] })
+        );
+    }
+
+    #[test]
+    fn only_a_hash_goes_into_the_address() {
+        assert!(hash_ok(&"a1".repeat(20)).is_ok());
+        assert!(hash_ok("../limits").is_err());
+        assert!(hash_ok("").is_err());
+    }
+}

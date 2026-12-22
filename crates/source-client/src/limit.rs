@@ -141,6 +141,14 @@ impl Limiter {
         self.unlimited.store(false, Ordering::Relaxed);
     }
 
+    /// The rate in force, requests per minute (`None` = no limit).
+    pub fn requests_per_minute(&self) -> Option<u32> {
+        if self.unlimited.load(Ordering::Relaxed) {
+            return None;
+        }
+        Some((self.all.lock().unwrap().per_sec * 60.0).round() as u32)
+    }
+
     /// Waits for room for one request.
     pub async fn acquire(&self) {
         let bg = is_background();

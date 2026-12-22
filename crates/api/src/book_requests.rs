@@ -61,14 +61,14 @@ async fn ol(path: &str, query: &[(&str, &str)]) -> Result<Value, ApiError> {
         .user_agent(UA)
         .timeout(Duration::from_secs(20))
         .build()
-        .map_err(|e| ApiError::bad_gateway(&e.to_string()))?
+        .map_err(|e| ApiError::outside(&e.to_string()))?
         .get(format!("{OL}{path}"))
         .query(query)
         .send()
         .await
-        .map_err(|e| ApiError::bad_gateway(&format!("Open Library: {}", e.without_url())))?;
+        .map_err(|e| ApiError::outside(&format!("Open Library: {}", e.without_url())))?;
     if !res.status().is_success() {
-        return Err(ApiError::bad_gateway(&format!(
+        return Err(ApiError::outside(&format!(
             "Open Library answered {}",
             res.status()
         )));
@@ -76,9 +76,9 @@ async fn ol(path: &str, query: &[(&str, &str)]) -> Result<Value, ApiError> {
     let bytes = res
         .bytes()
         .await
-        .map_err(|e| ApiError::bad_gateway(&format!("Open Library: {}", e.without_url())))?;
+        .map_err(|e| ApiError::outside(&format!("Open Library: {}", e.without_url())))?;
     let v: Value = serde_json::from_slice(&bytes)
-        .map_err(|_| ApiError::bad_gateway("Open Library answered something that isn't JSON"))?;
+        .map_err(|_| ApiError::outside("Open Library answered something that isn't JSON"))?;
     let mut c = cache.lock().unwrap();
     if c.len() > 500 {
         c.clear();
@@ -667,7 +667,8 @@ pub fn pick_book<'a>(
         })
         .collect();
     ok.sort_by(|a, b| {
-        a.2.cmp(&b.2)
+        (a.0.last.cmp(&b.0.last))
+            .then(a.2.cmp(&b.2))
             .then(a.1.cmp(&b.1))
             .then(b.0.seeders.cmp(&a.0.seeders))
     });

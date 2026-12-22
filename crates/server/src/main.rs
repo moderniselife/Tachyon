@@ -22,6 +22,7 @@ mod logging;
 mod media_job;
 mod metadata_cli;
 mod nats;
+mod pacing;
 mod playback;
 mod posters;
 mod prefetch;
@@ -137,18 +138,21 @@ struct Config {
     /// `hwaccel_device`, `max_transcodes`, `probe_per_minute`.
     #[serde(flatten)]
     playback: playback::PlaybackSettings,
-    /// Scrub-preview thumbnail sheets generated per hour (0 = off); stored in `trickplay_dir`.
-    #[serde(default = "default_trickplay_per_hour")]
-    trickplay_per_hour: u32,
+    /// Most scrub-preview thumbnail sheets started per hour: absent = automatic (the server finds
+    /// its own pace), 0 = off; stored in `trickplay_dir`.
+    #[serde(default)]
+    trickplay_per_hour: Option<u32>,
     /// Posters made from the video, per hour, for titles without one (0 = off).
     #[serde(default = "default_posters_per_hour")]
     posters_per_hour: u32,
-    /// Episodes analysed per hour for intro and credits markers (0 = off).
-    #[serde(default = "default_markers_per_hour")]
-    markers_per_hour: u32,
-    /// Files per hour measured for volume levelling (EBU R128 from a few sampled windows; 0 = off).
-    #[serde(default = "default_loudness_per_hour")]
-    loudness_per_hour: u32,
+    /// Most episodes and films analysed per hour for intro and credits markers: absent =
+    /// automatic, 0 = off.
+    #[serde(default)]
+    markers_per_hour: Option<u32>,
+    /// Most files per hour measured for volume levelling (EBU R128 from a few sampled windows):
+    /// absent = automatic, 0 = off.
+    #[serde(default)]
+    loudness_per_hour: Option<u32>,
     /// Where trickplay sheets go; default `<cache_dir>/trickplay`.
     #[serde(default)]
     trickplay_dir: Option<PathBuf>,
@@ -200,21 +204,9 @@ fn default_index_workers() -> usize {
     4
 }
 
-fn default_trickplay_per_hour() -> u32 {
-    12
-}
-
 fn default_posters_per_hour() -> u32 {
     // Twelve frames each, while nobody is watching: about eight source reads a minute.
     40
-}
-
-fn default_markers_per_hour() -> u32 {
-    30
-}
-
-fn default_loudness_per_hour() -> u32 {
-    20
 }
 
 fn default_reconcile_hours() -> f64 {
@@ -426,6 +418,8 @@ struct App {
     /// serves them): (local source, folder, that source). Reads go to that source instead, so
     /// they keep its rate limit and skip the mount's own cache and read-ahead.
     redirects: Vec<(String, String, String)>,
+    /// How fast background reads (`?bg=1`) go: what the analysis pacing measures.
+    bg_meter: Arc<pacing::BgMeter>,
 }
 
 /// Reads one file of a source, for the index builder.
@@ -764,6 +758,17 @@ impl App {
     }
 
     async fn open(self: &Arc<Self>, source: &str, path: &str) -> Result<Arc<OpenFile>, AppError> {
+        self.open_with(source, path, true).await
+    }
+
+    /// `warm`: start fetching the media after the cached start chunk while the header is read
+    /// (what a player wants; a sparse background read wants only the bytes it asks for).
+    async fn open_with(
+        self: &Arc<Self>,
+        source: &str,
+        path: &str,
+        warm: bool,
+    ) -> Result<Arc<OpenFile>, AppError> {
         let path = path.trim_start_matches('/');
         let (source, path) = self.route(source, path);
         let path = path.to_string();
@@ -798,7 +803,7 @@ impl App {
                     self.readahead.clone(),
                 );
                 // Start fetching the media while the player reads the header from disk
-                if media < size {
+                if warm && media < size {
                     file.warm_from(media);
                 }
                 file
@@ -1244,12 +1249,40 @@ async fn read_chunk(file: &Arc<OpenFile>, pos: u64, end: u64) -> Result<Bytes, S
     }
 }
 
+/// The most one sparse read takes from the source at a time.
+const SPARSE_CHUNK: u64 = 512 << 10;
+
+/// Like [`read_chunk`] for reads at scattered places: the open index and kept tail serve what
+/// they hold, everything else is one small ranged request to the source for just those bytes.
+/// No segment (8 MB), no read-ahead window, so a seek and one frame cost a few hundred kilobytes
+/// instead of tens of megabytes.
+async fn read_chunk_sparse(file: &Arc<OpenFile>, pos: u64, end: u64) -> Result<Bytes, String> {
+    let want = (end + 1 - pos).min(SPARSE_CHUNK);
+    if let Some(b) = file.tail_slice(pos, want) {
+        return Ok(b);
+    }
+    if let Some(b) = file.index.as_ref().and_then(|i| i.slice_at(pos, want)) {
+        return Ok(b);
+    }
+    let limit = want
+        .min(file.uncached_until(pos).saturating_sub(pos))
+        .max(1);
+    match file.source.read(&file.path, pos, limit as usize).await {
+        Ok(b) if !b.is_empty() => Ok(b),
+        Ok(_) => Err("source ended early".into()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 #[derive(Deserialize, Default)]
 struct StreamQuery {
     /// `1`: Tachyon's own background work (trickplay, loudness, intro detection) reading over the
     /// loopback. Its reads come out of the source's background share, so a viewer pressing Play
     /// on a rate-limited source isn't left waiting behind them.
     bg: Option<String>,
+    /// `1` with `bg=1`: reads at scattered places (single frames for credits detection). Only
+    /// the bytes asked for are fetched from the source: no read-ahead, no warming of the start.
+    sparse: Option<String>,
 }
 
 async fn stream(
@@ -1260,10 +1293,13 @@ async fn stream(
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     if q.bg.as_deref() == Some("1") {
-        return tachyon_source::background(stream_inner(app, method, source, path, headers, true))
-            .await;
+        let sparse = q.sparse.as_deref() == Some("1");
+        return tachyon_source::background(stream_inner(
+            app, method, source, path, headers, true, sparse,
+        ))
+        .await;
     }
-    stream_inner(app, method, source, path, headers, false).await
+    stream_inner(app, method, source, path, headers, false, false).await
 }
 
 async fn stream_inner(
@@ -1273,16 +1309,18 @@ async fn stream_inner(
     path: String,
     headers: HeaderMap,
     bg: bool,
+    sparse: bool,
 ) -> Result<Response, AppError> {
     let t0 = Instant::now();
     let mut tried = vec![(source.clone(), path.trim_start_matches('/').to_string())];
-    let opened = match tokio::time::timeout(OPEN_TIMEOUT, app.open(&source, &path)).await {
-        Ok(r) => r,
-        Err(_) => Err(AppError(
-            StatusCode::SERVICE_UNAVAILABLE,
-            format!("{source} did not answer in {} s", OPEN_TIMEOUT.as_secs()),
-        )),
-    };
+    let opened =
+        match tokio::time::timeout(OPEN_TIMEOUT, app.open_with(&source, &path, !sparse)).await {
+            Ok(r) => r,
+            Err(_) => Err(AppError(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("{source} did not answer in {} s", OPEN_TIMEOUT.as_secs()),
+            )),
+        };
     let mut file = match opened {
         Ok(f) => f,
         // The source is failing: an identical copy (same title, same size) on another source
@@ -1315,8 +1353,17 @@ async fn stream_inner(
     let mut first = None;
     if method == Method::GET && size > 0 {
         loop {
-            match read_chunk(&file, start, end).await {
+            let t = Instant::now();
+            let read = if sparse {
+                read_chunk_sparse(&file, start, end).await
+            } else {
+                read_chunk(&file, start, end).await
+            };
+            match read {
                 Ok(b) => {
+                    if bg {
+                        app.bg_meter.record(b.len() as u64, t.elapsed());
+                    }
                     first = Some(b);
                     break;
                 }
@@ -1360,7 +1407,18 @@ async fn stream_inner(
             let chunk = match next.take() {
                 Some(b) => Ok(b),
                 // the body is read after the handler returns, outside its task's scope
-                None if bg => tachyon_source::background(read_chunk(&file, pos, end)).await,
+                None if bg => {
+                    let t = Instant::now();
+                    let r = if sparse {
+                        tachyon_source::background(read_chunk_sparse(&file, pos, end)).await
+                    } else {
+                        tachyon_source::background(read_chunk(&file, pos, end)).await
+                    };
+                    if let Ok(b) = &r {
+                        app.bg_meter.record(b.len() as u64, t.elapsed());
+                    }
+                    r
+                }
                 None => read_chunk(&file, pos, end).await,
             };
             match chunk {
@@ -1569,21 +1627,19 @@ impl Config {
             self.playback.probe_per_minute,
             u("probe_per_minute").map(|v| v as u32)
         );
-        set!(
-            self.trickplay_per_hour,
-            u("trickplay_per_hour").map(|v| v as u32)
-        );
+        // a saved blank means automatic, over a number in the config file
+        for (key, field) in [
+            ("trickplay_per_hour", &mut self.trickplay_per_hour),
+            ("markers_per_hour", &mut self.markers_per_hour),
+            ("loudness_per_hour", &mut self.loudness_per_hour),
+        ] {
+            if let Some(v) = saved.get(key) {
+                *field = v.as_u64().map(|v| v as u32);
+            }
+        }
         set!(
             self.posters_per_hour,
             u("posters_per_hour").map(|v| v as u32)
-        );
-        set!(
-            self.markers_per_hour,
-            u("markers_per_hour").map(|v| v as u32)
-        );
-        set!(
-            self.loudness_per_hour,
-            u("loudness_per_hour").map(|v| v as u32)
         );
         set!(self.livetv.guide_refresh_hours, f("guide_refresh_hours"));
         set!(
@@ -1680,6 +1736,7 @@ fn load_with(path: &std::path::Path, web: WebAdditions) -> anyhow::Result<Arc<Ap
         read_errors: Mutex::new(HashMap::new()),
         friends: std::sync::OnceLock::new(),
         redirects,
+        bg_meter: Arc::default(),
     }))
 }
 
@@ -2416,6 +2473,49 @@ fn spawn_watchdog(rt: tokio::runtime::Handle) {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn a_sparse_read_fetches_only_the_bytes_asked_for() {
+        let dir = std::env::temp_dir().join(format!("tachyon-sparse-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let data: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(dir.join("f.bin"), &data).unwrap();
+        let cfg: SourceConfig = toml::from_str(&format!(
+            "name = \"l\"\nkind = \"local\"\nroot = {:?}",
+            dir.to_string_lossy()
+        ))
+        .unwrap();
+        let source = Arc::new(Source::new(cfg).unwrap());
+        let file = readahead::OpenFile::new(
+            source,
+            "f.bin".into(),
+            data.len() as u64,
+            None,
+            Arc::new(readahead::ReadaheadConfig {
+                segment_bytes: 1 << 20,
+                window: 4,
+                parallel: 1,
+                keep: 8,
+            }),
+        );
+        let end = data.len() as u64 - 1;
+        // in the middle of the file: one small read, no segments, no read-ahead
+        let b = read_chunk_sparse(&file, 1_500_000, end).await.unwrap();
+        assert_eq!(b.len() as u64, SPARSE_CHUNK);
+        assert_eq!(&b[..], &data[1_500_000..1_500_000 + b.len()]);
+        assert_eq!(file.segment_count(), 0);
+        // near the end: what is left, and never past it
+        let b = read_chunk_sparse(&file, 2_999_000, end).await.unwrap();
+        assert_eq!(&b[..], &data[2_999_000..]);
+        // the kept tail is served from memory
+        file.set_tail(2_900_000, Bytes::copy_from_slice(&data[2_900_000..]));
+        let b = read_chunk_sparse(&file, 2_950_000, end).await.unwrap();
+        assert_eq!(&b[..], &data[2_950_000..2_950_000 + b.len()]);
+        assert_eq!(file.segment_count(), 0);
+        // background reads of a file nobody watches do not make a viewer
+        assert!(!file.viewed_within(Duration::from_secs(120)));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn remote_mounts_are_the_mapped_folders_of_local_sources() {
         let local: SourceConfig =

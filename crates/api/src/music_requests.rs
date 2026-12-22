@@ -64,7 +64,7 @@ pub(crate) async fn mb(path: &str, query: &[(&str, &str)]) -> Result<Value, ApiE
         .user_agent(UA)
         .timeout(Duration::from_secs(20))
         .build()
-        .map_err(|e| ApiError::bad_gateway(&e.to_string()))?;
+        .map_err(|e| ApiError::outside(&e.to_string()))?;
     let mut tries = 0;
     let res = loop {
         {
@@ -83,7 +83,7 @@ pub(crate) async fn mb(path: &str, query: &[(&str, &str)]) -> Result<Value, ApiE
             .query(query)
             .send()
             .await
-            .map_err(|e| ApiError::bad_gateway(&format!("MusicBrainz: {}", e.without_url())))?;
+            .map_err(|e| ApiError::outside(&format!("MusicBrainz: {}", e.without_url())))?;
         let busy = matches!(res.status().as_u16(), 429 | 503);
         if busy && tries < 3 {
             tries += 1;
@@ -91,12 +91,12 @@ pub(crate) async fn mb(path: &str, query: &[(&str, &str)]) -> Result<Value, ApiE
             continue;
         }
         if busy {
-            return Err(ApiError::bad_gateway(
+            return Err(ApiError::outside(
                 "MusicBrainz is busy right now. Try again in a minute.",
             ));
         }
         if !res.status().is_success() {
-            return Err(ApiError::bad_gateway(&format!(
+            return Err(ApiError::outside(&format!(
                 "MusicBrainz answered {}",
                 res.status()
             )));
@@ -106,9 +106,9 @@ pub(crate) async fn mb(path: &str, query: &[(&str, &str)]) -> Result<Value, ApiE
     let bytes = res
         .bytes()
         .await
-        .map_err(|e| ApiError::bad_gateway(&format!("MusicBrainz: {}", e.without_url())))?;
+        .map_err(|e| ApiError::outside(&format!("MusicBrainz: {}", e.without_url())))?;
     let v: Value = serde_json::from_slice(&bytes)
-        .map_err(|_| ApiError::bad_gateway("MusicBrainz answered something that isn't JSON"))?;
+        .map_err(|_| ApiError::outside("MusicBrainz answered something that isn't JSON"))?;
     let mut c = cache.lock().unwrap();
     if c.len() > 500 {
         c.clear();
@@ -1157,7 +1157,11 @@ pub fn pick<'a>(
             Some((r, format))
         })
         .collect();
-    ok.sort_by(|a, b| a.1.cmp(&b.1).then(b.0.seeders.cmp(&a.0.seeders)));
+    ok.sort_by(|a, b| {
+        (a.0.last.cmp(&b.0.last))
+            .then(a.1.cmp(&b.1))
+            .then(b.0.seeders.cmp(&a.0.seeders))
+    });
     ok.into_iter().next()
 }
 

@@ -8,7 +8,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::releases::{magnet_from_hash, Release};
+use crate::releases::{magnet_from_hash, query, Release, Want};
+use crate::trackers::{self, Tracker};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -17,6 +18,20 @@ pub struct Indexer {
     pub kind: String,
     pub url: String,
     pub api_key: String,
+    /// Private trackers searched along with it. Kept in the requests settings, not here.
+    #[serde(skip)]
+    pub trackers: Vec<Tracker>,
+    /// SchroDrive also downloads, so it can be given the results only it can fetch.
+    #[serde(skip)]
+    pub same_client: bool,
+}
+
+/// What is wanted, for the trackers and scrapers that can look it up instead of reading a name.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Ids {
+    pub imdb: Option<String>,
+    pub season: Option<i32>,
+    pub episode: Option<i32>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -29,10 +44,18 @@ pub struct Client {
     pub password: String,
     /// qBittorrent category (rdt-client and Decypharr route by it).
     pub category: String,
+    /// The same private trackers, to fetch what they found.
+    #[serde(skip)]
+    pub trackers: Vec<Tracker>,
 }
 
 impl Indexer {
+    /// Whether there is anything to search: the indexer itself, or a private tracker.
     pub fn ready(&self) -> bool {
+        self.main_ready() || self.trackers.iter().any(Tracker::ready)
+    }
+
+    fn main_ready(&self) -> bool {
         !self.url.is_empty()
             && (self.kind == "schrodrive"
                 || (matches!(self.kind.as_str(), "prowlarr" | "jackett")
@@ -77,6 +100,9 @@ fn n(v: &Value, keys: &[&str]) -> u64 {
         .unwrap_or(0)
 }
 
+/// A result of one of SchroDrive's own indexers, which only SchroDrive can download.
+const SCHRODRIVE_LINK: &str = "indexer:";
+
 /// One indexer result in any of the three shapes, as a `Release`.
 pub fn release_from(v: &Value) -> Option<Release> {
     let title = s(v, &["title", "Title"])?;
@@ -87,20 +113,48 @@ pub fn release_from(v: &Value) -> Option<Release> {
             s(v, &["downloadUrl", "Link", "link", "guid", "Guid"])
                 .filter(|m| m.starts_with("magnet:"))
         });
-    let link = s(v, &["downloadUrl", "Link", "link"]).filter(|l| l.starts_with("http"));
+    let link = s(v, &["downloadUrl", "Link", "link"])
+        .filter(|l| l.starts_with("http") || l.starts_with(SCHRODRIVE_LINK));
+    let private = v.get("private").and_then(Value::as_bool) == Some(true);
     Some(Release {
+        last: private,
         size: n(v, &["size", "Size"]),
         seeders: n(v, &["seeders", "Seeders"]) as u32,
         magnet,
         link,
         indexer: s(v, &["indexer", "Tracker", "tracker"]),
         title,
+        ..Default::default()
     })
 }
 
 /// Searches the indexer. Errors never contain the API key.
 pub async fn search(ix: &Indexer, q: &str, movie: bool) -> Result<Vec<Release>, String> {
     search_in(ix, q, &category(movie).to_string()).await
+}
+
+/// Searches for what a request wants. With an IMDb number SchroDrive also asks Torrentio and its
+/// other scrapers, which don't depend on the indexers.
+pub async fn search_for(
+    ix: &Indexer,
+    want: &Want,
+    imdb: Option<&str>,
+) -> Result<Vec<Release>, String> {
+    let (movie, season, episode) = match want {
+        Want::Movie { .. } => (true, None, None),
+        Want::Season { season, .. } => (false, Some(*season), None),
+        Want::Episode {
+            season, episode, ..
+        } => (false, Some(*season), Some(*episode)),
+        // Known by its date only, which can't be looked up
+        Want::Dated { .. } => return search(ix, &query(want), false).await,
+    };
+    let ids = Ids {
+        imdb: imdb.map(str::to_owned),
+        season,
+        episode,
+    };
+    search_with(ix, &query(want), &category(movie).to_string(), &ids).await
 }
 
 /// Searches the indexer in Newznab categories (`"3040,3000"`: lossless audio, then any audio).
@@ -110,38 +164,88 @@ pub async fn search(ix: &Indexer, q: &str, movie: bool) -> Result<Vec<Release>, 
 /// parameter straight to Prowlarr, so it is searched once per category and the answers merged.
 /// That was why no music, audiobook or e-book request ever found a release.
 pub async fn search_in(ix: &Indexer, q: &str, cat: &str) -> Result<Vec<Release>, String> {
+    search_with(ix, q, cat, &Ids::default()).await
+}
+
+async fn search_with(ix: &Indexer, q: &str, cat: &str, ids: &Ids) -> Result<Vec<Release>, String> {
     let cats: Vec<&str> = cat
         .split(',')
         .map(str::trim)
         .filter(|c| !c.is_empty())
         .collect();
+    let main = async {
+        if ix.main_ready() {
+            let found = search_main(ix, q, &cats, ids).await;
+            let mut health = crate::searchhealth::health();
+            match found {
+                Ok(f) => {
+                    health.found(q, f.releases.len(), f.problems);
+                    Ok(f.releases)
+                }
+                Err(e) => {
+                    health.failed(&e);
+                    Err(e)
+                }
+            }
+        } else {
+            Ok(vec![])
+        }
+    };
+    let (main, private) = tokio::join!(main, trackers::search_all(&ix.trackers, q, &cats));
+    match main {
+        Ok(mut rs) => {
+            rs.extend(private);
+            Ok(rs)
+        }
+        Err(e) if private.is_empty() => Err(e),
+        Err(e) => {
+            tracing::warn!("indexer: {e}; using the private trackers' results");
+            Ok(private)
+        }
+    }
+}
+
+/// What an indexer found, and what it says is wrong with it.
+#[derive(Default)]
+struct Answer {
+    releases: Vec<Release>,
+    problems: Vec<String>,
+}
+
+async fn search_main(ix: &Indexer, q: &str, cats: &[&str], ids: &Ids) -> Result<Answer, String> {
     if ix.kind == "schrodrive" && cats.len() > 1 {
-        let mut all: Vec<Release> = vec![];
+        let mut all = Answer::default();
         let mut last_err = None;
-        for c in &cats {
-            match search_one(ix, q, &[c]).await {
-                Ok(rs) => {
-                    for r in rs {
+        for c in cats {
+            match search_one(ix, q, &[c], ids).await {
+                Ok(a) => {
+                    all.problems = a.problems;
+                    for r in a.releases {
                         if !all
+                            .releases
                             .iter()
-                            .any(|a| a.title == r.title && a.magnet == r.magnet)
+                            .any(|a| a.title == r.title && a.magnet == r.magnet && a.link == r.link)
                         {
-                            all.push(r);
+                            all.releases.push(r);
                         }
                     }
                 }
                 Err(e) => last_err = Some(e),
             }
         }
-        return match (all.is_empty(), last_err) {
+        return match (all.releases.is_empty(), last_err) {
             (true, Some(e)) => Err(e),
             _ => Ok(all),
         };
     }
-    search_one(ix, q, &cats).await
+    search_one(ix, q, cats, ids).await
 }
 
-async fn search_one(ix: &Indexer, q: &str, cats: &[&str]) -> Result<Vec<Release>, String> {
+async fn search_one(ix: &Indexer, q: &str, cats: &[&str], ids: &Ids) -> Result<Answer, String> {
+    let (season, episode) = (
+        ids.season.map(|n| n.to_string()),
+        ids.episode.map(|n| n.to_string()),
+    );
     let c = http()?;
     let base = ix.url.trim_end_matches('/');
     let mut params: Vec<(&str, &str)> = vec![];
@@ -149,6 +253,16 @@ async fn search_one(ix: &Indexer, q: &str, cats: &[&str]) -> Result<Vec<Release>
         "schrodrive" => {
             params.push(("q", q));
             params.extend(cats.iter().map(|c| ("categories", *c)));
+            // Older versions ignore these
+            params.extend(
+                [
+                    ("imdbId", &ids.imdb),
+                    ("season", &season),
+                    ("episode", &episode),
+                ]
+                .into_iter()
+                .filter_map(|(k, v)| Some((k, v.as_deref()?))),
+            );
             c.get(format!("{base}/api/search")).query(&params)
         }
         "prowlarr" => {
@@ -192,10 +306,34 @@ async fn search_one(ix: &Indexer, q: &str, cats: &[&str]) -> Result<Vec<Release>
         .get("results")
         .or_else(|| body.get("Results"))
         .unwrap_or(&body);
-    Ok(list
+    let releases = list
         .as_array()
-        .map(|a| a.iter().filter_map(release_from).collect())
-        .unwrap_or_default())
+        .map(|a| {
+            a.iter()
+                .filter_map(release_from)
+                .filter(|r| {
+                    ix.same_client
+                        || r.magnet.is_some()
+                        || !r
+                            .link
+                            .as_deref()
+                            .is_some_and(|l| l.starts_with(SCHRODRIVE_LINK))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let problems = body
+        .get("problems")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .take(5)
+                .map(|p| p.chars().take(300).collect())
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(Answer { releases, problems })
 }
 
 /// Hands a release to the download client.
@@ -208,12 +346,22 @@ pub async fn send(cl: &Client, r: &Release) -> Result<(), String> {
 pub async fn send_as(cl: &Client, r: &Release, category: Option<&str>) -> Result<(), String> {
     let c = http()?;
     let base = cl.url.trim_end_matches('/');
+    if let Some(id) = &r.tracker {
+        let t = cl
+            .trackers
+            .iter()
+            .find(|t| &t.id == id)
+            .ok_or("the private tracker it is from was removed")?;
+        return send_private(&c, base, cl, t, r, category).await;
+    }
     match cl.kind.as_str() {
         "schrodrive" => {
+            // It gets the torrent itself when the indexer gave only a link
             let magnet = r
                 .magnet
                 .as_deref()
-                .ok_or("SchroDrive needs a magnet link")?;
+                .or(r.link.as_deref())
+                .ok_or("no magnet or link")?;
             let res = c
                 .post(format!("{base}/api/add"))
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -275,6 +423,87 @@ pub async fn send_as(cl: &Client, r: &Release, category: Option<&str>) -> Result
     }
 }
 
+/// Hands over a private tracker's release as its `.torrent` file.
+async fn send_private(
+    c: &reqwest::Client,
+    base: &str,
+    cl: &Client,
+    t: &Tracker,
+    r: &Release,
+    category: Option<&str>,
+) -> Result<(), String> {
+    match cl.kind.as_str() {
+        "schrodrive" => {
+            // Asked first: a download from the tracker shouldn't be spent on nothing
+            let res = c
+                .get(format!("{base}/api/local-torrents"))
+                .send()
+                .await
+                .map_err(|e| format!("SchroDrive unreachable: {}", e.without_url()))?;
+            let old = res.status().as_u16() == 404;
+            let v: Value =
+                serde_json::from_slice(&res.bytes().await.unwrap_or_default()).unwrap_or_default();
+            if old || v.get("enabled").is_none() && v.get("error").is_none() {
+                return Err("private trackers need SchroDrive 0.16 or newer".into());
+            }
+            if v["enabled"].as_bool() == Some(false) {
+                return Err("private trackers need SchroDrive's local torrents: set LOCAL_TORRENTS_ENABLED=true there".into());
+            }
+            if let Some(e) = s(&v, &["error"]) {
+                return Err(format!("SchroDrive: {e}"));
+            }
+            let file = trackers::fetch(t, r).await?;
+            let res = c
+                .post(format!("{base}/api/local-torrents"))
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(trackers::for_schrodrive(t, r, &file, category).to_string())
+                .send()
+                .await
+                .map_err(|e| format!("SchroDrive unreachable: {}", e.without_url()))?;
+            let st = res.status();
+            let v: Value =
+                serde_json::from_slice(&res.bytes().await.unwrap_or_default()).unwrap_or_default();
+            if st.is_success() && v["ok"].as_bool() == Some(true) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "SchroDrive answered {st}{}",
+                    s(&v, &["error"])
+                        .map(|m| format!(": {m}"))
+                        .unwrap_or_default()
+                ))
+            }
+        }
+        "qbittorrent" => {
+            let sid = qbit_login(c, base, cl).await?;
+            let file = trackers::fetch(t, r).await?;
+            let (kind, body) = trackers::for_qbittorrent(t, r, &file, &cl.category);
+            let mut req = c
+                .post(format!("{base}/api/v2/torrents/add"))
+                .header(reqwest::header::CONTENT_TYPE, kind)
+                .body(body);
+            if let Some(sid) = &sid {
+                req = req.header(reqwest::header::COOKIE, format!("SID={sid}"));
+            }
+            let res = req
+                .send()
+                .await
+                .map_err(|e| format!("download client unreachable: {}", e.without_url()))?;
+            let st = res.status();
+            let text = res.text().await.unwrap_or_default();
+            if st.is_success() && !text.trim().eq_ignore_ascii_case("fails.") {
+                Ok(())
+            } else {
+                Err(format!(
+                    "download client answered {st} {}",
+                    text.trim().chars().take(120).collect::<String>()
+                ))
+            }
+        }
+        other => Err(format!("unknown client kind {other:?}")),
+    }
+}
+
 /// qBittorrent login; `None` when the client needs none (local bypass, or a bridge without auth).
 async fn qbit_login(
     c: &reqwest::Client,
@@ -312,10 +541,13 @@ async fn qbit_login(
 
 /// Checks that the indexer answers (with a harmless search).
 pub async fn test_indexer(ix: &Indexer) -> Result<usize, String> {
-    if !ix.ready() {
+    if !ix.main_ready() {
         return Err("set the indexer's kind, URL and API key".into());
     }
-    search(ix, "big buck bunny", true).await.map(|v| v.len())
+    let cat = category(true).to_string();
+    search_main(ix, "big buck bunny", &[&cat], &Ids::default())
+        .await
+        .map(|a| a.releases.len())
 }
 
 /// Checks that the download client answers and accepts the login, without adding anything.
@@ -395,6 +627,7 @@ mod tests {
             kind: "schrodrive".into(),
             url: format!("http://{addr}"),
             api_key: String::new(),
+            ..Default::default()
         };
         let got = search_in(&ix, "James Clear Atomic Habits", "7020,7000")
             .await
@@ -403,6 +636,75 @@ mod tests {
         assert_eq!(titles, ["Atomic Habits 7020", "Atomic Habits 7000"]);
         let one = search_in(&ix, "Atomic Habits", "3030").await.unwrap();
         assert_eq!(one.len(), 1);
+    }
+
+    /// SchroDrive is told what is wanted, so it can ask Torrentio, and its results that have only
+    /// a link of its own are kept and handed back to it.
+    #[tokio::test]
+    async fn schrodrive_looks_titles_up_and_gets_its_own_links_back() {
+        use axum::extract::RawQuery;
+        use std::sync::{Arc, Mutex};
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let (a, b) = (seen.clone(), seen.clone());
+        let app = axum::Router::new()
+            .route(
+                "/api/search",
+                axum::routing::get(move |RawQuery(q): RawQuery| async move {
+                    a.lock().unwrap().push(q.unwrap_or_default());
+                    json!({"ok": true, "problems": ["1337x has no address here"], "results": [
+                        {"title": "Dark S01E02 1080p WEB", "size": 2000000000u64, "seeders": 5, "downloadUrl": "indexer:ab:Zm9v:1:60", "private": true},
+                        {"title": "Dark S01E02 720p WEB", "size": 1000000000u64, "seeders": 9, "magnetUrl": "http://prowlarr/1/download", "infoHash": "aa"},
+                    ]})
+                    .to_string()
+                }),
+            )
+            .route(
+                "/api/add",
+                axum::routing::post(move |body: String| async move {
+                    b.lock().unwrap().push(body);
+                    r#"{"ok":true}"#
+                }),
+            );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let mut ix = Indexer {
+            kind: "schrodrive".into(),
+            url: url.clone(),
+            same_client: true,
+            ..Default::default()
+        };
+        let want = Want::Episode {
+            title: "Dark".into(),
+            alt: vec![],
+            season: 1,
+            episode: 2,
+        };
+        let rs = search_for(&ix, &want, Some("tt5753856")).await.unwrap();
+        assert_eq!(
+            seen.lock().unwrap()[0],
+            "q=dark+S01E02&categories=5000&imdbId=tt5753856&season=1&episode=2"
+        );
+        assert_eq!(rs.len(), 2);
+        assert_eq!(rs[0].link.as_deref(), Some("indexer:ab:Zm9v:1:60"));
+        // A private tracker's release costs ratio, so it waits until nothing else fits
+        assert!(rs[0].last && !rs[1].last);
+
+        let cl = Client {
+            kind: "schrodrive".into(),
+            url,
+            ..Default::default()
+        };
+        send(&cl, &rs[0]).await.unwrap();
+        assert!(seen.lock().unwrap()[1].contains("indexer:ab:Zm9v:1:60"));
+
+        // Another download client can't do anything with SchroDrive's own links
+        ix.same_client = false;
+        assert_eq!(search_for(&ix, &want, None).await.unwrap().len(), 1);
+        assert_eq!(
+            seen.lock().unwrap()[2],
+            "q=dark+S01E02&categories=5000&season=1&episode=2"
+        );
     }
 
     #[test]
@@ -455,7 +757,8 @@ mod tests {
         assert!(Indexer {
             kind: "prowlarr".into(),
             url: "http://p".into(),
-            api_key: "k".into()
+            api_key: "k".into(),
+            ..Default::default()
         }
         .ready());
         assert!(!Client {

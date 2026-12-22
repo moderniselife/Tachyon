@@ -2509,6 +2509,20 @@ async fn fulfil_one(
                 date,
             };
             let rs = crate::fulfil::search(&s.indexer, &query(&want), false).await?;
+            if let (Some(r), _) = pick_with(&rs, &want, &s.quality, tried, lang) {
+                crate::fulfil::send(&s.client, r).await?;
+                sent.push(r.title.clone());
+                continue;
+            }
+            // Not every talk show is released by date: Last Week Tonight and Saturday Night
+            // Live come as S12E30, so look for the numbered episode too.
+            let want = Want::Episode {
+                title: title.clone(),
+                alt: alt.clone(),
+                season,
+                episode,
+            };
+            let rs = crate::fulfil::search(&s.indexer, &query(&want), false).await?;
             match pick_with(&rs, &want, &s.quality, tried, lang) {
                 (Some(r), _) => {
                     crate::fulfil::send(&s.client, r).await?;

@@ -102,6 +102,7 @@ namespace Tachyon.XboxNative.Player
 
         public PlayerPage()
         {
+            RunMarker.BeginPlaying();   // before anything of the player is made: a crash from here on leaves its trail
             InitializeComponent();
             NavigationCacheMode = NavigationCacheMode.Disabled;
             BuildLayers();
@@ -178,7 +179,9 @@ namespace Tachyon.XboxNative.Player
 
         protected override void OnNavigatedTo(NavigationEventArgs e)
         {
+            RunMarker.Step("player screen shown");
             base.OnNavigatedTo(e);
+            open++;
             args = PlayerArgs.FromRouteParameter(e.Parameter);
             api = AppSession.Api;
             var settings = AppSession.Store.Current;
@@ -206,6 +209,8 @@ namespace Tachyon.XboxNative.Player
         {
             base.OnNavigatedFrom(e);
             gone = true;
+            open--;
+            RunMarker.Step("leaving the player");
             tick.Stop();
             life.Cancel();
             SaveOfflinePlace(true);
@@ -216,10 +221,13 @@ namespace Tachyon.XboxNative.Player
             if (eng != null) { var _ = TearDownAsync(eng); }
         }
 
+        static int open;   // player screens alive: leaving one while the next opens must not wipe the next one's trail
+
         static async Task TearDownAsync(PlaybackEngine eng)
         {
             try { await eng.StopAsync(); } catch (Exception) { }
             eng.Dispose();
+            if (open == 0) RunMarker.Running();
         }
 
         async Task StartAsync()

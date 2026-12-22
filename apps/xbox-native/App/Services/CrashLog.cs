@@ -46,7 +46,7 @@ namespace Tachyon.XboxNative.Services
             try
             {
                 if (File.Exists(FilePath)) return;
-                var report = CrashReport.From(null, "The app ended while playing, with no error: " + note, "player", Version(), Device(), DateTime.UtcNow);
+                var report = CrashReport.From(null, "The app ended while playing, with no error. Last step: " + PlayTrail.LastStep(note), "player", Version(), Device(), DateTime.UtcNow);
                 report.Details = note;
                 File.WriteAllText(FilePath, report.ToFileText());
             }

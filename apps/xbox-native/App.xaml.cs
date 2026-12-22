@@ -23,12 +23,12 @@ namespace Tachyon.XboxNative
                 RequiresPointerMode = ApplicationRequiresPointerMode.WhenRequested;
             Suspending += (s, e) => { RunMarker.Clean(); e.SuspendingOperation.GetDeferral().Complete(); };
             // Resuming from Home while a video was playing: playback carries on (or not), so note it again when it does.
-            Resuming += (s, e) => RunMarker.Note("running");
+            Resuming += (s, e) => RunMarker.Resumed();
             // a crash is saved on the device and sent to the server on the next signed-in start
             CrashLog.Install(this);
             // the last run ended with no error and no goodbye while playing: that is the crash nothing else can record
             CrashLog.ReportUnexpectedEnd(RunMarker.TakeUnexpectedEnd());
-            RunMarker.Note("running");
+            RunMarker.Running();
         }
 
         protected override void OnLaunched(LaunchActivatedEventArgs e)
@@ -64,6 +64,7 @@ namespace Tachyon.XboxNative
                 {
                     // Sign-in comes first: the "auth" route asks for the server, the account and the profile
                     // as needed, then carries on to Home.
+                    if (Smoke.Run(shell)) return;
                     shell.GoTop(RouteTable.Auth);
                     WireSignIn(shell);
                 });

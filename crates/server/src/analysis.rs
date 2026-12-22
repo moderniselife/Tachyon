@@ -1,9 +1,12 @@
 //! Background media analysis: scrub-preview (trickplay) sheets and intro/credits markers.
 //!
-//! Both jobs are budgeted (files or episodes per hour), only touch files whose open index is
-//! already cached (so reads are cheap to start), wait while someone is streaming, and look at
-//! what people are about to watch first: the next episodes of shows watched in the last 60
-//! days, then the newest titles. ffmpeg reads the files through this server's own `/stream`.
+//! The jobs pace themselves to what the server can sustain (see `pacing.rs`): the next one starts
+//! when the last finishes unless viewers, the source's request budget, background bandwidth, the
+//! CPU or recent errors say wait, and a job in flight is dropped within seconds of a viewer
+//! starting. The `*_per_hour` settings are optional ceilings on top (blank = automatic, 0 = off).
+//! They only touch files whose open index is already cached (so reads are cheap to start), and
+//! look at what people are about to watch first: the next episodes of shows watched in the last
+//! 60 days, then the newest titles. ffmpeg reads the files through this server's own `/stream`.
 //!
 //! Results: `<cache_dir>/trickplay/<file id>/sheet-<n>.jpg` plus a `trickplay` row, and a
 //! `media_markers` row per episode. A third loop keeps TMDB collections in step with metadata.
@@ -20,18 +23,19 @@ use tachyon_catalog::Catalog;
 use tachyon_playback::Backend;
 
 use crate::admin_hooks::Tasks;
+use crate::pacing::{Ceiling, Lane, Outcome, Pacing, SourceState};
 use crate::playback::LoopbackBackend;
 use crate::App;
 
 pub struct Settings {
     pub ffmpeg: String,
     pub dir: PathBuf,
-    /// Files per hour (0 = off).
-    pub trickplay_per_hour: u32,
-    /// Episodes per hour (0 = off).
-    pub markers_per_hour: u32,
-    /// Files per hour measured for volume levelling (0 = off).
-    pub loudness_per_hour: u32,
+    /// Most files per hour (`None` = automatic, 0 = off).
+    pub trickplay_per_hour: Option<u32>,
+    /// Most episodes and films per hour (`None` = automatic, 0 = off).
+    pub markers_per_hour: Option<u32>,
+    /// Most files per hour measured for volume levelling (`None` = automatic, 0 = off).
+    pub loudness_per_hour: Option<u32>,
 }
 
 /// Register the tasks and start the loops.
@@ -84,6 +88,14 @@ pub fn spawn(app: Arc<App>, catalog: Catalog, port: u16, s: Settings, tasks: Arc
         });
     }
     let s = Arc::new(s);
+    let pacing = {
+        let (a, b) = (app.clone(), app.clone());
+        Pacing::new(
+            app.bg_meter.clone(),
+            Arc::new(move || active_files(&a)),
+            Arc::new(move |name| b.sources.get(name).map(|s| source_state(s))),
+        )
+    };
     tokio::spawn(async move {
         if !tachyon_analysis::ffmpeg::available(&s.ffmpeg).await {
             tracing::warn!(
@@ -92,53 +104,59 @@ pub fn spawn(app: Arc<App>, catalog: Catalog, port: u16, s: Settings, tasks: Arc
             );
             return;
         }
-        if s.trickplay_per_hour > 0 {
+        let lane = |kind, setting, max_viewers| {
+            pacing.lane(kind, Ceiling::from_setting(setting), max_viewers)
+        };
+        if s.trickplay_per_hour != Some(0) {
             tokio::spawn(trickplay_loop(
-                app.clone(),
                 catalog.clone(),
                 backend.clone(),
                 s.clone(),
                 tasks.clone(),
+                lane("trickplay", s.trickplay_per_hour, 0),
             ));
         }
-        if s.loudness_per_hour > 0 {
+        if s.loudness_per_hour != Some(0) {
             tokio::spawn(loudness_loop(
-                app.clone(),
                 catalog.clone(),
                 backend.clone(),
                 s.clone(),
                 tasks.clone(),
+                lane("loudness", s.loudness_per_hour, 0),
             ));
         }
-        if s.markers_per_hour > 0 {
+        if s.markers_per_hour != Some(0) {
             let method = if tachyon_analysis::ffmpeg::has_chromaprint(&s.ffmpeg).await {
                 Method::Chromaprint
             } else {
                 Method::Spectral
             };
             tracing::info!(?method, "intro detection enabled");
-            tokio::spawn(markers_loop(app, catalog, backend, s, tasks, method));
+            let lane = lane("markers", s.markers_per_hour, MARKERS_MAX_ACTIVE);
+            tokio::spawn(markers_loop(catalog, backend, s, tasks, method, lane));
         }
     });
 }
 
-/// Files read in the last two minutes (about one per person watching).
+/// Files read by somebody in the last two minutes (about one per person watching). The
+/// analysis's own reads (`?bg=1`) are not counted: a job must not mistake itself for a viewer.
 fn active_files(app: &App) -> usize {
     app.open
         .lock()
         .unwrap()
         .values()
-        .filter(|f| f.last_used.lock().unwrap().elapsed() < Duration::from_secs(120))
+        .filter(|f| f.viewed_within(Duration::from_secs(120)))
         .count()
 }
 
-fn busy(app: &App) -> bool {
-    active_files(app) > 0
-}
-
-async fn wait_until_idle(app: &App) {
-    while busy(app) {
-        tokio::time::sleep(Duration::from_secs(30)).await;
+/// A source's request budget and health, for the pacing.
+fn source_state(s: &tachyon_source::Source) -> SourceState {
+    let h = s.health();
+    SourceState {
+        rpm: s.requests_per_minute(),
+        used_last_minute: s.requests_last_minute(),
+        recently_busy: s.recently_busy(),
+        unhealthy: h.circuit_open || h.state.as_str() != "healthy",
     }
 }
 
@@ -147,18 +165,32 @@ async fn wait_until_idle(app: &App) {
 /// (Waiting for no one at all meant it almost never ran on a server people use all day.)
 const MARKERS_MAX_ACTIVE: usize = 2;
 
-async fn wait_until_quiet(app: &App) {
-    while active_files(app) > MARKERS_MAX_ACTIVE {
-        tokio::time::sleep(Duration::from_secs(30)).await;
+/// After this many times in a row that a viewer or a source cut the same item short, it is
+/// treated as failed (looked at again later) instead of being restarted for ever.
+const MAX_INTERRUPTS: u32 = 6;
+
+/// Counts how often in a row the same item was cut short.
+#[derive(Default)]
+struct Interrupts(Option<(i64, u32)>);
+
+impl Interrupts {
+    /// True when the item has been cut short too often.
+    fn hit(&mut self, id: i64) -> bool {
+        let n = match self.0 {
+            Some((i, n)) if i == id => n + 1,
+            _ => 1,
+        };
+        self.0 = Some((id, n));
+        n >= MAX_INTERRUPTS
+    }
+
+    fn clear(&mut self) {
+        self.0 = None;
     }
 }
 
 /// How long the intro queue waits before looking again when it has nothing to do.
 const IDLE_LOOK: Duration = Duration::from_secs(60);
-
-/// The gap between episodes of a season someone is watching (others keep the configured pace).
-/// Each episode is a few short reads, so this stays gentle on the sources.
-const WATCHED_PAUSE: Duration = Duration::from_secs(30);
 
 /// Titles watched in the last 60 days: the next three unwatched episodes after the latest one.
 /// MATERIALIZED: worked out once per query. Used inside `EXISTS (...)` per row, Postgres otherwise
@@ -198,18 +230,18 @@ async fn next_trickplay(catalog: &Catalog) -> Result<Option<Candidate>, sqlx::Er
 }
 
 async fn trickplay_loop(
-    app: Arc<App>,
     catalog: Catalog,
     backend: Arc<LoopbackBackend>,
     s: Arc<Settings>,
     tasks: Arc<Tasks>,
+    mut lane: Lane,
 ) {
-    let pause = Duration::from_secs_f64(3600.0 / s.trickplay_per_hour as f64);
-    tracing::info!(per_hour = s.trickplay_per_hour, dir = %s.dir.display(), "trickplay generation enabled");
+    tracing::info!(ceiling = ?s.trickplay_per_hour, dir = %s.dir.display(), "trickplay generation enabled");
     // let the indexer get ahead first
     tokio::time::sleep(Duration::from_secs(60)).await;
+    let mut interrupts = Interrupts::default();
     loop {
-        wait_until_idle(&app).await;
+        lane.wait_turn(None, false).await;
         let cand = match next_trickplay(&catalog).await {
             Ok(Some(c)) => c,
             Ok(None) => {
@@ -226,24 +258,40 @@ async fn trickplay_loop(
         let Some(layout) =
             Layout::plan(duration_ms as u64, w.map(|w| w as u32), h.map(|h| h as u32))
         else {
-            tokio::time::sleep(pause).await;
+            tokio::time::sleep(Duration::from_secs(5)).await;
             continue;
         };
+        lane.wait_turn(Some(&source), false).await;
         tasks.start("trickplay");
         let url = crate::playback::background_url(backend.loopback_url(&source, &path));
         let started = Instant::now();
-        let result = trickplay::generate(
-            &s.ffmpeg,
-            &url,
-            layout,
-            &s.dir.join(file.to_string()),
-            Duration::from_secs(1800),
-        )
-        .await;
+        let out_dir = s.dir.join(file.to_string());
+        let job = trickplay::generate(&s.ffmpeg, &url, layout, &out_dir, Duration::from_secs(1800));
+        let result = match lane.run(Some(&source), job).await {
+            Some(r) => {
+                interrupts.clear();
+                r
+            }
+            None => {
+                tasks.finish("trickplay", format!("{path}: stopped to give way"));
+                if !interrupts.hit(file) {
+                    continue;
+                }
+                interrupts.clear();
+                Err(anyhow::anyhow!(
+                    "cut short too many times; tried again later"
+                ))
+            }
+        };
         let (status, made, error) = match &result {
             Ok(l) => ("ready", *l, None),
             Err(e) => ("failed", layout, Some(e.to_string())),
         };
+        let outcome = match &error {
+            None => Outcome::Ok,
+            Some(e) => lane.classify(Some(&source), e),
+        };
+        lane.done(Some(&source), outcome);
         let stored = sqlx::query(
             "INSERT INTO trickplay (file_id, title_id, status, interval_ms, tile_width, tile_height, tile_columns, tile_rows, thumb_count, sheet_count, error)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
@@ -281,7 +329,6 @@ async fn trickplay_loop(
                 tasks.finish("trickplay", format!("{path}: failed ({e})"));
             }
         }
-        tokio::time::sleep(pause).await;
     }
 }
 
@@ -290,6 +337,7 @@ async fn trickplay_loop(
 #[derive(Debug, Clone)]
 struct Ep {
     title: i64,
+    source: String,
     url: String,
     duration_ms: i64,
 }
@@ -378,6 +426,7 @@ async fn season_episodes(
         .map(|(title, source, path, d, _, _)| Ep {
             title,
             url: crate::playback::background_url(backend.loopback_url(&source, &path)),
+            source,
             duration_ms: d,
         })
         .collect())
@@ -391,32 +440,40 @@ struct Probed {
 }
 
 async fn markers_loop(
-    app: Arc<App>,
     catalog: Catalog,
     backend: Arc<LoopbackBackend>,
     s: Arc<Settings>,
     tasks: Arc<Tasks>,
     method: Method,
+    mut lane: Lane,
 ) {
-    let pause = Duration::from_secs_f64(3600.0 / s.markers_per_hour as f64);
     let mut failed: HashMap<i64, Instant> = HashMap::new();
     // seasons with too few readable episodes for now: looked at again after a day
     let mut thin: HashMap<i64, Instant> = HashMap::new();
     // seasons done since the last film: films get a turn after every few seasons, so a long
     // queue of episodes never keeps them waiting for good
     let mut since_film = 0u32;
+    let mut interrupts = Interrupts::default();
     tokio::time::sleep(Duration::from_secs(120)).await;
     loop {
         failed.retain(|_, t| t.elapsed() < Duration::from_secs(86_400));
         thin.retain(|_, t| t.elapsed() < Duration::from_secs(86_400));
         let skip: Vec<i64> = failed.keys().copied().collect();
         let skip_seasons: Vec<i64> = thin.keys().copied().collect();
-        wait_until_quiet(&app).await;
+        lane.wait_turn(None, false).await;
         if since_film >= FILMS_AFTER_SEASONS
-            && film_markers(&app, &catalog, &backend, &s, &tasks, &mut failed).await
+            && film_markers(
+                &mut lane,
+                &catalog,
+                &backend,
+                &s,
+                &tasks,
+                &mut failed,
+                &mut interrupts,
+            )
+            .await
         {
             since_film = 0;
-            tokio::time::sleep(pause).await;
             continue;
         }
         let (season, watched) = match next_season(&catalog, &skip, &skip_seasons).await {
@@ -424,9 +481,17 @@ async fn markers_loop(
             // nothing to do: films, else look again soon, so a show someone has just started is
             // picked up within a minute or so
             Ok(None) => {
-                if film_markers(&app, &catalog, &backend, &s, &tasks, &mut failed).await {
-                    tokio::time::sleep(pause).await;
-                } else {
+                if !film_markers(
+                    &mut lane,
+                    &catalog,
+                    &backend,
+                    &s,
+                    &tasks,
+                    &mut failed,
+                    &mut interrupts,
+                )
+                .await
+                {
                     tokio::time::sleep(IDLE_LOOK).await;
                 }
                 continue;
@@ -446,8 +511,8 @@ async fn markers_loop(
         };
         tasks.start("markers");
         let mut probed = Vec::new();
-        let n = eps.len();
-        for (i, ep) in eps.into_iter().enumerate() {
+        let mut redo: Option<Ep> = None;
+        for ep in eps {
             // a season nobody is watching gives way, once it has enough to work with, to one
             // somebody has just started
             if !watched && probed.len() >= 2 && watched_waiting(&catalog, season, &skip).await {
@@ -457,22 +522,43 @@ async fn markers_loop(
                 );
                 break;
             }
-            wait_until_quiet(&app).await;
-            match probe_episode(&s.ffmpeg, &ep, method).await {
-                Ok(p) => probed.push(p),
-                Err(e) => {
+            lane.wait_turn(Some(&ep.source), watched).await;
+            match lane
+                .run(Some(&ep.source), probe_episode(&s.ffmpeg, &ep, method))
+                .await
+            {
+                Some(Ok(p)) => {
+                    interrupts.clear();
+                    lane.done(Some(&ep.source), Outcome::Ok);
+                    probed.push(p);
+                }
+                Some(Err(e)) => {
+                    interrupts.clear();
                     tracing::warn!(title = ep.title, "intro detection: {e}");
+                    let outcome = lane.classify(Some(&ep.source), &e.to_string());
+                    lane.done(Some(&ep.source), outcome);
                     failed.insert(ep.title, Instant::now());
                 }
+                // cut short for a viewer or a busy source: this episode is tried again after
+                // the wait, unless it keeps happening
+                None if interrupts.hit(ep.title) => {
+                    interrupts.clear();
+                    failed.insert(ep.title, Instant::now());
+                }
+                None => redo = Some(ep),
             }
-            if i + 1 < n {
-                tokio::time::sleep(if watched {
-                    WATCHED_PAUSE.min(pause)
-                } else {
-                    pause
-                })
-                .await;
+            if redo.is_some() {
+                break;
             }
+        }
+        if let Some(ep) = redo.take() {
+            // starts the season over once the wait is over (the episodes already read are
+            // read again: a season is a handful of short reads)
+            tasks.finish(
+                "markers",
+                format!("episode {}: stopped to give way", ep.title),
+            );
+            continue;
         }
         if probed.len() < 2 {
             for p in &probed {
@@ -503,12 +589,13 @@ const FILMS_AFTER_SEASONS: u32 = 3;
 /// near the end (`markers::film_credits`), otherwise the film is left without. A row is stored
 /// either way, so a film is looked at once.
 async fn film_markers(
-    app: &App,
+    lane: &mut Lane,
     catalog: &Catalog,
     backend: &LoopbackBackend,
     s: &Settings,
     tasks: &Tasks,
     failed: &mut HashMap<i64, Instant>,
+    interrupts: &mut Interrupts,
 ) -> bool {
     let skip: Vec<i64> = failed.keys().copied().collect();
     let (title, file, source, path, duration_ms) =
@@ -520,6 +607,7 @@ async fn film_markers(
                 return false;
             }
         };
+    lane.wait_turn(Some(&source), false).await;
     tasks.start("markers");
     let chapters = tachyon_api::chapters_of_file(catalog.pool(), file)
         .await
@@ -528,22 +616,40 @@ async fn film_markers(
     let (credits, how) = match from_chapters.and_then(|m| m.credits_start_ms) {
         Some(c) => (Some(c), "chapters"),
         None => {
-            wait_until_quiet(app).await;
             let url = crate::playback::background_url(backend.loopback_url(&source, &path));
-            match markers::scan_black(
+            let scan = markers::scan_black(
                 &s.ffmpeg,
                 &url,
                 duration_ms as u64,
                 markers::FILM_TAIL_WINDOW_MS,
-            )
-            .await
-            {
-                Ok(black) => (
-                    markers::film_credits(duration_ms, markers::FILM_TAIL_WINDOW_MS as i64, &black),
-                    "black",
-                ),
+            );
+            let Some(scan) = lane.run(Some(&source), scan).await else {
+                // a viewer or the source asked for room: the film is looked at again later
+                // (a few times, then left for a day like any failure)
+                if interrupts.hit(title) {
+                    interrupts.clear();
+                    failed.insert(title, Instant::now());
+                }
+                tasks.finish("markers", format!("film {title}: stopped to give way"));
+                return true;
+            };
+            interrupts.clear();
+            match scan {
+                Ok(black) => {
+                    lane.done(Some(&source), Outcome::Ok);
+                    (
+                        markers::film_credits(
+                            duration_ms,
+                            markers::FILM_TAIL_WINDOW_MS as i64,
+                            &black,
+                        ),
+                        "black",
+                    )
+                }
                 Err(e) => {
                     tracing::warn!(title, "credits detection (film): {e}");
+                    let outcome = lane.classify(Some(&source), &e.to_string());
+                    lane.done(Some(&source), outcome);
                     failed.insert(title, Instant::now());
                     tasks.finish("markers", format!("film {title}: could not be read ({e})"));
                     return true;
@@ -678,20 +784,20 @@ async fn next_loudness(
 }
 
 async fn loudness_loop(
-    app: Arc<App>,
     catalog: Catalog,
     backend: Arc<LoopbackBackend>,
     s: Arc<Settings>,
     tasks: Arc<Tasks>,
+    mut lane: Lane,
 ) {
-    let pause = Duration::from_secs_f64(3600.0 / s.loudness_per_hour as f64);
     tracing::info!(
-        per_hour = s.loudness_per_hour,
+        ceiling = ?s.loudness_per_hour,
         "volume levelling (loudness) enabled"
     );
     tokio::time::sleep(Duration::from_secs(180)).await;
+    let mut interrupts = Interrupts::default();
     loop {
-        wait_until_idle(&app).await;
+        lane.wait_turn(None, false).await;
         let (file, source, path, duration_ms) = match next_loudness(&catalog).await {
             Ok(Some(c)) => c,
             Ok(None) => {
@@ -704,9 +810,26 @@ async fn loudness_loop(
                 continue;
             }
         };
+        lane.wait_turn(Some(&source), false).await;
         tasks.start("loudness");
         let url = crate::playback::background_url(backend.loopback_url(&source, &path));
-        let r = tachyon_analysis::loudness::measure(&s.ffmpeg, &url, duration_ms as u64).await;
+        let job = tachyon_analysis::loudness::measure(&s.ffmpeg, &url, duration_ms as u64);
+        let r = match lane.run(Some(&source), job).await {
+            Some(r) => {
+                interrupts.clear();
+                r
+            }
+            None => {
+                tasks.finish("loudness", format!("{path}: stopped to give way"));
+                if !interrupts.hit(file) {
+                    continue;
+                }
+                interrupts.clear();
+                Err(anyhow::anyhow!(
+                    "cut short too many times; tried again later"
+                ))
+            }
+        };
         let (lufs, peak, err) = match &r {
             Ok(l) => (
                 Some(l.integrated_lufs as f32),
@@ -715,6 +838,11 @@ async fn loudness_loop(
             ),
             Err(e) => (None, None, Some(e.to_string())),
         };
+        let outcome = match &err {
+            None => Outcome::Ok,
+            Some(e) => lane.classify(Some(&source), e),
+        };
+        lane.done(Some(&source), outcome);
         let _ = sqlx::query(
             "INSERT INTO file_loudness (file_id, integrated_lufs, true_peak_db, error) VALUES ($1, $2, $3, $4)
              ON CONFLICT (file_id) DO UPDATE SET integrated_lufs = $2, true_peak_db = $3, error = $4, measured_at = now()",
@@ -736,6 +864,5 @@ async fn loudness_loop(
                 _ => String::new(),
             },
         );
-        tokio::time::sleep(pause).await;
     }
 }

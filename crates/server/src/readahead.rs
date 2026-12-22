@@ -117,6 +117,9 @@ pub struct OpenFile {
     cfg: Arc<ReadaheadConfig>,
     segments: Mutex<BTreeMap<u64, Arc<Segment>>>,
     pub last_used: Mutex<Instant>,
+    /// When someone last read this file for themselves (not background analysis): what counts
+    /// as "a viewer" for the background jobs, which must not mistake their own reads for one.
+    last_viewed: Mutex<Option<Instant>>,
     pub opened_at: Instant,
     /// The segment the reader asked for last: a running read stays within `window` of it.
     /// Where readers have been reading lately (segment, when): a player reads the start and
@@ -146,11 +149,20 @@ impl OpenFile {
             cfg,
             segments: Mutex::new(BTreeMap::new()),
             last_used: Mutex::new(Instant::now()),
+            last_viewed: Mutex::new(None),
             opened_at: Instant::now(),
             readers: Mutex::new(Vec::new()),
             filling: Mutex::new(std::collections::BTreeSet::new()),
             tail: RwLock::new(None),
         })
+    }
+
+    /// Whether anyone but the background analysis read this file within `d`.
+    pub fn viewed_within(&self, d: std::time::Duration) -> bool {
+        self.last_viewed
+            .lock()
+            .unwrap()
+            .is_some_and(|t| t.elapsed() < d)
     }
 
     /// Keeps `data` (the file's last bytes, starting at `offset`) for reads of the end.
@@ -313,7 +325,11 @@ impl OpenFile {
     /// `fetch`), not a request per segment: when nothing is fetching, one starts at the first
     /// segment within the window that nobody has yet.
     pub fn ensure_window(self: &Arc<Self>, n: u64) {
-        *self.last_used.lock().unwrap() = Instant::now();
+        let now = Instant::now();
+        *self.last_used.lock().unwrap() = now;
+        if !tachyon_source::is_background() {
+            *self.last_viewed.lock().unwrap() = Some(now);
+        }
         self.note_reader(n);
         let last = (self.size.saturating_sub(1)) / self.cfg.segment_bytes;
         let mut started = self
@@ -572,6 +588,33 @@ mod tests {
         assert_eq!(&got[..], &data[250_000..650_000]);
         // Segments past the read are already loading
         assert!(f.segment_count() >= 7, "segments = {}", f.segment_count());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn background_reads_do_not_make_a_viewer() {
+        let dir = std::env::temp_dir().join(format!("tachyon-ra-bg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("f.bin"), vec![7u8; 50_000]).unwrap();
+        let cfg = Arc::new(ReadaheadConfig {
+            segment_bytes: 10_000,
+            window: 1,
+            parallel: 1,
+            keep: 4,
+        });
+        let f = OpenFile::new(local_source(&dir), "f.bin".into(), 50_000, None, cfg);
+        let d = std::time::Duration::from_secs(120);
+        assert!(!f.viewed_within(d));
+        // the analysis reading it (as /stream?bg=1 does) is not someone watching
+        tachyon_source::background(async { f.ensure_window(0) }).await;
+        assert!(!f.viewed_within(d));
+        assert!(
+            f.last_used.lock().unwrap().elapsed() < d,
+            "still counts as used"
+        );
+        // a person reading it is
+        f.ensure_window(1);
+        assert!(f.viewed_within(d));
         std::fs::remove_dir_all(&dir).ok();
     }
 

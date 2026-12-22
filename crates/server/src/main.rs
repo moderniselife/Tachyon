@@ -22,6 +22,7 @@ mod logging;
 mod media_job;
 mod metadata_cli;
 mod nats;
+mod pacing;
 mod playback;
 mod posters;
 mod prefetch;
@@ -137,18 +138,21 @@ struct Config {
     /// `hwaccel_device`, `max_transcodes`, `probe_per_minute`.
     #[serde(flatten)]
     playback: playback::PlaybackSettings,
-    /// Scrub-preview thumbnail sheets generated per hour (0 = off); stored in `trickplay_dir`.
-    #[serde(default = "default_trickplay_per_hour")]
-    trickplay_per_hour: u32,
+    /// Most scrub-preview thumbnail sheets started per hour: absent = automatic (the server finds
+    /// its own pace), 0 = off; stored in `trickplay_dir`.
+    #[serde(default)]
+    trickplay_per_hour: Option<u32>,
     /// Posters made from the video, per hour, for titles without one (0 = off).
     #[serde(default = "default_posters_per_hour")]
     posters_per_hour: u32,
-    /// Episodes analysed per hour for intro and credits markers (0 = off).
-    #[serde(default = "default_markers_per_hour")]
-    markers_per_hour: u32,
-    /// Files per hour measured for volume levelling (EBU R128 from a few sampled windows; 0 = off).
-    #[serde(default = "default_loudness_per_hour")]
-    loudness_per_hour: u32,
+    /// Most episodes and films analysed per hour for intro and credits markers: absent =
+    /// automatic, 0 = off.
+    #[serde(default)]
+    markers_per_hour: Option<u32>,
+    /// Most files per hour measured for volume levelling (EBU R128 from a few sampled windows):
+    /// absent = automatic, 0 = off.
+    #[serde(default)]
+    loudness_per_hour: Option<u32>,
     /// Where trickplay sheets go; default `<cache_dir>/trickplay`.
     #[serde(default)]
     trickplay_dir: Option<PathBuf>,
@@ -200,21 +204,9 @@ fn default_index_workers() -> usize {
     4
 }
 
-fn default_trickplay_per_hour() -> u32 {
-    12
-}
-
 fn default_posters_per_hour() -> u32 {
     // Twelve frames each, while nobody is watching: about eight source reads a minute.
     40
-}
-
-fn default_markers_per_hour() -> u32 {
-    30
-}
-
-fn default_loudness_per_hour() -> u32 {
-    20
 }
 
 fn default_reconcile_hours() -> f64 {
@@ -426,6 +418,8 @@ struct App {
     /// serves them): (local source, folder, that source). Reads go to that source instead, so
     /// they keep its rate limit and skip the mount's own cache and read-ahead.
     redirects: Vec<(String, String, String)>,
+    /// How fast background reads (`?bg=1`) go: what the analysis pacing measures.
+    bg_meter: Arc<pacing::BgMeter>,
 }
 
 /// Reads one file of a source, for the index builder.
@@ -1315,8 +1309,12 @@ async fn stream_inner(
     let mut first = None;
     if method == Method::GET && size > 0 {
         loop {
+            let t = Instant::now();
             match read_chunk(&file, start, end).await {
                 Ok(b) => {
+                    if bg {
+                        app.bg_meter.record(b.len() as u64, t.elapsed());
+                    }
                     first = Some(b);
                     break;
                 }
@@ -1360,7 +1358,14 @@ async fn stream_inner(
             let chunk = match next.take() {
                 Some(b) => Ok(b),
                 // the body is read after the handler returns, outside its task's scope
-                None if bg => tachyon_source::background(read_chunk(&file, pos, end)).await,
+                None if bg => {
+                    let t = Instant::now();
+                    let r = tachyon_source::background(read_chunk(&file, pos, end)).await;
+                    if let Ok(b) = &r {
+                        app.bg_meter.record(b.len() as u64, t.elapsed());
+                    }
+                    r
+                }
                 None => read_chunk(&file, pos, end).await,
             };
             match chunk {
@@ -1569,21 +1574,19 @@ impl Config {
             self.playback.probe_per_minute,
             u("probe_per_minute").map(|v| v as u32)
         );
-        set!(
-            self.trickplay_per_hour,
-            u("trickplay_per_hour").map(|v| v as u32)
-        );
+        // a saved blank means automatic, over a number in the config file
+        for (key, field) in [
+            ("trickplay_per_hour", &mut self.trickplay_per_hour),
+            ("markers_per_hour", &mut self.markers_per_hour),
+            ("loudness_per_hour", &mut self.loudness_per_hour),
+        ] {
+            if let Some(v) = saved.get(key) {
+                *field = v.as_u64().map(|v| v as u32);
+            }
+        }
         set!(
             self.posters_per_hour,
             u("posters_per_hour").map(|v| v as u32)
-        );
-        set!(
-            self.markers_per_hour,
-            u("markers_per_hour").map(|v| v as u32)
-        );
-        set!(
-            self.loudness_per_hour,
-            u("loudness_per_hour").map(|v| v as u32)
         );
         set!(self.livetv.guide_refresh_hours, f("guide_refresh_hours"));
         set!(
@@ -1680,6 +1683,7 @@ fn load_with(path: &std::path::Path, web: WebAdditions) -> anyhow::Result<Arc<Ap
         read_errors: Mutex::new(HashMap::new()),
         friends: std::sync::OnceLock::new(),
         redirects,
+        bg_meter: Arc::default(),
     }))
 }
 

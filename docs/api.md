@@ -628,8 +628,9 @@ missing.
 | `max_transcodes` | `4` | video re-encodes at once; remux and direct play are not counted |
 | `worker_key`, `prefer_workers`, `worker_dead_secs`, `worker_stall_secs` | off, `true`, `15`, `15` | remote transcode workers, see [Transcode workers](#transcode-workers) |
 | `probe_per_minute` | `30` | background probe budget (0 = off) |
-| `trickplay_per_hour` | `12` | files given scrub thumbnails per hour (0 = off) |
-| `markers_per_hour` | `30` | episodes and films scanned for intro and credits per hour (0 = off) |
+| `trickplay_per_hour` | automatic | ceiling on files given scrub thumbnails per hour (absent = the server paces itself, 0 = off) |
+| `markers_per_hour` | automatic | ceiling on episodes and films scanned for intro and credits per hour (absent = automatic, 0 = off) |
+| `loudness_per_hour` | automatic | ceiling on files measured for volume levelling per hour (absent = automatic, 0 = off) |
 | `trickplay_dir` | `<cache_dir>/trickplay` | thumbnail sheets |
 
 HDR to SDR uses `zscale` + `tonemap` (software), `tonemap_vaapi` or `tonemap_cuda`, or `vpp_qsv=tonemap=1`. Without
@@ -1361,8 +1362,8 @@ or the credits), chapters named like "Opening"/"Intro"/"OP" (at most 4 minutes) 
 ### Loudness
 
 `PlaySession.loudness` is `{integratedLufs, truePeakDb, gainDb}` once the background job has
-measured the file (EBU R128 over five 30-second windows, `loudness_per_hour` files an hour,
-default 20). `gainDb` levels it to -20 LUFS without pushing the true peak over -1 dBTP; the web
+measured the file (EBU R128 over five 30-second windows, paced automatically; `loudness_per_hour`
+is an optional ceiling). `gainDb` levels it to -20 LUFS without pushing the true peak over -1 dBTP; the web
 player applies it only when negative (turning loud titles down).
 
 

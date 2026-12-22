@@ -76,9 +76,22 @@ sources = []                            # add them in the web app, or [[sources]
 | `prefer_workers` | `true` | Give transcodes to a worker whenever one has a free slot (`false`: only past `max_transcodes`). |
 | `worker_dead_secs` | `15` | A worker silent this long is dead and its jobs run on the server. |
 | `worker_stall_secs` | `15` | A worker job that uploads no segment for this long is taken back. |
-| `trickplay_per_hour` | `12` | Scrub-preview thumbnail sheets generated per hour (0 = off). |
-| `markers_per_hour` | `30` | Episodes and films analysed per hour for intro and credits markers (0 = off). |
+| `trickplay_per_hour` | automatic | Ceiling on scrub-preview thumbnail sheets started per hour. Left out: automatic, see [Background analysis pace](#background-analysis-pace). `0` = off. |
+| `markers_per_hour` | automatic | Ceiling on episodes and films analysed per hour for intro and credits markers. Left out: automatic. `0` = off. |
+| `loudness_per_hour` | automatic | Ceiling on files measured per hour for volume levelling. Left out: automatic. `0` = off. |
 | `trickplay_dir` | `<cache_dir>/trickplay` | Where the sheets go. |
+
+### Background analysis pace
+
+Scrub previews, intro and credits markers and volume levelling run in the background and pace themselves to what the server can sustain, instead of a fixed number an hour. The next job starts when the last one finishes, unless one of these says wait:
+
+- **Viewers.** Nothing starts while someone is watching (intro and credits detection tolerates two players), and a job already running is stopped within about two seconds of a viewer starting.
+- **Requests.** A source's request budget (the one set by hand or learned from "too many requests" answers). Background work waits while the provider has pushed back in the last ten minutes or the last minute used 80 % of the budget; reads inside a job still come out of the background half of it.
+- **Bandwidth.** The speed of background reads is measured. Background traffic is kept under half of the best speed seen lately, and jobs back off when reads run at less than half of it.
+- **CPU.** ffmpeg runs at low priority, and jobs only start while the cores busy with other work leave room (80 % of the cores, at most three jobs at once).
+- **Errors.** After errors or timeouts from a source the next try waits 1, 4, 16 and at most 60 minutes, and each good job steps one back down.
+
+The `*_per_hour` keys are only ceilings on top: leave them out (blank in the admin panel) for automatic, `0` turns the job off, a number caps how many start an hour.
 
 ## Metadata
 

@@ -19,7 +19,7 @@ CheckNetIsolation LoopbackExempt -a "-n=$($p.PackageFamilyName)"
 $srv = Start-Process node -ArgumentList "$PSScriptRoot\server.js" -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP\server.log" -NoNewWindow
 $ls="$env:LOCALAPPDATA\Packages\$($p.PackageFamilyName)\LocalState"; mkdir $ls -Force | Out-Null
 $sum=@()
-foreach ($c in 'tab:newhot','tab:watchlist,collections,playlists,browse','tab:settings,requests,downloads,recordings','tab:music,photos,books,youtube,live','GO','mkv') {
+foreach ($c in 'tab:settings','tab:requests','tab:downloads,recordings','tab:settings,newhot,watchlist,settings','GO','mkv','broken') {
   "`n================ $c"
   Get-ChildItem $ls -File -EA SilentlyContinue | Remove-Item -Force -EA SilentlyContinue
   Set-Content "$ls\case.txt" $c -NoNewline

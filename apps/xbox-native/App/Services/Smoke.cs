@@ -28,6 +28,9 @@ namespace Tachyon.XboxNative.Services
 
         static async Task Go(ShellPage shell, string id)
         {
+            Windows.UI.Xaml.Application.Current.Suspending += (x, y) => Log("SUSPENDED by Windows");
+            var keep = new Windows.ApplicationModel.ExtendedExecution.ExtendedExecutionSession { Reason = Windows.ApplicationModel.ExtendedExecution.ExtendedExecutionReason.Unspecified };
+            Log("keep running: " + await keep.RequestExtensionAsync());
             shell.GoTop(RouteTable.Home);
             await Task.Delay(4000);
             if (id.StartsWith("tab:"))

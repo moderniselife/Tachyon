@@ -23,6 +23,29 @@ final class LibraryPager {
         error = nil
     }
 
+    /// Fetches again what is already shown (its watched marks, new arrivals) and swaps it in, so
+    /// the list keeps its length and the scroll position. A long list is left as it is.
+    func refreshInPlace(app: AppModel, libraryId: String, filter: LibraryFilter, sort: LibrarySort, categories: [String] = [], matchAny: Bool = false) async {
+        guard let client = app.client, !isLoading, !items.isEmpty, items.count <= 1200 else { return }
+        let gen = generation
+        let want = items.count
+        var fresh: [TitleCard] = []
+        var seen = Set<String>()
+        var next: String?
+        do {
+            repeat {
+                let page = try await client.libraryTitles(id: libraryId, filter: filter, sort: sort, cursor: next, limit: 60, categories: categories, matchAny: matchAny)
+                guard gen == generation, !isLoading else { return }
+                fresh.append(contentsOf: page.items.filter { seen.insert($0.id).inserted })
+                next = page.nextCursor
+            } while next != nil && fresh.count < want
+        } catch { return }
+        guard gen == generation, !isLoading else { return }
+        items = fresh
+        cursor = next
+        finished = next == nil
+    }
+
     func loadMore(app: AppModel, libraryId: String, filter: LibraryFilter, sort: LibrarySort, categories: [String] = [], matchAny: Bool = false) async {
         guard !isLoading, !finished, let client = app.client else { return }
         isLoading = true
@@ -56,7 +79,6 @@ private struct PagerKey: Hashable {
     let sort: LibrarySort
     let categories: [String]
     let matchAny: Bool
-    let refresh: Int
 }
 
 struct LibraryView: View {
@@ -71,7 +93,7 @@ struct LibraryView: View {
     @State private var matchAny = false
     @State private var pager = LibraryPager()
 
-    private var key: PagerKey { PagerKey(library: library.id, filter: filter, sort: sort, categories: categories, matchAny: matchAny, refresh: app.refreshToken) }
+    private var key: PagerKey { PagerKey(library: library.id, filter: filter, sort: sort, categories: categories, matchAny: matchAny) }
 
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: Metrics.posterWidth), spacing: Metrics.rowSpacing, alignment: .top)]
@@ -115,6 +137,11 @@ struct LibraryView: View {
         .loadTask(id: key) {
             pager.reset()
             await loadMore()
+        }
+        // Something changed elsewhere (a title marked watched, a play ended): read the same titles
+        // again in place. Resetting here sent Back to the top of the list.
+        .onChange(of: app.refreshToken) {
+            Task { await pager.refreshInPlace(app: app, libraryId: library.id, filter: filter, sort: sort, categories: categories, matchAny: matchAny) }
         }
         #if os(iOS)
         .refreshable {

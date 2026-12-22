@@ -78,7 +78,7 @@ function Settings() {
             <Field label="Replace wrong-language copies" hint="Replacements are searched with the indexer and download client from Requests (native mode).">
               <select className="ad-input" value={replace} onChange={(e) => setReplace(e.target.value as ReplaceMode)}>
                 <option value="off">Off (only when I ask from a title page)</option>
-                <option value="ask">Ask me first (review below)</option>
+                <option value="ask">Ask me first (review above)</option>
                 <option value="automatic">Automatic</option>
               </select>
             </Field>
@@ -432,13 +432,13 @@ export default function Languages() {
         subtitle="Copies whose audio is only in a language you don’t want, such as a German or French dub of an English title, and their English replacements."
         actions={<button type="button" className="btn focusable" disabled={scan.isPending} onClick={() => scan.mutate()}>{scan.isPending ? 'Scanning…' : 'Scan now'}</button>}
       />
-      <Hiding />
-      <Settings />
       <Card title="Wrong-language copies">
         <Async q={q}>
           {(d) => (d.items.length === 0 ? <Empty>No wrong-language copies. Every title has audio you want, or in its original language.</Empty> : <ul className="dup-list">{d.items.map((i) => <Row key={i.id} i={i} />)}</ul>)}
         </Async>
       </Card>
+      <Hiding />
+      <Settings />
     </>
   );
 }

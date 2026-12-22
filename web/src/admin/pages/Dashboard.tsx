@@ -2,14 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { fmtBytes } from '../../lib/format';
 import { usePageTitle } from '../../lib/usePageTitle';
-import { useDashboard } from '../api';
+import { useDashboard, useRunCanary, useSyncSources } from '../api';
 import { SERIES, Sparkline, Stacked } from '../charts';
 import { fmtCount, fmtPercent, fmtRelative, fmtUptime, healthTone, methodLabel, methodTone, pct, type Tone } from '../format';
-import { Async, Card, Dot, Empty, Meter, PageHeader, Pill, Stat } from '../ui';
+import { Async, Card, Dot, Empty, Meter, PageHeader, Pill, Stat, TableWrap } from '../ui';
 import type { Dashboard as DashboardData } from '../types';
 import { ProgressLine, SessionTitle } from './NowPlaying';
-import UpdateBanner from '../UpdateBanner';
-import CanaryBanner from '../CanaryBanner';
+import NeedsYou from '../NeedsYou';
 
 const HISTORY = 40;
 
@@ -98,7 +97,7 @@ function Libraries({ d }: { d: DashboardData }) {
       ) : (
         <>
           <Stacked parts={parts} format={(n) => fmtBytes(n, 1)} />
-          <div className="ad-table-wrap">
+          <TableWrap>
             <table className="ad-table ad-table-tight">
               <caption className="sr-only">Titles and files per library</caption>
               <thead><tr><th scope="col">Library</th><th scope="col" className="is-r">Titles</th><th scope="col" className="is-r">Files</th><th scope="col" className="is-r">Size</th></tr></thead>
@@ -109,7 +108,7 @@ function Libraries({ d }: { d: DashboardData }) {
                 <tr className="ad-total"><td>Total</td><td className="is-r">{fmtCount(d.totals.titles)}</td><td className="is-r">{fmtCount(d.totals.files)}</td><td className="is-r">{fmtBytes(d.totals.bytes, 1)}</td></tr>
               </tbody>
             </table>
-          </div>
+          </TableWrap>
         </>
       )}
     </Card>
@@ -207,11 +206,18 @@ function RecentlyAdded({ d }: { d: DashboardData }) {
 export default function Dashboard() {
   usePageTitle('Admin dashboard');
   const q = useDashboard();
+  const sync = useSyncSources();
+  const check = useRunCanary();
   return (
     <>
-      <PageHeader title="Dashboard" subtitle={q.data ? `${q.data.server.name} · version ${q.data.server.version} · up ${fmtUptime(q.data.server.uptimeSecs)}` : 'Live view of this server, refreshed every 5 seconds.'} />
-      <UpdateBanner />
-      <CanaryBanner />
+      <PageHeader title="Dashboard" subtitle={q.data ? `${q.data.server.name} · version ${q.data.server.version} · up ${fmtUptime(q.data.server.uptimeSecs)}` : 'Live view of this server, refreshed every 5 seconds.'}
+        actions={
+          <>
+            <button type="button" className="btn focusable" disabled={sync.isPending} onClick={() => sync.mutate(null)}>Sync sources</button>
+            <button type="button" className="btn focusable" disabled={check.isPending} onClick={() => check.mutate()}>{check.isPending ? 'Checking…' : 'Check health'}</button>
+          </>
+        }
+      />
       <Async q={q} rows={6}>
         {(d) => {
           const sourceTone: Tone = d.sources.some((s) => s.health === 'down') ? 'bad' : d.sources.some((s) => s.health === 'degraded') ? 'warn' : 'ok';
@@ -225,6 +231,7 @@ export default function Dashboard() {
                 <Stat label="Library size" value={fmtBytes(d.totals.bytes, 1)} hint={`${d.libraries.length} ${d.libraries.length === 1 ? 'library' : 'libraries'}`} />
                 <Stat label="Sources" value={`${up} of ${d.sources.length}`} hint="healthy" tone={d.sources.length ? sourceTone : undefined} />
               </div>
+              <NeedsYou d={d} />
               <div className="ad-dash-cols">
                 <div className="ad-dash-col">
                   <NowPlayingCard d={d} />

@@ -146,8 +146,8 @@ export const useShowSeasons = (tmdbId: number, enabled: boolean) =>
     staleTime: 60_000,
     retry: false,
   });
-export const useMyRequests = (scope: 'mine' | 'all' = 'mine', status?: string) =>
-  useQuery({ queryKey: [...rkeys.list(scope), status ?? ''], queryFn: ({ signal }) => api.get<{ items: MediaRequest[] }>('/requests', scope === 'all' ? { scope, status } : undefined, signal) });
+export const useMyRequests = (scope: 'mine' | 'all' = 'mine', status?: string, refetchInterval?: number) =>
+  useQuery({ refetchInterval, queryKey: [...rkeys.list(scope), status ?? ''], queryFn: ({ signal }) => api.get<{ items: MediaRequest[] }>('/requests', scope === 'all' ? { scope, status } : undefined, signal) });
 
 /** Missing seasons and episodes of a show in the library (off when `enabled` is false). */
 export const useMissing = (titleId: string | undefined, enabled: boolean) =>

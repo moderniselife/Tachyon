@@ -146,7 +146,7 @@ function EditUser({ user, libraries, me, onClose }: { user: AdminUser; libraries
     reset.mutate({ id: user.id, password }, { onSuccess: () => setPassword('') });
   };
   return (
-    <Modal title={`Manage ${user.name}`} onClose={onClose} onSubmit={save} wide footer={
+    <Modal title={`Manage ${user.name}`} onClose={onClose} onSubmit={save} side footer={
       <>
         <button
           type="button"

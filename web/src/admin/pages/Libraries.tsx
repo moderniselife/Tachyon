@@ -66,6 +66,7 @@ function LibraryForm({ initial, sources, onClose }: { initial: AdminLibrary | nu
   const setRule = (i: number, r: LibraryRule) => setInput((s) => ({ ...s, rules: s.rules.map((x, j) => (j === i ? r : x)) }));
   return (
     <Modal
+      side
       title={initial ? `Edit ${initial.name}` : 'Add a library'}
       onClose={onClose}
       onSubmit={submit}

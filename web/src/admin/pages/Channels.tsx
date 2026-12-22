@@ -72,7 +72,7 @@ export default function Channels() {
         }
       />
       <Card pad={false}>
-        <Async q={q}>
+        <div className="is-numbered"><Async q={q}>
           {(rows) => (
             <DataTable
               caption="Channels"
@@ -82,7 +82,7 @@ export default function Channels() {
               empty={<Empty action={<button type="button" className="btn btn-primary btn-sm focusable" onClick={() => nav('/admin/channels/new')}>New channel</button>}>No channels yet. Make one, ask AI for a lineup, or import from Tunarr or Syndicate.</Empty>}
             />
           )}
-        </Async>
+        </Async></div>
       </Card>
       <LastImport />
       {dialog === 'tunarr' && <TunarrImport onClose={() => setDialog(null)} />}

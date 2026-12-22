@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import type { MediaRequest } from '../../api/requests';
 import { errorMessage, useAct } from '../api';
-import { Async, Field, Modal, Pill } from '../ui';
+import { Async, Field, Modal, Pill, TableWrap } from '../ui';
 
 export interface FoundRelease {
   title: string;
@@ -74,7 +74,7 @@ export default function ReleasePicker({ request, onClose }: { request: Pick<Medi
             d.releases.length === 0 ? (
               <p className="ad-muted">The indexer found nothing for “{d.query}”. Try another search.</p>
             ) : (
-              <div className="ad-table-wrap">
+              <TableWrap>
                 <table className="ad-table">
                   <caption className="sr-only">Releases for “{d.query}”</caption>
                   <thead><tr><th>Release</th><th>Size</th><th>Seeders</th><th><span className="sr-only">Send</span></th></tr></thead>
@@ -97,7 +97,7 @@ export default function ReleasePicker({ request, onClose }: { request: Pick<Medi
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </TableWrap>
             )
           }
         </Async>

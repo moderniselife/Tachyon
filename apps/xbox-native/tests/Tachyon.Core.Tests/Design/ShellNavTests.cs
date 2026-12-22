@@ -1,4 +1,5 @@
 using System.Linq;
+using System.Threading.Tasks;
 using Tachyon.Core.Design;
 using Xunit;
 
@@ -74,7 +75,7 @@ namespace Tachyon.Core.Tests.Design
         public void BrowseRowsFollowTheTvList()
         {
             var rows = ShellNav.Browse(Server());
-            Assert.Equal(new[] { "Join a watch party", "Anime", "Music", "Watchlist", "Collections", "Playlists", "Recordings", "Photos", "Books", "Requests", "Downloads" },
+            Assert.Equal(new[] { "Join a watch party", "Anime", "Music", "Watchlist", "Collections", "Playlists", "Recordings", "Photos", "Books", "Requests", "Downloads", "Settings" },
                 rows.Select(r => r.Label).ToArray());
             Assert.Equal(new NavTarget(NavRoutes.Library, "a"), rows[1].Target);
             Assert.Equal(NavRoutes.JoinParty, rows[0].Target.Route);
@@ -84,7 +85,52 @@ namespace Tachyon.Core.Tests.Design
         public void BrowseHidesRecordingsAndRequestsWhenOff()
         {
             var labels = ShellNav.Browse(new ShellFeatures()).Select(r => r.Label).ToArray();
-            Assert.Equal(new[] { "Join a watch party", "Watchlist", "Collections", "Playlists", "Downloads" }, labels);
+            Assert.Equal(new[] { "Join a watch party", "Watchlist", "Collections", "Playlists", "Downloads", "Settings" }, labels);
+        }
+
+        [Fact]
+        public void BrowseHasEveryLibraryTheBarDoesNot()
+        {
+            // films, films in 4K, then shows: the bar takes the first of each, so the 4K library must be here
+            var f = new ShellFeatures { YouTubeEnabled = true, Libraries = {
+                new ShellLibrary { Id = "m", Name = "Films", Kind = "movies" },
+                new ShellLibrary { Id = "4k", Name = "Films 4K", Kind = "movies" },
+                new ShellLibrary { Id = "s", Name = "TV", Kind = "shows" },
+            } };
+            var rows = ShellNav.Browse(f);
+            Assert.Equal(new[] { "4k" }, rows.Where(r => r.Target.Route == NavRoutes.Library).Select(r => r.Target.Arg).ToArray());
+            Assert.Contains(rows, r => r.Target.Route == NavRoutes.YouTube);
+        }
+
+        [Fact]
+        public async Task TheServerSaysWhichPlacesShow()
+        {
+            var net = new StubHandler()
+                .Json("[{\"id\":\"1\",\"name\":\"Movies\",\"kind\":\"movies\",\"count\":3,\"countLabel\":\"3 films\"},{\"id\":\"2\",\"name\":\"Shows\",\"kind\":\"shows\",\"count\":3,\"countLabel\":\"\"}]")
+                .Json("{\"enabled\":true,\"canPlay\":true,\"canRecord\":true}")
+                .Json("{\"enabled\":true,\"canRequest\":true}")
+                .Json("{\"enabled\":true,\"restricted\":true}");
+            var f = await ShellFeatures.LoadAsync(Make.Api(net));
+            Assert.Equal(new[] { "Search", "Home", "Shows", "Movies", "Live TV", "New & Hot", "My List", "Browse" }, ShellNav.TopBar(f).Select(i => i.Label).ToArray());
+            Assert.True(f.RequestsEnabled);
+            Assert.False(f.YouTubeEnabled);   // on, but not for this profile
+        }
+
+        [Fact]
+        public async Task OnePartFailingKeepsTheRestAndWhatWasKnown()
+        {
+            var net = new StubHandler()
+                .Json("{}", System.Net.HttpStatusCode.InternalServerError)
+                .Json("{\"enabled\":true}")
+                .Json("{}", System.Net.HttpStatusCode.NotFound)
+                .Json("{\"enabled\":true}");
+            var before = Server();
+            var f = await ShellFeatures.LoadAsync(Make.Api(net), before);
+            Assert.True(f.LiveEnabled);
+            Assert.True(f.YouTubeEnabled);
+            Assert.Equal(before.Libraries.Count, f.Libraries.Count);
+            Assert.False(f.Same(before));
+            Assert.True(before.Same(Server()));
         }
 
         [Fact]

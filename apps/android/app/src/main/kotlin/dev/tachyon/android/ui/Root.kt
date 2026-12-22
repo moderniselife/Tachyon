@@ -599,9 +599,6 @@ private data class NavItem(val label: String, val route: String, val match: (Str
 /** Browse's "Join a watch party" on a TV: opens the code dialog, not a page. */
 private const val JOIN_PARTY = "join-party"
 
-/** How many video libraries the TV bar shows by name; the rest are under Libraries. */
-private const val TV_PINNED_LIBRARIES = 2
-
 /** The TV bar (docs/design.md): Search, Home, Shows, Movies, Live TV, New & Hot, My List, Browse. */
 private fun tvItems(f: Features): List<NavItem> = buildList {
     add(NavItem("Search", Routes.SEARCH) { it == Routes.SEARCH })
@@ -727,7 +724,9 @@ private fun MoreScreen(f: Features, header: @Composable () -> Unit, tv: Boolean,
     val rows = buildList {
         if (tv) {
             add("Join a watch party" to JOIN_PARTY)
-            f.video.drop(TV_PINNED_LIBRARIES).forEach { add(it.name to Routes.library(it.id)) }
+            // the top bar has the first shows and the first films library; every other one is here
+            val pinned = listOfNotNull(f.video.firstOrNull { it.kind == "shows" }, f.video.firstOrNull { it.kind == "movies" })
+            f.video.filter { it !in pinned }.forEach { add(it.name to Routes.library(it.id)) }
             f.music.forEach { add(it.name to Routes.music(it.id)) }
             add("Watchlist" to Routes.WATCHLIST); add("Collections" to Routes.COLLECTIONS); add("Playlists" to Routes.PLAYLISTS)
             if (f.liveEnabled) add("Recordings" to Routes.RECORDINGS)

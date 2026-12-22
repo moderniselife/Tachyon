@@ -6,7 +6,13 @@
     <ScrollViewer Style="{StaticResource PageScrollerStyle}">
         <StackPanel Padding="96,24,96,64" Spacing="44">
             <TextBlock Text="Browse" Style="{StaticResource PageTitleStyle}" Foreground="{StaticResource InkBrush}" />
-            <StackPanel x:Name="Rows" Spacing="16" Padding="0,0,0,0" />
+            <Grid x:Name="Rows" ColumnSpacing="24" RowSpacing="24">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+            </Grid>
         </StackPanel>
     </ScrollViewer>
 </Page>

@@ -8,6 +8,8 @@ import type { Art as ArtT, TitleCard } from './types';
 // things Home sends about its rows, and New & Hot's For you.
 
 export type CategoryKind = 'all' | 'shows' | 'movies';
+/** Several categories: a title in every one, or in at least one. */
+export type CategoryMatch = 'all' | 'any';
 export type CategorySort = 'best' | 'newest' | 'added' | 'name';
 
 export interface CategoryRef {

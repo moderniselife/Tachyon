@@ -404,7 +404,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                 ProfileGate(app, settings, onCancel = { nav.popBackStack() }, onDone = { nav.popBackStack() })
             }
             composable(Routes.WATCHLIST) {
-                val vm: PagedListVm<TitleCard> = viewModel(key = "watchlist", factory = VmFactory { PagedListVm { c -> app.api.watchlist(c) } })
+                val vm: WatchlistVm = viewModel(key = "watchlist", factory = VmFactory { WatchlistVm(app) })
                 LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.reload() }
                 shell(Routes.WATCHLIST) { _ -> WatchlistScreen(vm, open) }
             }

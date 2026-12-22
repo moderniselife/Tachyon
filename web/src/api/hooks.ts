@@ -8,8 +8,8 @@ export const keys = {
   status: ['status'] as const,
   title: (id: string) => ['title', id] as const,
   children: (id: string) => ['children', id] as const,
-  search: (q: string, categories: string) => ['search', q, categories] as const,
-  titles: (id: string, filter: string, sort: string, categories: string) => ['titles', id, filter, sort, categories] as const,
+  search: (q: string, categories: string, match: string) => ['search', q, categories, match] as const,
+  titles: (id: string, filter: string, sort: string, categories: string, match: string) => ['titles', id, filter, sort, categories, match] as const,
 };
 
 export const useHome = () => useQuery({ queryKey: keys.home, queryFn: ({ signal }) => api.get<HomeData>('/home', undefined, signal) });
@@ -27,24 +27,24 @@ export function useChildren<T extends TitleCard = EpisodeCard>(id: string | unde
   });
 }
 
-/** `categories`: category ids; only titles in all of them (Search's pills). */
-export function useSearch(q: string, categories: string[] = []) {
+/** `categories`: category ids; titles in all of them, or in any when `match` is 'any' (Search's pills). */
+export function useSearch(q: string, categories: string[] = [], match: 'all' | 'any' = 'all') {
   const cats = categories.join(',');
   return useQuery({
-    queryKey: keys.search(q, cats),
-    queryFn: ({ signal }) => api.get<{ items: TitleCard[] }>('/search', { q, categories: cats || undefined }, signal),
+    queryKey: keys.search(q, cats, match),
+    queryFn: ({ signal }) => api.get<{ items: TitleCard[] }>('/search', { q, categories: cats || undefined, match: cats && match === 'any' ? 'any' : undefined }, signal),
     enabled: q.trim().length > 0,
     placeholderData: keepPreviousData,
   });
 }
 
-export function useLibraryTitles(id: string, filter: LibraryFilter, sort: LibrarySort, categories: string[] = []) {
+export function useLibraryTitles(id: string, filter: LibraryFilter, sort: LibrarySort, categories: string[] = [], match: 'all' | 'any' = 'all') {
   const cats = categories.join(',');
   return useInfiniteQuery({
-    queryKey: keys.titles(id, filter, sort, cats),
+    queryKey: keys.titles(id, filter, sort, cats, match),
     initialPageParam: null as string | null,
     queryFn: ({ pageParam, signal }) =>
-      api.page<TitleCard>(`/libraries/${id}/titles`, { cursor: pageParam, limit: 60, params: { filter, sort, categories: cats || undefined }, signal }),
+      api.page<TitleCard>(`/libraries/${id}/titles`, { cursor: pageParam, limit: 60, params: { filter, sort, categories: cats || undefined, match: cats && match === 'any' ? 'any' : undefined }, signal }),
     getNextPageParam: (last) => last.nextCursor,
   });
 }
@@ -83,7 +83,9 @@ export function useCollectionTitles(id: string) {
 export const useMarks = () => useQuery({ queryKey: ['marks'], queryFn: ({ signal }) => api.get<Marks>('/marks', undefined, signal), staleTime: 30_000 });
 /** Everything this profile has hearted, newest first. */
 export const useFavorites = () => useQuery({ queryKey: ['favorites'], queryFn: ({ signal }) => api.get<Page<TitleCard>>('/favorites', { limit: 200 }, signal) });
-export const useWatchlistItems = () => useQuery({ queryKey: ['watchlist'], queryFn: ({ signal }) => api.get<Page<TitleCard>>('/watchlist', { limit: 200 }, signal) });
+/** `kind`: only movies or only shows (My List's tabs); left out, both. */
+export const useWatchlistItems = (kind?: 'movie' | 'show') =>
+  useQuery({ queryKey: ['watchlist', kind ?? 'all'], queryFn: ({ signal }) => api.get<Page<TitleCard>>('/watchlist', { limit: 200, kind }, signal) });
 
 function invalidateMarks(qc: ReturnType<typeof useQueryClient>) {
   for (const k of ['marks', 'watchlist', 'title', 'home', 'favorites']) void qc.invalidateQueries({ queryKey: [k] });

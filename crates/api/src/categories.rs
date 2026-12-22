@@ -1984,26 +1984,60 @@ pub async fn hidden_titles(pool: &PgPool, profile: i64) -> Result<Option<Arc<Hid
     Ok(Some(Arc::new(Hidden { ids: set, sql })))
 }
 
-/// The titles in all of these categories (the ids come from the apps: unknown ones are an error),
-/// for narrowing a library or a search.
-pub async fn titles_in_all(pool: &PgPool, wanted: &[String]) -> Result<HashSet<i64>, ApiError> {
+/// How several picked categories combine: a title in all of them (the default: very specific) or in any of
+/// them (Horror or Rom-com).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Match {
+    #[default]
+    All,
+    Any,
+}
+
+impl Match {
+    /// `match=all|any` as the apps send it; left out means all.
+    pub fn parse(s: Option<&str>) -> Result<Match, ApiError> {
+        match s.map(str::trim).unwrap_or("") {
+            "" | "all" => Ok(Match::All),
+            "any" => Ok(Match::Any),
+            _ => Err(ApiError::bad_request("match is all or any")),
+        }
+    }
+}
+
+/// The titles in these categories, in all or any of them by `how` (the ids come from the apps: unknown ones
+/// are an error), for narrowing a library or a search.
+pub async fn titles_in(
+    pool: &PgPool,
+    wanted: &[String],
+    how: Match,
+) -> Result<HashSet<i64>, ApiError> {
     let u = discover::universe(pool).await?;
     let idx = index(pool, &u).await?;
     let mut sets = vec![];
     for w in wanted {
         sets.push(tree::members(&idx, w).ok_or_else(|| ApiError::bad_request("no such category"))?);
     }
-    let Some((first, rest)) = sets.split_first() else {
-        return Ok(HashSet::new());
-    };
-    let mut keep: Vec<u32> = first.to_vec();
-    for s in rest {
-        keep.retain(|p| s.binary_search(p).is_ok());
-    }
-    Ok(keep
+    Ok(combine_positions(&sets, how)
         .into_iter()
         .map(|p| idx.facets[p as usize].id)
         .collect())
+}
+
+/// The positions in all (or any) of these sorted sets.
+fn combine_positions(sets: &[Arc<Vec<u32>>], how: Match) -> HashSet<u32> {
+    match how {
+        Match::Any => sets.iter().flat_map(|s| s.iter().copied()).collect(),
+        Match::All => {
+            let Some((first, rest)) = sets.split_first() else {
+                return HashSet::new();
+            };
+            first
+                .iter()
+                .copied()
+                .filter(|p| rest.iter().all(|s| s.binary_search(p).is_ok()))
+                .collect()
+        }
+    }
 }
 
 /// `categories=action,british` as the apps send it.
@@ -2459,6 +2493,25 @@ mod tests {
             rating: Some(7.5),
             ..Facet::default()
         }
+    }
+
+    #[test]
+    fn several_categories_match_all_or_any() {
+        let horror = Arc::new(vec![1, 3, 5]);
+        let romcom = Arc::new(vec![3, 4]);
+        let both = [horror.clone(), romcom];
+        let sorted = |h: HashSet<u32>| {
+            let mut v: Vec<u32> = h.into_iter().collect();
+            v.sort_unstable();
+            v
+        };
+        assert_eq!(sorted(combine_positions(&both, Match::All)), [3]);
+        assert_eq!(sorted(combine_positions(&both, Match::Any)), [1, 3, 4, 5]);
+        assert_eq!(combine_positions(&[horror], Match::All).len(), 3);
+        assert!(combine_positions(&[], Match::Any).is_empty());
+        assert_eq!(Match::parse(None).unwrap(), Match::All);
+        assert_eq!(Match::parse(Some("any")).unwrap(), Match::Any);
+        assert!(Match::parse(Some("some")).is_err());
     }
 
     #[test]

@@ -95,7 +95,7 @@ description today.
 | --- | --- |
 | `GET /home` | `{hero: Hero \| null, rows: Row[], about?, moods?, band?}`: see "Categories" for the last three |
 | `GET /libraries` | `Library[]` |
-| `GET /libraries/{id}/titles?filter=&sort=&categories=` | paged `TitleCard[]`. `categories` is category ids, comma separated (`action,britain`): only titles in all of them. |
+| `GET /libraries/{id}/titles?filter=&sort=&categories=&match=` | paged `TitleCard[]`. `categories` is category ids, comma separated (`action,britain`); `match=all` (default) keeps only titles in all of them, `match=any` titles in at least one. |
 | `GET /titles/{id}` | `TitleDetail` |
 | `GET /people/{id}` | `PersonDetail`: a person's page ([People and deeper metadata](#people-and-deeper-metadata)). `404` for an unknown id. |
 | `GET /titles/{id}/children` | `TitleCard[]` (seasons) or `EpisodeCard[]` (episodes) |
@@ -107,7 +107,7 @@ description today.
 | `GET /collections` | `CollectionSummary[]` visible to the profile (empty ones are left out) |
 | `GET /collections/{id}` | `CollectionSummary` |
 | `GET /collections/{id}/titles` | paged `TitleCard[]` (offset cursor) |
-| `GET /watchlist` | paged `TitleCard[]`, newest first |
+| `GET /watchlist` | paged `TitleCard[]`, newest first. `kind=movie` or `kind=show` keeps one kind (My List tabs). |
 | `PUT /titles/{id}/watchlist` / `DELETE` | add/remove (an episode or season maps to its show) → 204 |
 | `GET /favorites` | paged `TitleCard[]` |
 | `PUT /titles/{id}/favorite` / `DELETE` | favourite/unfavourite → 204 |
@@ -125,7 +125,7 @@ description today.
 | `GET /titles/{id}/markers` | `Markers` (`{}` when none) |
 | `GET /titles/{id}/trickplay` | `TrickplayManifest`, or 404 until generated |
 | `GET /titles/{id}/trickplay/{n}.jpg` | sheet `n` (from 0), needs the token |
-| `GET /search?q=&categories=` | `{items: TitleCard[]}`. `categories` as on a library: only titles in all of them. |
+| `GET /search?q=&categories=` | `{items: TitleCard[]}`. `categories` and `match` as on a library. |
 | `GET /status` | `ServerStatus` |
 | `GET /art/{key}?w=` | image bytes, see below |
 | `GET /hls/{session}/{master.m3u8,index.m3u8,init.mp4,{n}.m4s}` | HLS fMP4 for a remuxed/transcoded session (session id is the credential) |

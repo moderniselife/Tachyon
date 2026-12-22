@@ -134,8 +134,9 @@ public extension TachyonClient {
         try await get("/favorites", query: ["limit": String(limit), "cursor": cursor])
     }
 
-    func watchlist(cursor: String? = nil, limit: Int = 60) async throws -> Page<TitleCard> {
-        try await get("/watchlist", query: ["limit": String(limit), "cursor": cursor])
+    /// `kind`: "movie" or "show" for one kind only (the My List tabs); nil for both.
+    func watchlist(cursor: String? = nil, limit: Int = 60, kind: String? = nil) async throws -> Page<TitleCard> {
+        try await get("/watchlist", query: ["limit": String(limit), "cursor": cursor, "kind": kind])
     }
 
     func setWatchlist(id: String, on: Bool) async throws {

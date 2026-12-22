@@ -53,7 +53,7 @@ impl Q<'_> {
 
     /// The home row of the watchlist, newest first; none when it is empty.
     pub(crate) async fn watchlist_row(&self, profile: ProfileId) -> Result<Option<Row>, ApiError> {
-        let ids = self.watchlist_ids(profile, 30, 0).await?.0;
+        let ids = self.watchlist_ids(profile, None, 30, 0).await?.0;
         if ids.is_empty() {
             return Ok(None);
         }
@@ -69,15 +69,19 @@ impl Q<'_> {
     async fn watchlist_ids(
         &self,
         profile: ProfileId,
+        kind: Option<&str>,
         limit: i64,
         offset: i64,
     ) -> Result<(Vec<i64>, bool), ApiError> {
         let ids: Vec<i64> = sqlx::query_scalar(
-            "SELECT w.title_id FROM user_watchlist w WHERE w.profile_id = $1 ORDER BY w.created_at DESC, w.title_id DESC LIMIT $2 OFFSET $3",
+            "SELECT w.title_id FROM user_watchlist w JOIN titles t ON t.id = w.title_id
+             WHERE w.profile_id = $1 AND ($4::text IS NULL OR t.kind = $4)
+             ORDER BY w.created_at DESC, w.title_id DESC LIMIT $2 OFFSET $3",
         )
         .bind(profile.0)
         .bind(limit + 1)
         .bind(offset)
+        .bind(kind)
         .fetch_all(self.pool)
         .await?;
         let more = ids.len() as i64 > limit;
@@ -130,14 +134,30 @@ fn paging(pq: &PageQuery) -> Result<(i64, i64), ApiError> {
     Ok((limit, offset))
 }
 
+#[derive(Deserialize)]
+struct WatchlistQuery {
+    limit: Option<i64>,
+    cursor: Option<String>,
+    /// `movie` or `show`: only that kind (the My List tabs). Left out: both.
+    kind: Option<String>,
+}
+
 async fn watchlist(
     State(state): State<ApiState>,
     a: Authed,
-    Query(pq): Query<PageQuery>,
+    Query(wq): Query<WatchlistQuery>,
 ) -> Result<Json<Page<TitleCard>>, ApiError> {
-    let (limit, offset) = paging(&pq)?;
+    let kind = match wq.kind.as_deref() {
+        None | Some("") | Some("all") => None,
+        Some(k @ ("movie" | "show")) => Some(k),
+        Some(_) => return Err(ApiError::bad_request("kind is movie or show")),
+    };
+    let (limit, offset) = paging(&PageQuery {
+        limit: wq.limit,
+        cursor: wq.cursor,
+    })?;
     let q = state.qa(&a).await?;
-    let (ids, more) = q.watchlist_ids(a.profile, limit, offset).await?;
+    let (ids, more) = q.watchlist_ids(a.profile, kind, limit, offset).await?;
     Ok(Json(Page {
         items: q.title_cards(&ids, a.profile).await?,
         next_cursor: more.then(|| (offset + limit).to_string()),

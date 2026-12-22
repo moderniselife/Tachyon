@@ -2,12 +2,14 @@ import SwiftUI
 import TachyonKit
 
 /// Films, Shows and Search: a Categories button that opens the same sheet as Home's (the same categories, with the same
-/// sub-categories to drill into), and what is picked as chips you can take off. A title has to be in all of them.
+/// sub-categories to drill into), and what is picked as chips you can take off. Several: Match all (in every one, the default) or Match any.
 struct CategoryPickerRow: View {
     @Environment(AppModel.self) private var app
     /// "movies", "shows" or "all": which titles the counts and the list are for.
     let kind: String
     @Binding var selected: [String]
+    /// Several picked: a title in any of them (Match any) instead of all of them.
+    @Binding var matchAny: Bool
     @State private var sheet = false
     @State private var names: [String: String] = [:]
 
@@ -35,6 +37,14 @@ struct CategoryPickerRow: View {
                     .accessibilityLabel("Remove \(names[id] ?? id)")
                 }
                 if selected.count > 1 {
+                    Button { matchAny = false } label: { Chip(label: "Match all", selected: !matchAny) }
+                        .buttonStyle(FocusRingStyle(radius: Metrics.pick(17, tv: 28)))
+                        .accessibilityAddTraits(!matchAny ? [.isButton, .isSelected] : [.isButton])
+                        .accessibilityHint("A title has to be in every picked category")
+                    Button { matchAny = true } label: { Chip(label: "Match any", selected: matchAny) }
+                        .buttonStyle(FocusRingStyle(radius: Metrics.pick(17, tv: 28)))
+                        .accessibilityAddTraits(matchAny ? [.isButton, .isSelected] : [.isButton])
+                        .accessibilityHint("A title can be in any one of the picked categories")
                     Button { selected = [] } label: { Chip(label: "Clear", selected: false) }
                         .buttonStyle(FocusRingStyle(radius: Metrics.pick(17, tv: 28)))
                         .accessibilityLabel("Clear categories")

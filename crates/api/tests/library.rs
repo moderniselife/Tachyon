@@ -968,6 +968,19 @@ async fn watchlist_favorites_and_ratings() {
         ["Breaking Bad", "Heat"],
         "most recently added first"
     );
+    // the My List tabs: one kind at a time
+    assert_eq!(
+        titles(&t.get("/watchlist?kind=movie").await["items"]),
+        ["Heat"]
+    );
+    assert_eq!(
+        titles(&t.get("/watchlist?kind=show").await["items"]),
+        ["Breaking Bad"]
+    );
+    assert_eq!(
+        titles(&t.get("/watchlist?kind=all").await["items"]),
+        ["Breaking Bad", "Heat"]
+    );
     assert_eq!(
         t.get(&format!("/titles/{}", w.bb.0)).await["inWatchlist"],
         true

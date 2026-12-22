@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { toggled } from '../api/categories';
 import { api } from '../api/client';
-import { CategoryPicker, parseCats } from './CategoryPills';
+import { CategoryPicker, parseCats, parseMatch } from './CategoryPills';
 import { groupRows, HideCategories } from './HideCategories';
 
 const groups = [
@@ -49,6 +49,23 @@ describe('category picker', () => {
     expect(parseCats(null)).toEqual([]);
     expect(toggled(['a'], 'b')).toEqual(['a', 'b']);
     expect(toggled(['a', 'b'], 'a')).toEqual(['b']);
+  });
+
+  it('offers Match all and Match any once two are picked', async () => {
+    vi.spyOn(api, 'get').mockImplementation(async (path: string) => tree(path));
+    expect(parseMatch('any')).toBe('any');
+    expect(parseMatch('x')).toBe('all');
+    expect(parseMatch(null)).toBe('all');
+    const onMatch = vi.fn();
+    const el = await mount(<CategoryPicker kind="movies" selected={['horror', 'rom-coms']} onChange={vi.fn()} match="all" onMatch={onMatch} />);
+    const all = [...el.querySelectorAll('button')].find((b) => b.textContent === 'Match all')!;
+    const any = [...el.querySelectorAll('button')].find((b) => b.textContent === 'Match any')!;
+    expect(all.getAttribute('aria-pressed')).toBe('true');
+    expect(any.getAttribute('aria-pressed')).toBe('false');
+    await act(async () => any.click());
+    expect(onMatch).toHaveBeenCalledWith('any');
+    const one = await mount(<CategoryPicker kind="movies" selected={['horror']} onChange={vi.fn()} onMatch={onMatch} />);
+    expect(one.textContent).not.toContain('Match any');
   });
 
   it('shows the picked categories as chips you can take off, named by the server', async () => {

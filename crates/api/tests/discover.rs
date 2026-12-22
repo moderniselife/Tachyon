@@ -625,6 +625,31 @@ async fn hidden_categories_leave_every_list_and_categories_narrow_them() {
     assert_eq!(v["nextCursor"], "1");
     let (s, _) = t.call("GET", &lib_path("?categories=nope"), None).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
+    // match=any: either one (the funny anime counted once); match=all is the default
+    let (_, v) = t.call("GET", &lib_path("?categories=anime"), None).await;
+    let n_anime = count(&v);
+    let (_, v) = t.call("GET", &lib_path("?categories=comedies"), None).await;
+    let comedies = count(&v);
+    let (_, v) = t
+        .call(
+            "GET",
+            &lib_path("?categories=anime,comedies&match=any"),
+            None,
+        )
+        .await;
+    assert_eq!(count(&v), n_anime + comedies - 1, "any: {v}");
+    let (_, v) = t
+        .call(
+            "GET",
+            &lib_path("?categories=anime,comedies&match=all"),
+            None,
+        )
+        .await;
+    assert_eq!(count(&v), 1, "all: {v}");
+    let (s, _) = t
+        .call("GET", &lib_path("?categories=anime&match=some"), None)
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
 
     // search narrowed the same way
     let (_, v) = t.call("GET", "/search?q=Cartoon", None).await;
@@ -637,6 +662,14 @@ async fn hidden_categories_leave_every_list_and_categories_narrow_them() {
         .call("GET", "/search?q=Cartoon&categories=anime,comedies", None)
         .await;
     assert_eq!(count(&v), 1);
+    let (_, v) = t
+        .call(
+            "GET",
+            "/search?q=Cartoon&categories=anime,comedies&match=any",
+            None,
+        )
+        .await;
+    assert_eq!(count(&v), 8, "{v}");
 
     // hide Anime: gone from the library (the count pages correctly), search, Home and the sheet
     let (s, v) = t

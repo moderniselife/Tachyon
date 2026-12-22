@@ -19,7 +19,7 @@ import { useBooks } from '../api/media';
 import { IconSearch } from '../components/Icons';
 import { describeRules } from '../lib/ai';
 import { usePageTitle } from '../lib/usePageTitle';
-import { CategoryPicker, parseCats } from '../components/CategoryPills';
+import { CategoryPicker, parseCats, parseMatch } from '../components/CategoryPills';
 
 export default function Search() {
   const [params, setParams] = useSearchParams();
@@ -84,7 +84,14 @@ export default function Search() {
     else next.delete('cat');
     setParams(next, { replace: true });
   };
-  const text = useSearch(ask || !video ? '' : debounced, cats);
+  const match = parseMatch(params.get('match'));
+  const setMatch = (m: 'all' | 'any') => {
+    const next = new URLSearchParams(params);
+    if (m === 'any') next.set('match', m);
+    else next.delete('match');
+    setParams(next, { replace: true });
+  };
+  const text = useSearch(ask || !video ? '' : debounced, cats, match);
   const { data: libraries } = useLibraries();
   const { data: reqs } = useRequestsStatus();
   const { data: yt } = useYouTubeStatus();
@@ -135,7 +142,7 @@ export default function Search() {
         />
       </form>
       {!ask && <SearchKinds kinds={kinds} kind={kind} onKind={setKind} />}
-      {!ask && video && <CategoryPicker kind="all" selected={cats} onChange={setCats} />}
+      {!ask && video && <CategoryPicker kind="all" selected={cats} onChange={setCats} match={match} onMatch={setMatch} />}
       {canAsk && video && (
         <div className="search-modes" role="group" aria-label="Search mode">
           <button type="button" className={`chip focusable ${!ask ? 'is-on' : ''}`} aria-pressed={!ask} onClick={() => setMode('text')}>Titles</button>

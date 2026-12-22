@@ -18,6 +18,18 @@
             </Grid.RowDefinitions>
 
             <!-- Top bar: wordmark, one frosted capsule of places, the profile picture -->
+            <!-- the page; Home runs up behind the bar (its billboard starts at the very top of the screen), with a shade so the bar stays readable -->
+            <Frame x:Name="ContentFrame" Grid.Row="1" IsTabStop="False" />
+            <Rectangle x:Name="BarShade" Grid.RowSpan="2" Height="200" VerticalAlignment="Top" IsHitTestVisible="False" Visibility="Collapsed">
+                <Rectangle.Fill>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Color="#D90B0C10" Offset="0" />
+                        <GradientStop Color="#A60B0C10" Offset="0.5" />
+                        <GradientStop Color="#000B0C10" Offset="1" />
+                    </LinearGradientBrush>
+                </Rectangle.Fill>
+            </Rectangle>
+
             <Grid x:Name="Bar" Padding="96,32,96,16" XYFocusKeyboardNavigation="Enabled">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -41,8 +53,6 @@
                     <design:Avatar x:Name="ProfileAvatar" Diameter="64" />
                 </Button>
             </Grid>
-
-            <Frame x:Name="ContentFrame" Grid.Row="1" IsTabStop="False" />
 
             <!-- Room for the mini player (music keeps its controls on screen under a page) -->
             <Border x:Name="MiniPlayerHost" Grid.Row="2" Visibility="Collapsed" />

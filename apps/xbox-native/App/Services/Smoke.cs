@@ -44,7 +44,9 @@ namespace Tachyon.XboxNative.Services
                 Windows.UI.ViewManagement.ApplicationView.GetForCurrentView().TryEnterFullScreenMode();
                 await Task.Delay(1500);
                 Log("window " + Window.Current.Bounds + " scale " + Windows.Graphics.Display.DisplayInformation.GetForCurrentView().RawPixelsPerViewPixel);
+                shell.SetProfile("Test");
                 shell.GoTop(RouteTable.Home);
+                try { await (Task)typeof(ShellPage).GetMethod("LoadFeaturesAsync").Invoke(shell, null); } catch (Exception e) { Log("features: " + e.Message); }
                 await Task.Delay(5000);
                 await Look(shell, "home", 14);
                 foreach (var c in new[] { "title|6134|film", "title|7000|show", "library|2|library", "newhot||newhot", "watchlist||mylist", "browse||browse", "search||search", "settings||settings", "live||live", "requests||requests", "collections||collections", "downloads||downloads", "tmdb|movie:603|request" })
@@ -140,6 +142,20 @@ namespace Tachyon.XboxNative.Services
                         if ((r.Right > b.Right + 1 || r.Left < b.Left - 1 || r.Bottom > b.Bottom + 1 || r.Top < b.Top - 1) && said.Add("b" + label))
                             Log("OUTSIDE ITS BUTTON " + page + ": " + label + " text " + (int)r.Left + "," + (int)r.Top + " " + (int)r.Width + "x" + (int)r.Height + " button " + (int)b.Left + "," + (int)b.Top + " " + (int)b.Width + "x" + (int)b.Height);
                     }
+                }
+            }
+            var stop = o as Control;
+            if (stop != null && stop.IsTabStop && stop.IsEnabled && stop.ActualWidth > 0 && (o is Button || o is Windows.UI.Xaml.Controls.Primitives.ToggleButton))
+            {
+                var r = stop.TransformToVisual(root).TransformBounds(new Windows.Foundation.Rect(-8, -8, stop.ActualWidth + 16, stop.ActualHeight + 16));
+                for (var up = VisualTreeHelper.GetParent(o); up != null; up = VisualTreeHelper.GetParent(up))
+                {
+                    var box = up as ScrollViewer;
+                    if (box == null) continue;
+                    var b = box.TransformToVisual(root).TransformBounds(new Windows.Foundation.Rect(0, 0, box.ActualWidth, box.ActualHeight));
+                    if (box.HorizontalScrollMode != ScrollMode.Disabled && box.VerticalScrollMode == ScrollMode.Disabled && (r.Top < b.Top - 1 || r.Bottom > b.Bottom + 1) || box.HorizontalOffset == 0 && r.Left < b.Left - 1)
+                        if (said.Add("r" + Name(o))) Log("OUTLINE CUT " + page + ": " + Name(o) + " " + (int)r.Left + "," + (int)r.Top + " to " + (int)r.Bottom + " in " + (int)b.Left + "," + (int)b.Top + " to " + (int)b.Bottom);
+                    break;
                 }
             }
             for (var i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++) Walk(VisualTreeHelper.GetChild(o, i), root, page, sideways, said);

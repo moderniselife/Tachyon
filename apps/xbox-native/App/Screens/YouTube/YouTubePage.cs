@@ -45,7 +45,7 @@ namespace Tachyon.XboxNative.YouTubeScreens
             search.Children.Add(box);
             search.Children.Add(go);
             body.Children.Add(search);
-            body.Children.Add(RequestUi.Pad(Chips.Scroller(chipRow)));
+            body.Children.Add(Chips.Scroller(chipRow));
             body.Children.Add(content);
             scroll.Content = body;
             Content = scroll;

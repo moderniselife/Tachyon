@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Tachyon.Core.Design;
 using Tachyon.XboxNative.Design;
 using Windows.System;
@@ -47,10 +48,8 @@ namespace Tachyon.XboxNative.Shell
         {
             InitializeComponent();
             Current = this;
-            ContentFrame.ContentTransitions = new TransitionCollection
-            {
-                new NavigationThemeTransition { DefaultNavigationTransitionInfo = new EntranceNavigationTransitionInfo() },
-            };
+            // Pages change at once. (The system's entrance slides and fades every page in, on top of its own loading.)
+            ContentFrame.ContentTransitions = new TransitionCollection();
             openedAt.Tick += (s, e) => { openedAt.Stop(); Services.RunMarker.Opened(); };
             BuildBar();
             InstallPcInput();
@@ -67,8 +66,33 @@ namespace Tachyon.XboxNative.Shell
         public ShellFeatures Features
         {
             get => features;
-            set { features = value ?? new ShellFeatures(); BuildBar(); }
+            set
+            {
+                value = value ?? new ShellFeatures();
+                if (value.Same(features)) return;
+                features = value;
+                // the bar is built again: put the cursor back on the place it was on
+                var on = Items.Children.OfType<ToggleButton>().FirstOrDefault(b => b.FocusState != FocusState.Unfocused);
+                var label = (on?.Tag as NavItem)?.Label;
+                BuildBar();
+                if (label != null) Items.Children.OfType<ToggleButton>().FirstOrDefault(b => ((NavItem)b.Tag).Label == label)?.Focus(FocusState.Programmatic);
+            }
         }
+
+        /// <summary>
+        /// Asks the server what it has (libraries, Live TV, requests, YouTube) and shows those places. Called on the way into the app and
+        /// when a profile is chosen; until it was, the bar had only Home, New &amp; Hot, My List and Browse.
+        /// </summary>
+        public async System.Threading.Tasks.Task LoadFeaturesAsync()
+        {
+            var profile = Services.AppSession.Store.Current.Profile?.Id;
+            var found = await ShellFeatures.LoadAsync(Services.AppSession.Api, featuresFor == profile ? features : null);
+            if (Services.AppSession.Store.Current.Profile?.Id != profile) return;
+            featuresFor = profile;
+            Features = found;
+        }
+
+        string featuresFor;
 
         /// <summary>The place being shown.</summary>
         public NavTarget Place => current?.Target;
@@ -146,6 +170,10 @@ namespace Tachyon.XboxNative.Shell
             current = entry;
             chromeForced = true;   // a page that hid the bar must not keep it hidden for the next one (it asks again in its own OnNavigatedTo)
             Bar.Visibility = chromeForced && ShellNav.HasChrome(entry.Route) ? Visibility.Visible : Visibility.Collapsed;
+            var under = entry.Route == RouteTable.Home;
+            Grid.SetRow(ContentFrame, under ? 0 : 1);
+            Grid.SetRowSpan(ContentFrame, under ? 2 : 1);
+            BarShade.Visibility = under ? Visibility.Visible : Visibility.Collapsed;
             Ambient.SetArt(null); // the page that is coming sets its own
             UpdateBar();
             UpdatePcBack();
@@ -224,7 +252,13 @@ namespace Tachyon.XboxNative.Shell
         void UpdateBar()
         {
             foreach (ToggleButton b in Items.Children)
-                b.IsChecked = ((NavItem)b.Tag).IsSelected(current?.Target);
+            {
+                var on = ((NavItem)b.Tag).IsSelected(current?.Target);
+                b.IsChecked = on;
+                // Browse's arrow is dark on the white pill, like its word (it was white on white)
+                if (b.Content is StackPanel row && row.Children.OfType<TIcon>().FirstOrDefault() is TIcon arrow)
+                    arrow.Foreground = Ui.Resource<Brush>(on ? "GroundBrush" : "Ink2Brush");
+            }
         }
 
         void OnItemClick(object sender, RoutedEventArgs e)
@@ -234,7 +268,7 @@ namespace Tachyon.XboxNative.Shell
             UpdateBar(); // a click toggles the button; it stays as the page says
         }
 
-        void OnProfile(object sender, RoutedEventArgs e) => Go(RouteTable.Profiles);
+        void OnProfile(object sender, RoutedEventArgs e) => Go(RouteTable.Profiles, SignIn.ProfilesPage.Switching);
 
         void FocusSelected()
         {

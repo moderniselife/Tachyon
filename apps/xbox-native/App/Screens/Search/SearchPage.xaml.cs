@@ -395,7 +395,7 @@ namespace Tachyon.XboxNative.SearchScreens
         UIElement PickCard(DiscoverPick p)
         {
             var host = new Grid { Height = 420, Margin = new Thickness(96, 0, 96, 0) };
-            var art = new ArtBox { ImageUrl = CardItem.Media(p.Art?.Backdrop ?? p.Art?.Thumb, 1280), Bg = p.Art?.Bg, Title = "", Shade = true, DecodeWidth = 1280 };
+            var art = new ArtBox { ImageUrl = CardItem.Media(p.Art?.Backdrop ?? p.Art?.Thumb, 1920), Bg = p.Art?.Bg, Title = "", Shade = true, DecodeWidth = 1920 };
             host.Children.Add(art);
             RoundedClip.Apply(host, 24);
             // the picture fades to night on the left, where the words are

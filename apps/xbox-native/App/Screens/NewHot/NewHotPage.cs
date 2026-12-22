@@ -45,7 +45,7 @@ namespace Tachyon.XboxNative.NewHotScreens
             Grid.SetColumn(regionButton, 1);
             head.Children.Add(regionButton);
             body.Children.Add(head);
-            body.Children.Add(RequestUi.Pad(Chips.Scroller(tabRow)));
+            body.Children.Add(Chips.Scroller(tabRow));
             body.Children.Add(content);
             scroll.Content = body;
             Content = scroll;
@@ -184,7 +184,7 @@ namespace Tachyon.XboxNative.NewHotScreens
                 var chip = Chips.Make(c.Id, c.Name, c.Id == vm.Chip, (s, e) => _ = vm.PickChipAsync((string)((FrameworkElement)s).Tag));
                 row.Children.Add(chip);
             }
-            var scroller = RequestUi.Pad(Chips.Scroller(row));
+            var scroller = Chips.Scroller(row);
             foreach (var b in row.Children.OfType<Windows.UI.Xaml.Controls.Primitives.ToggleButton>()) focus.Reg("chip:" + (string)b.Tag, b);
             return scroller;
         }
@@ -232,13 +232,14 @@ namespace Tachyon.XboxNative.NewHotScreens
                 if (c.TitleId != null) HomeNav.OpenTitle(c.TitleId);
                 else if (c.TmdbId != null) HomeNav.OpenTmdb(c.MediaType, c.TmdbId.Value);
             };
-            var col = new StackPanel { Spacing = 12 };
+            // all as wide as the card, or the button and words sat to the left of the picture
+            var col = new StackPanel { Spacing = 12, Width = 360, HorizontalAlignment = HorizontalAlignment.Left };
             col.Children.Add(card);
             var action = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Left };
             col.Children.Add(action);
             ShowAction(action, c, false, key);
             if (!string.IsNullOrWhiteSpace(c.Tags))
-                col.Children.Add(new TextBlock { Text = c.Tags, Style = RequestUi.Res<Style>("MetaStyle"), FontSize = 18 });
+                col.Children.Add(new TextBlock { Text = c.Tags, Style = RequestUi.Res<Style>("MetaStyle"), TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis });
 
             var row = new Grid { ColumnSpacing = 12 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -387,7 +388,7 @@ namespace Tachyon.XboxNative.NewHotScreens
             foreach (var s in services)
                 row.Children.Add(Chips.Make(s.Key, s.Value, s.Key == service, (x, e) => { service = (string)((FrameworkElement)x).Tag; Render(); }));
             foreach (var b in row.Children.OfType<Windows.UI.Xaml.Controls.Primitives.ToggleButton>()) focus.Reg("svc:" + (string)b.Tag, b);
-            content.Children.Add(RequestUi.Pad(Chips.Scroller(row)));
+            content.Children.Add(Chips.Scroller(row));
 
             var ofService = NewHotLogic.OfService(filled, service);
             if (ofService.Count > 1)
@@ -396,7 +397,7 @@ namespace Tachyon.XboxNative.NewHotScreens
                 kind.Children.Add(Chips.Make("shows", "Shows", !films, (x, e) => { films = false; Render(); }));
                 kind.Children.Add(Chips.Make("films", "Films", films, (x, e) => { films = true; Render(); }));
                 foreach (var b in kind.Children.OfType<Windows.UI.Xaml.Controls.Primitives.ToggleButton>()) focus.Reg("kind:" + (string)b.Tag, b);
-                content.Children.Add(RequestUi.Pad(Chips.Scroller(kind)));
+                content.Children.Add(Chips.Scroller(kind));
             }
             var chart = NewHotLogic.Pick(ofService, films);
             content.Children.Add(HomeBlocks.ChartRow(chart, null));

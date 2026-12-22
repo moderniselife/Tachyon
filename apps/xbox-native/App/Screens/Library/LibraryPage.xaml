@@ -29,12 +29,13 @@
               ItemContainerStyle="{StaticResource BareGridItemStyle}" ItemTemplate="{StaticResource CardTemplate}"
               ContainerContentChanging="OnContainerContentChanging" Padding="96,0,0,120">
         <GridView.Header>
-            <StackPanel Spacing="4" Margin="0,24,96,24">
-                <TextBlock x:Name="TitleText" Text="Library" Style="{StaticResource PageTitleStyle}" Foreground="{StaticResource InkBrush}" Margin="0,0,0,12" />
-                <ContentControl x:Name="LibraryChips" HorizontalContentAlignment="Stretch" />
-                <ContentControl x:Name="FilterChips" HorizontalContentAlignment="Stretch" />
-                <ContentControl x:Name="CategoryChips" HorizontalContentAlignment="Stretch" Visibility="Collapsed" />
-                <ContentControl x:Name="SortChips" HorizontalContentAlignment="Stretch" />
+            <StackPanel Spacing="4" Margin="0,24,0,24">
+                <StackPanel Orientation="Horizontal" Spacing="24" Margin="0,0,0,12">
+                    <TextBlock x:Name="TitleText" Text="Library" Style="{StaticResource PageTitleStyle}" Foreground="{StaticResource InkBrush}" />
+                    <TextBlock x:Name="CountText" Style="{StaticResource MetaStyle}" VerticalAlignment="Bottom" Margin="0,0,0,12" />
+                </StackPanel>
+                <!-- one line: what to show, the order, the categories. Four rows of chips stood between the bar and the first poster. -->
+                <ContentControl x:Name="Tools" HorizontalContentAlignment="Stretch" />
             </StackPanel>
         </GridView.Header>
         <GridView.Footer>

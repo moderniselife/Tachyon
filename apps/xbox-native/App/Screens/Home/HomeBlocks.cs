@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Tachyon.Core;
 using Tachyon.XboxNative.Design;
 using Windows.UI.Xaml;
@@ -42,25 +43,16 @@ namespace Tachyon.XboxNative.Home
             return card;
         }
 
-        /// <summary>A card that plays when chosen, with a small (i) under it (one Down on the d-pad) that opens the show's page.</summary>
+        /// <summary>A card that plays when chosen: the controller's Menu button (or a right click) opens the show's page instead.
+        /// It was an (i) button under every card, one more stop on the way down the page.</summary>
         public static FrameworkElement WithInfo(LandscapeCard card, TitleCard c)
         {
             var target = HomeLayout.InfoTarget(c);
-            if (target == null) return card;
-            var name = HomeLayout.CardTitle(c);
-            var info = new Button
-            {
-                Style = Sty("IconButtonStyle"), Width = 56, Height = 56, MinWidth = 56, MinHeight = 56,
-                HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 4, 0, 0),
-                Content = new TIcon { Glyph = "Info", Size = 28 },
-            };
-            info.Click += (s, e) => HomeNav.OpenTitle(target);
-            Windows.UI.Xaml.Automation.AutomationProperties.SetName(info, "More about " + name);
-            var stack = new StackPanel { Orientation = Orientation.Vertical };
-            stack.Children.Add(card);
-            stack.Children.Add(info);
-            return stack;
+            if (target != null) Ui.OnMenu(card, () => HomeNav.OpenTitle(target));
+            return card;
         }
+
+        static string MenuHint => (Shell.PcInput.IsXbox ? "Press Menu (\u2630)" : "Right-click") + " on a card for all its episodes";
 
         /// <summary>A short label on a card ("84 min", "New episodes", "Request").</summary>
         public static Border Tag(string text)
@@ -99,7 +91,7 @@ namespace Tachyon.XboxNative.Home
             tag.VerticalAlignment = VerticalAlignment.Bottom;
             tag.Margin = new Thickness(12);
             face.Children.Add(tag);
-            RoundedClip.Apply(face, 28);
+            RoundedClip.Apply(face, 14);
             var hit = new Button { Style = Sty("CardButtonStyle"), Width = 224, Height = PosterHeight, Content = face, Padding = new Thickness(0) };
             hit.Click += (s, e) => HomeNav.OpenTmdb(r.MediaType, r.TmdbId);
             Windows.UI.Xaml.Automation.AutomationProperties.SetName(hit, r.Title + ", not on the server, " + (r.Requested ? "requested" : "can be requested"));
@@ -112,6 +104,52 @@ namespace Tachyon.XboxNative.Home
         // ---- rows ----
 
         public static StackPanel RowStack() => new StackPanel { Style = Sty("RowStackStyle") };
+
+        const int FirstCards = 10, MoreCards = 6;
+
+        /// <summary>
+        /// A row that builds the cards you can see and a few more, then the rest as you get near them. Home has hundreds of cards, and
+        /// building and laying out every one made each press on the D-pad slower.
+        /// </summary>
+        public static ScrollViewer LazyScroller(StackPanel stack, List<Func<UIElement>> cards)
+        {
+            var built = 0;
+            void Build(int more)
+            {
+                for (var end = Math.Min(cards.Count, built + more); built < end; built++) stack.Children.Add(cards[built]());
+            }
+            Build(FirstCards);
+            var scroller = Scroller(stack);
+            if (built == cards.Count) return scroller;
+            stack.GotFocus += (s, e) =>
+            {
+                if (built == cards.Count) return;
+                var at = e.OriginalSource as DependencyObject;
+                while (at != null && !ReferenceEquals(VisualTreeHelper.GetParent(at), stack)) at = VisualTreeHelper.GetParent(at);
+                if (at is UIElement card && stack.Children.IndexOf(card) >= built - MoreCards) Build(MoreCards);
+            };
+            scroller.ViewChanged += (s, e) =>
+            {
+                if (built < cards.Count && scroller.HorizontalOffset + scroller.ViewportWidth * 1.5 > scroller.ExtentWidth) Build(MoreCards);
+            };
+            return scroller;
+        }
+
+        /// <summary>The last card of a row that has a page of its own.</summary>
+        static Button SeeAllCard(string what, double width, double height, Action open)
+        {
+            var words = new StackPanel { Spacing = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            words.Children.Add(new TIcon { Glyph = "Chevron", Size = 44, HorizontalAlignment = HorizontalAlignment.Center });
+            words.Children.Add(new TextBlock { Text = "See all", FontSize = 26, FontWeight = Windows.UI.Text.FontWeights.SemiBold, Foreground = Res("InkBrush") });
+            var b = new Button
+            {
+                Style = Sty("CardButtonStyle"), Width = width, Height = height, VerticalAlignment = VerticalAlignment.Top,
+                Content = new Border { Background = Res("SurfaceBrush"), CornerRadius = new CornerRadius(14), Child = words },
+            };
+            b.Click += (s, e) => open();
+            Windows.UI.Xaml.Automation.AutomationProperties.SetName(b, "See all: " + what);
+            return b;
+        }
 
         public static ScrollViewer Scroller(StackPanel stack) => new ScrollViewer { Style = Sty("RowScrollerStyle"), Content = stack };
 
@@ -128,29 +166,37 @@ namespace Tachyon.XboxNative.Home
             }
             var stack = RowStack();
             var cards = new StackPanel { Orientation = Orientation.Vertical };
-            if (!string.IsNullOrWhiteSpace(about?.Subtitle))
+            var line = !string.IsNullOrWhiteSpace(about?.Subtitle) ? about.Subtitle
+                : block.Landscape && row.Items.Any(c => HomeLayout.InfoTarget(c) != null) ? MenuHint : null;
+            if (line != null)
             {
                 cards.Children.Add(new TextBlock
                 {
-                    Text = about.Subtitle, FontSize = 30, Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0x9E, 0xF2, 0xF3, 0xF5)),
-                    Margin = new Thickness(96, -12, 96, -12),
+                    Text = line, FontSize = 24, Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0x9E, 0xF2, 0xF3, 0xF5)),
+                    Margin = new Thickness(96, -6, 96, -8),
                 });
             }
+            var all = new List<Func<UIElement>>();
             for (var i = 0; i < row.Items.Count; i++)
             {
                 var c = row.Items[i];
-                if (block.Landscape) stack.Children.Add(WithInfo(Landscape(c, row.Id, i), c));
+                var slot = i;
+                if (block.Landscape) all.Add(() => WithInfo(Landscape(c, row.Id, slot), c));
                 else
                 {
-                    var poster = Poster(c, row.Id, i);
                     string tag = null;
                     about?.Tags?.TryGetValue(c.Id, out tag);
-                    stack.Children.Add(string.IsNullOrEmpty(tag) ? (FrameworkElement)poster : WithTag(poster, tag));
+                    all.Add(() => string.IsNullOrEmpty(tag) ? (FrameworkElement)Poster(c, row.Id, slot) : WithTag(Poster(c, row.Id, slot), tag));
                 }
                 if (i == block.RequestAt && about != null)
-                    foreach (var r in about.Requests) stack.Children.Add(RequestPoster(r));
+                    foreach (var r in about.Requests) all.Add(() => RequestPoster(r));
             }
-            cards.Children.Add(Scroller(stack));
+            if (!string.IsNullOrEmpty(about?.Category))
+            {
+                var category = about.Category;
+                all.Add(() => block.Landscape ? SeeAllCard(row.Title, 360, 202.5, () => HomeNav.OpenCategory(category)) : SeeAllCard(row.Title, 224, PosterHeight, () => HomeNav.OpenCategory(category)));
+            }
+            cards.Children.Add(LazyScroller(stack, all));
             section.Content = cards;
             return section;
         }
@@ -165,6 +211,12 @@ namespace Tachyon.XboxNative.Home
             var stack = RowStack();
             stack.Spacing = 8;
             foreach (var item in chart.Items) stack.Children.Add(ChartCard(item));
+            if (seeAll != null)
+            {
+                var last = SeeAllCard(chart.Name, 220, 330, seeAll);
+                last.Margin = new Thickness(24, 0, 0, 0);
+                stack.Children.Add(last);
+            }
             section.Content = Scroller(stack);
             return section;
         }
@@ -213,7 +265,7 @@ namespace Tachyon.XboxNative.Home
             {
                 Text = n.ToString(System.Globalization.CultureInfo.InvariantCulture), FontSize = size, FontWeight = Windows.UI.Text.FontWeights.ExtraBold,
                 CharacterSpacing = -60, Foreground = brush, LineHeight = size, LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
-                Margin = new Thickness(dx > 0 ? dx : 0, dy > 0 ? dy : 0, dx < 0 ? -dx : 0, dy < 0 ? -dy : 0),
+                RenderTransform = new TranslateTransform { X = dx, Y = dy },
                 IsTextScaleFactorEnabled = false,
             };
             var grey = new SolidColorBrush(Windows.UI.Color.FromArgb(0xB0, 0xA0, 0xA4, 0xB0));
@@ -260,7 +312,7 @@ namespace Tachyon.XboxNative.Home
                 HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom,
                 Margin = new Thickness(24, 0, 120, 20), TextWrapping = TextWrapping.WrapWholeWords, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis,
             });
-            RoundedClip.Apply(face, 24);
+            RoundedClip.Apply(face, 14);
             var hit = new Button { Style = Sty("CardButtonStyle"), Width = 440, Height = 192, Padding = new Thickness(0), Content = face };
             hit.Click += (s, e) => HomeNav.OpenCategory(t.Category);
             Windows.UI.Xaml.Automation.AutomationProperties.SetName(hit, t.Name);
@@ -271,8 +323,9 @@ namespace Tachyon.XboxNative.Home
         public static FrameworkElement BandView(Band band)
         {
             var root = new Grid();
+            CalmScrollView.SetWhole(root, true);
             if (!string.IsNullOrEmpty(band.Backdrop))
-                root.Children.Add(new ArtBox { ImageUrl = HomeNav.Url(band.Backdrop, 1280), Opacity = 0.45, Title = "", IsHitTestVisible = false });
+                root.Children.Add(new ArtBox { ImageUrl = HomeNav.Url(band.Backdrop, 1920), DecodeWidth = 1920, Opacity = 0.45, Title = "", IsHitTestVisible = false });
             var fade = new LinearGradientBrush { StartPoint = new Windows.Foundation.Point(0, 0), EndPoint = new Windows.Foundation.Point(0, 1) };
             var ground = Windows.UI.Color.FromArgb(255, 0x0B, 0x0C, 0x10);
             fade.GradientStops.Add(new GradientStop { Color = ground, Offset = 0 });
@@ -306,7 +359,7 @@ namespace Tachyon.XboxNative.Home
             var art = new ArtBox { ImageUrl = HomeNav.Thumb(c.Art), Bg = c.Art?.Bg, Title = c.Title, TitleSize = 28, DecodeWidth = 640 };
             var face = new Grid();
             face.Children.Add(art);
-            RoundedClip.Apply(face, 28);
+            RoundedClip.Apply(face, 14);
             var hit = new Button { Style = Sty("CardButtonStyle"), Width = 480, Height = 270, Padding = new Thickness(0), Content = face };
             hit.Click += (s, e) => HomeNav.Open(c);
             var stack = new StackPanel { Spacing = 8, Width = 480 };

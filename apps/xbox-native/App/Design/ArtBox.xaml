@@ -8,7 +8,7 @@
         <Border x:Name="Backdrop" />
         <Image x:Name="Picture" Stretch="UniformToFill" Opacity="0" ImageOpened="OnImageOpened" ImageFailed="OnImageFailed">
             <Image.OpacityTransition>
-                <ScalarTransition Duration="0:0:0.24" />
+                <ScalarTransition Duration="0:0:0.12" />
             </Image.OpacityTransition>
         </Image>
         <Grid x:Name="Scrim" Visibility="Collapsed">

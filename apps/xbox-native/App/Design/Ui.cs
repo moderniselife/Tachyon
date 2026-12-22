@@ -33,6 +33,9 @@ namespace Tachyon.XboxNative.Design
         public static CubicBezierEasingFunction Ease(Compositor c) =>
             c.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.8f), new Vector2(0.2f, 1f));
 
+        /// <summary>The controller's Menu button, a right click or Shift+F10 on an element (or anything in it).</summary>
+        public static void OnMenu(UIElement el, Action open) => el.ContextRequested += (s, e) => { e.Handled = true; open(); };
+
         /// <summary>Fades an element's composition opacity (160 ms, the design's ease-out).</summary>
         public static void Fade(UIElement el, float to, int ms = 160)
         {

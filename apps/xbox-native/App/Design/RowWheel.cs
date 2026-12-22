@@ -12,6 +12,8 @@ namespace Tachyon.XboxNative.Design
     /// The mouse wheel on a row that scrolls sideways (RowScrollerStyle switches it on). Hold Shift while turning the wheel, or tilt it, and the
     /// row moves; the plain wheel still scrolls the page the row is on. A controller is not affected: this only reacts to a mouse.
     /// The rule is PcInputLogic.RowWheelDelta in Core (tested).
+    /// It also makes the row jump to a focused card that is off its edge at once, with room for the next one to show, instead of the
+    /// system's slow glide (see CalmScrollView).
     /// </summary>
     public static class RowWheel
     {
@@ -24,7 +26,20 @@ namespace Tachyon.XboxNative.Design
         {
             if (!(d is ScrollViewer sv)) return;
             sv.PointerWheelChanged -= OnWheel;
-            if ((bool)e.NewValue) sv.PointerWheelChanged += OnWheel;
+            sv.BringIntoViewRequested -= OnBringIntoView;
+            if (!(bool)e.NewValue) return;
+            sv.PointerWheelChanged += OnWheel;
+            sv.BringIntoViewRequested += OnBringIntoView;
+        }
+
+        const double Peek = 96;
+
+        static void OnBringIntoView(UIElement sender, BringIntoViewRequestedEventArgs e)
+        {
+            if (ReferenceEquals(e.TargetElement, sender)) return;
+            e.AnimationDesired = false;
+            var r = e.TargetRect;
+            e.TargetRect = new Windows.Foundation.Rect(r.X - Peek, r.Y, r.Width + Peek * 2, r.Height);
         }
 
         static void OnWheel(object sender, PointerRoutedEventArgs e)

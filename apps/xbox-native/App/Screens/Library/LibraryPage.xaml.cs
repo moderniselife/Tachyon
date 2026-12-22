@@ -14,7 +14,7 @@ using Windows.UI.Xaml.Navigation;
 namespace Tachyon.XboxNative.LibraryScreens
 {
     /// <summary>
-    /// One library as a grid of posters with filter and sort chips, loading more as the end comes into view
+    /// One library as a grid of posters with one line of tools (Show, Sort, Categories), loading more as the end comes into view
     /// (LibraryScreen in Android's LibraryScreens.kt, LibraryView.swift). The parameter is the library id.
     /// The page is kept when a title is opened from it, so Back returns to the same place in the grid.
     /// </summary>
@@ -22,13 +22,9 @@ namespace Tachyon.XboxNative.LibraryScreens
     {
         readonly ObservableCollection<CardItem> cards = new ObservableCollection<CardItem>();
         LibraryVm vm;
-        readonly StackPanel libraryRow = new StackPanel();
-        readonly StackPanel filterRow = new StackPanel();
-        readonly StackPanel sortRow = new StackPanel();
-        readonly StackPanel categoryRow = new StackPanel();
-        string pillsFor;
+        readonly StackPanel tools = new StackPanel();
+        string toolsFor;
         int hiddenSeen;
-        string builtFor;
         bool focusedOnce;
 
         public LibraryPage()
@@ -36,10 +32,7 @@ namespace Tachyon.XboxNative.LibraryScreens
             InitializeComponent();
             NavigationCacheMode = NavigationCacheMode.Enabled;
             Cards.ItemsSource = cards;
-            LibraryChips.Content = Chips.Scroller(libraryRow);
-            FilterChips.Content = Chips.Scroller(filterRow);
-            SortChips.Content = Chips.Scroller(sortRow);
-            CategoryChips.Content = Chips.Scroller(categoryRow);
+            Tools.Content = Chips.Scroller(tools, 96, 96);
             Problem.Retry += (s, e) => _ = vm?.LoadMoreAsync();
         }
 
@@ -52,8 +45,7 @@ namespace Tachyon.XboxNative.LibraryScreens
             Detach();
             cards.Clear();
             focusedOnce = false;
-            builtFor = null;
-            pillsFor = null;
+            toolsFor = null;
             vm = new LibraryVm(AppSession.Api, id);
             vm.Items.CollectionChanged += OnItems;
             vm.PropertyChanged += OnVm;
@@ -97,7 +89,8 @@ namespace Tachyon.XboxNative.LibraryScreens
         {
             if (vm == null) return;
             TitleText.Text = string.IsNullOrWhiteSpace(vm.Name) ? "Library" : vm.Name;
-            BuildChips();
+            CountText.Text = vm.Switcher.FirstOrDefault(l => l.Id == vm.LibraryId)?.CountLabel ?? "";
+            BuildTools();
             Busy.Visibility = vm.Loading ? Visibility.Visible : Visibility.Collapsed;
             if (vm.Error != null)
             {
@@ -108,67 +101,57 @@ namespace Tachyon.XboxNative.LibraryScreens
             Empty.Visibility = vm.IsEmpty ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        void BuildChips()
+        /// <summary>Show, Sort and Categories, each opening a short list, then the picked categories as chips that take themselves off.</summary>
+        void BuildTools()
         {
-            // rebuilt only when what they list changes, so focus stays on the chip that was just chosen
-            var signature = vm.Kind + "|" + string.Join(",", vm.Switcher.Select(l => l.Id));
-            if (signature != builtFor)
-            {
-                builtFor = signature;
-                libraryRow.Children.Clear();
-                if (vm.Switcher.Count > 1)
-                    foreach (var l in vm.Switcher)
-                        libraryRow.Children.Add(Chips.Make(l.Id, l.Name + (string.IsNullOrWhiteSpace(l.CountLabel) ? "" : "  " + l.CountLabel), l.Id == vm.LibraryId, OnLibraryChip));
-                LibraryChips.Visibility = vm.Switcher.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-                filterRow.Children.Clear();
-                foreach (var f in vm.Filters) filterRow.Children.Add(Chips.Make(f.Key, f.Value, f.Key == vm.Filter, OnFilterChip));
-                sortRow.Children.Clear();
-                sortRow.Children.Add(new TextBlock { Text = "Sort", VerticalAlignment = VerticalAlignment.Center, FontSize = 24, Foreground = (Windows.UI.Xaml.Media.Brush)Application.Current.Resources["Ink2Brush"] });
-                foreach (var s in vm.Sorts) sortRow.Children.Add(Chips.Make(s.Key, s.Value, s.Key == vm.Sort, OnSortChip));
-            }
-            BuildCategoryChips();
-            Chips.Select(filterRow, vm.Filter);
-            foreach (var b in sortRow.Children.OfType<Windows.UI.Xaml.Controls.Primitives.ToggleButton>()) b.IsChecked = (string)b.Tag == vm.Sort;
+            var signature = vm.Filter + "|" + vm.Sort + "|" + string.Join(",", vm.Categories.Select(id => id + "=" + vm.NameOf(id)));
+            if (signature == toolsFor) return;
+            toolsFor = signature;
+            var on = tools.Children.OfType<Control>().FirstOrDefault(c => c.FocusState != FocusState.Unfocused)?.Tag as string;
+            tools.Children.Clear();
+            tools.Children.Add(Tool("show", "Show: " + vm.Filters.FirstOrDefault(f => f.Key == vm.Filter).Value, PickFilter));
+            tools.Children.Add(Tool("sort", "Sort: " + vm.Sorts.FirstOrDefault(s => s.Key == vm.Sort).Value, PickSort));
+            tools.Children.Add(Tool("categories", "Categories", OpenCategories));
+            foreach (var id in vm.Categories) tools.Children.Add(Chips.Make(id, vm.NameOf(id) + "  ✕", true, OnCategoryChip));
+            if (vm.Categories.Count > 1) tools.Children.Add(Tool("clear", "Clear", () => _ = vm.ClearCategories(), false));
+            if (on == null) return;
+            // keep the cursor where it was (a category that was just taken off leaves it on Categories)
+            var row = tools.Children.OfType<Control>().ToList();
+            var again = row.FirstOrDefault(c => (string)c.Tag == on) ?? row[2];
+            tools.UpdateLayout();
+            again.Focus(FocusState.Programmatic);
         }
 
-        // Categories: a button that opens the same sheet as Home's, and what is picked as chips that take it off.
-        void BuildCategoryChips()
+        static Button Tool(string key, string label, Action open, bool arrow = true)
         {
-            var signature = string.Join(",", vm.Categories.Select(id => id + "=" + vm.NameOf(id)));
-            if (signature != pillsFor)
-            {
-                pillsFor = signature;
-                categoryRow.Children.Clear();
-                categoryRow.Children.Add(Chips.Make("", vm.Categories.Count == 0 ? "Categories ▾" : "Categories (" + vm.Categories.Count + ") ▾", false, OnOpenCategories));
-                foreach (var id in vm.Categories) categoryRow.Children.Add(Chips.Make(id, vm.NameOf(id) + "  ✕", true, OnCategoryChip));
-                if (vm.Categories.Count > 1) categoryRow.Children.Add(Chips.Make("", "Clear", false, OnClearCategories));
-            }
-            foreach (var b in categoryRow.Children.OfType<Windows.UI.Xaml.Controls.Primitives.ToggleButton>())
-                b.IsChecked = !string.IsNullOrEmpty((string)b.Tag);
-            CategoryChips.Visibility = true ? Visibility.Visible : Visibility.Collapsed;
+            var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            content.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
+            if (arrow) content.Children.Add(new TIcon { Glyph = "Down", Size = 24, VerticalAlignment = VerticalAlignment.Center });
+            var b = new Button { Style = (Style)Application.Current.Resources["TButtonStyle"], Content = content, Tag = key, Padding = new Thickness(32, 0, 32, 0) };
+            Windows.UI.Xaml.Automation.AutomationProperties.SetName(b, label);
+            b.Click += (s, e) => open();
+            return b;
         }
 
-        async void OnOpenCategories(object sender, RoutedEventArgs e)
+        async void PickFilter()
         {
-            ((Windows.UI.Xaml.Controls.Primitives.ToggleButton)sender).IsChecked = false;
+            var key = await Titles.TitleDialogs.PickAsync("Show", vm.Filters, vm.Filter);
+            if (key != null) await vm.ApplyFilter(key);
+        }
+
+        async void PickSort()
+        {
+            var key = await Titles.TitleDialogs.PickAsync("Sort", vm.Sorts, vm.Sort);
+            if (key != null) await vm.ApplySort(key);
+        }
+
+        async void OpenCategories()
+        {
             await Home.CategorySheet.ShowAsync(_ => { }, vm.Kind == "movies" ? "movies" : "shows", id => vm.Categories.Contains(id), id => _ = vm.ToggleCategory(id));
             await vm.ResolveNamesAsync();
         }
 
         void OnCategoryChip(object sender, RoutedEventArgs e) => _ = vm.ToggleCategory((string)((FrameworkElement)sender).Tag);
-
-        void OnClearCategories(object sender, RoutedEventArgs e) => _ = vm.ClearCategories();
-
-        void OnLibraryChip(object sender, RoutedEventArgs e)
-        {
-            var id = (string)((FrameworkElement)sender).Tag;
-            if (id == vm.LibraryId) { Chips.Select(libraryRow, id); return; }
-            ShellPage.Current.GoTop(RouteTable.Library, id);
-        }
-
-        void OnFilterChip(object sender, RoutedEventArgs e) => _ = vm.ApplyFilter((string)((FrameworkElement)sender).Tag);
-
-        void OnSortChip(object sender, RoutedEventArgs e) => _ = vm.ApplySort((string)((FrameworkElement)sender).Tag);
 
         void OnCardClick(object sender, RoutedEventArgs e)
         {

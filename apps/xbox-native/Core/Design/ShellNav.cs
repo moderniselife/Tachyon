@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 
 namespace Tachyon.Core.Design
 {
@@ -54,6 +55,31 @@ namespace Tachyon.Core.Design
         public bool RequestsEnabled { get; set; }
         public bool YouTubeEnabled { get; set; }
 
+        /// <summary>Asks the server (FeaturesVm in Vms2.kt). Each part stands alone: one that fails is left out, or stays as it was in <paramref name="before"/>.</summary>
+        public static async Task<ShellFeatures> LoadAsync(ApiClient api, ShellFeatures before = null)
+        {
+            before = before ?? new ShellFeatures();
+            async Task<T> Or<T>(Func<Task<T>> ask, T fallback)
+            {
+                try { return await ask().ConfigureAwait(false); }
+                catch (Exception) { return fallback; }
+            }
+            var libraries = Or(async () => (await api.LibrariesAsync().ConfigureAwait(false))
+                .Select(l => new ShellLibrary { Id = l.Id, Name = l.Name, Kind = l.Kind }).ToList(), before.Libraries);
+            var live = Or(async () => (await api.LiveStatusAsync().ConfigureAwait(false)).Enabled, before.LiveEnabled);
+            var requests = Or(async () => (await api.TitleRequestsStatusAsync().ConfigureAwait(false)).Enabled, before.RequestsEnabled);
+            var youtube = Or(async () => (await api.YouTubeStatusAsync().ConfigureAwait(false)).Visible, before.YouTubeEnabled);
+            return new ShellFeatures
+            {
+                Libraries = await libraries.ConfigureAwait(false), LiveEnabled = await live.ConfigureAwait(false),
+                RequestsEnabled = await requests.ConfigureAwait(false), YouTubeEnabled = await youtube.ConfigureAwait(false),
+            };
+        }
+
+        /// <summary>The same places: nothing in the bar or Browse has to change.</summary>
+        public bool Same(ShellFeatures o) => o != null && LiveEnabled == o.LiveEnabled && RequestsEnabled == o.RequestsEnabled && YouTubeEnabled == o.YouTubeEnabled
+            && Libraries.Select(l => l.Id + "|" + l.Name + "|" + l.Kind).SequenceEqual(o.Libraries.Select(l => l.Id + "|" + l.Name + "|" + l.Kind));
+
         public IEnumerable<ShellLibrary> Video => Libraries.Where(l => Array.IndexOf(VideoKinds, l.Kind) >= 0);
         public IEnumerable<ShellLibrary> Music => Libraries.Where(l => l.Kind == "music");
         public IEnumerable<ShellLibrary> Photos => Libraries.Where(l => l.Kind == "photos");
@@ -92,9 +118,6 @@ namespace Tachyon.Core.Design
     /// <summary>The TV and PC top bar and the Browse page (tvItems and MoreScreen in Root.kt).</summary>
     public static class ShellNav
     {
-        /// <summary>The video libraries the bar names itself; the rest are under Browse.</summary>
-        public const int PinnedLibraries = 2;
-
         /// <summary>Search, Home, Shows, Movies, Live TV, New &amp; Hot, My List, Browse.</summary>
         public static List<NavItem> TopBar(ShellFeatures f)
         {
@@ -130,18 +153,23 @@ namespace Tachyon.Core.Design
         {
             f = f ?? new ShellFeatures();
             var rows = new List<BrowseRow>();
+            // the bar has the first library of each; everything else is here (a second films library too)
+            var shows = f.Video.FirstOrDefault(l => l.Kind == "shows");
+            var movies = f.Video.FirstOrDefault(l => l.Kind == "movies");
             void Add(string label, string route, string arg = null) => rows.Add(new BrowseRow { Label = label, Target = new NavTarget(route, arg) });
             Add("Join a watch party", NavRoutes.JoinParty);
-            foreach (var l in f.Video.Skip(PinnedLibraries)) Add(l.Name, NavRoutes.Library, l.Id);
+            foreach (var l in f.Video.Where(l => l != shows && l != movies)) Add(l.Name, NavRoutes.Library, l.Id);
             foreach (var l in f.Music) Add(l.Name, NavRoutes.Music, l.Id);
             Add("Watchlist", NavRoutes.Watchlist);
             Add("Collections", NavRoutes.Collections);
             Add("Playlists", NavRoutes.Playlists);
+            if (f.YouTubeEnabled) Add("YouTube", NavRoutes.YouTube);
             if (f.LiveEnabled) Add("Recordings", NavRoutes.Recordings);
             foreach (var l in f.Photos) Add(l.Name, NavRoutes.Photos, l.Id);
             foreach (var l in f.Books) Add(l.Name, NavRoutes.Books, l.Id);
             if (f.RequestsEnabled) Add("Requests", NavRoutes.Requests);
             Add("Downloads", NavRoutes.Downloads);
+            Add("Settings", NavRoutes.Settings);
             return rows;
         }
 

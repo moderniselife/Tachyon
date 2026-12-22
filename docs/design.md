@@ -136,7 +136,8 @@ capsule: Search icon, Home, Shows, Movies, Live TV, New & Hot, My List, Browse â
 is a white pill with ground text; the rest are ink-2 text. On the web it sticks to the top.
 
 **TV focus.** A 3 px white outline 5 px outside the focused card or button, plus a soft shadow; the
-card scales to 1.04. Never a coloured ring.
+card scales to 1.04. Never a coloured ring. Xbox shows the outline at once and nothing scales, fades or glides (pages and rows
+jump too): with animation on every press the console app felt laggy.
 
 **Progress.** 3 px (phone) / 4 px (TV) bar: accent on a 16 % white track.
 

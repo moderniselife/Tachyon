@@ -10,7 +10,7 @@ namespace Tachyon.XboxNative.Shell
     /// <summary>
     /// Everything that is not in the top bar (MoreScreen, TV branch, in Root.kt): a watch party,
     /// other libraries, music, Watchlist, Collections, Playlists, Recordings, Photos, Books, Requests,
-    /// Downloads. Which rows show follows what the server offers (ShellPage.Features).
+    /// YouTube, Downloads, Settings. Which rows show follows what the server offers (ShellPage.Features).
     /// </summary>
     public sealed partial class BrowsePage : Page
     {
@@ -24,10 +24,20 @@ namespace Tachyon.XboxNative.Shell
         {
             Rows.Children.Clear();
             foreach (var row in ShellNav.Browse(ShellPage.Current?.Features))
-                Rows.Children.Add(Tile(row.Label, () => Open(row.Target)));
+                Add(Tile(row.Label, () => Open(row.Target)));
 #if DEBUG
-            Rows.Children.Add(Tile("Design gallery (debug)", () => ShellPage.Current.Go(RouteTable.Gallery)));
+            Add(Tile("Design gallery (debug)", () => ShellPage.Current.Go(RouteTable.Gallery)));
 #endif
+        }
+
+        /// <summary>Three to a line: everything on one screen, a press or two away.</summary>
+        void Add(Button tile)
+        {
+            var n = Rows.Children.Count;
+            if (n % 3 == 0) Rows.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetRow(tile, n / 3);
+            Grid.SetColumn(tile, n % 3);
+            Rows.Children.Add(tile);
         }
 
         static Button Tile(string label, Action open)

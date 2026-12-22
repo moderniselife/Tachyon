@@ -22,7 +22,7 @@ let config = {
   perAccount: false,
   movieQuota: { limit: 0, days: 0 },
   seriesQuota: { limit: 0, days: 0 },
-  quality: { resolution: 1080, maxMovieGb: 30, maxEpisodeGb: 6, exclude: [] as string[] },
+  quality: { resolution: 1080, maxMovieGb: 30, maxEpisodeGb: 6, minSeeders: 3, exclude: [] as string[] },
   trackers: [] as unknown[],
 };
 type Req = Record<string, unknown> & { id: string; status: string; detail: string | null };

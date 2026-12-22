@@ -28,12 +28,13 @@ const KEY: &str = "notifications";
 
 /// Every event kind, its label, and who it goes to (`you` = the person it is about, `admin` =
 /// the people who manage requests or issues).
-pub const KINDS: [(&str, &str, &str); 10] = [
+pub const KINDS: [(&str, &str, &str); 11] = [
     ("request_pending", "A request needs approval", "admin"),
     ("request_approved", "Your request was approved", "you"),
     ("request_declined", "Your request was declined", "you"),
     ("request_available", "Your request is available", "you"),
     ("request_failed", "A request failed", "you"),
+    ("search_failing", "Requests can't be found", "admin"),
     ("list_available", "Something on your list arrived", "you"),
     ("issue_created", "A problem was reported", "admin"),
     ("issue_comment", "Someone commented on an issue", "you"),

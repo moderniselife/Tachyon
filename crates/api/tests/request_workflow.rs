@@ -47,6 +47,16 @@ async fn mock_tv(Path(id): Path<i64>, Query(q): Query<HashMap<String, String>>) 
     .into_response()
 }
 
+/// Two episodes out, and one that isn't yet.
+async fn mock_season(Path((_, n)): Path<(i64, i32)>) -> Response {
+    Json(json!({"season_number": n, "episodes": [
+        {"id": 1, "episode_number": 1, "season_number": n, "name": "A", "air_date": "2000-01-01"},
+        {"id": 2, "episode_number": 2, "season_number": n, "name": "B", "air_date": "2000-01-08"},
+        {"id": 3, "episode_number": 3, "season_number": n, "name": "C", "air_date": "2999-01-01"},
+    ]}))
+    .into_response()
+}
+
 async fn serve(app: Router) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -109,6 +119,7 @@ struct T {
     admin: sqlx::PgPool,
     name: String,
     token: String,
+    enricher: Enricher,
     _art_dir: tempfile::TempDir,
 }
 
@@ -154,7 +165,8 @@ impl T {
         let base = serve(
             Router::new()
                 .route("/3/movie/:id", get(mock_movie))
-                .route("/3/tv/:id", get(mock_tv)),
+                .route("/3/tv/:id", get(mock_tv))
+                .route("/3/tv/:id/season/:n", get(mock_season)),
         )
         .await;
         let tmdb = TmdbClient::new(
@@ -163,7 +175,8 @@ impl T {
             Some(&format!("{base}/t/p")),
         )
         .unwrap();
-        let e = Enricher::new(cat.pool().clone(), tmdb, art.clone());
+        let e = Enricher::new(cat.pool().clone(), tmdb.clone(), art.clone());
+        let enricher = Enricher::new(cat.pool().clone(), tmdb, art.clone());
         let state = ApiState::new(
             cat.clone(),
             Tokens::new(b"test-key".to_vec(), 3600),
@@ -177,6 +190,7 @@ impl T {
             admin,
             name,
             token: String::new(),
+            enricher,
             _art_dir: art_dir,
         };
         let (_, v) = t
@@ -1546,5 +1560,97 @@ async fn music_and_book_requests_reach_discord_per_step() {
     assert!(!h
         .iter()
         .any(|x| x.2.to_string().contains("http://") && x.2.to_string().contains("discord\"")));
+    t.finish().await;
+}
+
+/// A season whose only pack has one seeder is put together from its episodes; when those don't
+/// cover it, the pack is sent after all. A download client's refusal reaches the person.
+#[tokio::test]
+async fn a_season_is_built_from_episodes_when_nobody_seeds_the_pack() {
+    let t = t!();
+    let titles: Arc<Mutex<Vec<(&str, u32)>>> = Arc::new(Mutex::new(vec![
+        ("Show 77 S01 1080p WEB x264-PACK", 1),
+        ("Show 77 S01E01 1080p WEB h264-ETHEL", 28),
+        ("Show 77 S01E02 1080p WEB h264-ETHEL", 26),
+        ("Show 77 S01E02 1080p WEB h264-FEW", 1),
+    ]));
+    let sent: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (list, log) = (titles.clone(), sent.clone());
+    let url = serve(
+        Router::new()
+            .route(
+                "/api/search",
+                get(move || async move {
+                    let rs: Vec<Value> = list.lock().unwrap().iter().enumerate().map(|(i, (n, s))| {
+                        json!({"title": n, "size": 700_000_000u64, "seeders": s, "magnetUrl": format!("magnet:?xt=urn:btih:{i}")})
+                    }).collect();
+                    Json(json!({"ok": true, "results": rs}))
+                }),
+            )
+            .route(
+                "/api/add",
+                axum::routing::post(move |Json(b): Json<Value>| async move {
+                    let name = b["name"].as_str().unwrap().to_owned();
+                    if name.ends_with("NO") {
+                        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"ok": false, "error": "The debrid service said no"})));
+                    }
+                    log.lock().unwrap().push(name);
+                    (StatusCode::OK, Json(json!({"ok": true})))
+                }),
+            ),
+    )
+    .await;
+    let at = json!({"kind": "schrodrive", "url": url});
+    t.native(json!({"indexer": at, "client": at})).await;
+    let ask = |id: i64| {
+        let t = &t;
+        async move {
+            let r = t
+                .ok_as(
+                    &t.token,
+                    "POST",
+                    "/requests",
+                    Some(json!({"mediaType": "tv", "tmdbId": id, "seasons": [1]})),
+                )
+                .await;
+            tachyon_api::requests::tick(t.cat.pool(), Some(&t.enricher))
+                .await
+                .unwrap();
+            r["id"].as_str().unwrap().to_owned()
+        }
+    };
+    ask(77).await;
+    assert_eq!(
+        *sent.lock().unwrap(),
+        [
+            "Show 77 S01E01 1080p WEB h264-ETHEL",
+            "Show 77 S01E02 1080p WEB h264-ETHEL"
+        ]
+    );
+
+    sent.lock().unwrap().clear();
+    *titles.lock().unwrap() = vec![("Show 78 S01 1080p PACK", 1), ("Show 78 S01E01 1080p", 28)];
+    ask(78).await;
+    assert_eq!(*sent.lock().unwrap(), ["Show 78 S01 1080p PACK"]);
+
+    *titles.lock().unwrap() = vec![("Show 79 S01 1080p NO", 50)];
+    let id = ask(79).await;
+    let (st, v) = t
+        .call(
+            "POST",
+            &format!("/requests/{id}/release"),
+            Some(json!({"part": "S01", "title": "Show 79 S01 1080p NO"})),
+        )
+        .await;
+    // Not a 502, which a proxy would replace with a page of its own
+    assert_eq!(st, StatusCode::FAILED_DEPENDENCY, "{v}");
+    assert!(v["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("The debrid service said no"));
+    let h = t
+        .ok_as(&t.token, "GET", "/admin/requests/health", None)
+        .await;
+    assert!(h["state"].is_string(), "{h}");
     t.finish().await;
 }

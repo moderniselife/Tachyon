@@ -27,6 +27,20 @@ Open **Requests**, type in **Find a film or series to request**, and choose **Re
 
 The page also lists **Your requests** with their status, and **Remove** cancels one. If your quota applies it says how much is left, for example "2 of 5 movie requests left this week".
 
+## Where Tachyon looks
+
+With SchroDrive as the indexer, one search covers everything SchroDrive can reach:
+
+- **Its own indexers**, added on SchroDrive's **Indexers** page. These replace Prowlarr and Jackett.
+- **Prowlarr or Jackett**, if you still have one set up there.
+- **Torrentio** and SchroDrive's other scrapers, when they are switched on there. They look a title up by its IMDb number, so they keep working when the indexers don't. Set `TORRENTIO_ENABLED=true` in SchroDrive.
+
+If the indexers find nothing at all for several different titles, or stop answering, a message on the dashboard and on **Admin, Requests** says so and names what is failing. A request that fails for that reason says it too.
+
+## Whole seasons
+
+Tachyon looks for a season pack first. If no pack has at least **Fewest seeders** (3 unless you change it on **Admin, Requests**), it puts the season together from its single episodes instead. A pack with fewer seeders is only used when the episodes don't cover everything that has aired.
+
 ## Private trackers
 
 Tachyon can search your private torrent trackers as well as the indexer. It needs SchroDrive 0.16 or newer as the download client, with `LOCAL_TORRENTS_ENABLED=true`; qBittorrent works too.
@@ -79,6 +93,7 @@ Everyone gets the bell in the web app. It lists what has happened and shows how 
 | A request needs approval | People who manage requests |
 | Your request was approved, declined or is available | The requester |
 | A request failed | The requester |
+| Requests can't be found, because the indexers are failing | People who manage requests |
 | A problem was reported | People who manage issues |
 | Someone commented on an issue | The reporter and the people who manage issues |
 | An issue was resolved or reopened | The reporter and the people who manage issues |

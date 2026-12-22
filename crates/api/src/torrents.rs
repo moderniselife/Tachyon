@@ -57,16 +57,17 @@ async fn ask(base: &str, m: Method, path: &str, body: Option<Value>) -> Result<V
     let mut req = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
         .build()
-        .map_err(|_| ApiError::bad_gateway("Can't reach SchroDrive"))?
+        .map_err(|_| ApiError::outside("Can't reach SchroDrive"))?
         .request(m, format!("{base}/api/local-torrents{path}"));
     if let Some(b) = body {
         req = req
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(b.to_string());
     }
-    let res = req.send().await.map_err(|e| {
-        ApiError::bad_gateway(&format!("Can't reach SchroDrive: {}", e.without_url()))
-    })?;
+    let res = req
+        .send()
+        .await
+        .map_err(|e| ApiError::outside(&format!("Can't reach SchroDrive: {}", e.without_url())))?;
     let st = res.status();
     let v: Value =
         serde_json::from_slice(&res.bytes().await.unwrap_or_default()).unwrap_or_default();
@@ -76,12 +77,12 @@ async fn ask(base: &str, m: Method, path: &str, body: Option<Value>) -> Result<V
     let why = v["error"].as_str();
     Err(match (st.as_u16(), why) {
         (404, None) => {
-            ApiError::bad_gateway("This needs SchroDrive 0.16 or newer. Update SchroDrive first")
+            ApiError::outside("This needs SchroDrive 0.16 or newer. Update SchroDrive first")
         }
         (404, Some(w)) => ApiError::not_found(w),
         (400..=499, Some(w)) => ApiError::bad_request(w),
-        (_, Some(w)) => ApiError::bad_gateway(&format!("SchroDrive: {w}")),
-        _ => ApiError::bad_gateway(&format!("SchroDrive answered {st}")),
+        (_, Some(w)) => ApiError::outside(&format!("SchroDrive: {w}")),
+        _ => ApiError::outside(&format!("SchroDrive answered {st}")),
     })
 }
 

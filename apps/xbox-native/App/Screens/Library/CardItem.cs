@@ -81,15 +81,21 @@ namespace Tachyon.XboxNative.LibraryScreens
             foreach (var b in row.Children.OfType<ToggleButton>()) b.IsChecked = (string)b.Tag == key;
         }
 
-        /// <summary>A row of chips that scrolls sideways when there are more than fit.</summary>
-        public static ScrollViewer Scroller(StackPanel row)
+        /// <summary>
+        /// A row of chips that scrolls sideways when there are more than fit. It runs to the screen's edges with the first chip on the
+        /// gutter, and has room above and below, so a chip's focus outline is never cut. In a place that already has the gutter, give
+        /// <paramref name="outset"/> so the row reaches past it.
+        /// </summary>
+        public static ScrollViewer Scroller(StackPanel row, double pad = 96, double outset = 0)
         {
             row.Orientation = Orientation.Horizontal;
             row.Spacing = 16;
+            row.Padding = new Thickness(pad, 12, pad, 12);
             return new ScrollViewer
             {
                 Style = (Style)Application.Current.Resources["RowScrollerStyle"],
                 Content = row,
+                Margin = new Thickness(-outset, -12, -outset, -12),
             };
         }
 

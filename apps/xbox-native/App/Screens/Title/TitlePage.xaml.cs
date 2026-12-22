@@ -214,11 +214,6 @@ namespace Tachyon.XboxNative.Titles
             row.Children.Add(focus.Track(Parts.IconToggle(onList ? "Check" : "Plus", onList ? "Remove from watchlist" : "Add to watchlist", onList, (s, e) => { var _ = actions.ToggleWatchlistAsync(); }, "list")));
             var loved = actions.Favorite == true;
             row.Children.Add(focus.Track(Parts.IconToggle(loved ? "HeartFilled" : "Heart", loved ? "Loved. Remove the heart" : "Love this", loved, (s, e) => { var _ = actions.ToggleFavoriteAsync(); }, "love")));
-            if (movieLike || d.Kind == "show")
-            {
-                var no = actions.Disliked == true;
-                row.Children.Add(focus.Track(Parts.IconToggle(no ? "ThumbDownFilled" : "ThumbDown", no ? "Not for you. Tachyon won't suggest it. Undo" : "Not for me", no, (s, e) => { var _ = actions.ToggleDislikeAsync(); }, "dislike")));
-            }
             // keep it on this device (a film; each episode has its own pill): the Download area owns the button
             if (movieLike)
             {
@@ -269,7 +264,7 @@ namespace Tachyon.XboxNative.Titles
 
         FrameworkElement EpisodeRow(TitleCard ep)
         {
-            var thumb = new Grid { Width = 224, Height = 126 };
+            var thumb = new Grid { Width = 256, Height = 144 };
             thumb.Children.Add(new ArtBox
             {
                 ImageUrl = Parts.Library(ep.Art.Thumb ?? ep.Art.Backdrop ?? ep.Art.Poster, 640), Bg = ep.Art.Bg, Title = ep.Code ?? ep.Title, TitleSize = 28, DecodeWidth = 640,
@@ -280,9 +275,10 @@ namespace Tachyon.XboxNative.Titles
 
             var words = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
             words.Children.Add(Parts.Text(TitleLogic.EpisodeHeading(ep), 26, Parts.Ink, FontWeights.SemiBold, 34, 1));
-            var sub = TitleLogic.EpisodeSubline(ep);
+            vm.Ratings.TryGetValue(ep.Id, out var rating);
+            var sub = TitleLogic.EpisodeState(ep, vm.Loved.Contains(ep.Id), TitleLogic.StarsOf(vm.Ratings.ContainsKey(ep.Id) ? rating : (int?)null));
             if (sub.Length > 0) words.Children.Add(Parts.Text(sub, 22, Parts.Ink3, lineHeight: 32, maxLines: 1));
-            if (!string.IsNullOrWhiteSpace(ep.Overview)) words.Children.Add(Parts.Text(ep.Overview, 22, Parts.Ink2, lineHeight: 30, maxLines: 1));
+            if (!string.IsNullOrWhiteSpace(ep.Overview)) words.Children.Add(Parts.Text(ep.Overview, 22, Parts.Ink2, lineHeight: 30, maxLines: 2));
 
             var hit = new Grid { ColumnSpacing = 20 };
             hit.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -291,18 +287,18 @@ namespace Tachyon.XboxNative.Titles
             Grid.SetColumn(words, 1);
             hit.Children.Add(words);
 
-            var pills = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Margin = new Thickness(244, 4, 0, 0), Padding = new Thickness(0, 8, 0, 8) };
-            pills.Children.Add(focus.Track(Parts.Pill(ep.Watched ? "✓ Watched" : "Mark watched", ep.Watched, (s, e) => { var _ = vm.ToggleWatchedAsync(ep.Id, !ep.Watched); }, "ep:" + ep.Id + ":watched")));
-            var loved = vm.Loved.Contains(ep.Id);
-            pills.Children.Add(focus.Track(Parts.Pill(loved ? "♥ Loved" : "♡ Love", loved, (s, e) => { var _ = vm.ToggleLoveAsync(ep.Id); }, "ep:" + ep.Id + ":love")));
-            vm.Ratings.TryGetValue(ep.Id, out var rating);
-            var stars = TitleLogic.StarsOf(vm.Ratings.ContainsKey(ep.Id) ? rating : (int?)null);
-            pills.Children.Add(focus.Track(Parts.Pill(stars > 0 ? new string('★', stars) : "☆ Rate", stars > 0, (s, e) => OnRate(ep, stars), "ep:" + ep.Id + ":rate")));
-
-            var card = new StackPanel();
-            pills.Children.Add(focus.Track(DownloadScreens.DownloadAction.Pill(ep.Id, "ep:" + ep.Id + ":download", ep.DurationMs, null, null)));
-            card.Children.Add(focus.Track(Parts.CardButton(hit, 1.015, (s, e) => Play(ep.Id, null), "ep:" + ep.Id, TitleLogic.EpisodeHeading(ep))));
-            card.Children.Add(pills);
+            // One button per episode besides playing it: Watched, Love, Rate and Download are in its menu (also on the controller's
+            // Menu button, or a right click, anywhere on the episode). Four pills under every episode made a wall of buttons.
+            var card = new Grid { ColumnSpacing = 24 };
+            card.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            card.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            card.Children.Add(focus.Track(Parts.CardButton(hit, (s, e) => Play(ep.Id, null), "ep:" + ep.Id, TitleLogic.EpisodeHeading(ep))));
+            var more = focus.Track(Parts.IconButton("More", "More for " + (ep.Code ?? ep.Title), (s, e) => OnEpisodeMore(ep), "ep:" + ep.Id + ":more"));
+            more.VerticalAlignment = VerticalAlignment.Center;
+            more.Margin = new Thickness(0, 0, 12, 0);
+            Grid.SetColumn(more, 1);
+            card.Children.Add(more);
+            Ui.OnMenu(card, () => OnEpisodeMore(ep));
             return Parts.Glass(card, 12);
         }
 
@@ -354,6 +350,18 @@ namespace Tachyon.XboxNative.Titles
         void Play(string titleId, string fileId) =>
             ShellPage.Current.Go(RouteTable.Player, TitlePlayRequest.For(titleId, fileId).ToRouteParameter());
 
+        async void OnEpisodeMore(TitleCard ep)
+        {
+            var loved = vm.Loved.Contains(ep.Id);
+            vm.Ratings.TryGetValue(ep.Id, out var rating);
+            var stars = TitleLogic.StarsOf(vm.Ratings.ContainsKey(ep.Id) ? rating : (int?)null);
+            var choice = await TitleDialogs.EpisodeAsync(TitleLogic.EpisodeHeading(ep), ep.Watched, loved, stars, DownloadScreens.DownloadAction.Label(ep.Id));
+            if (choice == "watched") await vm.ToggleWatchedAsync(ep.Id, !ep.Watched);
+            else if (choice == "love") await vm.ToggleLoveAsync(ep.Id);
+            else if (choice == "rate") OnRate(ep, stars);
+            else if (choice == "download") await DownloadScreens.DownloadAction.PressAsync(ep.Id, ep.DurationMs, null, null);
+        }
+
         async void OnRate(TitleCard ep, int current)
         {
             var answer = await TitleDialogs.RateAsync(ep.Code ?? ep.Title, current);
@@ -373,7 +381,7 @@ namespace Tachyon.XboxNative.Titles
             if (d == null) return;
             var chosen = d.Versions.Count > 1 ? TitleLogic.ResolveVersion(d.Versions, pickedFile) : null;
             var targets = TitleLogic.Targets(d, vm.SelectedSeason?.Id);
-            var choice = await TitleDialogs.MoreAsync(d, chosen, targets);
+            var choice = await TitleDialogs.MoreAsync(d, chosen, targets, TitleLogic.IsMovieLike(d) || d.Kind == "show" ? actions.Disliked == true : (bool?)null);
             if (choice == null) return;
 
             if (choice == "version")
@@ -381,6 +389,7 @@ namespace Tachyon.XboxNative.Titles
                 var file = await TitleDialogs.VersionAsync(d.Versions, chosen?.FileId);
                 if (file != null) { pickedFile = file; QueueRender(); }
             }
+            else if (choice == "dislike") await actions.ToggleDislikeAsync();
             else if (choice == "shuffle")
             {
                 ShellPage.Current.Go(RouteTable.Player, TitlePlayRequest.ShuffleOf(d.Id).ToRouteParameter());

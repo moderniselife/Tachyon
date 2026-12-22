@@ -55,7 +55,7 @@ namespace Tachyon.XboxNative.ListScreens
 
             sortRow.Children.Add(Chips.Make("size", "Biggest first", true, (s, e) => _ = vm?.SortByNameAsync(false)));
             sortRow.Children.Add(Chips.Make("name", "A to Z", false, (s, e) => _ = vm?.SortByNameAsync(true)));
-            body.Children.Add(RequestUi.Pad(Chips.Scroller(sortRow)));
+            body.Children.Add(Chips.Scroller(sortRow));
             body.Children.Add(results);
             Content = new ScrollViewer { Style = RequestUi.Res<Style>("PageScrollerStyle"), Content = body };
         }

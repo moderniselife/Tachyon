@@ -154,10 +154,9 @@ namespace Tachyon.XboxNative.Titles
         }
 
         /// <summary>A card that is one big button (an episode, a season, a person, a poster): no surface, the focus ring around it.</summary>
-        public static Button CardButton(UIElement content, double grow, RoutedEventHandler click, string key = null, string name = null)
+        public static Button CardButton(UIElement content, RoutedEventHandler click, string key = null, string name = null)
         {
             var b = new Button { Style = Res("CardButtonStyle"), Content = content, Tag = key, HorizontalContentAlignment = HorizontalAlignment.Stretch };
-            FocusLift.SetGrow(b, grow);
             if (name != null) Windows.UI.Xaml.Automation.AutomationProperties.SetName(b, name);
             b.Click += click;
             return b;
@@ -194,7 +193,7 @@ namespace Tachyon.XboxNative.Titles
                 var open = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 24 };
                 if (leading != null) open.Children.Add(leading);
                 open.Children.Add(words);
-                var hit = CardButton(open, 1.02, onOpen, key, title);
+                var hit = CardButton(open, onOpen, key, title);
                 memory?.Track(hit);
                 Grid.SetColumnSpan(hit, 2);
                 grid.Children.Add(hit);
@@ -233,33 +232,28 @@ namespace Tachyon.XboxNative.Titles
             if (rows.Count == 0 && string.IsNullOrWhiteSpace(imdbId)) return null;
             var panel = new StackPanel { Spacing = 16, Margin = new Thickness(0, 32, 0, 0) };
             panel.Children.Add(Heading("About"));
-            var n = 0;
-            foreach (var row in rows)
-            {
-                var item = new StackPanel { MaxWidth = 1280 };
-                item.Children.Add(Text(row.Key, 24, Ink3));
-                item.Children.Add(Text(row.Value, 28, Ink2, lineHeight: 38));
-                // Each line takes focus so the D-pad can go down the page to it (and the page scrolls to it):
-                // with nothing focusable below the buttons, Down had nowhere to go.
-                var stop = CardButton(item, 1.02, (s, e) => { }, "about:" + n++, row.Key + ": " + row.Value);
-                stop.HorizontalAlignment = HorizontalAlignment.Left;
-                stop.Padding = new Thickness(8);
-                panel.Children.Add(stop);
-            }
-            if (!string.IsNullOrWhiteSpace(imdbId))
+            // One stop for all of it: Down has somewhere to go and the page scrolls to it, without a press per line.
+            var facts = new StackPanel { Spacing = 16, MaxWidth = 1280 };
+            void Line(string label, string value, Brush color)
             {
                 var item = new StackPanel();
-                item.Children.Add(Text("IMDb", 24, Ink3));
-                item.Children.Add(Text(imdbId, 28, Accent, FontWeights.Medium));
-                var link = CardButton(item, 1.08, async (s, e) =>
-                {
-                    try { await Launcher.LaunchUriAsync(new Uri(TitleLogic.ImdbUrl(imdbId))); }
-                    catch (Exception) { /* no browser here: nothing to open */ }
-                }, "imdb", "Open " + imdbId + " on IMDb");
-                link.HorizontalAlignment = HorizontalAlignment.Left;
-                link.Padding = new Thickness(8);
-                panel.Children.Add(link);
+                item.Children.Add(Text(label, 24, Ink3));
+                item.Children.Add(Text(value, 28, color, lineHeight: 38));
+                facts.Children.Add(item);
             }
+            foreach (var row in rows) Line(row.Key, row.Value, Ink2);
+            var imdb = !string.IsNullOrWhiteSpace(imdbId);
+            if (imdb) Line("IMDb", imdbId, Accent);
+            var stop = CardButton(facts, async (s, e) =>
+            {
+                if (!imdb) return;
+                try { await Launcher.LaunchUriAsync(new Uri(TitleLogic.ImdbUrl(imdbId))); }
+                catch (Exception) { /* no browser here: nothing to open */ }
+            }, "about", string.Join(", ", rows.Select(r => r.Key + ": " + r.Value)) + (imdb ? ", opens IMDb" : ""));
+            stop.HorizontalAlignment = HorizontalAlignment.Left;
+            stop.Padding = new Thickness(16);
+            stop.Margin = new Thickness(-16, 0, 0, 0);
+            panel.Children.Add(stop);
             return panel;
         }
 
@@ -268,7 +262,7 @@ namespace Tachyon.XboxNative.Titles
         {
             var panel = new StackPanel { Spacing = 12, Margin = new Thickness(0, 24, 0, 0) };
             panel.Children.Add(Heading(title));
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 24, Padding = new Thickness(24) };
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 24, Padding = new Thickness(Pad, 24, Pad, 24) };
             var i = 0;
             foreach (var p in people)
             {
@@ -294,9 +288,9 @@ namespace Tachyon.XboxNative.Titles
                     sub.TextAlignment = TextAlignment.Center;
                     col.Children.Add(sub);
                 }
-                row.Children.Add(CardButton(col, 1.08, (s, e) => { }, keyPrefix + ":" + i++, p.Sub == null ? p.Name : p.Name + ", " + p.Sub));
+                row.Children.Add(CardButton(col, (s, e) => { }, keyPrefix + ":" + i++, p.Sub == null ? p.Name : p.Name + ", " + p.Sub));
             }
-            panel.Children.Add(new ScrollViewer { Style = Res("RowScrollerStyle"), Content = row, Margin = new Thickness(-24, 0, -24, 0) });
+            panel.Children.Add(new ScrollViewer { Style = Res("RowScrollerStyle"), Content = row, Margin = new Thickness(-Pad, 0, -Pad, 0) });
             return panel;
         }
 
@@ -305,7 +299,7 @@ namespace Tachyon.XboxNative.Titles
         {
             var panel = new StackPanel { Spacing = 12, Margin = new Thickness(0, 24, 0, 0) };
             panel.Children.Add(Heading("More like this"));
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 24, Padding = new Thickness(24, 24, 24, 24) };
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 24, Padding = new Thickness(Pad, 24, Pad, 24) };
             foreach (var m in items)
             {
                 var item = m;
@@ -317,7 +311,7 @@ namespace Tachyon.XboxNative.Titles
                 card.Click += (s, e) => open(item);
                 row.Children.Add(card);
             }
-            panel.Children.Add(new ScrollViewer { Style = Res("RowScrollerStyle"), Content = row, Margin = new Thickness(-24, 0, -24, 0) });
+            panel.Children.Add(new ScrollViewer { Style = Res("RowScrollerStyle"), Content = row, Margin = new Thickness(-Pad, 0, -Pad, 0) });
             return panel;
         }
 

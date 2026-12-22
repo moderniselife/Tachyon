@@ -26,7 +26,7 @@ namespace Tachyon.XboxNative.Design
         public static readonly DependencyProperty TitleSizeProperty =
             DependencyProperty.Register(nameof(TitleSize), typeof(double), typeof(ArtBox), new PropertyMetadata(28.0, (d, e) => ((ArtBox)d).NameText.FontSize = (double)e.NewValue));
         public static readonly DependencyProperty DecodeWidthProperty =
-            DependencyProperty.Register(nameof(DecodeWidth), typeof(int), typeof(ArtBox), new PropertyMetadata(400));
+            DependencyProperty.Register(nameof(DecodeWidth), typeof(int), typeof(ArtBox), new PropertyMetadata(400, (d, e) => ((ArtBox)d).LoadImage()));
         public static readonly DependencyProperty ShadeProperty =
             DependencyProperty.Register(nameof(Shade), typeof(bool), typeof(ArtBox), new PropertyMetadata(false, (d, e) => ((ArtBox)d).Scrim.Visibility = (bool)e.NewValue ? Visibility.Visible : Visibility.Collapsed));
 
@@ -45,6 +45,10 @@ namespace Tachyon.XboxNative.Design
             InitializeComponent();
             NameText.FontSize = TitleSize;
             PaintBackdrop();
+            SizeChanged += (s, e) => NameText.Opacity = e.NewSize.Width < 140 ? 0 : 1; // no room for words on a thumbnail
+            // The picture is fetched when the box goes on screen, not as each property is set: "new ArtBox { ImageUrl = …, DecodeWidth = 1920 }"
+            // used to fetch at the 400 px default before the width arrived, and a full-screen picture stayed that blurry.
+            Loaded += (s, e) => { shown = true; if (wanted) LoadImage(); };
         }
 
         void PaintBackdrop()
@@ -57,8 +61,12 @@ namespace Tachyon.XboxNative.Design
             Backdrop.Background = brush;
         }
 
+        bool shown, wanted;
+
         void LoadImage()
         {
+            wanted = !shown;
+            if (!shown) return;
             Picture.Opacity = 0;
             NameText.Visibility = Visibility.Visible;
             if (string.IsNullOrEmpty(ImageUrl) || !Uri.TryCreate(ImageUrl, UriKind.Absolute, out var uri))

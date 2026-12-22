@@ -41,7 +41,7 @@ namespace Tachyon.XboxNative.MusicScreens
             chipRow.Children.Add(Chips.Make(ArtistsTab, "Artists", false, OnTab));
             chipRow.Children.Add(Chips.Make(PlaylistsTab, "Playlists", false, OnTab));
             PlaylistsHost.Content = playlists;
-            TabChips.Content = Chips.Scroller(chipRow);
+            TabChips.Content = Chips.Scroller(chipRow, 12, 12);
             Problem.Retry += (s, e) => Retry();
         }
 

@@ -132,7 +132,6 @@ namespace Tachyon.XboxNative.LiveScreens
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 VerticalContentAlignment = VerticalAlignment.Stretch,
             };
-            FocusLift.SetGrow(b, 1.04);
             AutomationProperties.SetName(b, p.Title + ", " + LiveFormat.Span(p));
             b.Click += (s, e) => { if (owner != null) owner.OnCellClick(Channel, ((GuideCell)((Button)s).Tag).Programme); };
             b.GotFocus += (s, e) => { if (owner != null) owner.EnsureVisible(((GuideCell)((Button)s).Tag)); };

@@ -61,7 +61,7 @@ namespace Tachyon.XboxNative.Design
                     Resize();
                     var fade = compositor.CreateScalarKeyFrameAnimation();
                     fade.InsertKeyFrame(1f, 0.55f, Ui.Ease(compositor));
-                    fade.Duration = TimeSpan.FromMilliseconds(Ui.Motion ? 900 : 1);
+                    fade.Duration = TimeSpan.FromMilliseconds(Ui.Motion ? 240 : 1);
                     sprite.StartAnimation("Opacity", fade);
                 };
                 surface = loading;

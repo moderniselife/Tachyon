@@ -1,0 +1,64 @@
+name: Xbox Store package
+
+# Builds the one file Partner Center takes for the native Xbox app: Tachyon-Xbox-Store.msixupload.
+# The sideload zip from apps.yml can't be used there: its package is already compiled to machine code (the Store
+# does that itself and refuses one that is), it is signed with the test certificate, and it has the test identity.
+# Run it by hand with the values from Partner Center > your app > Product identity. They are not secrets: every
+# published package has them. Nothing is signed here; the Store signs what it publishes.
+
+on:
+  push:
+    branches: [xbox-store-proof]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Xbox Store package (x64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: apps/xbox-native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      - name: Put the Store's identity in the manifest
+        env:
+          IDENTITY_NAME: MojoLayers.TachyonMediaPlayer
+          PUBLISHER: CN=113D375F-CA33-456C-9708-2E9356EFB73C
+          PUBLISHER_DISPLAY_NAME: Mojo Layers
+          DISPLAY_NAME: Tachyon Media Player
+        run: |
+          if ($env:PUBLISHER -notmatch '^CN=') { throw "The publisher starts with CN= (Partner Center, Product identity)." }
+          $path = (Resolve-Path Package.appxmanifest).Path
+          $m = [xml](Get-Content $path -Raw)
+          $m.Package.Identity.SetAttribute('Name', $env:IDENTITY_NAME.Trim())
+          $m.Package.Identity.SetAttribute('Publisher', $env:PUBLISHER.Trim())
+          # the Store keeps the fourth number for itself: it must be 0
+          $m.Package.Identity.SetAttribute('Version', "1.1.${{ github.run_number }}.0")
+          $m.Package.Properties.DisplayName = $env:DISPLAY_NAME.Trim()
+          $m.Package.Properties.PublisherDisplayName = $env:PUBLISHER_DISPLAY_NAME.Trim()
+          $m.Package.Applications.Application.VisualElements.SetAttribute('DisplayName', $env:DISPLAY_NAME.Trim())
+          $m.Save($path)
+          Select-String -Path $path -Pattern '<Identity ', 'DisplayName'
+      - name: Restore
+        run: msbuild Tachyon.XboxNative.csproj /t:Restore /p:Configuration=Release /p:Platform=x64
+      - name: Build the upload file
+        run: |
+          $sdk = (Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Platforms\UAP" -Directory | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1).Name
+          msbuild Tachyon.XboxNative.csproj /m /p:Configuration=Release /p:Platform=x64 "/p:TargetPlatformVersion=$sdk" `
+            /p:AppxBundle=Always /p:AppxBundlePlatforms=x64 /p:UapAppxPackageBuildMode=StoreUpload `
+            /p:AppxPackageSigningEnabled=false "/p:AppxPackageDir=$env:RUNNER_TEMP\store-out\"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $up = @(Get-ChildItem "$env:RUNNER_TEMP\store-out" -Recurse -Include *.msixupload, *.appxupload)
+          if ($up.Count -ne 1) { Get-ChildItem "$env:RUNNER_TEMP\store-out" -Recurse | Select-Object FullName; throw "Expected one upload file, found $($up.Count)." }
+          New-Item -ItemType Directory -Force "$env:GITHUB_WORKSPACE\store" | Out-Null
+          Copy-Item $up[0].FullName "$env:GITHUB_WORKSPACE\store\Tachyon-Xbox-Store$($up[0].Extension)"
+          Get-ChildItem "$env:GITHUB_WORKSPACE\store" | Select-Object Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xbox-store-package
+          path: store/*
+          if-no-files-found: error

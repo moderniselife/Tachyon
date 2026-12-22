@@ -17,6 +17,9 @@ namespace Tachyon.XboxNative.Design
         Border tint;
         SpriteVisual sprite;
 
+        /// <summary>Set before it is shown: no blur, just the plain dark fill.</summary>
+        public bool Plain { get; set; }
+
         public GlassPanel()
         {
             Style = Ui.Resource<Style>("GlassPanelStyle");
@@ -32,7 +35,7 @@ namespace Tachyon.XboxNative.Design
             RoundedClip.Apply(blurHost, CornerRadius.TopLeft);
 
             var compositor = ElementCompositionPreview.GetElementVisual(blurHost).Compositor;
-            var brush = Blur.Backdrop(compositor, 24f);
+            var brush = Plain ? null : Blur.Backdrop(compositor, 24f);
             if (brush == null)
             {
                 tint.Background = Ui.Brush(0xF0121319); // plain translucent night

@@ -58,6 +58,13 @@ on pause and when closed, and gives a YouTube stream back (`/youtube/sessions/{i
 Forward `engine.UserCommanded` to `LocalControlAsync` (see the comment in `EnginePartyPlayer.cs`). Create/join with
 `api.CreatePartyAsync / GetPartyAsync`; `api.PartyLink(code)` is the link to share.
 
+## When the app dies on Play
+
+The console can end the app with no error to catch (its media pipeline, or the memory limit). `RunMarker` keeps a trail on disk from the
+press on Play: each step, with the memory used, is written before it is taken (`RunMarker.Step`). After a crash the next start shows the
+last steps on Home and sends them to the server's log (search "app crash"). It also plays more carefully (`PlaySafety`): first
+without frosted glass and the system's media controls, then with 1080p H.264 only. A new version of the app starts at normal again.
+
 ## Not done here
 
 loudness leveling beyond the volume factor set per title, cast, picture-in-picture,

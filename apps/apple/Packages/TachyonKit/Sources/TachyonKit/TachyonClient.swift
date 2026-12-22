@@ -206,14 +206,15 @@ public final class TachyonClient: @unchecked Sendable {
 
     public func libraries() async throws -> [Library] { try await get("/libraries") }
 
-    public func libraryTitles(id: String, filter: LibraryFilter = .all, sort: LibrarySort = .added, cursor: String? = nil, limit: Int = 60, categories: [String] = []) async throws -> Page<TitleCard> {
+    public func libraryTitles(id: String, filter: LibraryFilter = .all, sort: LibrarySort = .added, cursor: String? = nil, limit: Int = 60, categories: [String] = [], matchAny: Bool = false) async throws -> Page<TitleCard> {
         try await get("/libraries/\(Self.segment(id))/titles", query: [
             "filter": filter.rawValue,
             "sort": sort.rawValue,
             "limit": String(limit),
             "cursor": cursor,
-            // only titles in all of these categories
+            // titles in all of these categories, or in any of them (`match=any`; older servers ignore it)
             "categories": categories.isEmpty ? nil : categories.joined(separator: ","),
+            "match": matchAny && categories.count > 1 ? "any" : nil,
         ])
     }
 
@@ -229,8 +230,12 @@ public final class TachyonClient: @unchecked Sendable {
         return e
     }
 
-    public func search(_ q: String, categories: [String] = []) async throws -> [TitleCard] {
-        let r: SearchResponse = try await get("/search", query: ["q": q, "categories": categories.isEmpty ? nil : categories.joined(separator: ",")])
+    public func search(_ q: String, categories: [String] = [], matchAny: Bool = false) async throws -> [TitleCard] {
+        let r: SearchResponse = try await get("/search", query: [
+            "q": q,
+            "categories": categories.isEmpty ? nil : categories.joined(separator: ","),
+            "match": matchAny && categories.count > 1 ? "any" : nil,
+        ])
         return r.items
     }
 

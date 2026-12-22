@@ -247,10 +247,10 @@ fun CategorySheet(app: AppContainer, onPick: (String) -> Unit, onDismiss: () -> 
 
 /**
  * Films, Shows and Search: a Categories button that opens the same sheet as Home's (so the same categories, with the same
- * sub-categories to drill into), and what is picked as chips you can take off. A title must be in all of them.
+ * sub-categories to drill into), and what is picked as chips you can take off. Several: Match all (a title in every one, the default) or Match any.
  */
 @Composable
-fun CategoryPickerRow(app: AppContainer, kind: String, selected: List<String>, pad: androidx.compose.ui.unit.Dp, onToggle: (String) -> Unit, onClear: () -> Unit) {
+fun CategoryPickerRow(app: AppContainer, kind: String, selected: List<String>, pad: androidx.compose.ui.unit.Dp, onToggle: (String) -> Unit, onClear: () -> Unit, matchAny: Boolean = false, onMatchAny: ((Boolean) -> Unit)? = null) {
     var open by remember { mutableStateOf(false) }
     val names = remember { mutableStateMapOf<String, String>() }
     LaunchedEffect(selected.toList()) {
@@ -259,6 +259,10 @@ fun CategoryPickerRow(app: AppContainer, kind: String, selected: List<String>, p
     LazyRow(Modifier.holdSides().focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = pad, vertical = FocusRoom), verticalAlignment = Alignment.CenterVertically) {
         item(key = "button") { GlassPill(if (selected.isEmpty()) "Categories" else "Categories (${selected.size})", chevron = true) { open = true } }
         items(selected, key = { it }) { id -> Chip((names[id] ?: id) + "  ✕", true) { onToggle(id) } }
+        if (selected.size > 1 && onMatchAny != null) {
+            item(key = "match-all") { Chip("Match all", !matchAny) { onMatchAny(false) } }
+            item(key = "match-any") { Chip("Match any", matchAny) { onMatchAny(true) } }
+        }
         if (selected.size > 1) item(key = "clear") { Chip("Clear", false, onClear) }
     }
     if (open) CategorySheet(app, onPick = onToggle, onDismiss = { open = false }, selected = selected, startKind = kind)

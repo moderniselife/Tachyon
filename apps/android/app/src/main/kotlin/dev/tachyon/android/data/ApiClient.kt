@@ -230,16 +230,16 @@ class ApiClient(
     // ---- browsing ----
     suspend fun home() = get("/home", HomeData.serializer())
     suspend fun libraries() = get("/libraries", ListSerializer(Library.serializer()))
-    /** [categories]: only titles in all of these category ids. */
-    suspend fun libraryTitles(id: String, filter: String, sort: String, cursor: String?, limit: Int = 60, categories: List<String> = emptyList()) =
-        get("/libraries/$id/titles", Page.serializer(TitleCard.serializer()), mapOf("filter" to filter, "sort" to sort, "limit" to limit.toString(), "cursor" to cursor, "categories" to categories.takeIf { it.isNotEmpty() }?.joinToString(",")))
+    /** [categories]: category ids; titles in all of them, or in any of them when [matchAny]. */
+    suspend fun libraryTitles(id: String, filter: String, sort: String, cursor: String?, limit: Int = 60, categories: List<String> = emptyList(), matchAny: Boolean = false) =
+        get("/libraries/$id/titles", Page.serializer(TitleCard.serializer()), mapOf("filter" to filter, "sort" to sort, "limit" to limit.toString(), "cursor" to cursor, "categories" to categories.takeIf { it.isNotEmpty() }?.joinToString(","), "match" to "any".takeIf { matchAny && categories.size > 1 }))
     suspend fun title(id: String) = get("/titles/$id", TitleDetail.serializer())
     suspend fun children(id: String) = get("/titles/$id/children", ListSerializer(TitleCard.serializer()))
     suspend fun next(id: String): TitleCard? = call("GET", "/titles/$id/next") { t ->
         if (t.isBlank() || t.trim() == "null") null else json.decodeFromString(TitleCard.serializer(), t)
     }
-    suspend fun search(q: String, categories: List<String> = emptyList()) =
-        get("/search", SearchResult.serializer(), mapOf("q" to q, "categories" to categories.takeIf { it.isNotEmpty() }?.joinToString(","))).items
+    suspend fun search(q: String, categories: List<String> = emptyList(), matchAny: Boolean = false) =
+        get("/search", SearchResult.serializer(), mapOf("q" to q, "categories" to categories.takeIf { it.isNotEmpty() }?.joinToString(","), "match" to "any".takeIf { matchAny && categories.size > 1 })).items
     suspend fun status() = get("/status", ServerStatus.serializer())
 
     // ---- playback ----
@@ -393,7 +393,8 @@ class ApiClient(
     suspend fun recordDiscoverOpen(id: String) = runCatching { postUnit("/taste/events", "{\"titleId\":\"$id\",\"kind\":\"open\",\"source\":\"discover\"}") }
     /** What this profile hearted, newest first. */
     suspend fun favorites() = get("/favorites", Page.serializer(TitleCard.serializer()), mapOf("limit" to "60"))
-    suspend fun watchlist(cursor: String?) = get("/watchlist", Page.serializer(TitleCard.serializer()), mapOf("cursor" to cursor, "limit" to "60"))
+    /** [kind]: "movie" or "show" for one kind only (the My List tabs); null for both. */
+    suspend fun watchlist(cursor: String?, kind: String? = null) = get("/watchlist", Page.serializer(TitleCard.serializer()), mapOf("cursor" to cursor, "limit" to "60", "kind" to kind))
     suspend fun setWatchlist(id: String, on: Boolean) = if (on) putUnit("/titles/$id/watchlist") else call("DELETE", "/titles/$id/watchlist") { }
     /** The title page opened: the server prepares the file Play would start (one round trip to a slow source). */
     suspend fun warm(id: String) = postUnit("/titles/$id/warm")

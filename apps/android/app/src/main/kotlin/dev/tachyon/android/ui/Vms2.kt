@@ -55,6 +55,35 @@ class PagedListVm<T>(private val fetch: suspend (String?) -> Page<T>) : ViewMode
     }
 }
 
+/** The watchlist with its All / Movies / Shows tabs: [kind] is "all", "movie" or "show". */
+class WatchlistVm(private val app: AppContainer) : ViewModel() {
+    var kind by mutableStateOf("all"); private set
+    var items by mutableStateOf<List<TitleCard>>(emptyList()); private set
+    var loading by mutableStateOf(false); private set
+    var error by mutableStateOf<String?>(null); private set
+    private val pager = Pager { c -> app.api.watchlist(c, kind.takeIf { it != "all" }) }
+    private var job: Job? = null
+
+    init { loadMore() }
+
+    fun pick(k: String) { if (k != kind) { kind = k; reload() } }
+
+    fun reload() {
+        job?.cancel(); pager.reset(); items = emptyList(); error = null; loadMore()
+    }
+
+    fun loadMore() {
+        if (pager.loading || pager.done) return
+        job = viewModelScope.launch {
+            loading = true
+            try { pager.loadMore(); items = pager.items; error = null }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { error = friendly(e) }
+            finally { loading = false }
+        }
+    }
+}
+
 /** One-shot load with refresh; used by detail screens. */
 class LoadVm<T>(private val fetch: suspend () -> T) : ViewModel() {
     var state by mutableStateOf<Load<T>>(Load.Loading); private set

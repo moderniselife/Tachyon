@@ -192,11 +192,13 @@ class LibraryVm(private val app: AppContainer, private val libraryId: String) : 
     var name by mutableStateOf<String?>(null); private set
     /** Category pills: only titles in all the picked ones, and the pills this library offers. */
     var categories by mutableStateOf<List<String>>(emptyList()); private set
+    /** Several picked: a title in any of them (Match any) instead of all (the default). */
+    var matchAny by mutableStateOf(false); private set
     /** The library's kind for the Categories sheet: films or shows. */
     var sheetKind by mutableStateOf("all"); private set
     val container get() = app
 
-    private val pager = Pager { cursor -> app.api.libraryTitles(libraryId, filter, sort, cursor, categories = categories) }
+    private val pager = Pager { cursor -> app.api.libraryTitles(libraryId, filter, sort, cursor, categories = categories, matchAny = matchAny) }
     private var job: Job? = null
 
     init {
@@ -208,6 +210,7 @@ class LibraryVm(private val app: AppContainer, private val libraryId: String) : 
 
     fun toggleCategory(id: String) { categories = CategoryPills.toggled(categories, id); reload() }
     fun clearCategories() { if (categories.isNotEmpty()) { categories = emptyList(); reload() } }
+    fun chooseMatchAny(any: Boolean) { if (any != matchAny) { matchAny = any; if (categories.size > 1) reload() } }
 
     fun applyFilter(f: String) { if (f != filter) { filter = f; reload() } }
     fun applySort(s: String) { if (s != sort) { sort = s; reload() } }
@@ -392,6 +395,9 @@ class SearchVm(val app: AppContainer) : ViewModel() {
     /** Category pills under the chips: only titles in all of them (the library's, not TMDB's). */
     var categories by mutableStateOf<List<String>>(emptyList())
         private set
+    /** Several picked: a title in any of them (Match any) instead of all (the default). */
+    var matchAny by mutableStateOf(false)
+        private set
     val container get() = app
 
     init {
@@ -400,6 +406,7 @@ class SearchVm(val app: AppContainer) : ViewModel() {
 
     fun toggleCategory(id: String) { categories = CategoryPills.toggled(categories, id); onQuery(query) }
     fun clearCategories() { if (categories.isNotEmpty()) { categories = emptyList(); onQuery(query) } }
+    fun chooseMatchAny(any: Boolean) { if (any != matchAny) { matchAny = any; if (categories.size > 1) onQuery(query) } }
     /** What it looks through: "video" (films and shows), "music", "audiobook" or "ebook". The
      *  chips stay while typing and the search keeps to the chosen kind. */
     var kind by mutableStateOf("video")
@@ -536,7 +543,7 @@ class SearchVm(val app: AppContainer) : ViewModel() {
             }
             // titles outside the library have no categories, so a narrowed search leaves them out
             val tmdb = async { if (categories.isEmpty()) runCatching { app.api.requestSearch(q.trim()) }.getOrNull() else null }
-            val r = loading { app.api.search(q.trim(), categories) }
+            val r = loading { app.api.search(q.trim(), categories, matchAny) }
             val l = live.await()
             outside = tmdb.await().orEmpty().filter { it.titleId == null }
             channels = l?.items.orEmpty()

@@ -6,20 +6,23 @@ import TachyonKit
 struct WatchlistView: View {
     @Environment(AppModel.self) private var app
     @State private var pager = Pager<TitleCard>()
+    /// The tabs: "" (all), "movie" or "show".
+    @State private var kind = ""
 
     var body: some View {
         SectionScroll {
             VStack(alignment: .leading, spacing: Metrics.pick(14, tv: 28)) {
                 ScreenTitle("My List", subtitle: "Shows and movies you saved for later.")
+                ChipBar(options: [("", "All"), ("movie", "Movies"), ("show", "Shows")], selection: $kind)
                 if pager.items.isEmpty, pager.isLoading {
                     Spinner()
                 } else if pager.items.isEmpty, let e = pager.error {
                     ErrorBanner(message: e) { Task { await reload() } }
                 } else if pager.items.isEmpty {
-                    ErrorBanner(message: "Nothing saved yet. Press + on anything to keep it here.")
+                    ErrorBanner(message: kind.isEmpty ? "Nothing saved yet. Press + on anything to keep it here." : "No \(kind == "movie" ? "movies" : "shows") saved yet.")
                 } else {
                     TitleGrid(titles: pager.items) { item in
-                        pager.appeared(item, app: app) { try await $0.watchlist(cursor: $1) }
+                        pager.appeared(item, app: app) { [kind] in try await $0.watchlist(cursor: $1, kind: kind.isEmpty ? nil : kind) }
                     }
                     if pager.isLoading { Spinner() }
                 }
@@ -27,7 +30,7 @@ struct WatchlistView: View {
             .padding(.bottom, 40)
         }
         .ambientPage()
-        .loadTask(id: app.refreshToken) { await reload() }
+        .loadTask(id: "\(app.refreshToken)|\(kind)") { await reload() }
         #if os(iOS)
         .refreshable { await reload() }
         #endif
@@ -35,7 +38,8 @@ struct WatchlistView: View {
 
     private func reload() async {
         pager.reset()
-        await pager.loadMore(app: app) { try await $0.watchlist(cursor: $1) }
+        let kind = kind
+        await pager.loadMore(app: app) { try await $0.watchlist(cursor: $1, kind: kind.isEmpty ? nil : kind) }
     }
 }
 

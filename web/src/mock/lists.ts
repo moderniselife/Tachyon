@@ -81,7 +81,7 @@ export function handleLists(method: string, path: string, q: URLSearchParams, bo
   let m: RegExpExecArray | null;
 
   if (method === 'GET' && path === '/marks') return ok({ watchlist: [...watchlist], favorites: [...favorites], ratings: Object.fromEntries(ratings) });
-  if (method === 'GET' && path === '/watchlist') return ok({ items: watchlist.map((id) => db.find(id)).filter(Boolean).map((d) => db.cardOf(d!)), nextCursor: null });
+  if (method === 'GET' && path === '/watchlist') return ok({ items: watchlist.map((id) => db.find(id)).filter(Boolean).map((d) => db.cardOf(d!)).filter((c) => !q.get('kind') || q.get('kind') === 'all' || c.kind === q.get('kind')), nextCursor: null });
   if ((m = /^\/titles\/([^/]+)\/(watchlist|favorite|rating)$/.exec(path)) && ['PUT', 'DELETE'].includes(method)) {
     const [, id, what] = m;
     if (!db.find(id)) return err(404, 'Title not found');

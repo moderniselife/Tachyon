@@ -1009,6 +1009,8 @@ struct ListQuery {
     cursor: Option<String>,
     /// Category ids, comma separated: only titles in all of them.
     categories: Option<String>,
+    /// `all` (default) or `any`: a title in every picked category, or in at least one.
+    r#match: Option<String>,
 }
 
 async fn library_titles(
@@ -1028,11 +1030,12 @@ async fn library_titles(
     let filter = queries::Filter::parse(lq.filter.as_deref())?;
     let sort = queries::Sort::parse(lq.sort.as_deref())?;
     let wanted = categories::parse_list(lq.categories.as_deref());
+    let how = categories::Match::parse(lq.r#match.as_deref())?;
     let only: Option<Vec<i64>> = if wanted.is_empty() {
         None
     } else {
         Some(
-            categories::titles_in_all(state.catalog.pool(), &wanted)
+            categories::titles_in(state.catalog.pool(), &wanted, how)
                 .await?
                 .into_iter()
                 .collect(),
@@ -1096,6 +1099,8 @@ struct SearchQuery {
     q: String,
     /// Category ids, comma separated: only titles in all of them.
     categories: Option<String>,
+    /// `all` (default) or `any`: a title in every picked category, or in at least one.
+    r#match: Option<String>,
 }
 
 async fn search(
@@ -1104,6 +1109,7 @@ async fn search(
     Query(sq): Query<SearchQuery>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let wanted = categories::parse_list(sq.categories.as_deref());
+    let how = categories::Match::parse(sq.r#match.as_deref())?;
     // narrowed by category, look further down the hits: most of the first ones won't be in it
     let hits = state
         .catalog
@@ -1124,7 +1130,7 @@ async fn search(
         }
     }
     if !wanted.is_empty() {
-        let inside = categories::titles_in_all(state.catalog.pool(), &wanted).await?;
+        let inside = categories::titles_in(state.catalog.pool(), &wanted, how).await?;
         ids.retain(|i| inside.contains(i));
     }
     ids.truncate(60);

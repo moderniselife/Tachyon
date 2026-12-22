@@ -16,6 +16,7 @@ struct SearchView: View {
     @State private var kind: SearchKind = .video
     /// Category pills under the chips: only titles in all of them (the library's, not TMDB's).
     @State private var categories: [String] = []
+    @State private var matchAny = false
     /// Music chip: the library's artists and albums. Book chips: the library's books of that form.
     @State private var music: LibraryMusicSearch?
     @State private var books: [BookCard] = []
@@ -48,7 +49,7 @@ struct SearchView: View {
                 SearchKindChips(kinds: kinds, kind: $kind)
                     .searchFocusSection()
                 if shownKind == .video {
-                    CategoryPickerRow(kind: "all", selected: $categories)
+                    CategoryPickerRow(kind: "all", selected: $categories, matchAny: $matchAny)
                         .searchFocusSection()
                 }
                 if let requestError {
@@ -130,7 +131,7 @@ struct SearchView: View {
         #endif
         .ambientPage()
         .navigationDestination(item: $goto) { RouteDestination(route: $0).tvBarInset() }
-        .task(id: "\(shownKind.rawValue)|\(query)|\(categories.joined(separator: ","))|\(app.refreshToken)") { await search() }
+        .task(id: "\(shownKind.rawValue)|\(query)|\(categories.joined(separator: ","))|\(matchAny)|\(app.refreshToken)") { await search() }
     }
 
     private var tileWidth: CGFloat { Metrics.posterWidth }
@@ -438,7 +439,7 @@ struct SearchView: View {
                 : nil
             let reqOn = app.requestsEnabled
             async let tmdb: [RequestHit]? = reqOn && categories.isEmpty ? (try? await client.requestSearch(q)) : nil
-            let r = try await client.search(q, categories: categories)
+            let r = try await client.search(q, categories: categories, matchAny: matchAny)
             let l = await live
             let o = await tmdb
             if Task.isCancelled { return }

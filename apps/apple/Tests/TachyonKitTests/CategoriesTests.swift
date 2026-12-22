@@ -87,6 +87,19 @@ final class HideCategoriesTests: XCTestCase {
         _ = try await client.search("cartoon", categories: ["anime"])
         let s = URLComponents(url: try XCTUnwrap(MockURLProtocol.requests.last?.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
         XCTAssertEqual(s.first { $0.name == "categories" }?.value, "anime")
+        XCTAssertFalse(s.contains { $0.name == "match" }, "one category, nothing to match")
+        // Match any: several categories, in any of them; Match all (the default) sends nothing
+        MockURLProtocol.handler = { _ in (200, Fixtures.page(items: [Fixtures.titleCard], next: nil)) }
+        _ = try await client.libraryTitles(id: "lib1", categories: ["horror", "rom-coms"], matchAny: true)
+        let a = URLComponents(url: try XCTUnwrap(MockURLProtocol.requests.last?.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(a.first { $0.name == "match" }?.value, "any")
+        _ = try await client.libraryTitles(id: "lib1", categories: ["horror", "rom-coms"])
+        let d = URLComponents(url: try XCTUnwrap(MockURLProtocol.requests.last?.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertFalse(d.contains { $0.name == "match" })
+        MockURLProtocol.handler = { _ in (200, Fixtures.page(items: [Fixtures.titleCard], next: nil)) }
+        _ = try await client.watchlist(kind: "movie")
+        let w = URLComponents(url: try XCTUnwrap(MockURLProtocol.requests.last?.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(w.first { $0.name == "kind" }?.value, "movie")
     }
 
     func testPillsAreGenresMoodsAndPlacesWithThePickedFirst() {

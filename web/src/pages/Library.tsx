@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useLibraries, useLibraryTitles } from '../api/hooks';
-import { CategoryPicker, parseCats } from '../components/CategoryPills';
+import { CategoryPicker, parseCats, parseMatch } from '../components/CategoryPills';
 import type { Library as LibraryT, LibraryFilter, LibrarySort } from '../api/types';
 import { PosterCard, PosterSkeleton } from '../components/Cards';
 import { IconChevronDown } from '../components/Icons';
@@ -57,7 +57,8 @@ function VideoLibrary() {
   const { mode } = useSettings();
   const slot = useTopbarSlot();
   const cats = parseCats(params.get('cat'));
-  const q = useLibraryTitles(id, filter, sort, cats);
+  const match = parseMatch(params.get('match'));
+  const q = useLibraryTitles(id, filter, sort, cats, match);
   usePageTitle(lib?.name);
 
   const setParam = (k: string, v: string, def: string) => {
@@ -102,7 +103,7 @@ function VideoLibrary() {
             </button>
           ))}
         </div>
-        <CategoryPicker kind={lib?.kind === 'movies' ? 'movies' : 'shows'} selected={cats} onChange={(ids) => setParam('cat', ids.join(','), '')} />
+        <CategoryPicker kind={lib?.kind === 'movies' ? 'movies' : 'shows'} selected={cats} onChange={(ids) => setParam('cat', ids.join(','), '')} match={match} onMatch={(m) => setParam('match', m, 'all')} />
       </header>
 
       {q.isError ? (

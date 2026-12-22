@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
@@ -79,7 +80,7 @@ fun LazyGridScope.pagedFooter(loading: Boolean, error: String?, empty: Boolean, 
 // ---- watchlist ----
 
 @Composable
-fun WatchlistScreen(vm: PagedListVm<TitleCard>, onOpen: (TitleCard) -> Unit) {
+fun WatchlistScreen(vm: WatchlistVm, onOpen: (TitleCard) -> Unit) {
     val tv = LocalIsTv.current
     val pad = screenPad()
     val state = rememberGridPaging(vm::loadMore, vm.items.size)
@@ -88,9 +89,16 @@ fun WatchlistScreen(vm: PagedListVm<TitleCard>, onOpen: (TitleCard) -> Unit) {
         contentPadding = PaddingValues(start = pad, end = pad, top = 12.dp, bottom = 32.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item(span = { GridItemSpan(maxLineSpan) }) { ScreenTitle("Watchlist") }
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column {
+                ScreenTitle("Watchlist")
+                LazyRow(Modifier.holdSides(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = FocusRoom, horizontal = FocusRoom)) {
+                    items(listOf("all" to "All", "movie" to "Movies", "show" to "Shows"), key = { it.first }) { (k, label) -> Chip(label, vm.kind == k) { vm.pick(k) } }
+                }
+            }
+        }
         items(vm.items, key = { it.id }) { c -> PosterCard(c, { onOpen(c) }, Modifier.fillMaxWidth()) }
-        pagedFooter(vm.loading, vm.error, vm.items.isEmpty(), "Nothing on your watchlist yet. Add titles from their page.", vm::loadMore)
+        pagedFooter(vm.loading, vm.error, vm.items.isEmpty(), when (vm.kind) { "movie" -> "No movies on your watchlist yet."; "show" -> "No shows on your watchlist yet."; else -> "Nothing on your watchlist yet. Add titles from their page." }, vm::loadMore)
     }
 }
 

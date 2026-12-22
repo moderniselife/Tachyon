@@ -23,13 +23,13 @@ final class LibraryPager {
         error = nil
     }
 
-    func loadMore(app: AppModel, libraryId: String, filter: LibraryFilter, sort: LibrarySort, categories: [String] = []) async {
+    func loadMore(app: AppModel, libraryId: String, filter: LibraryFilter, sort: LibrarySort, categories: [String] = [], matchAny: Bool = false) async {
         guard !isLoading, !finished, let client = app.client else { return }
         isLoading = true
         error = nil
         let gen = generation
         do {
-            let page = try await client.libraryTitles(id: libraryId, filter: filter, sort: sort, cursor: cursor, limit: 60, categories: categories)
+            let page = try await client.libraryTitles(id: libraryId, filter: filter, sort: sort, cursor: cursor, limit: 60, categories: categories, matchAny: matchAny)
             guard gen == generation else { return }
             var seen = Set(items.map(\.id))
             items.append(contentsOf: page.items.filter { seen.insert($0.id).inserted })
@@ -44,9 +44,9 @@ final class LibraryPager {
     }
 
     /// Call as each cell appears: loads the next page when the last few items are on screen.
-    func itemAppeared(_ item: TitleCard, app: AppModel, libraryId: String, filter: LibraryFilter, sort: LibrarySort, categories: [String] = []) {
+    func itemAppeared(_ item: TitleCard, app: AppModel, libraryId: String, filter: LibraryFilter, sort: LibrarySort, categories: [String] = [], matchAny: Bool = false) {
         guard let idx = items.firstIndex(where: { $0.id == item.id }), idx >= items.count - 12 else { return }
-        Task { await loadMore(app: app, libraryId: libraryId, filter: filter, sort: sort, categories: categories) }
+        Task { await loadMore(app: app, libraryId: libraryId, filter: filter, sort: sort, categories: categories, matchAny: matchAny) }
     }
 }
 
@@ -55,6 +55,7 @@ private struct PagerKey: Hashable {
     let filter: LibraryFilter
     let sort: LibrarySort
     let categories: [String]
+    let matchAny: Bool
     let refresh: Int
 }
 
@@ -67,9 +68,10 @@ struct LibraryView: View {
     @State private var filter: LibraryFilter = .all
     @State private var sort: LibrarySort = .title
     @State private var categories: [String] = []
+    @State private var matchAny = false
     @State private var pager = LibraryPager()
 
-    private var key: PagerKey { PagerKey(library: library.id, filter: filter, sort: sort, categories: categories, refresh: app.refreshToken) }
+    private var key: PagerKey { PagerKey(library: library.id, filter: filter, sort: sort, categories: categories, matchAny: matchAny, refresh: app.refreshToken) }
 
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: Metrics.posterWidth), spacing: Metrics.rowSpacing, alignment: .top)]
@@ -81,7 +83,7 @@ struct LibraryView: View {
                 header
                 controls
                 if library.kind == .movies || library.kind == .shows || library.kind == .anime {
-                    CategoryPickerRow(kind: library.kind == .movies ? "movies" : "shows", selected: $categories)
+                    CategoryPickerRow(kind: library.kind == .movies ? "movies" : "shows", selected: $categories, matchAny: $matchAny)
                 }
                 if pager.items.isEmpty, pager.isLoading {
                     Spinner()
@@ -96,7 +98,7 @@ struct LibraryView: View {
                                 PosterCard(card: .title(item))
                             }
                             .buttonStyle(FocusRingStyle(radius: Metrics.cardRadius))
-                            .onAppear { pager.itemAppeared(item, app: app, libraryId: library.id, filter: filter, sort: sort, categories: categories) }
+                            .onAppear { pager.itemAppeared(item, app: app, libraryId: library.id, filter: filter, sort: sort, categories: categories, matchAny: matchAny) }
                         }
                     }
                     .padding(.horizontal, Metrics.gutter)
@@ -132,7 +134,7 @@ struct LibraryView: View {
     }
 
     private func loadMore() async {
-        await pager.loadMore(app: app, libraryId: library.id, filter: filter, sort: sort, categories: categories)
+        await pager.loadMore(app: app, libraryId: library.id, filter: filter, sort: sort, categories: categories, matchAny: matchAny)
     }
 
     private var header: some View {

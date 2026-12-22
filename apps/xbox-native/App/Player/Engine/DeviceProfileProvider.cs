@@ -4,10 +4,14 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using Tachyon.Core.Diagnostics;
 using Tachyon.Core.Playback;
+using Tachyon.XboxNative.Services;
+using Tachyon.XboxNative.Shell;
 using Windows.Graphics.Display;
 using Windows.Graphics.Display.Core;
 using Windows.Media.Core;
+using Windows.System.Profile;
 
 namespace Tachyon.XboxNative.Player.Engine
 {
@@ -31,11 +35,33 @@ namespace Tachyon.XboxNative.Player.Engine
             if (_cached != null && !refresh) return _cached;
             var video = new List<string>();
             var audio = new List<string>();
-            await ReadDecodersAsync(CodecKind.Video, video, CodecMap.VideoName);
-            await ReadDecodersAsync(CodecKind.Audio, audio, CodecMap.AudioName);
-            var caps = ReadDisplay();
+            if (PcInput.IsXbox)
+            {
+                // Never CodecQuery on a console: it ends the app, past any catch (see ConsoleCodecs).
+                var model = Model();
+                RunMarker.Step("console model: " + (model ?? "unknown"));
+                video = ConsoleCodecs.Video(model);
+                audio = ConsoleCodecs.Audio();
+            }
+            else
+            {
+                RunMarker.Step("listing the video decoders");
+                await ReadDecodersAsync(CodecKind.Video, video, CodecMap.VideoName);
+                RunMarker.Step("listing the audio decoders");
+                await ReadDecodersAsync(CodecKind.Audio, audio, CodecMap.AudioName);
+            }
+            // After a crash on Play the display is not asked either: 1080p without HDR works on every TV.
+            var careful = PlaySafe.Step > PlaySafety.Normal;
+            RunMarker.Step(careful ? "not asking the display" : "asking the display");
+            var caps = careful ? new DisplayCaps() : ReadDisplay();
             _cached = DeviceProfileBuilder.Build(video, audio, caps.MaxHeight, caps.Hdr);
             return _cached;
+        }
+
+        static string Model()
+        {
+            try { return AnalyticsInfo.DeviceForm; }
+            catch (Exception) { return null; }
         }
 
         static async Task ReadDecodersAsync(CodecKind kind, List<string> into, Func<string, string> name)

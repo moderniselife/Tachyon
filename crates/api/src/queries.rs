@@ -132,6 +132,10 @@ pub(crate) enum Sort {
     Added,
     Title,
     Year,
+    /// TMDB's score, highest first (titles without one last).
+    Rating,
+    /// How many profiles on this server have played it, then the score.
+    Watched,
 }
 
 impl Sort {
@@ -140,6 +144,8 @@ impl Sort {
             "added" | "" => Self::Added,
             "title" => Self::Title,
             "year" | "released" => Self::Year,
+            "rating" => Self::Rating,
+            "watched" => Self::Watched,
             _ => return Err(ApiError::bad_request("unknown sort")),
         })
     }
@@ -149,6 +155,33 @@ impl Sort {
             Self::Added => "t.added_at DESC, t.id DESC",
             Self::Title => "t.sort_name, t.id",
             Self::Year => "t.year DESC NULLS LAST, t.sort_name, t.id",
+            Self::Rating => "(CASE WHEN jsonb_typeof(t.metadata->'rating') = 'number' THEN (t.metadata->>'rating')::float8 END) DESC NULLS LAST, t.sort_name, t.id",
+            Self::Watched => "coalesce(pop.n, 0) DESC, (CASE WHEN jsonb_typeof(t.metadata->'rating') = 'number' THEN (t.metadata->>'rating')::float8 END) DESC NULLS LAST, t.sort_name, t.id",
+        }
+    }
+
+    /// A `WITH` clause the order needs (empty for the others): per title, how many different
+    /// profiles started or finished it, counting a show's episodes towards the show.
+    fn with(self) -> &'static str {
+        match self {
+            Self::Watched => {
+                "WITH pop AS (
+                    SELECT CASE x.kind WHEN 'episode' THEN se.parent_id WHEN 'season' THEN x.parent_id ELSE x.id END AS tid,
+                           count(DISTINCT w.profile_id) AS n
+                    FROM watch_state w
+                    JOIN titles x ON x.id = w.title_id
+                    LEFT JOIN titles se ON x.kind = 'episode' AND se.id = x.parent_id
+                    WHERE w.played OR w.position_ms > 0
+                    GROUP BY 1)"
+            }
+            _ => "",
+        }
+    }
+
+    fn join(self) -> &'static str {
+        match self {
+            Self::Watched => "LEFT JOIN pop ON pop.tid = t.id",
+            _ => "",
         }
     }
 }
@@ -726,9 +759,11 @@ impl Q<'_> {
         }
         let playable = self.playable();
         let sql = format!(
-            "SELECT t.id FROM titles t
+            "{} SELECT t.id FROM titles t {}
              WHERE t.library_id = $1 AND t.kind IN ('movie', 'show') AND ($2::bigint IS NOT NULL) AND ($5::bigint[] IS NULL OR t.id = ANY($5)) AND {playable} {}{}
              ORDER BY {} LIMIT $3 OFFSET $4",
+            sort.with(),
+            sort.join(),
             filter.sql(),
             self.rating_sql(),
             sort.sql()

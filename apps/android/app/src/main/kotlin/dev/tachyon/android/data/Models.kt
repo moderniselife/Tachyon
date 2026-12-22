@@ -325,7 +325,7 @@ data class ProfileSelect(val profileId: String, val pin: String? = null)
 
 object LibraryFilters {
     val all = listOf("all" to "All", "unwatched" to "Unwatched", "in-progress" to "In progress", "binge-ready" to "Binge ready", "returning" to "Returning")
-    val sorts = listOf("added" to "Recently added", "title" to "Title", "year" to "Year", "released" to "Released")
+    val sorts = listOf("added" to "Recently added", "title" to "Title", "year" to "Year", "released" to "Released", "rating" to "Top rated", "watched" to "Most watched")
 }
 
 @Serializable

@@ -26,6 +26,8 @@ const SORTS: { value: LibrarySort; label: string }[] = [
   { value: 'title', label: 'Title' },
   { value: 'year', label: 'Year' },
   { value: 'released', label: 'Release date' },
+  { value: 'rating', label: 'Top rated' },
+  { value: 'watched', label: 'Most watched' },
 ];
 
 const NOUN: Record<LibraryT['kind'], string> = { movies: 'movies', shows: 'shows', anime: 'series', music: 'items', photos: 'photos', books: 'books', live: 'channels' };

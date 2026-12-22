@@ -534,4 +534,5 @@ body:has(.ad-shell) .ambient { display: none; }
 .tor-what .ad-bar i { display: block; height: 100%; }
 .tor-row .ad-small, .ad-token-row .ad-small { max-width: none; }
 .tor-name { overflow-wrap: anywhere; }
+.ix-list { max-height: 50vh; overflow-y: auto; }
 @media (max-width: 800px) { .tor-row { flex-wrap: wrap; } .tor-what { flex-basis: 100%; } }

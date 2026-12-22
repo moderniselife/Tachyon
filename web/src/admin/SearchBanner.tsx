@@ -16,7 +16,7 @@ export function describe(d: SearchHealth | undefined, always: boolean): { title:
 
 /** Says when searching for requests is broken, which otherwise looks like nothing having been
  * released. `always` also shows it when only some indexers are failing. */
-export default function SearchBanner({ always = false, link = true }: { always?: boolean; link?: boolean }) {
+export default function SearchBanner({ always = false }: { always?: boolean }) {
   // An older server doesn't have this; the banner just stays away
   const { data } = useQuery({
     queryKey: ['admin', 'search-health'],
@@ -33,11 +33,9 @@ export default function SearchBanner({ always = false, link = true }: { always?:
           <strong>{say.title}</strong>
           <p className="ad-hint">{say.text}</p>
         </div>
-        {link && (
-          <div className="ad-head-actions">
-            <Link to="/admin/requests" className="btn btn-sm focusable">Open Requests</Link>
-          </div>
-        )}
+        <div className="ad-head-actions">
+          <Link to="/admin/indexers" className="btn btn-sm focusable">Open Indexers</Link>
+        </div>
       </div>
     </section>
   );

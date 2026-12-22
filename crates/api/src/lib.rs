@@ -34,6 +34,7 @@ mod error;
 pub mod fulfil;
 mod history_import;
 mod impressions;
+mod indexers;
 mod issues;
 pub mod langhide;
 pub mod langsig;

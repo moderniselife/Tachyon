@@ -133,7 +133,7 @@ export default function Requests() {
         title="Requests"
         subtitle="Let people request films and series that aren’t here yet. Tachyon can do it on its own (an indexer plus a download client such as SchroDrive), or hand requests to Seerr."
       />
-      <SearchBanner always link={false} />
+      <SearchBanner always />
       <Card title="How requests work">
         <form
           className="ad-form"

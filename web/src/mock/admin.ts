@@ -641,11 +641,25 @@ export function handleAdmin(method: string, path: string, q: URLSearchParams, bo
   }
   if (method === 'GET' && p === '/duplicates') return ok(duplicates(Number(q.get('offset')) || 0, Number(q.get('limit')) || 25));
   if (method === 'GET' && p === '/requests/health') return ok({ state: 'partial', message: 'Some indexers are failing. 1337x.to has no address here.', problems: ['1337x.to has no address here.'] });
+  if (method === 'GET' && p === '/indexers') return ok(indexers);
+  if (method === 'GET' && p === '/indexers/available') return ok({ available: indexers.indexers.map((i) => ({ ...i, id: i.definition, description: `${i.name} is a made-up tracker`, language: 'en-US', note: null })) });
+  if (method === 'POST' && p === '/indexers/import') return ok({ added: ['Open Harbour'], needsLogin: ['Quiet Library'], already: [], notAvailable: ['Old Tracker'] });
+  if (p.endsWith('/test')) return ok({ results: 50, error: null });
+  if (p.startsWith('/indexers')) return ok({ ...indexers.indexers[0], lastResults: 50 });
   if (method === 'GET' && p === '/torrents') return ok(torrents);
   if (p.startsWith('/torrents') || p.startsWith('/torrent-')) return ok({ ok: true, removed: true });
   if (method === 'GET' && p === '/about') return ok(about());
   return err(404, 'not_found', `No mock admin route for ${method} ${path}`);
 }
+
+const site = { url: 'https://harbour.example/', links: ['https://harbour.example/', 'https://harbour.example.net/'], error: null as string | null, lastOk: Date.now() - 60_000, lastResults: 50, retryAt: null as number | null, enabled: true };
+const indexers = {
+  configured: true, searched: true, localTorrents: false, prowlarr: true, problems: ['Prowlarr: Indexers unavailable due to failures: Example Bay'],
+  indexers: [
+    { ...site, id: 'a1', definition: 'openharbour', name: 'Open Harbour', type: 'public', state: 'ok', settings: [{ name: 'sort', type: 'select', label: 'Sort', value: 'time', options: { time: 'Newest', seeders: 'Seeders' }, secret: false }] },
+    { ...site, id: 'b2', definition: 'quietlibrary', name: 'Quiet Library', type: 'private', state: 'resting', error: 'Quiet Library said: Wrong password', retryAt: Date.now() + 3_000_000, settings: [{ name: 'username', type: 'text', label: 'Username', value: 'joe', secret: false }, { name: 'password', type: 'password', label: 'Password', value: '••••••••', secret: true }, { name: 'freeleech', type: 'checkbox', label: 'Search freeleech only', value: false, secret: false }] },
+  ],
+};
 
 const torrents = {
   configured: true, enabled: true, status: { interface: 'wg0', freeBytes: 4.2e12, downLimitKbps: 0, upLimitKbps: 5000 },

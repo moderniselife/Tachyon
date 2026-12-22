@@ -31,7 +31,7 @@ The page also lists **Your requests** with their status, and **Remove** cancels 
 
 With SchroDrive as the indexer, one search covers everything SchroDrive can reach:
 
-- **Its own indexers**, added on SchroDrive's **Indexers** page. These replace Prowlarr and Jackett.
+- **Its own indexers**, added on **Admin, Indexers**. These replace Prowlarr and Jackett. **Bring over from Prowlarr** adds the ones you have there, and private trackers need their login typed in once. Needs SchroDrive 0.17 or newer.
 - **Prowlarr or Jackett**, if you still have one set up there.
 - **Torrentio** and SchroDrive's other scrapers, when they are switched on there. They look a title up by its IMDb number, so they keep working when the indexers don't. Set `TORRENTIO_ENABLED=true` in SchroDrive.
 

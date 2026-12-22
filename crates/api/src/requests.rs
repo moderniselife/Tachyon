@@ -85,6 +85,12 @@ pub(crate) async fn schrodrive_url(pool: &PgPool) -> Result<Option<String>, ApiE
     Ok(found)
 }
 
+/// Whether requests are searched for through SchroDrive, so its own indexers count.
+pub(crate) async fn searches_schrodrive(pool: &PgPool) -> Result<bool, ApiError> {
+    let s = settings(pool).await?;
+    Ok(s.indexer.kind == "schrodrive" && !s.indexer.url.is_empty())
+}
+
 /// The native indexer, download client and quality settings, when native fulfilment is set up
 /// (used to replace wrong-language copies, see `languages`).
 pub(crate) async fn native_backend(

@@ -32,4 +32,4 @@ CI (`xbox` job in `.github/workflows/ci.yml`) does this with a throw-away certif
 - Reserve the app name in Partner Center; replace `Identity Name/Publisher` and `PublisherDisplayName` in `Package.appxmanifest` with the values it gives you and build with the Store association (no test certificate; the Store signs).
 - Xbox Series X|S / One as device family, which `Windows.Xbox` already declares. An app that is not a game goes through the "Xbox apps" (non-game) track: age rating, privacy policy URL, Store listing with 1920x1080 screenshots and a 1080x1080 box art, plus certification (Xbox Requirements, e.g. suspend/resume, controller-only navigation, no mouse mode).
 - Apps that stream a user's own server are allowed, but certification expects it to be clear that it needs a server: say so in the description and add test server details for the certifiers.
-- Not yet done: the dedicated Xbox store assets and an uploaded `.msixupload` (build with `/p:UapAppxPackageBuildMode=StoreUpload`).
+- Not yet done: the dedicated Xbox store assets. For the native app, the "Xbox Store package" workflow builds the `.msixupload` with the values Partner Center gives you.

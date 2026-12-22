@@ -167,6 +167,52 @@ fn starts_with_title(w: &[String], title: &str) -> Option<usize> {
     None
 }
 
+/// A month's number from its name or abbreviation ("dec", "december", "sept").
+fn month_number(w: &str) -> Option<u32> {
+    const NAMES: [&str; 12] = [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    ];
+    let w = if w.len() > 3 { &w[..3] } else { w };
+    NAMES.iter().position(|m| *m == w).map(|i| i as u32 + 1)
+}
+
+/// Do the words after a title start with this air date, in any of the ways releases write it?
+fn dated_fits(after: &[String], date: chrono::NaiveDate) -> bool {
+    use chrono::Datelike;
+    let num = |i: usize| after.get(i).and_then(|x| x.parse::<u32>().ok());
+    let on =
+        |y: u32, m: u32, d: u32| y as i32 == date.year() && m == date.month() && d == date.day();
+    // "2025 12 16" / "16 12 2025"
+    match (num(0), num(1), num(2)) {
+        (Some(a), Some(b), Some(c)) if after[0].len() == 4 && on(a, b, c) => return true,
+        (Some(a), Some(b), Some(c)) if after[2].len() == 4 && on(c, b, a) => return true,
+        _ => {}
+    }
+    // "20251216"
+    if let (Some(first), true) = (after.first(), after.first().is_some_and(|x| x.len() == 8)) {
+        if let Ok(n) = first.parse::<u32>() {
+            return on(n / 10000, n / 100 % 100, n % 100);
+        }
+    }
+    // "16 Dec 2025" / "Dec 16 2025" ("16th" counts as 16)
+    let day = |i: usize| {
+        after.get(i).and_then(|x| {
+            x.trim_end_matches(|c: char| c.is_ascii_alphabetic())
+                .parse::<u32>()
+                .ok()
+        })
+    };
+    let year = num(2);
+    match (day(0), after.get(1).and_then(|x| month_number(x)), year) {
+        (Some(d), Some(m), Some(y)) if on(y, m, d) => return true,
+        _ => {}
+    }
+    matches!(
+        (after.first().and_then(|x| month_number(x)), day(1), year),
+        (Some(m), Some(d), Some(y)) if on(y, m, d)
+    )
+}
+
 /// Why a release doesn't fit, or None when it does.
 pub fn reject(r: &Release, want: &Want, q: &Quality) -> Option<&'static str> {
     let w = words(&r.title);
@@ -275,19 +321,14 @@ pub fn reject(r: &Release, want: &Want, q: &Quality) -> Option<&'static str> {
             }
         }
         Want::Dated { date, .. } => {
-            // The air date right after the title, year first ("2025 12 16") or, as some
-            // groups write it, last ("16 12 2025").
-            use chrono::Datelike;
-            let num = |i: usize| after.get(i).and_then(|x| x.parse::<u32>().ok());
-            let ymd = (num(0), num(1), num(2));
-            let on = |y: u32, m: u32, d: u32| {
-                y as i32 == date.year() && m == date.month() && d == date.day()
+            // The air date right after the title (and an optional country tag: "... Colbert US
+            // 2025 12 16"): numbers year first ("2025 12 16") or last ("16 12 2025"), all in
+            // one ("20251216"), or with the month spelled out ("16 Dec 2025", "Dec 16 2025").
+            let after: &[String] = match after.first().map(String::as_str) {
+                Some("us" | "uk" | "au" | "nz" | "ca") => &after[1..],
+                _ => after,
             };
-            let fits = match ymd {
-                (Some(a), Some(b), Some(c)) if after[0].len() == 4 => on(a, b, c),
-                (Some(a), Some(b), Some(c)) if after[2].len() == 4 => on(c, b, a),
-                _ => false,
-            };
+            let fits = dated_fits(after, *date);
             if !fits {
                 return Some("not that day's episode");
             }
@@ -588,6 +629,38 @@ mod tests {
             indexer: None,
         }
     }
+    #[test]
+    fn a_dated_episode_is_found_however_the_date_is_written() {
+        let q = Quality::default();
+        let w = Want::Dated {
+            title: "Jimmy Kimmel Live!".into(),
+            alt: vec![],
+            date: chrono::NaiveDate::from_ymd_opt(2025, 12, 16).unwrap(),
+        };
+        for ok in [
+            "Jimmy.Kimmel.Live.2025.12.16.Guest.720p.WEB.h264-EDITH",
+            "Jimmy Kimmel Live! 16.12.2025 Guest 1080p",
+            "Jimmy.Kimmel.Live.20251216.Guest.1080p.WEB",
+            "Jimmy.Kimmel.Live.US.2025.12.16.Guest.1080p.WEB",
+            "Jimmy.Kimmel.Live.16th.Dec.2025.Guest.1080p.WEB",
+            "Jimmy.Kimmel.Live.December.16.2025.Guest.1080p.WEB",
+        ] {
+            assert_eq!(reject(&r(ok, 1.0, 5), &w, &q), None, "{ok}");
+        }
+        for bad in [
+            "Jimmy.Kimmel.Live.2025.12.17.Guest.1080p.WEB",
+            "Jimmy.Kimmel.Live.20251217.Guest.1080p.WEB",
+            "Jimmy.Kimmel.Live.Dec.17.2025.Guest.1080p.WEB",
+            "Jimmy.Kimmel.Live.S24E50.1080p.WEB",
+        ] {
+            assert_eq!(
+                reject(&r(bad, 1.0, 5), &w, &q),
+                Some("not that day's episode"),
+                "{bad}"
+            );
+        }
+    }
+
     #[test]
     fn a_talk_show_episode_is_found_by_its_air_date() {
         let q = Quality::default();

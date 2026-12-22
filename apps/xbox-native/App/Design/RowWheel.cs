@@ -26,12 +26,27 @@ namespace Tachyon.XboxNative.Design
         {
             if (!(d is ScrollViewer sv)) return;
             sv.PointerWheelChanged -= OnWheel;
+            sv.LosingFocus -= OnLosingFocus;
             if (!(bool)e.NewValue) return;
+            sv.LosingFocus += OnLosingFocus;
             sv.PointerWheelChanged += OnWheel;
             Ui.OnBringIntoView(sv, OnBringIntoView);
         }
 
         const double Peek = 96;
+
+        /// <summary>Left and Right stop at a row's ends. They used to jump to whatever was nearest, a card in the row above or below.
+        /// Something beside the row, on the same line, can still be reached.</summary>
+        static void OnLosingFocus(UIElement sender, LosingFocusEventArgs e)
+        {
+            if (e.Direction != FocusNavigationDirection.Left && e.Direction != FocusNavigationDirection.Right) return;
+            var sv = (ScrollViewer)sender;
+            if (!(e.NewFocusedElement is FrameworkElement next)) return;
+            for (DependencyObject up = next; up != null; up = Windows.UI.Xaml.Media.VisualTreeHelper.GetParent(up))
+                if (ReferenceEquals(up, sv)) return;
+            var middle = next.TransformToVisual(sv).TransformPoint(new Windows.Foundation.Point(0, next.ActualHeight / 2)).Y;
+            if (middle < 0 || middle > sv.ActualHeight) e.Cancel = true;
+        }
 
         static void OnBringIntoView(ScrollViewer sv, BringIntoViewRequestedEventArgs e)
         {

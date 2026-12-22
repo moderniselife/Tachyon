@@ -596,10 +596,11 @@ async fn markers_loop(
 const FILMS_AFTER_SEASONS: u32 = 3;
 
 /// Looks at one film for its credits (and takes an intro or credits chapter if the file has
-/// one); returns whether there was a film to look at. Nothing but the chapters and one read of
-/// the last ten minutes of picture: the credits are only marked when they roll over black to
-/// near the end (`markers::film_credits`), otherwise the film is left without. A row is stored
-/// either way, so a film is looked at once.
+/// one); returns whether there was a film to look at. Nothing but the chapters and single frames
+/// sampled from the last ten minutes, one every five seconds (`markers::scan_film_credits`: a
+/// few small reads, not a decode of the window): the credits are only marked when they roll over
+/// black to near the end, otherwise the film is left without. A row is stored either way, so a
+/// film is looked at once.
 async fn film_markers(
     lane: &mut Lane,
     catalog: &Catalog,
@@ -625,16 +626,16 @@ async fn film_markers(
         .await
         .unwrap_or_default();
     let from_chapters = tachyon_api::dto::markers_from_chapters(&chapters);
+    let mut frames = 0;
     let (credits, how) = match from_chapters.and_then(|m| m.credits_start_ms) {
+        // a chapter says: nothing is read
         Some(c) => (Some(c), "chapters"),
         None => {
-            let url = crate::playback::background_url(backend.loopback_url(&source, &path));
-            let scan = markers::scan_black(
-                &s.ffmpeg,
-                &url,
-                duration_ms as u64,
-                markers::FILM_TAIL_WINDOW_MS,
-            );
+            let url = crate::playback::sparse_url(backend.loopback_url(&source, &path));
+            let (ffmpeg, url) = (&s.ffmpeg, &url);
+            let scan = markers::film_credits_start(duration_ms, None, move |t| {
+                markers::sample_frame(ffmpeg, url, t)
+            });
             let Some(scan) = lane.run(Some(&source), scan).await else {
                 // a viewer or the source asked for room: the film is looked at again later
                 // (a few times, then left for a day like any failure)
@@ -647,16 +648,10 @@ async fn film_markers(
             };
             interrupts.clear();
             match scan {
-                Ok(black) => {
+                Ok((credits, how, n)) => {
                     lane.done(Some(&source), Outcome::Ok);
-                    (
-                        markers::film_credits(
-                            duration_ms,
-                            markers::FILM_TAIL_WINDOW_MS as i64,
-                            &black,
-                        ),
-                        "black",
-                    )
+                    frames = n;
+                    (credits, how)
                 }
                 Err(e) => {
                     tracing::warn!(title, "credits detection (film): {e}");
@@ -689,8 +684,8 @@ async fn film_markers(
         format!(
             "film {title}: {}",
             match credits {
-                Some(c) => format!("credits start at {}s ({how})", c / 1000),
-                None => "no credits found".into(),
+                Some(c) => format!("credits start at {}s ({how}, {frames} frames)", c / 1000),
+                None => format!("no credits found ({frames} frames)"),
             }
         ),
     );

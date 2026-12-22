@@ -350,8 +350,11 @@ kept under `<cache_dir>/trickplay/{file id}/`. Markers come from comparing the f
 (Chromaprint when ffmpeg has it, else a built-in spectral fingerprint); credits from black frames and silence near the end
 combined with matching audio in other episodes. A season needs at least two episodes with a matching intro.
 Films (longer than 40 minutes) get a turn after every few seasons: `markers` holds `creditsStartMs` when the film's chapters
-name the credits, or when the last ten minutes of picture are black (credits rolling on black) for at least a minute, running
-to within 90 s of the end. Credits over a picture give nothing: a wrong "Skip credits" is worse than none. Films have an intro
+name the credits, or when the picture is black (credits rolling on black) for at least a minute, running to within 90 s of
+the end. That is found by sampling single frames of the last ten minutes, one every five seconds (a seek and one decoded frame
+each, read from the source as small ranged requests with no read-ahead: `/stream?bg=1&sparse=1`), not by decoding the window.
+Three frames settle a film whose end is not black, about one frame per five seconds of black settle the others, and no film
+takes more than 140. Credits over a picture give nothing: a wrong "Skip credits" is worse than none. Films have an intro
 marker only from a chapter named like "Opening".
 
 ## Artwork

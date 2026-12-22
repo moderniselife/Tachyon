@@ -212,6 +212,12 @@ pub fn background_url(url: String) -> String {
     format!("{url}?bg=1")
 }
 
+/// Like [`background_url`], for reads at scattered places (single frames): only the bytes asked
+/// for come from the source, with no read-ahead.
+pub fn sparse_url(url: String) -> String {
+    format!("{url}?bg=1&sparse=1")
+}
+
 #[async_trait]
 impl Backend for LoopbackBackend {
     fn loopback_url(&self, source: &str, path: &str) -> String {

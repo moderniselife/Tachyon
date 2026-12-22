@@ -127,6 +127,8 @@ namespace Tachyon.XboxNative.Titles
                 column.Children.Add(Parts.Text(d.ReadyCount + " ready to start instantly", 24, Parts.Accent));
             var line = !string.IsNullOrEmpty(vm.Notice) ? vm.Notice : actions.Message;
             if (!string.IsNullOrEmpty(line)) column.Children.Add(Parts.Text(line, 26, Parts.Accent));
+            // no Play button: say why, rather than leave a page that looks broken
+            if (!d.Playable || TitleLogic.PlayTarget(d) == null) column.Children.Add(Parts.Text(TitleLogic.NothingToPlay(d), 26, Parts.Ink2));
             column.Children.Add(BuildButtons(d));
             if (d.Seasons.Count > 0) column.Children.Add(BuildSeasonChips(d));
             AddEpisodes(d);

@@ -59,7 +59,7 @@ namespace Tachyon.XboxNative.Services
                         return;
                     }
                 }
-                var report = CrashReport.From(null, "The app ended while playing, with no error. Last step: " + PlayTrail.LastStep(note), "player", Version(), Device(), DateTime.UtcNow);
+                var report = CrashReport.From(null, PlayBreadcrumb.WasOpening(note) ? "The app ended with no error while " + PlayTrail.LastStep(note) : "The app ended while playing, with no error. Last step: " + PlayTrail.LastStep(note), PlayBreadcrumb.WasOpening(note) ? "opening a screen" : "player", Version(), Device(), DateTime.UtcNow);
                 report.Details = note;
                 File.WriteAllText(FilePath, report.ToFileText());
             }
@@ -80,9 +80,9 @@ namespace Tachyon.XboxNative.Services
             try
             {
                 await Task.Delay(1500);   // let Home settle first
-                await Design.TDialog.ConfirmAsync("Tachyon closed while playing",
+                await Design.TDialog.ConfirmAsync(PlayBreadcrumb.WasOpening(note) ? "Tachyon closed while opening a screen" : "Tachyon closed while playing",
                     "These were the last steps. They were also sent to your server's log (search it for \"app crash\").\n\n" + PlayTrail.Tail(note, 12)
-                    + "\n\nPlayback mode for the next try: " + PlaySafety.Name(PlaySafe.Step), "OK", null);
+                    + (PlayBreadcrumb.WasOpening(note) ? "" : "\n\nPlayback mode for the next try: " + PlaySafety.Name(PlaySafe.Step)), "OK", null);
             }
             catch (Exception) { }
         }

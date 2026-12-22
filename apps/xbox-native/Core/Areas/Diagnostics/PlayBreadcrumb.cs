@@ -40,6 +40,14 @@ namespace Tachyon.Core.Diagnostics
         /// <summary>True when a saved note says playback was on (so the app ending without notice is worth a report).</summary>
         public static bool WasPlaying(string note) => note != null && note.StartsWith(Prefix, StringComparison.Ordinal);
 
+        const string OpeningPrefix = "opening ";
+
+        /// <summary>The note while a screen opens: "opening newhot [510/1024 MB] version 1.0.223.0".</summary>
+        public static string Opening(string route, string memory, string version) =>
+            OpeningPrefix + Clean(route) + (string.IsNullOrEmpty(memory) ? "" : " [" + memory + "]") + " version " + Clean(version);
+
+        public static bool WasOpening(string note) => note != null && note.StartsWith(OpeningPrefix, StringComparison.Ordinal);
+
         static string Clean(string s)
         {
             s = (s ?? "?").Replace("\r", " ").Replace("\n", " ").Trim();

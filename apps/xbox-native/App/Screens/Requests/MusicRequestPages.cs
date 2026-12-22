@@ -164,7 +164,7 @@ namespace Tachyon.XboxNative.RequestScreens
         }
     }
 
-    public sealed class MusicArtistRequestPage : MusicRequestPageBase
+    public sealed partial class MusicArtistRequestPage : MusicRequestPageBase
     {
         protected override bool IsAlbum => false;
 
@@ -190,7 +190,7 @@ namespace Tachyon.XboxNative.RequestScreens
         }
     }
 
-    public sealed class MusicAlbumRequestPage : MusicRequestPageBase
+    public sealed partial class MusicAlbumRequestPage : MusicRequestPageBase
     {
         protected override bool IsAlbum => true;
 

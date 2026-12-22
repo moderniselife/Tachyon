@@ -45,6 +45,9 @@ namespace Tachyon.Core
             return d.Kind == "movie" || d.Kind == "episode" ? d.Id : null;
         }
 
+        /// <summary>Said where the Play button would be when there is no file to play.</summary>
+        public static string NothingToPlay(TitleDetail d) => IsMovieLike(d) ? "There is no copy of this in the library right now." : "There are no episodes of this in the library right now.";
+
         public static bool IsMovieLike(TitleDetail d) => d.Kind == "movie" || d.Kind == "episode";
 
         public static bool IsWatched(TitleDetail d) => d.Watched || (d.Progress ?? 0.0) >= 0.9;

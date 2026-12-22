@@ -20,7 +20,7 @@ namespace Tachyon.XboxNative.MusicScreens
     /// while any are), and, for an imported playlist, its progress, sync choice and the songs that weren't found.
     /// The music plays through the same player as albums. The parameter is the playlist id.
     /// </summary>
-    public sealed class MusicPlaylistPage : Page
+    public sealed partial class MusicPlaylistPage : Page
     {
         readonly StackPanel body = new StackPanel { Spacing = 20, Padding = new Thickness(0, 24, 0, 120) };
         readonly RequestUi.FocusKeeper focus = new RequestUi.FocusKeeper();

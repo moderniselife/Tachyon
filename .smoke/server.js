@@ -1,0 +1,26 @@
+const http=require('http'),fs=require('fs'),path=require('path');
+const mime={'.mp4':'video/mp4','.mkv':'video/x-matroska','.m3u8':'application/vnd.apple.mpegurl','.ts':'video/mp2t'};
+http.createServer((q,r)=>{
+  const u=q.url.split('?')[0]; const done=(c,b)=>{console.log(new Date().toISOString(),q.method,q.url,q.headers.range||'',c);r.writeHead(c,{'content-type':'application/json'});r.end(b)};
+  let m;
+  if(m=u.match(/\/titles\/(\w+)\/play$/)){
+    let b='';q.on('data',d=>b+=d).on('end',()=>{console.log('PROFILE',b);const id=m[1],hls=id==='hls',ext=(id==='mp4'?'.mp4':'.mkv');
+      done(200,JSON.stringify({id:'s'+id,title:{id,kind:'episode',title:'Test '+id,showTitle:'Show',code:'S01 E01'},url:'/m/'+id+ext,mime:mime[ext],container:ext.slice(1),startMs:0,durationMs:30000,ready:true,method:hls?'remux':'direct',hlsUrl:hls?'/m/hls.m3u8':null,tracks:[{index:0,type:'video',codec:'h264'},{index:1,type:'audio',codec:'aac',default:true}],chapters:[{startMs:0,endMs:15000,title:'One'},{startMs:15000,endMs:30000,title:'Two'}],markers:{introStartMs:2000,introEndMs:6000,creditsStartMs:25000},next:{id:'mp4',kind:'episode',title:'Next',showTitle:'Show',code:'S01 E02'},subtitles:[]}))});return;}
+  if(m=u.match(/^\/m\/([\w.]+)$/)){const f=path.join(__dirname,'m',m[1]);if(!fs.existsSync(f))return done(404,'{}');const n=fs.statSync(f).size;const g=/bytes=(\d+)-(\d*)/.exec(q.headers.range||'');const h={'content-type':mime[path.extname(f)]||'application/octet-stream','accept-ranges':'bytes'};
+    console.log(new Date().toISOString(),q.method,q.url,q.headers.range||'');
+    if(g){const a=+g[1],z=g[2]?Math.min(+g[2],n-1):n-1;if(a>=n){r.writeHead(416,{'content-range':'bytes */'+n});return r.end()}r.writeHead(206,{...h,'content-range':`bytes ${a}-${z}/${n}`,'content-length':z-a+1});return q.method==='HEAD'?r.end():fs.createReadStream(f,{start:a,end:z}).pipe(r)}
+    r.writeHead(200,{...h,'content-length':n});return q.method==='HEAD'?r.end():fs.createReadStream(f).pipe(r)}
+  if(/crashes/.test(u)){let b='';q.on('data',d=>b+=d).on('end',()=>{console.log('CRASH REPORT',b);done(204,'')});return}
+  const art=i=>({poster:'/api/v1/art/p'+i,backdrop:'/api/v1/art/b'+i,thumb:null,bg:'#E6ECE9',ink:'#141414'});
+  const card=(i,k)=>({id:''+(100+i),kind:k||'movie',title:'Sample title '+i,year:2000+i%25,badge:i%7===0?'returning':null,art:art(i),meta:'2001 \u00b7 2h 5m',progress:i%5===0?0.4:null,playable:true});
+  const many=(n,k)=>[...Array(n).keys()].map(i=>card(i,k));
+  if(/\/api\/v1\/art\//.test(u)){q.resume();const f=path.join(__dirname,'m','art'+(/\/b/.test(u)?'b':'p')+'.jpg');r.writeHead(200,{'content-type':'image/jpeg'});return fs.createReadStream(f).pipe(r)}
+  const J=o=>{q.resume();return done(200,JSON.stringify(o))};
+  if(u.endsWith('/v1/home')) return J({hero:{id:'100',kind:'movie',title:'Sample hero',overview:'A made-up film.',art:art(1),meta:'2026',year:2026},rows:[...Array(7).keys()].map(i=>({id:'r'+i,title:'Row '+i,items:many(20)})),charts:[],about:{}});
+  const ci=i=>({rank:i+1,title:'Chart '+i,mediaType:'movie',tmdbId:1000+i,titleId:i%2?''+(100+i):null,poster:'http://127.0.0.1:8790/api/v1/art/p'+i,backdrop:'http://127.0.0.1:8790/api/v1/art/b'+i});
+  if(u.endsWith('/v1/charts')) return J({region:'AU',regions:[{code:'AU',name:'Australia'},{code:'US',name:'United States'}],charts:['netflix-films','netflix-shows','stan-films'].map(c=>({id:c,service:c.split('-')[0],title:'Top 10 '+c,items:[...Array(10).keys()].map(ci),related:[]}))});
+  if(u.endsWith('/v1/new-hot')) return J({region:'AU',regionName:'Australia',chips:[{id:'all',name:'All'},{id:'anime',name:'Anime'}],chip:'all',comingTitle:'Coming this week',coming:[...Array(9).keys()].map(i=>({date:'2026-12-2'+i%9,title:'Coming '+i,reason:'New season',tags:'Drama',backdrop:'http://127.0.0.1:8790/api/v1/art/b'+i,titleId:i%2?''+(100+i):null,mediaType:'tv',tmdbId:2000+i,action:['remind','request','requested','listed','none'][i%5]})),top:{title:'Top 10',subtitle:'Australia',items:[...Array(10).keys()].map(i=>({rank:i+1,item:ci(i),status:['library','requested','none'][i%3],detail:'Film'}))},watching:many(6).map(c=>({card:c,people:2})),arrived:many(12).map(c=>({card:c,tag:'New'}))});
+  if(u.endsWith('/v1/watchlist')) return J({items:many(40),nextCursor:null});
+  if(/\/v1\/titles\/6134$/.test(u)) return J({...card(1),id:'6134',title:'Sample film',overview:'A made-up overview for a film.',genres:['Animation','Action'],runtimeMs:7486496,firstAired:'1988-07-16',lastAired:null,seasonCount:null,episodeCount:null,readyCount:1,tags:['TRUEHD 5.1'],next:null,seasons:[],inWatchlist:false,watched:false,favorite:false,userRating:null,rating:8.8,versions:[1,2,3].map(i=>({fileId:''+i,label:'4K HDR10',edition:null,source:'remux',storage:'web',size:89742854411,score:700-i,resolution:2160,hdr:'hdr10',videoCodec:'hevc',audioChannels:6,atmos:false,bitrateKbps:95898,preferred:i===1})),cast:[],crew:[],keywords:['one'],trailers:[],ratings:{tmdb:8,imdb:null,imdbVotes:null,rottenTomatoes:null,metacritic:null},moreLikeThis:many(20),logo:'/api/v1/art/l1',certifications:{US:'R'},originalTitle:'X',facts:{tagline:'A line',status:'Released',studios:['A'],originalLanguage:'ja',tmdbId:149}});
+  q.resume();done(/crashes|progress|stop/.test(u)?204:404,'{}');
+}).listen(8790,()=>console.log('up'));

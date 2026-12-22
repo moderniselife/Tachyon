@@ -675,6 +675,74 @@ async fn marked_watched_stays_out_of_continue_watching() {
     t.finish().await;
 }
 
+/// Browse order: Top rated (the score, unrated last) and Most watched (by how many profiles
+/// played it, a show counting through its episodes, ties by score), with rows to find, and
+/// combined with paging (with a category: see discover.rs).
+#[tokio::test]
+async fn library_sorts_by_rating_and_by_watched() {
+    let mut t = t!();
+    let w = world(&t).await;
+    t.admin().await;
+    let names = |v: &Value| titles(&v["items"]);
+
+    let movies = format!("/libraries/{}/titles", w.movies.0);
+    assert_eq!(
+        names(&t.get(&format!("{movies}?sort=rating")).await),
+        ["Alien", "Aliens", "Heat", "Paddington"]
+    );
+    // paging keeps the order
+    let p1 = t.get(&format!("{movies}?sort=rating&limit=3")).await;
+    assert_eq!(names(&p1), ["Alien", "Aliens", "Heat"]);
+    let p2 = t
+        .get(&format!(
+            "{movies}?sort=rating&limit=3&cursor={}",
+            p1["nextCursor"].as_str().unwrap()
+        ))
+        .await;
+    assert_eq!(names(&p2), ["Paddington"]);
+    // Severance has no score: last
+    let shows = format!("/libraries/{}/titles", w.shows.0);
+    assert_eq!(
+        names(&t.get(&format!("{shows}?sort=rating")).await),
+        ["Breaking Bad", "Severance"]
+    );
+
+    // nothing watched yet: by score
+    assert_eq!(
+        names(&t.get(&format!("{movies}?sort=watched")).await),
+        ["Alien", "Aliens", "Heat", "Paddington"]
+    );
+    t.send("POST", &format!("/titles/{}/watched", w.paddington.0), None)
+        .await;
+    assert_eq!(
+        names(&t.get(&format!("{movies}?sort=watched")).await),
+        ["Paddington", "Alien", "Aliens", "Heat"]
+    );
+    // an episode counts for its show: Severance (no score) beats nothing, Breaking Bad has none yet
+    t.send("POST", &format!("/titles/{}/watched", w.bb_eps[0].0), None)
+        .await;
+    assert_eq!(
+        names(&t.get(&format!("{shows}?sort=watched")).await),
+        ["Breaking Bad", "Severance"]
+    );
+    t.send("POST", &format!("/titles/{}/watched", w.sev.0), None)
+        .await;
+    t.send(
+        "DELETE",
+        &format!("/titles/{}/watched", w.bb_eps[0].0),
+        None,
+    )
+    .await;
+    assert_eq!(
+        names(&t.get(&format!("{shows}?sort=watched")).await),
+        ["Severance", "Breaking Bad"],
+        "Breaking Bad has no plays left, Severance has"
+    );
+    let (s, _) = t.call("GET", &format!("{movies}?sort=popular"), None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    t.finish().await;
+}
+
 #[tokio::test]
 async fn collections_manual_tmdb_and_home_rows() {
     let mut t = t!();

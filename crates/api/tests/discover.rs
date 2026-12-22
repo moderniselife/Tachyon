@@ -638,6 +638,18 @@ async fn hidden_categories_leave_every_list_and_categories_narrow_them() {
         )
         .await;
     assert_eq!(count(&v), n_anime + comedies - 1, "any: {v}");
+    // the new orders keep the category narrowing (and the count) intact
+    for sort in ["rating", "watched"] {
+        let (s, v) = t
+            .call(
+                "GET",
+                &lib_path(&format!("?categories=anime,comedies&match=any&sort={sort}")),
+                None,
+            )
+            .await;
+        assert_eq!(s, StatusCode::OK, "{sort}: {v}");
+        assert_eq!(count(&v), n_anime + comedies - 1, "{sort}: {v}");
+    }
     let (_, v) = t
         .call(
             "GET",

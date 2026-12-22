@@ -70,7 +70,7 @@ public enum LibraryFilter: String, CaseIterable, Sendable, Identifiable {
 }
 
 public enum LibrarySort: String, CaseIterable, Sendable, Identifiable {
-    case added, title, year, released
+    case added, title, year, released, rating, watched
 
     public var id: String { rawValue }
     public var label: String {
@@ -79,6 +79,8 @@ public enum LibrarySort: String, CaseIterable, Sendable, Identifiable {
         case .title: return "Title"
         case .year: return "Year"
         case .released: return "Release date"
+        case .rating: return "Top rated"
+        case .watched: return "Most watched"
         }
     }
 }

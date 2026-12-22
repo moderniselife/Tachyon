@@ -448,7 +448,7 @@ export interface LoginResponse {
 }
 
 export type LibraryFilter = 'all' | 'unwatched' | 'in-progress' | 'binge-ready' | 'returning';
-export type LibrarySort = 'added' | 'title' | 'year' | 'released';
+export type LibrarySort = 'added' | 'title' | 'year' | 'released' | 'rating' | 'watched';
 
 export function isEpisode(t: TitleCard): t is EpisodeCard {
   return t.kind === 'episode' && 'showId' in t;

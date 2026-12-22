@@ -95,7 +95,7 @@ description today.
 | --- | --- |
 | `GET /home` | `{hero: Hero \| null, rows: Row[], about?, moods?, band?}`: see "Categories" for the last three |
 | `GET /libraries` | `Library[]` |
-| `GET /libraries/{id}/titles?filter=&sort=&categories=&match=` | paged `TitleCard[]`. `categories` is category ids, comma separated (`action,britain`); `match=all` (default) keeps only titles in all of them, `match=any` titles in at least one. |
+| `GET /libraries/{id}/titles?filter=&sort=&categories=&match=` | paged (`sort`: see Filters and sort) `TitleCard[]`. `categories` is category ids, comma separated (`action,britain`); `match=all` (default) keeps only titles in all of them, `match=any` titles in at least one. |
 | `GET /titles/{id}` | `TitleDetail` |
 | `GET /people/{id}` | `PersonDetail`: a person's page ([People and deeper metadata](#people-and-deeper-metadata)). `404` for an unknown id. |
 | `GET /titles/{id}/children` | `TitleCard[]` (seasons) or `EpisodeCard[]` (episodes) |
@@ -368,7 +368,7 @@ the first 40 hex characters of the SHA-256 of the original image. Fetch them lik
 ## Filters and sort
 
 - `filter`: `all` (default), `unwatched`, `in-progress`, `binge-ready`, `returning`.
-- `sort`: `added` (default, newest first), `title`, `year`, `released`.
+- `sort`: `added` (default, newest first), `title`, `year`, `released`, `rating` (TMDB's score, highest first; titles without one last) or `watched` (how many profiles on this server have played it, a show counting through its episodes, then by score). There is no award data, so there is no award sort.
 
 ## Versions, editions and picking
 

@@ -64,6 +64,11 @@ impl ApiError {
     pub fn bad_gateway(m: &str) -> Self {
         Self::new(StatusCode::BAD_GATEWAY, "bad_gateway", m)
     }
+    /// Another service (an indexer, SchroDrive, Seerr) said no. Not a 502: Cloudflare and other
+    /// proxies put their own page in place of one, and the reason never reaches the person.
+    pub fn outside(m: &str) -> Self {
+        Self::new(StatusCode::FAILED_DEPENDENCY, "bad_gateway", m)
+    }
     pub fn timeout(m: &str) -> Self {
         Self::new(StatusCode::GATEWAY_TIMEOUT, "timeout", m)
     }

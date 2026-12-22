@@ -1273,8 +1273,9 @@ Requests for titles the library doesn't have. `mode` picks who does the work:
 | `POST /admin/requests/{id}/approve\|decline\|retry` | Native requests: approve, decline, or search again now. `409` once available. |
 | `GET /requests/{id}/releases?part=&q=` | For people who manage requests: what the indexer has for a native request that found nothing fitting, best first. `part` is `S01E02` or `S01` (shows); `q` searches other words. Each release has `title`, `size`, `seeders`, `indexer`, `fits` and, when it doesn't, `why`. |
 | `POST /requests/{id}/release` | Sends the release picked from that list (`{ part?, q?, title, indexer? }`) to the download client even if it doesn't fit the quality settings; the request then waits for it to arrive. `409` if it is no longer listed. |
-| `GET /admin/requests/config`, `PUT /admin/requests/config` | `{enabled, mode, url, hasKey, autoApprove, indexer: {kind, url, hasKey}, client: {kind, url, username, hasPassword, category}, quality: {resolution, maxMovieGb, maxEpisodeGb, exclude}}`. `PUT` takes any part, with secrets as `apiKey`, `indexer.apiKey`, `client.password` (write-only; empty clears, missing keeps). |
+| `GET /admin/requests/config`, `PUT /admin/requests/config` | `{enabled, mode, url, hasKey, autoApprove, indexer: {kind, url, hasKey}, client: {kind, url, username, hasPassword, category}, quality: {resolution, maxMovieGb, maxEpisodeGb, minSeeders, exclude}}`. `PUT` takes any part, with secrets as `apiKey`, `indexer.apiKey`, `client.password` (write-only; empty clears, missing keeps). |
 | `POST /admin/requests/test` | `{target?: "indexer"\|"client"\|"tracker", ...unsaved settings}`: tests Seerr (default), the indexer (`{ok, results}`) or the download client (`{ok, version}`), with `{ok: false, error}` on failure. |
+| `GET /admin/requests/health` | Whether searching for requests works, since the server started: `{state: "ok"\|"partial"\|"broken", message, problems, searchedAt, foundAt}`. `broken` is nothing at all found for 4 different titles in a row, or 3 failed searches in a row; `partial` is some of SchroDrive's indexers failing. The people who manage requests get `search_failing` once when it breaks. |
 
 `trackers` in the config are private trackers, searched along with the indexer: `[{id, name, kind: "torznab"\|"unit3d"\|"gazelle", url, hasKey, enabled, always, ratio, hours, both, keepRatio}]`. `PUT` replaces the list; `apiKey` is only sent to set it, and has to be given again when the address moves to another host. Testing with `target: "tracker"` takes `tracker`, its place in the list. Their releases are handed over as `.torrent` files, never as links or magnets.
 
@@ -1526,7 +1527,7 @@ your own the body is `{"event", "at", "session"}` as above; a template can use `
 Request events go to the Discord channel and the webhook too (Admin, Notifications), for films,
 shows, music and books: `request_pending` (asked, waiting), `request_approved` (also sent for a
 request approved on the spot), `request_declined`, `request_available` (downloaded and in the
-library), `request_failed`, and two progress steps that are off unless ticked, like playback:
+library), `request_failed`, `search_failing`, and two progress steps that are off unless ticked, like playback:
 `request_searching` and `request_downloading` (sent to the download client). Each is sent once
 per step, not on retries. The Discord card and the template variables name who asked
 (`requestedBy_username`); `channel_message` is a sentence for admins that includes the name. The

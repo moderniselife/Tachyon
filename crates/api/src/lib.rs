@@ -65,6 +65,7 @@ pub mod relay;
 pub mod releases;
 pub mod reqperm;
 pub mod requests;
+mod searchhealth;
 mod torrents;
 pub mod trackers;
 mod trailers;

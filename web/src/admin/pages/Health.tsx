@@ -4,6 +4,7 @@ import { useCanary, useRunCanary, useSettings } from '../api';
 import { fmtDateTime, fmtRelative, healthTone } from '../format';
 import { fmtMs, fmtRate, headline, sparkline, type HeadlineTone } from '../health';
 import { Async, Card, DataTable, Dot, Empty, PageHeader, Pill, useNow, type Column } from '../ui';
+import SearchBanner from '../SearchBanner';
 import { SettingsForm } from './Settings';
 import type { CanaryProbe, CanaryProbeSummary, CanarySourceStat, CanarySeriesPoint } from '../types';
 
@@ -63,6 +64,7 @@ export default function Health() {
           </>
         }
       />
+      <SearchBanner always />
       <Async q={q} rows={6}>
         {(d) => {
           const h = headline(d, now);

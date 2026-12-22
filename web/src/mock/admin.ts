@@ -640,6 +640,7 @@ export function handleAdmin(method: string, path: string, q: URLSearchParams, bo
     return ok({ lines: lines.slice(-limit) });
   }
   if (method === 'GET' && p === '/duplicates') return ok(duplicates(Number(q.get('offset')) || 0, Number(q.get('limit')) || 25));
+  if (method === 'GET' && p === '/requests/health') return ok({ state: 'partial', message: 'Some indexers are failing. 1337x.to has no address here.', problems: ['1337x.to has no address here.'] });
   if (method === 'GET' && p === '/torrents') return ok(torrents);
   if (p.startsWith('/torrents') || p.startsWith('/torrent-')) return ok({ ok: true, removed: true });
   if (method === 'GET' && p === '/about') return ok(about());

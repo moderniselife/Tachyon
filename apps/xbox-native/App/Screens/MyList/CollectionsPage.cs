@@ -21,7 +21,7 @@ namespace Tachyon.XboxNative.ListScreens
     /// Collections (CollectionsScreen in Android's Screens2.kt): the streaming charts on top, then the collections, found by
     /// name and sorted biggest first or A to Z.
     /// </summary>
-    public sealed class CollectionsPage : Page
+    public sealed partial class CollectionsPage : Page
     {
         readonly StackPanel body = new StackPanel { Spacing = 28, Padding = new Thickness(0, 24, 0, 120) };
         readonly StackPanel charts = new StackPanel { Spacing = 20 };

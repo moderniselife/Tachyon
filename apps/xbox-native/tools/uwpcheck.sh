@@ -47,6 +47,10 @@ python3 "$HERE/xamlstubs.py" "$APP" "$W/stubs.cs" 2>/dev/null
 cd "$APP"
 find App -name '*.cs' > "$W/src.rsp"
 status=0
+# A page without a XAML file can't be opened by a Frame: the native build ends the app (it did, for 22 pages).
+for page in $(grep -rhoE 'Map<[A-Za-z0-9_.]+>' App --include=*.cs | sed -E 's/Map<(.*\.)?([A-Za-z0-9_]+)>/\2/' | grep -v '^TPage$' | sort -u); do
+  grep -rqE "x:Class=\"[A-Za-z0-9_.]*\.$page\"" App --include=*.xaml || { echo "error: $page is opened by a route but has no $page.xaml (see App/Screens/NewHot/NewHotPage.xaml)"; status=1; }
+done
 "$D" exec "$CSC" -noconfig -nostdlib -nologo -target:library -langversion:7.3 -warn:0 \
   -define:'TRACE;NETFX_CORE;WINDOWS_UWP' -out:"$W/app.dll" @"$W/refs.rsp" App.xaml.cs @"$W/src.rsp" "$W/stubs.cs" \
   > "$W/out.log" 2>&1 || status=1

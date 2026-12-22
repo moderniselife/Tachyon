@@ -15,7 +15,7 @@ namespace Tachyon.XboxNative.BookScreens
     /// its own on any app). The session goes in the address's fragment, which the web app takes and clears and which never reaches a
     /// server. Only the person's own server may be shown here: a link to anywhere else is refused. The parameter is the book id.
     /// </summary>
-    public sealed class BookReaderPage : Page
+    public sealed partial class BookReaderPage : Page
     {
         readonly WebView web = new WebView { DefaultBackgroundColor = Windows.UI.Colors.Black };
         readonly Button close = new Button

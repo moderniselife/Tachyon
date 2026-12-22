@@ -15,7 +15,7 @@ namespace Tachyon.XboxNative.BookScreens
     /// A books library as a grid of covers with All, Ebooks, Comics and Audiobooks chips (BooksScreen in Android's MediaScreens.kt).
     /// The parameter is the library id. Reuses the poster grid of My List; a cover opens the book's page.
     /// </summary>
-    public sealed class BooksPage : Page
+    public sealed partial class BooksPage : Page
     {
         readonly PosterGrid grid = new PosterGrid();
         readonly StackPanel header = new StackPanel { Spacing = 8 };

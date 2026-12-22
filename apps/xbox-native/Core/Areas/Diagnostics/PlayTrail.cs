@@ -41,6 +41,19 @@ namespace Tachyon.Core.Diagnostics
             }
         }
 
+        /// <summary>The step added once the picture has been moving for a while: ending after it is not a crash on Play.</summary>
+        public const string PlayingWell = "playing well";
+
+        public static bool PlayedWell(string text) => (text ?? "").Contains(PlayingWell);
+
+        /// <summary>The last steps of a saved trail, for the screen.</summary>
+        public static string Tail(string text, int lines)
+        {
+            var all = (text ?? "").Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            var from = Math.Max(0, all.Length - lines);
+            return string.Join("\n", all, from, all.Length - from);
+        }
+
         /// <summary>The last step of a saved trail: where the app was when it ended.</summary>
         public static string LastStep(string text)
         {

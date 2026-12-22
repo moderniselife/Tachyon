@@ -36,7 +36,7 @@ namespace Tachyon.XboxNative.Services
         public static void BeginPlaying()
         {
             lock (gate) trail = new PlayTrail(DateTime.UtcNow);
-            Step("play pressed");
+            Step("play pressed, version " + CrashLog.Version() + ", mode " + PlaySafety.Name(PlaySafe.Step));
         }
 
         /// <summary>The next thing the player is about to do (or was just told). Safe from any thread; does nothing when no trail is open.</summary>

@@ -43,12 +43,46 @@ namespace Tachyon.XboxNative.Services
         public static void ReportUnexpectedEnd(string note)
         {
             if (note == null) return;
+            unexpectedEnd = note;
             try
             {
-                if (File.Exists(FilePath)) return;
+                if (File.Exists(FilePath))
+                {
+                    // the crash itself was recorded: add the steps that led to it
+                    var known = CrashReport.FromFileText(File.ReadAllText(FilePath));
+                    if (known != null)
+                    {
+                        known.Details = PlayTrail.Tail(note, 40) + "\n" + known.Details;
+                        if (known.Details.Length > CrashReport.MaxDetails) known.Details = known.Details.Substring(0, CrashReport.MaxDetails);
+                        unexpectedEnd = note + "\n" + known.Error;
+                        File.WriteAllText(FilePath, known.ToFileText());
+                        return;
+                    }
+                }
                 var report = CrashReport.From(null, "The app ended while playing, with no error. Last step: " + PlayTrail.LastStep(note), "player", Version(), Device(), DateTime.UtcNow);
                 report.Details = note;
                 File.WriteAllText(FilePath, report.ToFileText());
+            }
+            catch (Exception) { }
+        }
+
+        static string unexpectedEnd;
+
+        /// <summary>
+        /// After a run that ended while playing: says so once, on the screen, with the last steps, so what happened can be read
+        /// (or photographed) on the TV without anyone digging through the server's log.
+        /// </summary>
+        public static async void ShowOnce(Shell.ShellPage shell)
+        {
+            var note = unexpectedEnd;
+            if (note == null || shell.Place?.Route != Shell.RouteTable.Home) return;
+            unexpectedEnd = null;
+            try
+            {
+                await Task.Delay(1500);   // let Home settle first
+                await Design.TDialog.ConfirmAsync("Tachyon closed while playing",
+                    "These were the last steps. They were also sent to your server's log (search it for \"app crash\").\n\n" + PlayTrail.Tail(note, 12)
+                    + "\n\nPlayback mode for the next try: " + PlaySafety.Name(PlaySafe.Step), "OK", "Close");
             }
             catch (Exception) { }
         }
@@ -98,7 +132,7 @@ namespace Tachyon.XboxNative.Services
             }
         }
 
-        static string Version()
+        internal static string Version()
         {
             try
             {

@@ -212,10 +212,11 @@ namespace Tachyon.XboxNative.Player.Engine
             try
             {
                 if (_profile == null) { RunMarker.Step("asking the device what it plays"); _profile = await DeviceProfileProvider.GetAsync(); }
-                RunMarker.Step("asking the server to play");
+                var profile = PlaySafety.Profile(_profile, PlaySafe.Step);
+                RunMarker.Step("asking the server to play (up to " + profile.MaxHeight + "p, HDR " + (profile.Hdr ? "yes" : "no") + ", " + string.Join(" ", profile.VideoCodecs) + ")");
                 var session = channelId != null
-                    ? await _api.LivePlayAsync(channelId, _profile)
-                    : await _api.PlayAsync(titleId, _profile, options.AudioIndex, options.SubtitleIndex, options.StartMs, options.FileId);
+                    ? await _api.LivePlayAsync(channelId, profile)
+                    : await _api.PlayAsync(titleId, profile, options.AudioIndex, options.SubtitleIndex, options.StartMs, options.FileId);
                 if (gen != _openGeneration) { Quietly(_api.PlaybackStopAsync(session.Id, 0)); return; }
                 _burnedSubtitleIndex = options.SubtitleIndex;
                 _audioIndex = options.AudioIndex;
@@ -280,13 +281,23 @@ namespace Tachyon.XboxNative.Player.Engine
             else _item = null;
 
             RunMarker.Step("creating the media player");
-            var mp = new MediaPlayer { AutoPlay = true, Source = list != null ? (IMediaPlaybackSource)list : _item };
+            var mp = new MediaPlayer { AutoPlay = true };
+            if (PlaySafe.Step >= PlaySafety.PlainScreen) mp.CommandManager.IsEnabled = false;
+            _playedMs = 0;
+            RunMarker.Step("giving it the video");
+            mp.Source = list != null ? (IMediaPlaybackSource)list : _item;
             mp.PlaybackSession.PlaybackRate = Speed;
             if (session.Loudness != null && session.Loudness.GainDb < 0) mp.Volume = Math.Max(0.05, Math.Min(1.0, Math.Pow(10, session.Loudness.GainDb / 20)));
-            mp.MediaOpened += (s, a) => { RunMarker.Step("the media opened"); OnUi(() => OnOpened(s)); };
-            mp.MediaEnded += (s, a) => OnUi(OnEnded);
-            mp.MediaFailed += (s, a) => OnUi(() => Fail("This video could not be played on this device." + (string.IsNullOrEmpty(a.ErrorMessage) ? "" : " (" + a.ErrorMessage + ")")));
-            mp.PlaybackSession.PlaybackStateChanged += (s, a) => OnUi(() => OnPlaybackState(s.PlaybackState));
+            mp.MediaOpened += (s, a) => { RunMarker.Step("the media opened"); OnUi(() => { if (ReferenceEquals(mp, _mp)) OnOpened(mp); }); };
+            mp.MediaEnded += (s, a) => OnUi(() => { if (ReferenceEquals(mp, _mp)) OnEnded(); });
+            mp.MediaFailed += (s, a) =>
+            {
+                var why = a.Error + " 0x" + (a.ExtendedErrorCode == null ? 0 : a.ExtendedErrorCode.HResult).ToString("X8");
+                var said = a.ErrorMessage;
+                RunMarker.Step("the media failed: " + why + " " + said);
+                OnUi(() => { if (ReferenceEquals(mp, _mp)) Fail("This video could not be played on this device." + (string.IsNullOrEmpty(said) ? " (" + why + ")" : " (" + said + ")")); });
+            };
+            mp.PlaybackSession.PlaybackStateChanged += (s, a) => OnUi(() => { if (ReferenceEquals(mp, _mp)) OnPlaybackState(mp.PlaybackSession.PlaybackState); });
             _mp = mp;
             RunMarker.Step("attaching the player to the screen");
             PlayerChanged?.Invoke();
@@ -814,11 +825,19 @@ namespace Tachyon.XboxNative.Player.Engine
 
         // ---------- the clock ----------
 
+        const int SteadyMs = 20_000;   // the picture has moved this long: an end after this is not a crash on Play
+        int _playedMs;
+
         void OnTick()
         {
             if (_mp == null) return;
             var pos = PositionMs;
             var dur = DurationMs;
+            if (State == PlayerState.Playing && _playedMs < SteadyMs)
+            {
+                _playedMs += (int)_tick.Interval.TotalMilliseconds;
+                if (_playedMs >= SteadyMs) RunMarker.Step(PlayTrail.PlayingWell);
+            }
             PositionChanged?.Invoke(pos, dur);
             CheckResume();
             UpdateCuesAndSkip();
@@ -948,8 +967,9 @@ namespace Tachyon.XboxNative.Player.Engine
             _mp = null;
             _item = null;
             if (mp == null) return;
-            try { mp.Pause(); mp.Source = null; mp.Dispose(); } catch (Exception) { }
+            // The screen lets go of the player first: closing one that is still on the screen can take the whole app down.
             PlayerChanged?.Invoke();
+            try { mp.Pause(); mp.Source = null; mp.Dispose(); } catch (Exception) { }
         }
 
         public void Dispose()

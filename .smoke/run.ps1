@@ -38,7 +38,21 @@ foreach ($c in 'mp4','mkv','mkveac3','hevc','hls','broken') {
   Get-WinEvent -FilterHashtable @{LogName='Application';StartTime=$t0} -EA SilentlyContinue | ? { $_.ProviderName -match 'Error|\.NET' } | select -First 4 | % { "--- event $($_.ProviderName) $($_.Id)"; $_.Message }
   if (-not $log) { Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-TWinUI/Operational';StartTime=$t0} -EA SilentlyContinue | select -First 5 | % { $_.Message } }
 }
-"`n================ server"; Get-Content "$env:RUNNER_TEMP\server.log" | select -Last 120
+"`n================ killed while playing"
+foreach ($n in 1..3) {
+  Remove-Item "$ls\smoke.log" -EA SilentlyContinue; Set-Content "$ls\case.txt" 'mkv' -NoNewline
+  Start-Process "shell:AppsFolder\$($p.PackageFamilyName)!App"
+  Start-Sleep 10
+  Get-Process Tachyon.XboxNative -EA SilentlyContinue | Stop-Process -Force
+  "--- run $n, trail left behind"; Get-Content "$ls\running.txt" -Raw -EA SilentlyContinue
+}
+Remove-Item "$ls\case.txt" -EA SilentlyContinue
+Get-Process | ? MainWindowTitle | select Name,MainWindowTitle | ft
+Start-Process "shell:AppsFolder\$($p.PackageFamilyName)!App"
+Start-Sleep 15
+"--- report after the restart"; Get-Content "$ls\last-crash.json" -Raw -EA SilentlyContinue
+Get-Process Tachyon.XboxNative -EA SilentlyContinue | Stop-Process -Force
+"`n================ server"; Get-Content "$env:RUNNER_TEMP\server.log" | select -Last 160
 Stop-Process $srv.Id -Force
 "`n================ SUMMARY"; $sum
 exit 0

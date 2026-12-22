@@ -27,7 +27,9 @@ namespace Tachyon.XboxNative
             // a crash is saved on the device and sent to the server on the next signed-in start
             CrashLog.Install(this);
             // the last run ended with no error and no goodbye while playing: that is the crash nothing else can record
-            CrashLog.ReportUnexpectedEnd(RunMarker.TakeUnexpectedEnd());
+            var trail = RunMarker.TakeUnexpectedEnd();
+            CrashLog.ReportUnexpectedEnd(trail);
+            PlaySafe.Start(trail);
             RunMarker.Running();
         }
 
@@ -88,7 +90,7 @@ namespace Tachyon.XboxNative
             };
             shell.ContentHost.Navigated += (s, e) =>
             {
-                if (!NeedsSignIn()) CrashLog.SendPending(); // signed in: send last time's crash, if any
+                if (!NeedsSignIn()) { CrashLog.SendPending(); CrashLog.ShowOnce(shell); } // signed in: send last time's crash, if any, and say what is known
                 if (IsSignInPage(e.SourcePageType) || !NeedsSignIn()) return;
                 // navigating from inside a navigation is refused: step out of it first
                 var _ = shell.Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () => BackToSignIn(shell));

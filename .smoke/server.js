@@ -10,5 +10,6 @@ http.createServer((q,r)=>{
     console.log(new Date().toISOString(),q.method,q.url,q.headers.range||'');
     if(g){const a=+g[1],z=g[2]?Math.min(+g[2],n-1):n-1;if(a>=n){r.writeHead(416,{'content-range':'bytes */'+n});return r.end()}r.writeHead(206,{...h,'content-range':`bytes ${a}-${z}/${n}`,'content-length':z-a+1});return q.method==='HEAD'?r.end():fs.createReadStream(f,{start:a,end:z}).pipe(r)}
     r.writeHead(200,{...h,'content-length':n});return q.method==='HEAD'?r.end():fs.createReadStream(f).pipe(r)}
+  if(/crashes/.test(u)){let b='';q.on('data',d=>b+=d).on('end',()=>{console.log('CRASH REPORT',b);done(204,'')});return}
   q.resume();done(/crashes|progress|stop/.test(u)?204:404,'{}');
 }).listen(8790,()=>console.log('up'));

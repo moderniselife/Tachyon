@@ -1,0 +1,48 @@
+# Throw-away: presses play in the real app on Windows. Never merged.
+name: Xbox play smoke
+on:
+  push:
+    branches: ['xbox-shots']
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix: { platform: [x64, ARM64] }
+    runs-on: windows-latest
+    defaults: { run: { shell: pwsh, working-directory: apps/xbox-native } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      - run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\out" | Out-Null
+          $cert = New-SelfSignedCertificate -Type Custom -Subject 'CN=Tachyon' -KeyUsage DigitalSignature -FriendlyName t -CertStoreLocation 'Cert:\CurrentUser\My' -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+          $pw=[guid]::NewGuid().ToString('N')
+          Export-PfxCertificate -Cert $cert -FilePath "$env:RUNNER_TEMP\t.pfx" -Password (ConvertTo-SecureString $pw -Force -AsPlainText) | Out-Null
+          Export-Certificate -Cert $cert -FilePath "$env:RUNNER_TEMP\out\t.cer" | Out-Null
+          $sdk = (Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Platforms\UAP" -Directory | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1).Name
+          msbuild Tachyon.XboxNative.csproj /t:Restore /p:Configuration=Release /p:Platform=${{ matrix.platform }}
+          msbuild Tachyon.XboxNative.csproj /m /v:m /p:Configuration=Release /p:Platform=${{ matrix.platform }} "/p:TargetPlatformVersion=$sdk" /p:AppxBundle=Never /p:UapAppxPackageBuildMode=SideloadOnly /p:AppxPackageSigningEnabled=true "/p:PackageCertificateKeyFile=$env:RUNNER_TEMP\t.pfx" "/p:PackageCertificatePassword=$pw" "/p:AppxPackageDir=$env:RUNNER_TEMP\out\"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        with: { name: 'pkg-${{ matrix.platform }}', path: '${{ runner.temp }}/out', if-no-files-found: error }
+  play:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, platform: x64 }
+          - { os: windows-11-arm, platform: ARM64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: 'pkg-${{ matrix.platform }}', path: 'pkg-${{ matrix.platform }}' }
+      - shell: powershell
+        run: ./.smoke/run.ps1 -Pkg "$PWD\pkg-${{ matrix.platform }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'dumps-${{ matrix.platform }}', path: '${{ runner.temp }}/dumps' }

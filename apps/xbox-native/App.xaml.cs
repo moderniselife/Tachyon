@@ -66,6 +66,7 @@ namespace Tachyon.XboxNative
                 {
                     // Sign-in comes first: the "auth" route asks for the server, the account and the profile
                     // as needed, then carries on to Home.
+                    if (Smoke.Run(shell)) return;
                     shell.GoTop(RouteTable.Auth);
                     WireSignIn(shell);
                 });

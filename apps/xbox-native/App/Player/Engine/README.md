@@ -63,7 +63,7 @@ Forward `engine.UserCommanded` to `LocalControlAsync` (see the comment in `Engin
 The console can end the app with no error to catch (its media pipeline, or the memory limit). `RunMarker` keeps a trail on disk from the
 press on Play: each step, with the memory used, is written before it is taken (`RunMarker.Step`). After a crash the next start shows the
 last steps on Home and sends them to the server's log (search "app crash"). It also plays more carefully (`PlaySafety`): first
-without frosted glass and the system's media controls, then with 1080p H.264 only. A new version of the app starts at normal again.
+without frosted glass, the display check and the system's media controls, then with 1080p H.264 only. A new version of the app starts at normal again.
 
 ## Not done here
 

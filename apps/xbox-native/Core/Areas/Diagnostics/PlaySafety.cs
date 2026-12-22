@@ -10,7 +10,7 @@ namespace Tachyon.Core.Diagnostics
     public static class PlaySafety
     {
         public const int Normal = 0;
-        /// <summary>No frosted glass over the video, and the console's own media controls are left alone.</summary>
+        /// <summary>No frosted glass over the video, the console's own media controls are left alone, and the display is not asked (1080p, no HDR).</summary>
         public const int PlainScreen = 1;
         /// <summary>That, and the server is asked for plain 1080p H.264 without HDR, so far less memory is needed.</summary>
         public const int LightVideo = 2;

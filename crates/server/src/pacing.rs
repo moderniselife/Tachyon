@@ -695,7 +695,11 @@ impl Lane {
                 state: state.into(),
                 limit: limit.map(|l| l.code().into()),
                 message,
-                per_hour: Some((self.starts.len() as f64 * 3600.0 / window * 10.0).round() / 10.0),
+                // Nothing has started since the server did: that is not "0 an hour", there is
+                // just no pace to show yet (a lane held back from the start would say "about 0
+                // an hour" for as long as it waits).
+                per_hour: (!self.starts.is_empty() || now >= Duration::from_secs(3600))
+                    .then(|| (self.starts.len() as f64 * 3600.0 / window * 10.0).round() / 10.0),
                 backlog: None,
             },
         );
@@ -1376,6 +1380,10 @@ mod tests {
             ("waiting", Some("viewers"))
         );
         assert_eq!(a.message, "Waiting: someone is watching");
+        assert_eq!(
+            a.per_hour, None,
+            "nothing started yet is no pace, not 0 an hour"
+        );
         assert_eq!((a.mode.as_str(), a.ceiling_per_hour), ("ceiling", Some(30)));
         // they leave: the source's budget is nearly used up
         viewers.store(0, Ordering::Relaxed);

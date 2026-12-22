@@ -37,7 +37,44 @@ const LIVE_WAIT: Duration = Duration::from_secs(20);
 /// How long a built-in channel may show its starting slate before the programme counts as failed.
 const PROGRAMME_WAIT: Duration = Duration::from_secs(120);
 
+/// Files the canary's own test plays are reading right now (as routed `(source, path)`), so
+/// the stream handler can tell its transcoder's reads from a person's.
+#[derive(Default)]
+pub struct Files(std::sync::Mutex<HashMap<(String, String), usize>>);
+
+fn file_key(source: &str, path: &str) -> (String, String) {
+    (source.to_owned(), path.trim_start_matches('/').to_owned())
+}
+
+impl Files {
+    pub fn add(&self, source: &str, path: &str) {
+        *self
+            .0
+            .lock()
+            .unwrap()
+            .entry(file_key(source, path))
+            .or_default() += 1;
+    }
+
+    pub fn remove(&self, source: &str, path: &str) {
+        let mut m = self.0.lock().unwrap();
+        let k = file_key(source, path);
+        if let Some(n) = m.get_mut(&k) {
+            *n -= 1;
+            if *n == 0 {
+                m.remove(&k);
+            }
+        }
+    }
+
+    pub fn contains(&self, source: &str, path: &str) -> bool {
+        self.0.lock().unwrap().contains_key(&file_key(source, path))
+    }
+}
+
 pub struct Canary {
+    files: Arc<Files>,
+    playback: Option<Arc<tachyon_playback::PlaybackService>>,
     catalog: Catalog,
     tokens: Tokens,
     port: u16,
@@ -131,7 +168,10 @@ fn snippet(b: &[u8]) -> String {
 }
 
 impl Canary {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
+        files: Arc<Files>,
+        playback: Option<Arc<tachyon_playback::PlaybackService>>,
         catalog: Catalog,
         tokens: Tokens,
         port: u16,
@@ -146,6 +186,8 @@ impl Canary {
             .build()
             .expect("http client");
         Arc::new(Self {
+            files,
+            playback,
             catalog,
             tokens,
             port,
@@ -574,6 +616,14 @@ impl Canary {
             .or_else(|| play.get("url").and_then(Value::as_str))
             .unwrap_or_default()
             .to_owned();
+        // A transcoder reads the file for this session: say so, so it isn't taken for a viewer.
+        let reading = self
+            .playback
+            .as_ref()
+            .and_then(|pb| pb.session_file(&session));
+        if let Some((s, p)) = &reading {
+            self.files.add(s, p);
+        }
         let out = if method == "direct" {
             self.direct_start_seek(&url, token, run, t0).await
         } else {
@@ -620,6 +670,9 @@ impl Canary {
                 json!({ "positionMs": 0 }),
             )
             .await;
+        if let Some((s, p)) = &reading {
+            self.files.remove(s, p);
+        }
         probes
     }
 
@@ -1085,6 +1138,24 @@ mod tests {
             resolve("http://h/a/b.m3u8", "/x/y.mp4").unwrap(),
             "http://h/x/y.mp4"
         );
+    }
+
+    #[test]
+    fn files_being_played_by_the_canary_are_tracked_per_session() {
+        let f = Files::default();
+        assert!(!f.contains("s", "a/b.mkv"));
+        f.add("s", "/a/b.mkv");
+        f.add("s", "a/b.mkv");
+        assert!(f.contains("s", "a/b.mkv"));
+        assert!(!f.contains("t", "a/b.mkv"));
+        f.remove("s", "a/b.mkv");
+        assert!(
+            f.contains("s", "a/b.mkv"),
+            "a second session still reads it"
+        );
+        f.remove("s", "a/b.mkv");
+        assert!(!f.contains("s", "a/b.mkv"));
+        f.remove("s", "a/b.mkv");
     }
 
     #[test]

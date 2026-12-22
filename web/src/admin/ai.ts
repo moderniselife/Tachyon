@@ -199,8 +199,8 @@ export interface ScanStatus {
   last: { reviewed: number; queued: number; autoApplied: number; undecided: number; failed: number; stopped: string | null } | null;
 }
 
-export const useProposals = (status: ProposalStatus) =>
-  useQuery({ queryKey: ['admin', 'ai', 'proposals', status], queryFn: ({ signal }) => api.get<ProposalsResponse>('/admin/ai/proposals', { status, limit: 100 }, signal), staleTime: 2_000 });
+export const useProposals = (status: ProposalStatus, refetchInterval?: number) =>
+  useQuery({ refetchInterval, queryKey: ['admin', 'ai', 'proposals', status], queryFn: ({ signal }) => api.get<ProposalsResponse>('/admin/ai/proposals', { status, limit: 100 }, signal), staleTime: 2_000 });
 export const useAudit = () => useQuery({ queryKey: ['admin', 'ai', 'audit'], queryFn: ({ signal }) => api.get<{ items: AuditItem[] }>('/admin/ai/audit', undefined, signal), staleTime: 5_000 });
 export const useScanStatus = () =>
   useQuery({ queryKey: ['admin', 'ai', 'scan'], queryFn: ({ signal }) => api.get<ScanStatus>('/admin/ai/organise/status', undefined, signal), refetchInterval: (q) => (q.state.data?.running ? 2000 : false), staleTime: 1000 });

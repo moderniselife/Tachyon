@@ -5,7 +5,7 @@ import type { Channel } from '../../api/livetv';
 import { usePageTitle } from '../../lib/usePageTitle';
 import { useAct, useSettings } from '../api';
 import { SettingsForm } from './Settings';
-import { Async, Card, Field, Modal, PageHeader, Pill, Toggle, useConfirm } from '../ui';
+import { Async, Card, Field, Modal, PageHeader, Pill, Toggle, useConfirm, TableWrap } from '../ui';
 import { DirectoryModal, DiscoverModal, PlaylistsModal, ScanModal, SignalCard, type DiscoveredDevice } from './LiveTvDevices';
 
 export interface AdminTuner {
@@ -73,6 +73,7 @@ function TunerForm({ tuner, onClose }: { tuner?: AdminTuner; onClose: () => void
   const valid = name.trim() && /^https?:\/\//.test(url.trim()) && (!count.trim() || Number(count) > 0);
   return (
     <Modal
+      side
       title={tuner ? `Edit ${tuner.name}` : 'Add a tuner'}
       onClose={onClose}
       onSubmit={(e) => {
@@ -216,8 +217,8 @@ function Channels() {
         {(d) => (
           <>
             <p className="ad-muted">{d.items.filter((c) => c.enabled).length} of {d.items.length} channels shown to viewers. Turning one off hides it from the guide and apps.</p>
-            <div className="ad-table-wrap">
-              <table className="ad-table ad-table-tight">
+            <TableWrap>
+              <table className="ad-table ad-table-tight is-numbered">
                 <thead><tr><th>#</th><th>Channel</th><th>Tuner</th><th>Group</th><th>Shown</th></tr></thead>
                 <tbody>
                   {shown.slice(0, 500).map((c) => (
@@ -231,7 +232,7 @@ function Channels() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableWrap>
           </>
         )}
       </Async>

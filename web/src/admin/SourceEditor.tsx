@@ -38,8 +38,8 @@ export function SourceEditor({ source, onClose }: { source: AdminSource; onClose
 
   return (
     <Modal
+      side
       title={`Edit ${source.name}`}
-      wide
       onClose={onClose}
       onSubmit={(e) => {
         e.preventDefault();

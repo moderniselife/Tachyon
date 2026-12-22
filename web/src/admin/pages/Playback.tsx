@@ -8,7 +8,7 @@ import { usePageTitle } from '../../lib/usePageTitle';
 import { errorMessage, useAct, useSessions, useSettings, useStats, useWorkers } from '../api';
 import { Donut } from '../charts';
 import { fmtCount, fmtHeartbeat, fmtUptime, hwLabel, methodLabel, videoEncoders } from '../format';
-import { Async, Card, Empty, Field, PageHeader, Pill, Stat, Toggle } from '../ui';
+import { Async, Card, Empty, Field, PageHeader, Pill, Stat, Toggle, TableWrap } from '../ui';
 import { SettingsForm } from './Settings';
 import type { Method, WorkersResponse } from '../types';
 
@@ -92,7 +92,7 @@ function WorkersBody({ data }: { data: WorkersResponse }) {
   return (
     <>
       <p className="ad-muted">{`${used} of ${slots} worker slots in use. Transcodes go to a worker when one has a free slot and the right encoder; if it stops responding, the server finishes the job itself.`}</p>
-      <div className="ad-table-wrap">
+      <TableWrap>
         <table className="ad-table ad-table-tight">
           <caption className="sr-only">Transcode workers</caption>
           <thead>
@@ -123,7 +123,7 @@ function WorkersBody({ data }: { data: WorkersResponse }) {
             ))}
           </tbody>
         </table>
-      </div>
+      </TableWrap>
     </>
   );
 }
@@ -149,7 +149,7 @@ function DownloadsBody({ data }: { data: AdminDownloads }) {
       {data.items.length === 0 ? (
         <Empty>No one has downloaded anything yet.</Empty>
       ) : (
-        <div className="ad-table-wrap">
+        <TableWrap>
           <table className="ad-table ad-table-tight">
             <caption className="sr-only">Offline downloads</caption>
             <thead>
@@ -178,7 +178,7 @@ function DownloadsBody({ data }: { data: AdminDownloads }) {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableWrap>
       )}
     </>
   );

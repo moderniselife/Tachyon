@@ -216,6 +216,7 @@ function Rules({ tracker: t, onClose }: { tracker: Tracker; onClose: () => void 
   const [up, down] = [n(f.up), n(f.down)];
   return (
     <Modal
+      side
       title={t.host}
       onClose={onClose}
       footer={

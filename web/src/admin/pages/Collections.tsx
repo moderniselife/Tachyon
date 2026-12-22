@@ -69,7 +69,7 @@ function Editor({ existing, onClose }: { existing?: AdminCollection; onClose: ()
     );
   return (
     <Modal
-      wide
+      side
       title={existing ? `Edit ${existing.name}` : 'New collection'}
       onClose={onClose}
       onSubmit={(e) => { e.preventDefault(); submit(); }}

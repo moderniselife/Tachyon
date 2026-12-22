@@ -167,10 +167,27 @@ jump too): with animation on every press the console app felt laggy.
 
 ## The admin panel
 
-Same tokens, denser: 14 px body, 48 px rows, hairline tables, a left sidebar of plain text items
-(the selected one ink with a 2 px accent bar at its left), page title 24 px. Forms: labels above
-fields, fields are fill with a 0.5 px hairline border and 10 px corners, the save button is the
-white pill. Status uses the same dots. No glass except menus and dialogs.
+Same tokens, denser: 14 px body, 13 px meta, page title 24 px (28 on phones). No glass except menus
+and dialogs. Status is a small dot and a word.
+
+- **Finding things.** Every page is in the sidebar, in groups that fold (`web/src/admin/nav.tsx`);
+  a new page goes there, with its own icon and the other words people would look for. The selected
+  item is ink with a 2 px accent bar at its left. A count beside a page means something is waiting;
+  a red dot means something is broken; a folded group shows both. Find (⌘K or Ctrl K) lists every
+  page and jumps to any server setting.
+- **Pages.** Sections sit flat on the ground under a 16 px heading, with hairlines between rows and
+  no boxes. What needs doing comes first, settings last. The dashboard opens with "Needs you":
+  what is broken or waiting, each with the button that deals with it.
+- **Forms.** A setting's name and explanation on the left, its control on the right. Fields are fill
+  with a hairline border and 10 px corners; save is the white pill.
+- **Editing one thing** (a user, a source, a library) opens a panel down the right side
+  (`<Modal side>`). Confirmations stay small dialogs.
+- **Phones and tablets (900 px and under).** The sidebar becomes a top bar with Find and a
+  full-screen menu of every page. Below 720 px controls go under their names, targets are 44 px,
+  fields use 16 px text so iOS doesn't zoom, side panels fill the screen and dialogs rise from the
+  bottom.
+- **Tables** (`DataTable`, or `TableWrap` round a hand-written one) turn into lists whenever they
+  have too little room for their columns, on any screen.
 
 ## Platform mapping
 

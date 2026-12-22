@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
 import { api } from '../api/client';
+import { Dot } from './ui';
 
 export interface SearchHealth {
   state: 'ok' | 'partial' | 'broken';
@@ -14,31 +14,29 @@ export function describe(d: SearchHealth | undefined, always: boolean): { title:
   return { broken, title: broken ? 'Requests can’t be found right now' : 'Some indexers are failing', text: d.message.replace(/^Some indexers are failing\. /, '') };
 }
 
-/** Says when searching for requests is broken, which otherwise looks like nothing having been
- * released. `always` also shows it when only some indexers are failing. */
-export default function SearchBanner({ always = false, link = true }: { always?: boolean; link?: boolean }) {
-  // An older server doesn't have this; the banner just stays away
-  const { data } = useQuery({
+/** Whether searching for requests works. An older server doesn't have this, and then nothing is said. */
+export const useSearchHealth = () =>
+  useQuery({
     queryKey: ['admin', 'search-health'],
     queryFn: () => api.get<SearchHealth>('/admin/requests/health'),
     refetchInterval: 60_000,
     retry: false,
   });
-  const say = describe(data, always);
+
+/** Says when searching for requests is broken or some indexers are failing, which otherwise looks like
+ * nothing having been released. The dashboard says it under "Needs you" instead. */
+export default function SearchBanner() {
+  const say = describe(useSearchHealth().data, true);
   if (!say) return null;
   return (
-    <section className={`ad-update${say.broken ? ' ad-canary-banner' : ''}`} aria-label="Searching for requests" role="status">
-      <div className="ad-update-head">
-        <div>
+    <div role="status"><ul className="ad-needs" aria-label="Searching for requests">
+      <li>
+        <Dot tone={say.broken ? 'bad' : 'warn'} />
+        <div className="ad-needs-text">
           <strong>{say.title}</strong>
-          <p className="ad-hint">{say.text}</p>
+          <span>{say.text}</span>
         </div>
-        {link && (
-          <div className="ad-head-actions">
-            <Link to="/admin/requests" className="btn btn-sm focusable">Open Requests</Link>
-          </div>
-        )}
-      </div>
-    </section>
+      </li>
+    </ul></div>
   );
 }

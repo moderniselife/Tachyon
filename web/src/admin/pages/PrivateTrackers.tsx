@@ -92,6 +92,7 @@ function Edit({ tracker, onClose, onSave }: { tracker: PrivateTracker; onClose: 
   const done = () => ok && onSave({ ...t, name: t.name.trim(), url: t.url.trim(), ratio: num(n.ratio), hours: num(n.hours), keepRatio: num(n.keep) });
   return (
     <Modal
+      side
       title={tracker.name || 'Add a private tracker'}
       onClose={onClose}
       footer={

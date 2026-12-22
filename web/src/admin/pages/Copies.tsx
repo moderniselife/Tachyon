@@ -4,7 +4,7 @@ import { fmtBytes } from '../../lib/format';
 import { usePageTitle } from '../../lib/usePageTitle';
 import { actionsFor, copyErrorText, useClearFinishedCopies, useCopyAction, useCopyJobs, useCopyOverview, useSaveCopySettings, type CopyJob, type CopyOverview, type CopyStatus } from '../copy';
 import { useToast } from '../toast';
-import { Async, Card, Field, PageHeader, PercentBar, Pill, Stat } from '../ui';
+import { Async, Card, Field, PageHeader, PercentBar, Pill, Stat, TableWrap } from '../ui';
 import type { Tone } from '../format';
 
 const TONE: Record<CopyStatus, Tone> = { queued: 'muted', running: 'accent', paused: 'warn', done: 'ok', failed: 'bad', cancelled: 'muted' };
@@ -143,13 +143,13 @@ export default function Copies() {
             list.length === 0 ? (
               <p className="ad-muted ad-pad">Nothing copied yet. Open a movie, show or episode and choose "Copy to local storage".</p>
             ) : (
-              <div className="ad-table-wrap">
+              <TableWrap>
                 <table className="ad-table">
                   <caption className="sr-only">Copy jobs</caption>
                   <thead><tr><th scope="col">Title</th><th scope="col">From</th><th scope="col">Status</th><th scope="col">Progress</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
                   <tbody>{list.map((j) => <JobRow key={j.id} j={j} />)}</tbody>
                 </table>
-              </div>
+              </TableWrap>
             )
           }
         </Async>

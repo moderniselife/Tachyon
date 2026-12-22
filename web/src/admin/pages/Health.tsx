@@ -64,7 +64,7 @@ export default function Health() {
           </>
         }
       />
-      <SearchBanner always />
+      <SearchBanner />
       <Async q={q} rows={6}>
         {(d) => {
           const h = headline(d, now);

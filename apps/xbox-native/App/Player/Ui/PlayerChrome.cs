@@ -192,7 +192,7 @@ namespace Tachyon.XboxNative.Player.Controls
 
         static Border Capsule(UIElement content, HorizontalAlignment h, VerticalAlignment v, Thickness margin, Thickness padding)
         {
-            var glass = new GlassPanel { CornerRadius = new CornerRadius(48), Padding = padding, Content = content };
+            var glass = new GlassPanel { Plain = Services.PlaySafe.Step >= Tachyon.Core.Diagnostics.PlaySafety.PlainScreen, CornerRadius = new CornerRadius(48), Padding = padding, Content = content };
             var host = new Border { Child = glass, HorizontalAlignment = h, VerticalAlignment = v, Margin = margin };
             return host;
         }

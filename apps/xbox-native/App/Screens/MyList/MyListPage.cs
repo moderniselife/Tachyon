@@ -17,7 +17,7 @@ namespace Tachyon.XboxNative.ListScreens
     /// My List (WatchlistScreen and My Stuff's rows in Android's Screens2.kt and NewHot.kt): what the profile saved as a grid,
     /// with the titles it is waiting for the library to get ("Coming to My List") and what it loved above.
     /// </summary>
-    public sealed class MyListPage : Page
+    public sealed partial class MyListPage : Page
     {
         readonly PosterGrid grid = new PosterGrid();
         readonly StackPanel header = new StackPanel { Spacing = 8 };

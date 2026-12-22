@@ -40,6 +40,7 @@ namespace Tachyon.XboxNative.Shell
         Entry current;
         ShellFeatures features = new ShellFeatures();
         DateTime lastBack = DateTime.MinValue;
+        readonly DispatcherTimer openedAt = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
         bool chromeForced = true;
 
         public ShellPage()
@@ -50,6 +51,7 @@ namespace Tachyon.XboxNative.Shell
             {
                 new NavigationThemeTransition { DefaultNavigationTransitionInfo = new EntranceNavigationTransitionInfo() },
             };
+            openedAt.Tick += (s, e) => { openedAt.Stop(); Services.RunMarker.Opened(); };
             BuildBar();
             InstallPcInput();
 
@@ -131,6 +133,10 @@ namespace Tachyon.XboxNative.Shell
         void Show(string route, object parameter)
         {
             SetCurrent(new Entry { Route = route, Parameter = parameter });
+            // if the app dies now, or in the next seconds while the page fills in, the next start says which screen it was
+            Services.RunMarker.Opening(route);
+            openedAt.Stop();
+            openedAt.Start();
             // A route nobody registered yet opens the "not ready yet" page (Router.Navigate does the same).
             router.Navigate(ContentFrame, route, parameter);
         }

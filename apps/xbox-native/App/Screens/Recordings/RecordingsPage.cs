@@ -17,7 +17,7 @@ namespace Tachyon.XboxNative.RecordingScreens
     /// Recordings (RecordingsTab in Android's LiveScreens.kt): what is scheduled, recording and recorded, then the series rules.
     /// A finished recording plays through the player route; Cancel and Delete ask first.
     /// </summary>
-    public sealed class RecordingsPage : Page
+    public sealed partial class RecordingsPage : Page
     {
         readonly StackPanel body = new StackPanel { Spacing = 20, Padding = new Thickness(0, 24, 0, 120) };
         readonly StackPanel results = new StackPanel { Spacing = 14 };

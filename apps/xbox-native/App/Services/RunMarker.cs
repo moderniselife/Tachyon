@@ -27,9 +27,21 @@ namespace Tachyon.XboxNative.Services
                 if (!File.Exists(FilePath)) return null;
                 var note = File.ReadAllText(FilePath);
                 File.Delete(FilePath);
-                return PlayBreadcrumb.WasPlaying(note) ? note : null;
+                return PlayBreadcrumb.WasPlaying(note) || PlayBreadcrumb.WasOpening(note) ? note : null;
             }
             catch (Exception) { return null; }
+        }
+
+        /// <summary>A screen is about to open: noted first, so a crash while it opens says which one.</summary>
+        public static void Opening(string route)
+        {
+            lock (gate) { if (trail == null) Write(PlayBreadcrumb.Opening(route, Memory(), CrashLog.Version())); }
+        }
+
+        /// <summary>The screen has been up for a few seconds.</summary>
+        public static void Opened()
+        {
+            lock (gate) { if (trail == null) Write("running"); }
         }
 
         /// <summary>Play was pressed: starts a new trail, before anything of the player exists.</summary>

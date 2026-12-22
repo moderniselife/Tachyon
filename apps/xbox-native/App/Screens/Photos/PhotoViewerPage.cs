@@ -18,7 +18,7 @@ namespace Tachyon.XboxNative.PhotoScreens
     /// the timeline while the buttons are hidden (and keep loading pages as the end comes near); A or Up/Down brings up the
     /// buttons: Previous, Next, Slideshow and Close. The parameter is a <see cref="PhotoViewerArgs"/>.
     /// </summary>
-    public sealed class PhotoViewerPage : Page
+    public sealed partial class PhotoViewerPage : Page
     {
         const long HideAfterMs = 4000;
 

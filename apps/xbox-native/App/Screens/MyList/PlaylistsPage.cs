@@ -13,7 +13,7 @@ using Windows.UI.Xaml.Navigation;
 namespace Tachyon.XboxNative.ListScreens
 {
     /// <summary>Playlists (PlaylistsScreen in Android's Screens2.kt): the profile's playlists, and a button to make a new one.</summary>
-    public sealed class PlaylistsPage : Page
+    public sealed partial class PlaylistsPage : Page
     {
         readonly StackPanel body = new StackPanel { Spacing = 28, Padding = new Thickness(0, 24, 0, 120) };
         readonly StackPanel results = new StackPanel { Spacing = 16 };

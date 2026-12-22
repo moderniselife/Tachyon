@@ -16,7 +16,7 @@ namespace Tachyon.XboxNative.MusicScreens
     /// One artist (ArtistScreen in Android's MusicScreens.kt): their name, how many albums and tracks, Play all and Shuffle,
     /// and their albums. The parameter is the artist id.
     /// </summary>
-    public sealed class ArtistPage : Page
+    public sealed partial class ArtistPage : Page
     {
         readonly StackPanel body = new StackPanel { Spacing = 28, Padding = new Thickness(0, 24, 0, 120) };
         readonly RequestUi.FocusKeeper focus = new RequestUi.FocusKeeper();

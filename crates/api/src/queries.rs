@@ -1916,11 +1916,13 @@ impl Q<'_> {
         let versions = &owned[..];
         let profile = req.and_then(|r| r.profile.as_ref());
         let mut direct: HashMap<i64, bool> = HashMap::new();
+        let mut copied: Vec<i64> = Vec::new(); // looked at, and only repackaged for this client
+        let mut known_direct = false;
         if let (Some(profile), true) = (profile, versions.len() > 1) {
             for v in versions {
                 let streams = self.track_rows(v.file_id).await?;
                 // not probed yet: nothing known against it
-                let ok = streams.is_empty() || {
+                let method = (!streams.is_empty()).then(|| {
                     let ext = v.path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
                     let info = media_info(
                         v.container.as_deref().unwrap_or(&ext),
@@ -1933,9 +1935,23 @@ impl Q<'_> {
                         &tachyon_playback::Selection::default(),
                     )
                     .method
-                        == tachyon_playback::Method::Direct
-                };
-                direct.insert(v.file_id, ok);
+                });
+                known_direct |= method == Some(tachyon_playback::Method::Direct);
+                if method == Some(tachyon_playback::Method::Remux) {
+                    copied.push(v.file_id);
+                }
+                direct.insert(
+                    v.file_id,
+                    matches!(method, None | Some(tachyon_playback::Method::Direct)),
+                );
+            }
+            // No copy known to play as it is: one that only needs repackaging (its picture is
+            // untouched) counts as much as one nobody has looked at yet. Preferring the unseen one
+            // passed over the best copy for a worse one, and made the player wait for its probe.
+            if !known_direct {
+                for id in copied {
+                    direct.insert(id, true);
+                }
             }
         }
         let picked = tachyon_catalog::pick(versions, |v| {

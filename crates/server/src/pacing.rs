@@ -203,6 +203,16 @@ pub fn cpu_allowed(cores: usize, other_busy: Option<f64>) -> usize {
     ((room + 0.5).floor().max(0.0) as usize).min(MAX_PARALLEL)
 }
 
+/// About how long `waiting` items take at `per_hour` items an hour. `None` when nothing is
+/// getting done (no honest estimate); zero when nothing waits.
+pub fn eta_secs(waiting: u64, per_hour: Option<f64>) -> Option<u64> {
+    if waiting == 0 {
+        return Some(0);
+    }
+    let rate = per_hour.filter(|r| *r >= 0.5)?;
+    Some((waiting as f64 / rate * 3600.0).min(10.0 * 365.0 * 86_400.0) as u64)
+}
+
 fn wait(limit: Limit, retry_in: Duration) -> Decision {
     Decision::Wait { limit, retry_in }
 }
@@ -686,6 +696,7 @@ impl Lane {
                 limit: limit.map(|l| l.code().into()),
                 message,
                 per_hour: Some((self.starts.len() as f64 * 3600.0 / window * 10.0).round() / 10.0),
+                backlog: None,
             },
         );
     }
@@ -981,6 +992,18 @@ mod tests {
         assert!((busy - 8.0 * 100.0 / 1100.0).abs() < 1e-9);
         assert_eq!(busy_cores(a, a, 8), None);
         assert_eq!(parse_stat("nonsense"), None);
+    }
+
+    #[test]
+    fn the_estimate_follows_the_pace() {
+        assert_eq!(eta_secs(0, None), Some(0));
+        assert_eq!(eta_secs(0, Some(0.0)), Some(0));
+        // 2,300 at 48 an hour: two days
+        assert_eq!(eta_secs(2300, Some(48.0)), Some(172_500));
+        // nothing is getting done: no honest estimate
+        assert_eq!(eta_secs(2300, Some(0.0)), None);
+        assert_eq!(eta_secs(2300, None), None);
+        assert!(eta_secs(u64::MAX / 2, Some(1.0)).unwrap() <= 315_360_000);
     }
 
     // ---- simulated clock ---------------------------------------------------------------
@@ -1373,5 +1396,51 @@ mod tests {
         assert_eq!(pace(&tasks).message, "Idle: nothing waiting");
         p.show_off("markers");
         assert_eq!(pace(&tasks).message, "Off in Settings");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_backlog_is_counted_when_looked_at_and_shown_with_an_estimate() {
+        let tasks = Arc::new(Tasks::default());
+        for id in ["trickplay", "markers", "loudness"] {
+            tasks.register(id, id, "", "continuous", None, false);
+        }
+        let p = Pacing::new(
+            Arc::new(BgMeter::default()),
+            Arc::new(|| 0),
+            Arc::new(|_| None),
+            tasks.clone(),
+        );
+        // nobody has looked: nothing to count
+        assert!(!tasks.backlog_due());
+        let mut lane = p.lane("markers", Ceiling::Auto, 0);
+        lane.run(None, async {}).await;
+        lane.done(None, Outcome::Ok);
+        // looking at the tasks asks for a count, once
+        assert!(tasks.list()[1].pace.as_ref().unwrap().backlog.is_none());
+        assert!(tasks.backlog_due());
+        tasks.set_backlog(Some(tachyon_api::AnalysisBacklog {
+            trickplay: 10,
+            markers_episodes: 2_300,
+            markers_films: 40,
+            loudness: 0,
+        }));
+        assert!(!tasks.backlog_due(), "counted a moment ago");
+        let list = tasks.list();
+        let b = list[1].pace.as_ref().unwrap().backlog.clone().unwrap();
+        assert_eq!(
+            (b.waiting, b.episodes, b.films),
+            (2_340, Some(2_300), Some(40))
+        );
+        // one start in a window of five minutes is 12 an hour: 195 hours
+        assert_eq!(b.eta_secs, Some(2_340 * 300));
+        assert!(b.counted_at.is_some());
+        // a job that has not published a pace has no backlog line
+        assert!(list[0].pace.is_none());
+        // a failed count is not retried at once, and not shown
+        tokio::time::sleep(S(1000)).await;
+        assert!(tasks.backlog_due() || tasks.backlog_age().is_some());
+        tasks.set_backlog(None);
+        assert!(!tasks.backlog_due());
+        assert!(tasks.backlog_age().is_some(), "the last good count is kept");
     }
 }

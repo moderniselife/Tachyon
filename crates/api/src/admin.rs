@@ -118,6 +118,26 @@ pub struct PaceInfo {
     pub message: String,
     /// Jobs started per hour at the current pace (the last hour, scaled while the server is new).
     pub per_hour: Option<f64>,
+    /// What is waiting, and about how long it takes at the current pace. Absent until counted
+    /// (the server counts when the admin panel is looked at, at most every 15 minutes).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backlog: Option<BacklogInfo>,
+}
+
+/// The work waiting for a background analysis job.
+#[derive(Debug, Clone, Serialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BacklogInfo {
+    /// Items waiting (for intro and credits: episodes and films together).
+    pub waiting: u64,
+    /// Of those, episodes and films (intro and credits only).
+    pub episodes: Option<u64>,
+    pub films: Option<u64>,
+    /// Seconds to get through them at the current pace; `None` when nothing is getting done
+    /// (paused, off) so there is no honest estimate.
+    pub eta_secs: Option<u64>,
+    /// When the library was counted.
+    pub counted_at: Option<DateTime<Utc>>,
 }
 
 /// One config-file setting, read only.

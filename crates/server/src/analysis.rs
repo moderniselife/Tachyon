@@ -88,6 +88,42 @@ pub fn spawn(app: Arc<App>, catalog: Catalog, port: u16, s: Settings, tasks: Arc
         });
     }
     let s = Arc::new(s);
+    // The backlog shown in the admin panel: counted when somebody looks, at most every fifteen
+    // minutes, and not while people are watching (unless it is hours old).
+    {
+        let (app, catalog, tasks) = (app.clone(), catalog.clone(), tasks.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            loop {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                if !tasks.backlog_due() {
+                    continue;
+                }
+                let stale = tasks
+                    .backlog_age()
+                    .is_none_or(|a| a > Duration::from_secs(6 * 3600));
+                if active_files(&app) > 0 && !stale {
+                    continue;
+                }
+                let counted = tokio::time::timeout(
+                    Duration::from_secs(120),
+                    tachyon_api::analysis_backlog(catalog.pool()),
+                )
+                .await;
+                match counted {
+                    Ok(Ok(b)) => tasks.set_backlog(Some(b)),
+                    Ok(Err(e)) => {
+                        tracing::warn!("analysis backlog: {e}");
+                        tasks.set_backlog(None);
+                    }
+                    Err(_) => {
+                        tracing::warn!("analysis backlog: counting took over two minutes");
+                        tasks.set_backlog(None);
+                    }
+                }
+            }
+        });
+    }
     let pacing = {
         let (a, b) = (app.clone(), app.clone());
         Pacing::new(

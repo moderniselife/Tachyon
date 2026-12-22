@@ -356,6 +356,18 @@ export interface TaskPace {
   message: string;
   /** Jobs started per hour at the current pace. */
   perHour: number | null;
+  /** What is waiting, once counted (the server counts when the panel is looked at). */
+  backlog?: TaskBacklog;
+}
+
+export interface TaskBacklog {
+  waiting: number;
+  /** Intro and credits only: how many of the waiting are episodes and films. */
+  episodes: number | null;
+  films: number | null;
+  /** Seconds to get through them at the current pace; null when nothing is getting done. */
+  etaSecs: number | null;
+  countedAt: string | null;
 }
 
 export type LogLevel = 'TRACE' | 'DEBUG' | 'INFO' | 'WARN' | 'ERROR';

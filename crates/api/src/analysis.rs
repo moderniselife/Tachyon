@@ -104,6 +104,77 @@ pub async fn next_film_for_markers(
     .await
 }
 
+/// How much background analysis is waiting, counted the way each job picks its next item (only
+/// files whose open index is cached, available, long enough, nothing stored yet).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AnalysisBacklog {
+    /// Files waiting for scrub-preview thumbnails.
+    pub trickplay: i64,
+    /// Episodes of seasons with at least two readable episodes, without intro/credits markers.
+    pub markers_episodes: i64,
+    /// Films longer than 40 minutes without a markers row.
+    pub markers_films: i64,
+    /// Files waiting for a loudness measurement.
+    pub loudness: i64,
+}
+
+/// Counts the backlog. One pass over the library per call (a few indexed anti-joins), so callers
+/// cache it: the server refreshes it at most every fifteen minutes and only while someone is
+/// looking at the admin panel.
+pub async fn analysis_backlog(pool: &sqlx::PgPool) -> Result<AnalysisBacklog, sqlx::Error> {
+    let trickplay = sqlx::query_scalar(
+        "SELECT count(DISTINCT f.id)
+         FROM files f
+         JOIN titles t ON t.id = f.title_id AND t.kind IN ('movie', 'episode')
+         JOIN index_entries ie ON ie.file_id = f.id AND ie.kind = 'open_index'
+         WHERE f.state = 'available' AND f.duration_ms > 60000
+           AND NOT EXISTS (SELECT 1 FROM trickplay tp WHERE tp.file_id = f.id AND (tp.status = 'ready' OR tp.created_at > now() - interval '7 days'))
+           AND NOT EXISTS (SELECT 1 FROM trickplay tp WHERE tp.title_id = t.id AND tp.status = 'ready')",
+    )
+    .fetch_one(pool)
+    .await?;
+    let markers_episodes = sqlx::query_scalar(
+        "WITH ep AS (
+             SELECT DISTINCT e.id, e.parent_id AS season, (m.title_id IS NULL) AS lacking
+             FROM titles se
+             JOIN titles e ON e.parent_id = se.id AND e.kind = 'episode'
+             JOIN files f ON f.title_id = e.id AND f.state = 'available' AND f.duration_ms > 300000
+             JOIN index_entries ie ON ie.file_id = f.id AND ie.kind = 'open_index'
+             LEFT JOIN media_markers m ON m.title_id = e.id
+             WHERE se.kind = 'season' AND se.season_number > 0)
+         SELECT count(*) FROM (SELECT lacking, count(*) OVER (PARTITION BY season) AS n FROM ep) x
+         WHERE lacking AND n >= 2",
+    )
+    .fetch_one(pool)
+    .await?;
+    let markers_films = sqlx::query_scalar(
+        "SELECT count(DISTINCT t.id)
+         FROM titles t
+         JOIN files f ON f.title_id = t.id AND f.state = 'available' AND f.duration_ms > 2400000
+         JOIN index_entries ie ON ie.file_id = f.id AND ie.kind = 'open_index'
+         WHERE t.kind = 'movie'
+           AND NOT EXISTS (SELECT 1 FROM media_markers m WHERE m.title_id = t.id)",
+    )
+    .fetch_one(pool)
+    .await?;
+    let loudness = sqlx::query_scalar(
+        "SELECT count(DISTINCT f.id)
+         FROM files f
+         JOIN titles t ON t.id = f.title_id AND t.kind IN ('movie', 'episode')
+         JOIN index_entries ie ON ie.file_id = f.id AND ie.kind = 'open_index'
+         WHERE f.state = 'available' AND f.duration_ms > 120000
+           AND NOT EXISTS (SELECT 1 FROM file_loudness l WHERE l.file_id = f.id AND (l.error IS NULL OR l.measured_at > now() - interval '7 days'))",
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(AnalysisBacklog {
+        trickplay,
+        markers_episodes,
+        markers_films,
+        loudness,
+    })
+}
+
 /// The chapters recorded for a file, in order.
 pub async fn chapters_of_file(
     pool: &sqlx::PgPool,

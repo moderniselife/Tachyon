@@ -13,7 +13,7 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tachyon_api::admin::{
-    AdminHooks, ConfigEntry, PaceInfo, ProbeResult, SourceInfo, SyncJob, TaskInfo,
+    AdminHooks, BacklogInfo, ConfigEntry, PaceInfo, ProbeResult, SourceInfo, SyncJob, TaskInfo,
 };
 use tachyon_api::logbuf::{Level, LogBuffer};
 use tachyon_api::{auth::Tokens, router, ApiState, MediaHooks};
@@ -116,6 +116,13 @@ impl AdminHooks for Admin {
                     limit: Some("viewers".into()),
                     message: "Waiting: someone is watching".into(),
                     per_hour: Some(42.0),
+                    backlog: Some(BacklogInfo {
+                        waiting: 2340,
+                        episodes: Some(2300),
+                        films: Some(40),
+                        eta_secs: Some(172_800),
+                        counted_at: None,
+                    }),
                     ..Default::default()
                 }),
             },
@@ -1302,6 +1309,9 @@ async fn analysis_ceilings_are_blank_zero_or_a_number() {
     assert_eq!(markers["pace"]["limit"], "viewers");
     assert_eq!(markers["pace"]["message"], "Waiting: someone is watching");
     assert_eq!(markers["pace"]["perHour"], 42.0);
+    assert_eq!(markers["pace"]["backlog"]["waiting"], 2340);
+    assert_eq!(markers["pace"]["backlog"]["episodes"], 2300);
+    assert_eq!(markers["pace"]["backlog"]["etaSecs"], 172_800);
     assert!(
         tasks["tasks"][0].get("pace").is_none(),
         "no pace on other tasks"

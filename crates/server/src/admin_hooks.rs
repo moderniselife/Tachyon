@@ -11,7 +11,8 @@ use chrono::{DateTime, Utc};
 use futures::StreamExt;
 use serde_json::{json, Value};
 use tachyon_api::admin::{
-    record_probe, AdminHooks, ConfigEntry, PaceInfo, ProbeResult, SourceInfo, SyncJob, TaskInfo,
+    record_probe, AdminHooks, BacklogInfo, ConfigEntry, PaceInfo, ProbeResult, SourceInfo, SyncJob,
+    TaskInfo,
 };
 use tachyon_catalog::Catalog;
 use tachyon_ingest::{IngestStats, Ingester, LibraryRules};
@@ -41,7 +42,23 @@ struct TaskRec {
 #[derive(Default)]
 pub struct Tasks {
     inner: Mutex<BTreeMap<&'static str, TaskRec>>,
+    backlog: Mutex<BacklogCache>,
 }
+
+/// The analysis backlog, counted now and then (never per job) and only while the admin panel
+/// is being looked at.
+#[derive(Default)]
+struct BacklogCache {
+    counted: Option<(DateTime<Utc>, tachyon_api::AnalysisBacklog)>,
+    /// When a count was last tried, even if it failed.
+    tried: Option<Instant>,
+    /// When the tasks were last listed.
+    wanted: Option<Instant>,
+}
+
+/// How often the backlog is counted at most, and how long after the panel was last open.
+const BACKLOG_EVERY: Duration = Duration::from_secs(900);
+const BACKLOG_WANTED_FOR: Duration = Duration::from_secs(600);
 
 impl Tasks {
     pub fn register(
@@ -110,6 +127,32 @@ impl Tasks {
         }
     }
 
+    /// Whether the backlog should be counted now: the panel was looked at lately and the last
+    /// count (or try) is older than fifteen minutes.
+    pub fn backlog_due(&self) -> bool {
+        let b = self.backlog.lock().unwrap();
+        b.wanted.is_some_and(|w| w.elapsed() < BACKLOG_WANTED_FOR)
+            && b.tried.is_none_or(|t| t.elapsed() >= BACKLOG_EVERY)
+    }
+
+    /// The age of the last count, if any.
+    pub fn backlog_age(&self) -> Option<Duration> {
+        self.backlog
+            .lock()
+            .unwrap()
+            .counted
+            .map(|(at, _)| (Utc::now() - at).to_std().unwrap_or_default())
+    }
+
+    /// A count was tried (done: its result, else `None`).
+    pub fn set_backlog(&self, counted: Option<tachyon_api::AnalysisBacklog>) {
+        let mut b = self.backlog.lock().unwrap();
+        b.tried = Some(Instant::now());
+        if let Some(c) = counted {
+            b.counted = Some((Utc::now(), c));
+        }
+    }
+
     /// How a background analysis job is pacing itself (shown with the task).
     pub fn set_pace(&self, id: &str, pace: PaceInfo) {
         if let Some(t) = self.inner.lock().unwrap().get_mut(id) {
@@ -125,6 +168,11 @@ impl Tasks {
     }
 
     pub(crate) fn list(&self) -> Vec<TaskInfo> {
+        let counted = {
+            let mut b = self.backlog.lock().unwrap();
+            b.wanted = Some(Instant::now());
+            b.counted
+        };
         self.inner
             .lock()
             .unwrap()
@@ -148,10 +196,44 @@ impl Tasks {
                 }
                 .into(),
                 runnable: t.runnable,
-                pace: t.pace.clone(),
+                pace: t.pace.clone().map(|mut p| {
+                    p.backlog = counted.and_then(|(at, b)| backlog_of(id, &p, b, at));
+                    p
+                }),
             })
             .collect()
     }
+}
+
+/// What waits for the job `id`, and how long it takes at its current pace.
+fn backlog_of(
+    id: &str,
+    pace: &PaceInfo,
+    b: tachyon_api::AnalysisBacklog,
+    at: DateTime<Utc>,
+) -> Option<BacklogInfo> {
+    let (waiting, episodes, films) = match id {
+        "trickplay" => (b.trickplay, None, None),
+        "loudness" => (b.loudness, None, None),
+        "markers" => (
+            b.markers_episodes + b.markers_films,
+            Some(b.markers_episodes),
+            Some(b.markers_films),
+        ),
+        _ => return None,
+    };
+    let waiting = waiting.max(0) as u64;
+    Some(BacklogInfo {
+        waiting,
+        episodes: episodes.map(|n| n.max(0) as u64),
+        films: films.map(|n| n.max(0) as u64),
+        eta_secs: if pace.state == "off" {
+            None
+        } else {
+            crate::pacing::eta_secs(waiting, pace.per_hour)
+        },
+        counted_at: Some(at),
+    })
 }
 
 // ---- the hooks ----------------------------------------------------------------------------

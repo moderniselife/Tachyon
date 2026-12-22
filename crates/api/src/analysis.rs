@@ -17,7 +17,7 @@ use crate::{ApiError, ApiState, Authed};
 type TrickplayRow = (i64, i32, i32, i32, i32, i32, i32, i32);
 
 impl Q<'_> {
-    /// Intro and credits positions of an episode, when any were found.
+    /// Intro and credits positions of an episode or film, when any were found.
     pub async fn markers_of(&self, title: TitleId) -> Result<Option<Markers>, ApiError> {
         let row: Option<(Option<i64>, Option<i64>, Option<i64>)> =
             sqlx::query_as("SELECT intro_start_ms, intro_end_ms, credits_start_ms FROM media_markers WHERE title_id = $1")
@@ -79,6 +79,49 @@ impl Q<'_> {
             },
         ))
     }
+}
+
+/// A film still to look at for credits: `(title, file, source, path, duration_ms)`. Films whose
+/// files are indexed (so the reads are quick), longer than 40 minutes, with no `media_markers`
+/// row yet (a row with nothing in it means "looked, found nothing"), newest first.
+pub async fn next_film_for_markers(
+    pool: &sqlx::PgPool,
+    skip: &[i64],
+) -> Result<Option<(i64, i64, String, String, i64)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT t.id, f.id, s.name, f.path, f.duration_ms
+         FROM titles t
+         JOIN files f ON f.title_id = t.id AND f.state = 'available' AND f.duration_ms > 2400000
+         JOIN sources s ON s.id = f.source_id
+         JOIN index_entries ie ON ie.file_id = f.id AND ie.kind = 'open_index'
+         WHERE t.kind = 'movie' AND NOT (t.id = ANY($1))
+           AND NOT EXISTS (SELECT 1 FROM media_markers m WHERE m.title_id = t.id)
+         ORDER BY t.added_at DESC, f.size DESC, f.id
+         LIMIT 1",
+    )
+    .bind(skip)
+    .fetch_optional(pool)
+    .await
+}
+
+/// The chapters recorded for a file, in order.
+pub async fn chapters_of_file(
+    pool: &sqlx::PgPool,
+    file: i64,
+) -> Result<Vec<crate::dto::ChapterDto>, sqlx::Error> {
+    Ok(sqlx::query_as::<_, (i64, i64, Option<String>)>(
+        "SELECT start_ms, end_ms, title FROM file_chapters WHERE file_id = $1 ORDER BY idx",
+    )
+    .bind(file)
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .map(|(start_ms, end_ms, title)| crate::dto::ChapterDto {
+        start_ms,
+        end_ms,
+        title,
+    })
+    .collect())
 }
 
 pub(crate) async fn markers(

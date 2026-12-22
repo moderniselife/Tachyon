@@ -1581,3 +1581,122 @@ async fn trickplay_and_markers_are_served() {
         .is_none());
     t.finish().await;
 }
+
+#[tokio::test]
+async fn films_are_picked_for_credits_detection_and_chapters_give_markers() {
+    let mut t = t!();
+    let w = world(&t).await;
+    t.admin().await;
+    let pool = &t.cat.pool().clone();
+    let file_of = |title: TitleId| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT id FROM files WHERE title_id = $1")
+                .bind(title.0)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    // no film has an index yet: nothing to look at
+    assert_eq!(
+        tachyon_api::next_film_for_markers(pool, &[]).await.unwrap(),
+        None
+    );
+    let heat_file = file_of(w.heat).await;
+    let alien_file = file_of(w.alien).await;
+    for f in [heat_file, alien_file] {
+        sqlx::query("INSERT INTO index_entries (file_id, kind, bytes, location) VALUES ($1, 'open_index', 10, 'x')")
+            .bind(f)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    // an indexed film, newest first (Alien was added after Heat); episodes are never offered
+    let (title, file, source, path, duration) = tachyon_api::next_film_for_markers(pool, &[])
+        .await
+        .unwrap()
+        .expect("an indexed film");
+    assert_eq!((title, file), (w.alien.0, alien_file));
+    assert_eq!(source, "webdav");
+    assert!(path.contains("Alien"));
+    assert_eq!(duration, 6_000_000);
+    // the one that failed is skipped for now
+    assert_eq!(
+        tachyon_api::next_film_for_markers(pool, &[w.alien.0])
+            .await
+            .unwrap()
+            .map(|f| f.0),
+        Some(w.heat.0)
+    );
+    // too short to have credits worth skipping
+    sqlx::query("UPDATE files SET duration_ms = 600000 WHERE id = $1")
+        .bind(heat_file)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        tachyon_api::next_film_for_markers(pool, &[w.alien.0])
+            .await
+            .unwrap(),
+        None
+    );
+    // looked at (even with nothing found): not again
+    sqlx::query("INSERT INTO media_markers (title_id, source) VALUES ($1, 'black')")
+        .bind(w.alien.0)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        tachyon_api::next_film_for_markers(pool, &[]).await.unwrap(),
+        None
+    );
+
+    // a film's chapters give its markers in the play session, and read back as chapters
+    for (i, (s, e, name)) in [
+        (0, 60_000, "Opening"),
+        (60_000, 5_000_000, "Chapter 2"),
+        (5_000_000, 6_000_000, "End Credits"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        sqlx::query("INSERT INTO file_chapters (file_id, idx, start_ms, end_ms, title) VALUES ($1, $2, $3, $4, $5)")
+            .bind(alien_file)
+            .bind(i as i32)
+            .bind(*s as i64)
+            .bind(*e as i64)
+            .bind(*name)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    let chapters = tachyon_api::chapters_of_file(pool, alien_file)
+        .await
+        .unwrap();
+    assert_eq!(chapters.len(), 3);
+    let p = t
+        .call("POST", &format!("/titles/{}/play", w.alien.0), None)
+        .await
+        .1;
+    assert_eq!(
+        p["markers"],
+        json!({"introStartMs": 0, "introEndMs": 60000, "creditsStartMs": 5000000}),
+        "the empty row says nothing was detected; the chapters fill it in"
+    );
+    // detection and chapters together: what was detected wins, the chapters fill the gap
+    sqlx::query("UPDATE media_markers SET credits_start_ms = 5400000 WHERE title_id = $1")
+        .bind(w.alien.0)
+        .execute(pool)
+        .await
+        .unwrap();
+    let p = t
+        .call("POST", &format!("/titles/{}/play", w.alien.0), None)
+        .await
+        .1;
+    assert_eq!(
+        p["markers"],
+        json!({"introStartMs": 0, "introEndMs": 60000, "creditsStartMs": 5400000})
+    );
+    t.finish().await;
+}

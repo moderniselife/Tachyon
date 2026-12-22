@@ -1648,9 +1648,10 @@ impl Q<'_> {
             title,
         })
         .collect();
-        if out.markers.is_none() {
-            out.markers = crate::dto::markers_from_chapters(&out.chapters);
-        }
+        out.markers = crate::dto::merge_markers(
+            out.markers,
+            crate::dto::markers_from_chapters(&out.chapters),
+        );
         // Files probed before chapters were recorded: read them once, in the background.
         if out.chapters.is_empty() {
             if let Some(pb) = playback.clone() {

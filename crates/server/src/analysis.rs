@@ -47,7 +47,7 @@ pub fn spawn(app: Arc<App>, catalog: Catalog, port: u16, s: Settings, tasks: Arc
     tasks.register(
         "markers",
         "Intro and credits detection",
-        "Finds the intro and credits of episodes by comparing the audio of a season.",
+        "Finds the intro and credits of episodes by comparing the audio of a season, and where the credits of films start.",
         "continuous",
         None,
         false,
@@ -402,6 +402,9 @@ async fn markers_loop(
     let mut failed: HashMap<i64, Instant> = HashMap::new();
     // seasons with too few readable episodes for now: looked at again after a day
     let mut thin: HashMap<i64, Instant> = HashMap::new();
+    // seasons done since the last film: films get a turn after every few seasons, so a long
+    // queue of episodes never keeps them waiting for good
+    let mut since_film = 0u32;
     tokio::time::sleep(Duration::from_secs(120)).await;
     loop {
         failed.retain(|_, t| t.elapsed() < Duration::from_secs(86_400));
@@ -409,12 +412,23 @@ async fn markers_loop(
         let skip: Vec<i64> = failed.keys().copied().collect();
         let skip_seasons: Vec<i64> = thin.keys().copied().collect();
         wait_until_quiet(&app).await;
+        if since_film >= FILMS_AFTER_SEASONS
+            && film_markers(&app, &catalog, &backend, &s, &tasks, &mut failed).await
+        {
+            since_film = 0;
+            tokio::time::sleep(pause).await;
+            continue;
+        }
         let (season, watched) = match next_season(&catalog, &skip, &skip_seasons).await {
             Ok(Some(s)) => s,
-            // nothing to do: look again soon, so a show someone has just started is picked up
-            // within a minute or so
+            // nothing to do: films, else look again soon, so a show someone has just started is
+            // picked up within a minute or so
             Ok(None) => {
-                tokio::time::sleep(IDLE_LOOK).await;
+                if film_markers(&app, &catalog, &backend, &s, &tasks, &mut failed).await {
+                    tokio::time::sleep(pause).await;
+                } else {
+                    tokio::time::sleep(IDLE_LOOK).await;
+                }
                 continue;
             }
             Err(e) => {
@@ -468,6 +482,7 @@ async fn markers_loop(
             continue;
         }
         let found = store(&catalog, &probed, method).await;
+        since_film += 1;
         tasks.finish(
             "markers",
             format!(
@@ -477,6 +492,91 @@ async fn markers_loop(
             ),
         );
     }
+}
+
+/// A film gets a turn after this many seasons.
+const FILMS_AFTER_SEASONS: u32 = 3;
+
+/// Looks at one film for its credits (and takes an intro or credits chapter if the file has
+/// one); returns whether there was a film to look at. Nothing but the chapters and one read of
+/// the last ten minutes of picture: the credits are only marked when they roll over black to
+/// near the end (`markers::film_credits`), otherwise the film is left without. A row is stored
+/// either way, so a film is looked at once.
+async fn film_markers(
+    app: &App,
+    catalog: &Catalog,
+    backend: &LoopbackBackend,
+    s: &Settings,
+    tasks: &Tasks,
+    failed: &mut HashMap<i64, Instant>,
+) -> bool {
+    let skip: Vec<i64> = failed.keys().copied().collect();
+    let (title, file, source, path, duration_ms) =
+        match tachyon_api::next_film_for_markers(catalog.pool(), &skip).await {
+            Ok(Some(f)) => f,
+            Ok(None) => return false,
+            Err(e) => {
+                tracing::warn!("markers (films): {e}");
+                return false;
+            }
+        };
+    tasks.start("markers");
+    let chapters = tachyon_api::chapters_of_file(catalog.pool(), file)
+        .await
+        .unwrap_or_default();
+    let from_chapters = tachyon_api::dto::markers_from_chapters(&chapters);
+    let (credits, how) = match from_chapters.and_then(|m| m.credits_start_ms) {
+        Some(c) => (Some(c), "chapters"),
+        None => {
+            wait_until_quiet(app).await;
+            let url = crate::playback::background_url(backend.loopback_url(&source, &path));
+            match markers::scan_black(
+                &s.ffmpeg,
+                &url,
+                duration_ms as u64,
+                markers::FILM_TAIL_WINDOW_MS,
+            )
+            .await
+            {
+                Ok(black) => (
+                    markers::film_credits(duration_ms, markers::FILM_TAIL_WINDOW_MS as i64, &black),
+                    "black",
+                ),
+                Err(e) => {
+                    tracing::warn!(title, "credits detection (film): {e}");
+                    failed.insert(title, Instant::now());
+                    tasks.finish("markers", format!("film {title}: could not be read ({e})"));
+                    return true;
+                }
+            }
+        }
+    };
+    let intro = from_chapters.and_then(|m| m.intro_start_ms.zip(m.intro_end_ms));
+    let r = sqlx::query(
+        "INSERT INTO media_markers (title_id, intro_start_ms, intro_end_ms, credits_start_ms, source) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (title_id) DO NOTHING",
+    )
+    .bind(title)
+    .bind(intro.map(|i| i.0))
+    .bind(intro.map(|i| i.1))
+    .bind(credits)
+    .bind(how)
+    .execute(catalog.pool())
+    .await;
+    if let Err(e) = r {
+        tracing::warn!(title, "storing markers (film): {e}");
+    }
+    tasks.finish(
+        "markers",
+        format!(
+            "film {title}: {}",
+            match credits {
+                Some(c) => format!("credits start at {}s ({how})", c / 1000),
+                None => "no credits found".into(),
+            }
+        ),
+    );
+    true
 }
 
 async fn probe_episode(ffmpeg: &str, ep: &Ep, method: Method) -> anyhow::Result<Probed> {

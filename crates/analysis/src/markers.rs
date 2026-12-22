@@ -163,6 +163,85 @@ pub async fn scan_tail(
     })
 }
 
+/// Video read from the end of a film to look for the credits (they run longer than an episode's).
+pub const FILM_TAIL_WINDOW_MS: u64 = 600_000;
+
+/// Decode the video of the last `window_ms` of `input` (no audio) and note where it goes black.
+/// Looser than the episode scan: credits roll as small white text on black, which `pic_th` 0.95
+/// still counts as black.
+pub async fn scan_black(
+    ffmpeg_bin: &str,
+    input: &str,
+    duration_ms: u64,
+    window_ms: u64,
+) -> Result<Vec<(i64, i64)>> {
+    let start = duration_ms.saturating_sub(window_ms);
+    let args: Vec<String> = [
+        "-loglevel",
+        "info",
+        "-threads",
+        "1",
+        "-ss",
+        &format!("{:.3}", start as f64 / 1000.0),
+        "-i",
+        input,
+        "-vf",
+        "fps=2,scale=160:-2,blackdetect=d=0.4:pic_th=0.95:pix_th=0.10",
+        "-an",
+        "-sn",
+        "-dn",
+        "-f",
+        "null",
+        "-",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let out = ffmpeg::run(ffmpeg_bin, &args, Duration::from_secs(900), 0).await?;
+    Ok(parse_blackdetect(&out.stderr)
+        .into_iter()
+        .map(|(a, b)| {
+            (
+                start as i64 + (a * 1000.0) as i64,
+                start as i64 + (b * 1000.0) as i64,
+            )
+        })
+        .collect())
+}
+
+/// Black stretches closer together than this are one (a line of credits text can break one up).
+const FILM_BLACK_GAP_MS: i64 = 4_000;
+/// A film's credits, rolling over black, last at least this long.
+const FILM_CREDITS_MIN_MS: i64 = 60_000;
+/// ... and the black runs to within this of the end (a logo or a last frame may follow).
+const FILM_CREDITS_END_SLACK_MS: i64 = 90_000;
+
+/// Where a film's credits start, from the black stretches of its last `window_ms`. Deliberately
+/// strict, since a wrong "Skip credits" is worse than none: the (merged) black has to run for at
+/// least a minute, to within 90 s of the end, and start inside the window (a block that starts
+/// at the window's edge began earlier, so its start is unknown). Credits over a picture, or
+/// scrolling text dense enough not to count as black, give nothing.
+pub fn film_credits(duration_ms: i64, window_ms: i64, black: &[(i64, i64)]) -> Option<i64> {
+    let window_start = duration_ms - window_ms;
+    let mut sorted: Vec<(i64, i64)> = black.to_vec();
+    sorted.sort();
+    let mut merged: Vec<(i64, i64)> = Vec::new();
+    for (s, e) in sorted {
+        match merged.last_mut() {
+            Some(last) if s - last.1 <= FILM_BLACK_GAP_MS => last.1 = last.1.max(e),
+            _ => merged.push((s, e)),
+        }
+    }
+    let (s, e) = *merged.last()?;
+    // ffmpeg reports a black run still going at the end as ending there
+    let runs_to_end = duration_ms - e <= FILM_CREDITS_END_SLACK_MS;
+    (runs_to_end
+        && e - s >= FILM_CREDITS_MIN_MS
+        && s > window_start + 2_000
+        && s < duration_ms - 30_000)
+        .then_some(s)
+}
+
 /// What had to be at least this far from the end to count as the start of the credits.
 const MIN_CREDITS_MS: i64 = 25_000;
 
@@ -369,6 +448,32 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_film_credits_block_must_be_long_and_run_to_the_end() {
+        let dur = 6_000_000;
+        let w = FILM_TAIL_WINDOW_MS as i64;
+        // fade out, then credits on black broken by a few lines of text: one block from 5450 s
+        let ok = [
+            (5_450_000, 5_490_000),
+            (5_493_000, 5_800_000),
+            (5_802_000, 5_990_000),
+        ];
+        assert_eq!(film_credits(dur, w, &ok), Some(5_450_000));
+        // a single dark scene in the middle of the window
+        assert_eq!(film_credits(dur, w, &[(5_500_000, 5_503_000)]), None);
+        // a minute of black that stops long before the end (credits over a picture follow)
+        assert_eq!(film_credits(dur, w, &[(5_400_000, 5_470_000)]), None);
+        // black that began before the window: its start is unknown
+        assert_eq!(film_credits(dur, w, &[(5_400_000, 5_990_000)]), None);
+        assert_eq!(
+            film_credits(dur, w, &[(5_410_000, 5_990_000)]),
+            Some(5_410_000)
+        );
+        assert_eq!(film_credits(dur, w, &[]), None);
+        // a short black right at the end is not credits
+        assert_eq!(film_credits(dur, w, &[(5_970_000, 6_000_000)]), None);
+    }
+
     #[tokio::test]
     async fn scans_a_clip_with_black_and_silence() {
         if !ffmpeg::available("ffmpeg").await {
@@ -420,6 +525,16 @@ mod tests {
                 .iter()
                 .any(|(s, _)| (*s - 22_000).abs() < 1_500),
             "{scan:?}"
+        );
+        // the film scan sees the same black, from the last 20 s only, with the clip as a "film"
+        let black = scan_black("ffmpeg", clip.to_str().unwrap(), 30_000, 20_000)
+            .await
+            .unwrap();
+        assert!(
+            black
+                .iter()
+                .any(|(s, e)| (*s - 20_000).abs() < 1_500 && *e >= 29_000),
+            "{black:?}"
         );
     }
 }

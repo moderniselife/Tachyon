@@ -77,7 +77,7 @@ sources = []                            # add them in the web app, or [[sources]
 | `worker_dead_secs` | `15` | A worker silent this long is dead and its jobs run on the server. |
 | `worker_stall_secs` | `15` | A worker job that uploads no segment for this long is taken back. |
 | `trickplay_per_hour` | `12` | Scrub-preview thumbnail sheets generated per hour (0 = off). |
-| `markers_per_hour` | `30` | Episodes analysed per hour for intro and credits markers (0 = off). |
+| `markers_per_hour` | `30` | Episodes and films analysed per hour for intro and credits markers (0 = off). |
 | `trickplay_dir` | `<cache_dir>/trickplay` | Where the sheets go. |
 
 ## Metadata

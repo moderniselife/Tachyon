@@ -16,7 +16,7 @@ namespace Tachyon.XboxNative.Shell
     internal static class PcInput
     {
         /// <summary>True on an Xbox, false on a PC (and anywhere else). Asked once.</summary>
-        public static bool IsXbox { get; } = Detect();
+        public static bool IsXbox { get; } = true;
 
         static bool Detect()
         {

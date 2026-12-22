@@ -95,7 +95,7 @@ description today.
 | --- | --- |
 | `GET /home` | `{hero: Hero \| null, rows: Row[], about?, moods?, band?}`: see "Categories" for the last three |
 | `GET /libraries` | `Library[]` |
-| `GET /libraries/{id}/titles?filter=&sort=&categories=&match=` | paged `TitleCard[]`. `categories` is category ids, comma separated (`action,britain`); `match=all` (default) keeps only titles in all of them, `match=any` titles in at least one. |
+| `GET /libraries/{id}/titles?filter=&sort=&categories=&match=` | paged (`sort`: see Filters and sort) `TitleCard[]`. `categories` is category ids, comma separated (`action,britain`); `match=all` (default) keeps only titles in all of them, `match=any` titles in at least one. |
 | `GET /titles/{id}` | `TitleDetail` |
 | `GET /people/{id}` | `PersonDetail`: a person's page ([People and deeper metadata](#people-and-deeper-metadata)). `404` for an unknown id. |
 | `GET /titles/{id}/children` | `TitleCard[]` (seasons) or `EpisodeCard[]` (episodes) |
@@ -349,6 +349,13 @@ Trickplay sheets are 10 x 10 tiles of 160 px wide thumbnails, one every 10 s, cu
 kept under `<cache_dir>/trickplay/{file id}/`. Markers come from comparing the first minutes of the episodes of a season
 (Chromaprint when ffmpeg has it, else a built-in spectral fingerprint); credits from black frames and silence near the end
 combined with matching audio in other episodes. A season needs at least two episodes with a matching intro.
+Films (longer than 40 minutes) get a turn after every few seasons: `markers` holds `creditsStartMs` when the film's chapters
+name the credits, or when the picture is black (credits rolling on black) for at least a minute, running to within 90 s of
+the end. That is found by sampling single frames of the last ten minutes, one every five seconds (a seek and one decoded frame
+each, read from the source as small ranged requests with no read-ahead: `/stream?bg=1&sparse=1`), not by decoding the window.
+Three frames settle a film whose end is not black, about one frame per five seconds of black settle the others, and no film
+takes more than 140. Credits over a picture give nothing: a wrong "Skip credits" is worse than none. Films have an intro
+marker only from a chapter named like "Opening".
 
 ## Artwork
 
@@ -368,7 +375,7 @@ the first 40 hex characters of the SHA-256 of the original image. Fetch them lik
 ## Filters and sort
 
 - `filter`: `all` (default), `unwatched`, `in-progress`, `binge-ready`, `returning`.
-- `sort`: `added` (default, newest first), `title`, `year`, `released`.
+- `sort`: `added` (default, newest first), `title`, `year`, `released`, `rating` (TMDB's score, highest first; titles without one last) or `watched` (how many profiles on this server have played it, a show counting through its episodes, then by score). There is no award data, so there is no award sort.
 
 ## Versions, editions and picking
 
@@ -624,8 +631,9 @@ missing.
 | `max_transcodes` | `4` | video re-encodes at once; remux and direct play are not counted |
 | `worker_key`, `prefer_workers`, `worker_dead_secs`, `worker_stall_secs` | off, `true`, `15`, `15` | remote transcode workers, see [Transcode workers](#transcode-workers) |
 | `probe_per_minute` | `30` | background probe budget (0 = off) |
-| `trickplay_per_hour` | `12` | files given scrub thumbnails per hour (0 = off) |
-| `markers_per_hour` | `30` | episodes scanned for intro and credits per hour (0 = off) |
+| `trickplay_per_hour` | automatic | ceiling on files given scrub thumbnails per hour (absent = the server paces itself, 0 = off) |
+| `markers_per_hour` | automatic | ceiling on episodes and films scanned for intro and credits per hour (absent = automatic, 0 = off) |
+| `loudness_per_hour` | automatic | ceiling on files measured for volume levelling per hour (absent = automatic, 0 = off) |
 | `trickplay_dir` | `<cache_dir>/trickplay` | thumbnail sheets |
 
 HDR to SDR uses `zscale` + `tonemap` (software), `tonemap_vaapi` or `tonemap_cuda`, or `vpp_qsv=tonemap=1`. Without
@@ -825,9 +833,9 @@ Library access is stored per user in `users.permissions` (jsonb): `{"admin": boo
 | `DELETE /admin/users/{id}` | Delete. The last admin cannot be deleted. |
 | `POST /admin/users/{id}/profiles`, `PATCH /admin/profiles/{id}`, `DELETE /admin/profiles/{id}` | Profile CRUD. A user keeps at least one profile. |
 | `GET /admin/invites`, `POST /admin/invites`, `DELETE /admin/invites/{code}` | Create `{expiresInHours, maxUses, libraries, note?}`. Codes are 12 unambiguous characters. Each invite has `status` of `active`, `used` or `expired`, and a `path` (`/invite/{code}`) to turn into a link. `url` is that page on the public URL, and `joinLink` is the link that opens the apps, `https://<landing domain>/join#s=<server URL>&c=<code>&n=<server name>` (what follows `#` never leaves the browser; see `landing/README.md`). Both are null until the `public_url` setting is set; `publicUrlSet` says whether it is (the admin screens warn that friends outside the home network can't reach the server when it isn't). |
-| `GET /admin/settings`, `PUT /admin/settings` | Typed settings (`server_name`, `invites_enabled`, `index_workers`, `reconcile_hours`, `transcode_*`, `remote_access_enabled`, `public_url`, `remote_max_bitrate_kbps`, `update_check_enabled`) with `min`/`max`, defaults and `restart` flags, plus a read-only, secret-redacted view of the config file. `PUT` takes `{key: value}`, validates every value, and returns `{saved, restartRequired}`. Stored in the `settings` table. |
+| `GET /admin/settings`, `PUT /admin/settings` | Typed settings (`server_name`, `invites_enabled`, `index_workers`, `reconcile_hours`, `transcode_*`, `remote_access_enabled`, `public_url`, `remote_max_bitrate_kbps`, `update_check_enabled`) with `min`/`max`, defaults and `restart` flags, plus a read-only, secret-redacted view of the config file. `PUT` takes `{key: value}`, validates every value, and returns `{saved, restartRequired}`. Stored in the `settings` table. Settings with `nullable: true` (`trickplay_per_hour`, `markers_per_hour`, `loudness_per_hour`: ceilings on the background analysis) may be sent as `null` or an empty string: blank means automatic (the server paces itself), `0` means off, a number caps starts per hour. A saved blank beats a number in the config file; they apply at the next start. |
 | `GET /admin/workers` | Remote transcode workers: capabilities, slots in use, last heartbeat; see [Transcode workers](#transcode-workers). |
-| `GET /admin/tasks`, `POST /admin/tasks/{id}/run` | Scheduled tasks (re-sync, indexer, health checks, library refresh, ...) with last/next run and result. "Run now" returns `409` for a task that is already running or cannot be run by hand. |
+| `GET /admin/tasks`, `POST /admin/tasks/{id}/run` | Scheduled tasks (re-sync, indexer, health checks, library refresh, ...) with last/next run and result. "Run now" returns `409` for a task that is already running or cannot be run by hand. The background analysis tasks (`trickplay`, `markers`, `loudness`) also carry `pace`: `{mode: "automatic"|"ceiling"|"off", ceilingPerHour, state: "running"|"waiting"|"idle"|"off", limit, message, perHour}`. `limit` says what holds the job back (`viewers`, `errors`, `requests`, `cpu`, `slow_reads`, `bandwidth`, `ceiling`, else null) and `message` says it in words ("Waiting: someone is watching", "Limited by Real-Debrid requests", "Limited by CPU"); `perHour` is jobs started per hour at the current pace. `pace.backlog` (once counted) is `{waiting, episodes, films, etaSecs, countedAt}`: what the job would pick next (indexed, available files without a result), and `etaSecs`, the seconds to get through it at the current pace (`null` while nothing is getting done). The server counts only while the panel is being looked at, and at most every 15 minutes. |
 | `GET /admin/logs?level=&q=&after=&limit=` | The last 5,000 server log lines (ring buffer fed by a tracing layer), filtered by minimum level and text; `after` is a sequence number for polling. |
 | `GET /admin/logs/stream?level=&q=&token=` | Server-sent events: one `log` event per new line (JSON `LogLine`). |
 | `GET /admin/duplicates?offset=&limit=` | Read-only duplicate report: titles with redundant copies, i.e. a file of the same edition for which another copy has a higher score and is the same or better in resolution, HDR, release type, codec, bitrate and audio. `{titles, redundantFiles, reclaimableBytes, offset, limit, items}`, items sorted by space used (`limit` 1..200, default 50). Each item is `{titleId, kind, title, showTitle, code, year, reclaimableBytes, copies}`; every copy is a `Version` plus `path`, `redundant` and `keptBy` (the `fileId` that makes it redundant). Nothing is deleted. |
@@ -1266,7 +1274,22 @@ Requests for titles the library doesn't have. `mode` picks who does the work:
 | `GET /requests/{id}/releases?part=&q=` | For people who manage requests: what the indexer has for a native request that found nothing fitting, best first. `part` is `S01E02` or `S01` (shows); `q` searches other words. Each release has `title`, `size`, `seeders`, `indexer`, `fits` and, when it doesn't, `why`. |
 | `POST /requests/{id}/release` | Sends the release picked from that list (`{ part?, q?, title, indexer? }`) to the download client even if it doesn't fit the quality settings; the request then waits for it to arrive. `409` if it is no longer listed. |
 | `GET /admin/requests/config`, `PUT /admin/requests/config` | `{enabled, mode, url, hasKey, autoApprove, indexer: {kind, url, hasKey}, client: {kind, url, username, hasPassword, category}, quality: {resolution, maxMovieGb, maxEpisodeGb, exclude}}`. `PUT` takes any part, with secrets as `apiKey`, `indexer.apiKey`, `client.password` (write-only; empty clears, missing keeps). |
-| `POST /admin/requests/test` | `{target?: "indexer"\|"client", ...unsaved settings}`: tests Seerr (default), the indexer (`{ok, results}`) or the download client (`{ok, version}`), with `{ok: false, error}` on failure. |
+| `POST /admin/requests/test` | `{target?: "indexer"\|"client"\|"tracker", ...unsaved settings}`: tests Seerr (default), the indexer (`{ok, results}`) or the download client (`{ok, version}`), with `{ok: false, error}` on failure. |
+
+`trackers` in the config are private trackers, searched along with the indexer: `[{id, name, kind: "torznab"\|"unit3d"\|"gazelle", url, hasKey, enabled, always, ratio, hours, both, keepRatio}]`. `PUT` replaces the list; `apiKey` is only sent to set it, and has to be given again when the address moves to another host. Testing with `target: "tracker"` takes `tracker`, its place in the list. Their releases are handed over as `.torrent` files, never as links or magnets.
+
+### Downloads (SchroDrive's own torrents)
+
+Passed through from SchroDrive (0.16 or newer) when it is the download client.
+
+| Route | |
+|---|---|
+| `GET /admin/torrents` | `{configured, enabled, status, torrents, trackers}`. `need` is what a private torrent's tracker asks for (`{ratio, minutes, both}`), `needMet` whether that is done. |
+| `POST /admin/torrents` | `{magnet}` or `{torrent}` (a base64 `.torrent` file). |
+| `POST /admin/torrents/{hash}/pause\|resume` | |
+| `DELETE /admin/torrents/{hash}?files=&keepOwing=` | `files=true` deletes its files too. With `keepOwing=true` one that still owes its tracker seeding goes after that (`{removed: false}`). |
+| `PUT /admin/torrent-limits` | `{downKbps, upKbps}`, 0 for none, until SchroDrive restarts. |
+| `PUT /admin/torrent-trackers/{host}` | `{name, ratio, minutes, both, keepRatio, siteUp?, siteDown?}`: a tracker's rules, and your totals on its site in bytes. |
 
 ### Music requests
 
@@ -1350,15 +1373,15 @@ from index 2000 (`external: true`, title `OS <release>`).
 ### Chapters
 
 `PlaySession.chapters` lists the chapters of the file being played (`[{startMs, endMs, title}]`,
-read with the probe). When intro/credits fingerprinting has no markers for a title, chapters
-named like "Opening"/"Intro"/"OP" (at most 4 minutes) and "Credits"/"Ending"/"ED" give
-`markers` instead.
+read with the probe). Where intro/credits detection has no marker for a title (the intro pair,
+or the credits), chapters named like "Opening"/"Intro"/"OP" (at most 4 minutes) and
+"Credits"/"Ending"/"ED" fill it in.
 
 ### Loudness
 
 `PlaySession.loudness` is `{integratedLufs, truePeakDb, gainDb}` once the background job has
-measured the file (EBU R128 over five 30-second windows, `loudness_per_hour` files an hour,
-default 20). `gainDb` levels it to -20 LUFS without pushing the true peak over -1 dBTP; the web
+measured the file (EBU R128 over five 30-second windows, paced automatically; `loudness_per_hour`
+is an optional ceiling). `gainDb` levels it to -20 LUFS without pushing the true peak over -1 dBTP; the web
 player applies it only when negative (turning loud titles down).
 
 

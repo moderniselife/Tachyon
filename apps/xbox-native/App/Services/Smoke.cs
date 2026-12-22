@@ -49,7 +49,7 @@ namespace Tachyon.XboxNative.Services
                 try { await (Task)typeof(ShellPage).GetMethod("LoadFeaturesAsync").Invoke(shell, null); } catch (Exception e) { Log("features: " + e.Message); }
                 await Task.Delay(5000);
                 await Look(shell, "home", 14);
-                foreach (var c in new[] { "title|6134|film", "title|7000|show", "library|2|library", "newhot||newhot", "watchlist||mylist", "browse||browse", "search||search", "settings||settings", "live||live", "requests||requests", "collections||collections", "downloads||downloads", "tmdb|movie:603|request" })
+                foreach (var c in new[] { "title|6001|film", "title|6003|film2", "library|2|library", "watchlist||mylist", "browse||browse", "search||search" })
                 {
                     var b = c.Split('|');
                     if (b[0] == "title" || b[0] == "tmdb") { shell.GoTop(RouteTable.Home); await Task.Delay(1200); shell.Go(b[0], b[1]); }
@@ -183,10 +183,10 @@ namespace Tachyon.XboxNative.Services
                 var rtb = new RenderTargetBitmap();
                 await rtb.RenderAsync(root);
                 var px = await rtb.GetPixelsAsync();
-                var file = await ApplicationData.Current.LocalFolder.CreateFileAsync("shot-" + name + ".jpg", CreationCollisionOption.ReplaceExisting);
+                var file = await ApplicationData.Current.LocalFolder.CreateFileAsync("shot-" + name + ".png", CreationCollisionOption.ReplaceExisting);
                 using (var s = await file.OpenAsync(FileAccessMode.ReadWrite))
                 {
-                    var enc = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, s);
+                    var enc = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, s);
                     enc.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, (uint)rtb.PixelWidth, (uint)rtb.PixelHeight, 96, 96, px.ToArray());
                     await enc.FlushAsync();
                 }

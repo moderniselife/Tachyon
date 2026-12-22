@@ -34,7 +34,7 @@ foreach ($c in 'all') {
   Start-Process "shell:AppsFolder\$($p.PackageFamilyName)!App"
   for ($w=0; $w -lt 75; $w++) { Start-Sleep 3; if ((Get-Content "$ls\smoke.log" -Raw -EA SilentlyContinue) -match 'DONE|HARNESS') { break } }
   try { Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); $i.Save("$dumps\screen.png") } catch { "no screenshot: $_" }
-  Copy-Item "$ls\shot-*.jpg","$ls\smoke.log" $dumps -EA SilentlyContinue
+  Copy-Item "$ls\shot-*.png","$ls\smoke.log" $dumps -EA SilentlyContinue
   $a=Get-Process Tachyon.XboxNative -EA SilentlyContinue
   $log=Get-Content "$ls\smoke.log" -Raw -EA SilentlyContinue
   $r = if ($log -match 'DONE') {'SURVIVED'} elseif ($log) {'CRASHED'} else {'NEVER STARTED'}

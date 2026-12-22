@@ -97,6 +97,8 @@ export interface MediaRequest {
   declineReason?: string | null;
   decidedBy?: string | null;
   canRetry?: boolean;
+  /** Parts (`S01E02`, `S01`) the last search found no fitting release for; manage-request views only. */
+  missedParts?: string[];
 }
 
 export const rkeys = {

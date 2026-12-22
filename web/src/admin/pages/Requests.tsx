@@ -5,6 +5,7 @@ import { requestParts, statusLabel, useMyRequests, type MediaRequest } from '../
 import { usePageTitle } from '../../lib/usePageTitle';
 import { errorMessage, useAct } from '../api';
 import { Async, Card, Field, PageHeader, Pill, Toggle } from '../ui';
+import ReleasePicker from './ReleasePicker';
 
 interface Quality {
   resolution: number;
@@ -66,6 +67,7 @@ export default function Requests() {
   usePageTitle('Requests');
   const cfg = useQuery({ queryKey: ['admin', 'requests'], queryFn: ({ signal }) => api.get<RequestsConfig>('/admin/requests/config', undefined, signal) });
   const all = useMyRequests('all');
+  const [picking, setPicking] = useState<MediaRequest | null>(null);
   const [enabled, setEnabled] = useState(false);
   const [mode, setMode] = useState<'native' | 'seerr'>('native');
   const [url, setUrl] = useState('');
@@ -271,6 +273,9 @@ export default function Requests() {
                         {r.backend === 'native' && (r.status === 'failed' || r.status === 'sent' || r.status === 'declined') && (
                           <button type="button" className="btn btn-sm focusable" onClick={() => decide.mutate({ id: r.id, action: 'retry' })}>{r.status === 'declined' ? 'Approve' : 'Try again'}</button>
                         )}
+                        {r.backend === 'native' && (r.status === 'failed' || r.status === 'sent') && (
+                          <button type="button" className="btn btn-sm focusable" onClick={() => setPicking(r)}>Pick a release</button>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -280,6 +285,7 @@ export default function Requests() {
           }
         </Async>
       </Card>
+      {picking && <ReleasePicker request={picking} onClose={() => setPicking(null)} />}
     </>
   );
 }

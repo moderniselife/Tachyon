@@ -269,6 +269,8 @@ pub(crate) fn router() -> Router<ApiState> {
         .route("/requests/for/:media_type/:tmdb_id", get(for_title))
         .route("/requests/title/:id", get(for_library_title))
         .route("/requests/:id", axum::routing::delete(cancel).put(edit))
+        .route("/requests/:id/releases", get(releases_for))
+        .route("/requests/:id/release", post(send_release))
         .route("/requests/:id/:action", post(decide))
 }
 
@@ -1147,6 +1149,7 @@ async fn list(
                 "userId": r.user_id.to_string(), "mine": r.user_id == a.user && mine_profile(r.profile_id, scope), "declineReason": r.decline_reason, "decidedBy": r.decided_by_name,
                 "lifecycle": crate::reqperm::lifecycle(&r.status, r.fulfilled.as_array().is_some_and(|f| !f.is_empty())),
                 "canRetry": r.backend == "native" && matches!(r.status.as_str(), "failed" | "sent" | "searching"),
+                "missedParts": if r.backend == "native" && matches!(r.status.as_str(), "failed" | "sent") { r.detail.as_deref().map(missed_parts).unwrap_or_default() } else { Vec::new() },
             })
         })
         .collect();
@@ -1485,6 +1488,295 @@ pub(crate) async fn apply(
         Action::Retry => {}
     }
     Ok(next)
+}
+
+/// A part of a show that a request is looking for: `S01E02`, `S01` (a season), or
+/// `S02E15 (2025-12-16)` (a talk show episode, released by air date).
+#[derive(Debug, PartialEq)]
+struct Part {
+    season: i32,
+    episode: Option<i32>,
+    date: Option<chrono::NaiveDate>,
+}
+
+fn parse_part(s: &str) -> Option<Part> {
+    let s = s.trim();
+    let (head, date) = match s.split_once(" (") {
+        Some((h, rest)) => (
+            h,
+            Some(chrono::NaiveDate::parse_from_str(rest.strip_suffix(')')?, "%Y-%m-%d").ok()?),
+        ),
+        None => (s, None),
+    };
+    let rest = head.strip_prefix(['S', 's'])?;
+    let (season, episode) = match rest.split_once(['E', 'e']) {
+        Some((a, b)) => (a, Some(b)),
+        None => (rest, None),
+    };
+    Some(Part {
+        season: season.parse().ok()?,
+        episode: match episode {
+            Some(e) => Some(e.parse().ok()?),
+            None => None,
+        },
+        date,
+    })
+}
+
+/// The parts a request's last answer found no release for ("... no fitting release for S01E02, S01E04").
+pub(crate) fn missed_parts(detail: &str) -> Vec<String> {
+    let Some((_, list)) = detail.rsplit_once("no fitting release for ") else {
+        return Vec::new();
+    };
+    list.split(", ")
+        .map(str::trim)
+        .filter(|p| parse_part(p).is_some())
+        .map(String::from)
+        .collect()
+}
+
+/// What to look for when someone picks a release by hand for `part` (ignored for films).
+async fn want_for(
+    tmdb: &tachyon_metadata::TmdbClient,
+    media_type: &str,
+    tmdb_id: i64,
+    part: Option<&str>,
+) -> Result<crate::releases::Want, ApiError> {
+    use crate::releases::Want;
+    let movie = media_type == "movie";
+    let d = if movie {
+        tmdb.movie(tmdb_id).await
+    } else {
+        tmdb.tv(tmdb_id).await
+    }
+    .map_err(|e| ApiError::bad_gateway(&format!("TMDB: {e}")))?;
+    let title = d.display_name().to_string();
+    let alt: Vec<String> = d
+        .original_title
+        .iter()
+        .chain(d.original_name.iter())
+        .filter(|o| **o != title && o.is_ascii())
+        .cloned()
+        .collect();
+    if movie {
+        return Ok(Want::Movie {
+            title,
+            alt,
+            year: d
+                .date()
+                .and_then(|x| x.get(..4))
+                .and_then(|y| y.parse().ok()),
+        });
+    }
+    let p = part
+        .and_then(parse_part)
+        .ok_or_else(|| ApiError::bad_request("Say which episode, like S01E02"))?;
+    Ok(match (p.episode, p.date) {
+        (Some(_), Some(date)) => Want::Dated { title, alt, date },
+        (Some(episode), None) => Want::Episode {
+            title,
+            alt,
+            season: p.season,
+            episode,
+        },
+        (None, _) => Want::Season {
+            title,
+            alt,
+            season: p.season,
+        },
+    })
+}
+
+/// A hand search for a request: what the indexer returned and what Tachyon was looking for.
+struct Found {
+    releases: Vec<crate::releases::Release>,
+    want: Option<crate::releases::Want>,
+    query: String,
+    tried: Vec<String>,
+    settings: Settings,
+    status: String,
+    detail: Option<String>,
+}
+
+async fn find_releases(
+    state: &ApiState,
+    id: i64,
+    part: Option<&str>,
+    text: Option<&str>,
+) -> Result<Found, ApiError> {
+    let pool = state.catalog.pool();
+    let row: Option<(String, i64, Value, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT media_type, tmdb_id, tried, backend, status, detail FROM media_requests WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    let Some((media_type, tmdb_id, tried, backend, status, detail)) = row else {
+        return Err(ApiError::not_found("no such request"));
+    };
+    if backend != "native" {
+        return Err(ApiError::bad_request("Seerr requests are handled in Seerr"));
+    }
+    let settings = settings(pool).await?;
+    if !settings.indexer.ready() || !settings.client.ready() {
+        return Err(ApiError::unavailable(
+            "Set up the indexer and download client under Requests first",
+        ));
+    }
+    let tmdb = tmdb_of(state)?;
+    let movie = media_type == "movie";
+    let part = part.map(str::trim).filter(|p| !p.is_empty());
+    let text = text.map(str::trim).filter(|t| !t.is_empty());
+    let want = if movie || part.is_some() {
+        Some(want_for(tmdb, &media_type, tmdb_id, part).await?)
+    } else if text.is_some() {
+        None
+    } else {
+        return Err(ApiError::bad_request("Say which episode, like S01E02"));
+    };
+    let query = match (&want, text) {
+        (_, Some(t)) => t.chars().take(200).collect::<String>(),
+        (Some(w), None) => crate::releases::query(w),
+        (None, None) => String::new(),
+    };
+    let releases = crate::fulfil::search(&settings.indexer, &query, movie)
+        .await
+        .map_err(|e| ApiError::bad_gateway(&e))?;
+    Ok(Found {
+        releases,
+        want,
+        query,
+        tried: serde_json::from_value(tried).unwrap_or_default(),
+        settings,
+        status,
+        detail,
+    })
+}
+
+#[derive(Deserialize)]
+struct ReleasesQ {
+    /// `S01E02`, `S01`, ... (a show; not needed for films).
+    part: Option<String>,
+    /// Search for this text instead of the usual one.
+    q: Option<String>,
+}
+
+/// `GET /requests/{id}/releases?part=S01E02&q=`: everything the indexer has for a request that
+/// found nothing fitting, best first, with why each one that doesn't fit was ruled out. For
+/// people who manage requests, to pick one by hand.
+async fn releases_for(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+    Query(q): Query<ReleasesQ>,
+) -> Result<Json<Value>, ApiError> {
+    require_manage(&state, &a).await?;
+    let id: i64 = id
+        .parse()
+        .map_err(|_| ApiError::not_found("no such request"))?;
+    let f = find_releases(&state, id, q.part.as_deref(), q.q.as_deref()).await?;
+    let mut rows: Vec<(bool, i64, Value)> = f
+        .releases
+        .iter()
+        .map(|r| {
+            let tried = f.tried.iter().any(|t| t == &r.title);
+            let why = if tried {
+                Some("already sent")
+            } else {
+                f.want
+                    .as_ref()
+                    .and_then(|w| crate::releases::reject(r, w, &f.settings.quality))
+            };
+            let sc = crate::releases::score(r, &f.settings.quality);
+            (
+                why.is_none(),
+                sc,
+                json!({ "title": r.title, "size": r.size, "seeders": r.seeders, "indexer": r.indexer, "fits": why.is_none(), "why": why }),
+            )
+        })
+        .collect();
+    rows.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+    Ok(Json(json!({
+        "query": f.query,
+        "releases": rows.into_iter().take(50).map(|r| r.2).collect::<Vec<_>>(),
+    })))
+}
+
+#[derive(Deserialize)]
+struct PickBody {
+    part: Option<String>,
+    q: Option<String>,
+    /// The release's name, as `releases_for` listed it.
+    title: String,
+    indexer: Option<String>,
+}
+
+/// `POST /requests/{id}/release` with `{ part?, q?, title, indexer? }`: sends the release picked
+/// by hand to the download client, whether or not it fits the quality settings, and waits for
+/// it to arrive like any other. The same search is run again and the release found by name, so
+/// the indexer's links (which can hold its key) never go to the browser.
+async fn send_release(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+    Json(b): Json<PickBody>,
+) -> Result<Json<Value>, ApiError> {
+    require_manage(&state, &a).await?;
+    let id: i64 = id
+        .parse()
+        .map_err(|_| ApiError::not_found("no such request"))?;
+    let f = find_releases(&state, id, b.part.as_deref(), b.q.as_deref()).await?;
+    if !matches!(
+        f.status.as_str(),
+        "approved" | "searching" | "sent" | "failed"
+    ) {
+        return Err(ApiError::conflict(
+            "This request isn't waiting for a release",
+        ));
+    }
+    let r = f
+        .releases
+        .iter()
+        .find(|r| r.title == b.title && (b.indexer.is_none() || r.indexer == b.indexer))
+        .or_else(|| f.releases.iter().find(|r| r.title == b.title))
+        .ok_or_else(|| ApiError::conflict("That release isn't listed any more; search again"))?;
+    crate::fulfil::send(&f.settings.client, r)
+        .await
+        .map_err(|e| ApiError::bad_gateway(&e))?;
+    let pool = state.catalog.pool();
+    let picked = b.part.as_deref().map(str::trim).unwrap_or_default();
+    let left: Vec<String> = f
+        .detail
+        .as_deref()
+        .map(missed_parts)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| p != picked && p.split(" (").next() != Some(picked))
+        .collect();
+    let detail = if left.is_empty() {
+        format!("Sent {}", r.title)
+    } else {
+        format!(
+            "Sent {}; no fitting release for {}",
+            r.title,
+            left.join(", ")
+        )
+    };
+    let mut tried = f.tried.clone();
+    tried.push(r.title.clone());
+    sqlx::query("UPDATE media_requests SET status = 'sent', detail = $2, tried = $3, attempts = 0, next_try_at = now() + make_interval(hours => $4), updated_at = now() WHERE id = $1")
+        .bind(id)
+        .bind(detail.chars().take(500).collect::<String>())
+        .bind(json!(tried))
+        .bind(ARRIVAL_HOURS as i32)
+        .execute(pool)
+        .await?;
+    if f.status != "sent" {
+        notify_request(pool, id, "request_downloading", None, None).await;
+    }
+    Ok(Json(
+        json!({ "id": id.to_string(), "status": "sent", "detail": detail }),
+    ))
 }
 
 /// `POST /requests/bulk` with `{ ids: [...], action: "approve"|"decline"|"retry", reason? }`.
@@ -2038,7 +2330,10 @@ pub async fn tick(
                 let why = if job.status == "sent" {
                     format!(
                         "{} never arrived; {why}",
-                        job.detail.as_deref().unwrap_or("the last release")
+                        job.detail
+                            .as_deref()
+                            .and_then(|d| d.split("; no fitting release for").next())
+                            .unwrap_or("the last release")
                     )
                 } else {
                     why
@@ -2496,6 +2791,30 @@ mod tests {
             ),
             ("tv", "Game of Thrones", "none")
         );
+    }
+
+    #[test]
+    fn a_failed_requests_missed_parts_are_read_back() {
+        assert_eq!(
+            missed_parts("Sent A, B never arrived; no fitting release for S01E02, S01E04, S01E14"),
+            ["S01E02", "S01E04", "S01E14"]
+        );
+        assert_eq!(
+            missed_parts("no fitting release for S02E15 (2025-12-16), S03"),
+            ["S02E15 (2025-12-16)", "S03"]
+        );
+        assert!(missed_parts("the indexer found nothing").is_empty());
+        assert!(missed_parts("no fitting release for ").is_empty());
+        assert_eq!(
+            parse_part("s01e02"),
+            Some(Part {
+                season: 1,
+                episode: Some(2),
+                date: None
+            })
+        );
+        assert_eq!(parse_part("S1").map(|p| p.episode), Some(None));
+        assert!(parse_part("Season 1").is_none());
     }
 
     #[test]

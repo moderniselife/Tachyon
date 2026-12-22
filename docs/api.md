@@ -349,6 +349,10 @@ Trickplay sheets are 10 x 10 tiles of 160 px wide thumbnails, one every 10 s, cu
 kept under `<cache_dir>/trickplay/{file id}/`. Markers come from comparing the first minutes of the episodes of a season
 (Chromaprint when ffmpeg has it, else a built-in spectral fingerprint); credits from black frames and silence near the end
 combined with matching audio in other episodes. A season needs at least two episodes with a matching intro.
+Films (longer than 40 minutes) get a turn after every few seasons: `markers` holds `creditsStartMs` when the film's chapters
+name the credits, or when the last ten minutes of picture are black (credits rolling on black) for at least a minute, running
+to within 90 s of the end. Credits over a picture give nothing: a wrong "Skip credits" is worse than none. Films have an intro
+marker only from a chapter named like "Opening".
 
 ## Artwork
 
@@ -625,7 +629,7 @@ missing.
 | `worker_key`, `prefer_workers`, `worker_dead_secs`, `worker_stall_secs` | off, `true`, `15`, `15` | remote transcode workers, see [Transcode workers](#transcode-workers) |
 | `probe_per_minute` | `30` | background probe budget (0 = off) |
 | `trickplay_per_hour` | `12` | files given scrub thumbnails per hour (0 = off) |
-| `markers_per_hour` | `30` | episodes scanned for intro and credits per hour (0 = off) |
+| `markers_per_hour` | `30` | episodes and films scanned for intro and credits per hour (0 = off) |
 | `trickplay_dir` | `<cache_dir>/trickplay` | thumbnail sheets |
 
 HDR to SDR uses `zscale` + `tonemap` (software), `tonemap_vaapi` or `tonemap_cuda`, or `vpp_qsv=tonemap=1`. Without
@@ -1350,9 +1354,9 @@ from index 2000 (`external: true`, title `OS <release>`).
 ### Chapters
 
 `PlaySession.chapters` lists the chapters of the file being played (`[{startMs, endMs, title}]`,
-read with the probe). When intro/credits fingerprinting has no markers for a title, chapters
-named like "Opening"/"Intro"/"OP" (at most 4 minutes) and "Credits"/"Ending"/"ED" give
-`markers` instead.
+read with the probe). Where intro/credits detection has no marker for a title (the intro pair,
+or the credits), chapters named like "Opening"/"Intro"/"OP" (at most 4 minutes) and
+"Credits"/"Ending"/"ED" fill it in.
 
 ### Loudness
 

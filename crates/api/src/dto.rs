@@ -404,7 +404,7 @@ pub struct PlaySession {
     pub reasons: Vec<String>,
     /// Text subtitles (embedded and sidecar files) the client can load as WebVTT.
     pub subtitles: Vec<SubtitleDto>,
-    /// Intro and credits positions, when detected (episodes).
+    /// Intro and credits positions, when detected (episodes; films: credits, and chapter-named intros).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub markers: Option<Markers>,
     /// Scrub preview sheets, when generated.
@@ -490,6 +490,24 @@ pub fn markers_from_chapters(chapters: &[ChapterDto]) -> Option<Markers> {
         intro_start_ms: intro.map(|c| c.start_ms),
         intro_end_ms: intro.map(|c| c.end_ms),
         credits_start_ms: credits.map(|c| c.start_ms),
+    })
+}
+
+/// What was detected by listening and looking, filled in where it has nothing by what the file's
+/// chapters say: the intro is taken as a pair (both ends from one place), the credits alone.
+pub fn merge_markers(found: Option<Markers>, from_chapters: Option<Markers>) -> Option<Markers> {
+    let (Some(f), Some(c)) = (found, from_chapters) else {
+        return found.or(from_chapters);
+    };
+    let (intro_start_ms, intro_end_ms) = if f.intro_start_ms.is_some() && f.intro_end_ms.is_some() {
+        (f.intro_start_ms, f.intro_end_ms)
+    } else {
+        (c.intro_start_ms, c.intro_end_ms)
+    };
+    Some(Markers {
+        intro_start_ms,
+        intro_end_ms,
+        credits_start_ms: f.credits_start_ms.or(c.credits_start_ms),
     })
 }
 
@@ -625,6 +643,31 @@ mod chapter_tests {
             end_ms: e,
             title: Some(t.into()),
         }
+    }
+
+    #[test]
+    fn chapters_fill_what_detection_left_out() {
+        let det = Markers {
+            intro_start_ms: Some(1),
+            intro_end_ms: Some(2),
+            credits_start_ms: None,
+        };
+        let chap = Markers {
+            intro_start_ms: Some(10),
+            intro_end_ms: Some(20),
+            credits_start_ms: Some(900),
+        };
+        assert_eq!(
+            merge_markers(Some(det), Some(chap)),
+            Some(Markers {
+                intro_start_ms: Some(1),
+                intro_end_ms: Some(2),
+                credits_start_ms: Some(900)
+            })
+        );
+        assert_eq!(merge_markers(None, Some(chap)), Some(chap));
+        assert_eq!(merge_markers(Some(det), None), Some(det));
+        assert_eq!(merge_markers(None, None), None);
     }
 
     #[test]

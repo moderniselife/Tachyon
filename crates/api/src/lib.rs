@@ -72,6 +72,7 @@ mod vtt_shift;
 mod wanted;
 pub mod youtube;
 mod youtube_reco;
+pub use analysis::{chapters_of_file, next_film_for_markers};
 pub use history_import::save_for_test as save_history_import_for_test;
 pub use queries::probed_to_info;
 pub mod ops;

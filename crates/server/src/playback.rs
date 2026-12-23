@@ -421,7 +421,7 @@ async fn next_up_to_probe(catalog: &Catalog) -> Result<Vec<ToProbe>, sqlx::Error
     sqlx::query_as(&format!(
         "WITH {}
          SELECT id, name, path FROM (
-             SELECT DISTINCT ON (u.id) f.id, s.name, f.path, u.rn FROM upcoming u
+             SELECT DISTINCT ON (u.id) f.id, s.name, f.path, u.rn, u.last_played FROM upcoming u
              JOIN files f ON f.title_id = u.id AND f.state = 'available' AND f.probed_at IS NULL
              JOIN sources s ON s.id = f.source_id
              WHERE EXISTS (SELECT 1 FROM index_entries ie WHERE ie.file_id = f.id AND ie.kind = 'open_index')
@@ -429,7 +429,7 @@ async fn next_up_to_probe(catalog: &Catalog) -> Result<Vec<ToProbe>, sqlx::Error
                                AND p.duration_ms > 0
                                AND EXISTS (SELECT 1 FROM index_entries ie WHERE ie.file_id = p.id AND ie.kind = 'open_index'))
              ORDER BY u.id, f.size DESC) x
-         ORDER BY rn, id LIMIT 500",
+         ORDER BY rn, last_played DESC, id LIMIT 500",
         crate::analysis::UPCOMING
     ))
     .fetch_all(catalog.pool())

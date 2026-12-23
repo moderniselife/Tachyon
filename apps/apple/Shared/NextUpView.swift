@@ -75,10 +75,23 @@ struct EpisodeNoteBanner: View {
     }
 }
 
+/// "The source is slow, still trying…", shown after 10 s without a picture (same words in every app).
+struct SlowSourceNote: View {
+    var body: some View {
+        Text(PlaybackErrorText.slowSource)
+            .bodyText(Metrics.pick(14, tv: 22))
+            .foregroundStyle(Palette.muted)
+            .multilineTextAlignment(.center)
+            .accessibilityAddTraits(.updatesFrequently)
+    }
+}
+
 /// Spinner, "cannot play" and error states shared by both players.
 struct PlayerStatusView: View {
     let phase: PlaybackController.Phase
     let title: String
+    /// "The source is slow, still trying…" under the spinner.
+    var slowSource = false
     let onRetry: () -> Void
     let onClose: () -> Void
 
@@ -88,6 +101,7 @@ struct PlayerStatusView: View {
             case .loading, .playing:
                 ProgressView().controlSize(Metrics.isTV ? .large : .regular).tint(.white)
                 if !title.isEmpty { Text(title).bodyText(Metrics.pick(15, tv: 24)).foregroundStyle(Palette.soft) }
+                if slowSource { SlowSourceNote() }
                 // never a dead end: a way out while it loads
                 if case .loading = phase { Button("Close", action: onClose).buttonStyle(SecondaryButtonStyle()) }
             case .unsupported(let message):
@@ -101,6 +115,25 @@ struct PlayerStatusView: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: Metrics.isTV ? 1000 : 480)
                 Button("Close", action: onClose).buttonStyle(PrimaryButtonStyle())
+            case .unavailable(let message):
+                Image(systemName: "film.stack").font(.system(size: Metrics.pick(34, tv: 64))).foregroundStyle(Palette.muted)
+                Text(message)
+                    .display(Metrics.pick(20, tv: 38), weight: 600)
+                    .foregroundStyle(Palette.text)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: Metrics.isTV ? 1000 : 480)
+                Button("Close", action: onClose).buttonStyle(PrimaryButtonStyle())
+            case .stopped(let message):
+                Image(systemName: "stop.circle").font(.system(size: Metrics.pick(34, tv: 64))).foregroundStyle(Palette.muted)
+                Text("Stream stopped")
+                    .display(Metrics.pick(20, tv: 38), weight: 600)
+                    .foregroundStyle(Palette.text)
+                Text(message)
+                    .bodyText(Metrics.pick(15, tv: 24))
+                    .foregroundStyle(Palette.soft)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: Metrics.isTV ? 1000 : 480)
+                Button("Back to the title", action: onClose).buttonStyle(PrimaryButtonStyle())
             case .restarting(let atMs):
                 Circle().fill(Color.accentColor).frame(width: 14, height: 14)
                     .phaseAnimator([0.3, 1.0]) { c, o in c.opacity(o) } animation: { _ in .easeInOut(duration: 1.2) }

@@ -13,11 +13,15 @@ final class LiveController {
         case loading
         case playing
         case failed(String)
+        /// An admin stopped this stream: their message, and a way back to the channels.
+        case stopped(String)
         /// The server went away (a restart or an update): the channel starts again by itself.
         case restarting
     }
 
     var phase: Phase = .loading
+    /// Nothing has started after 10 s: "The source is slow, still trying…" shows under the spinner.
+    var slowSource = false
     var session: LivePlaySession?
     /// The channel's name, kept through a restart for the "Tachyon is restarting" card.
     var channelName: String?
@@ -50,8 +54,20 @@ final class LiveController {
         self.channelId = channelId
         if ActiveParty.code != nil, ActiveParty.live, partyTask == nil { partyLoop() }
         phase = .loading
+        slowSource = false
         attempt += 1
         let mine = attempt
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(PlaybackErrorText.slowSourceSeconds))
+            while let self, self.attempt == mine {
+                switch self.phase {
+                case .loading: self.slowSource = true
+                case .playing where self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate: self.slowSource = true
+                default: self.slowSource = false; return
+                }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
         PlatformAudio.activate(movie: true)
         // A start that never answers: give up after 75 s (the server allows 45 s and a retry).
         Task { [weak self] in
@@ -78,7 +94,7 @@ final class LiveController {
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] status in
                     Task { @MainActor in
-                        if status == .failed { self?.failedOrRestarting(item.error?.localizedDescription ?? "The channel could not be played.") }
+                        if status == .failed { self?.failedOrRestarting(item.error?.localizedDescription ?? "The channel could not be played.", streamURL: url) }
                     }
                 }
                 .store(in: &cancellables)
@@ -111,7 +127,10 @@ final class LiveController {
             if attempt != mine { return }
             if Task.isCancelled { return }
             app.handle(error)
-            if let e = error as? ApiError, e.code == "tuner_busy" || e.status == 409 {
+            slowSource = false
+            if let e = error as? ApiError, case .channelUnavailable(let text) = e.playbackKind {
+                phase = .failed(text)
+            } else if let e = error as? ApiError, e.code == "tuner_busy" || e.status == 409 {
                 phase = .failed("Every tuner is busy with other channels or recordings. Try again in a moment.")
             } else if let e = error as? ApiError, e.status == 502 {
                 failedOrRestarting("The channel did not start. The tuner may be unreachable.")
@@ -122,9 +141,17 @@ final class LiveController {
     }
 
     /// Something failed: a restart if the server isn't answering, otherwise a real failure.
-    private func failedOrRestarting(_ reason: String) {
+    private func failedOrRestarting(_ reason: String, streamURL: URL? = nil) {
         guard let client else { phase = .failed(reason); return }
         Task { @MainActor in
+            if let streamURL, let text = await client.stoppedMessage(forStream: streamURL) {
+                self.player.pause()
+                self.player.replaceCurrentItem(with: nil)
+                self.cancellables.removeAll()
+                self.session = nil
+                self.phase = .stopped(text)
+                return
+            }
             if await client.serverUp() { self.phase = .failed(reason) } else { self.serverGone() }
         }
     }
@@ -318,8 +345,12 @@ struct LivePlayerScreen: View {
                 VStack(spacing: Metrics.pick(18, tv: 32)) {
                     ProgressView().controlSize(Metrics.isTV ? .large : .regular).tint(.white)
                     Text("Tuning in").bodyText(Metrics.pick(15, tv: 24)).foregroundStyle(Palette.soft)
-                    Text("Some channels take up to 45 seconds to start.")
-                        .bodyText(Metrics.pick(13, tv: 20)).foregroundStyle(Palette.muted)
+                    if controller.slowSource {
+                        SlowSourceNote()
+                    } else {
+                        Text("Some channels take up to 45 seconds to start.")
+                            .bodyText(Metrics.pick(13, tv: 20)).foregroundStyle(Palette.muted)
+                    }
                     // always a way out while it tunes
                     Button("Cancel") { app.livePlaying = nil }
                         .buttonStyle(SecondaryButtonStyle())
@@ -327,6 +358,15 @@ struct LivePlayerScreen: View {
                 }
             case .restarting:
                 ServerRestartingCard(live: true, atMs: 0, title: controller.channelName) { app.livePlaying = nil }
+            case .stopped(let message):
+                VStack(spacing: Metrics.pick(18, tv: 32)) {
+                    Image(systemName: "stop.circle").font(.system(size: Metrics.pick(32, tv: 56))).foregroundStyle(Palette.muted)
+                    Text("Stream stopped").display(Metrics.pick(20, tv: 38), weight: 600).foregroundStyle(Palette.text)
+                    Text(message).bodyText(Metrics.pick(15, tv: 26)).foregroundStyle(Palette.soft).multilineTextAlignment(.center)
+                    Button("Back to the channels") { app.livePlaying = nil }
+                        .buttonStyle(PrimaryButtonStyle())
+                }
+                .padding(32)
             case .failed(let message):
                 VStack(spacing: Metrics.pick(18, tv: 32)) {
                     Image(systemName: "exclamationmark.triangle").font(.system(size: Metrics.pick(32, tv: 56))).foregroundStyle(Palette.muted)

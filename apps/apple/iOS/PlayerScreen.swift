@@ -49,7 +49,10 @@ struct PlayerScreen: View {
                     subtitleOverlay(cue)
                 }
                 if controller.isBuffering {
-                    ProgressView().controlSize(.large).tint(.white)
+                    VStack(spacing: 12) {
+                        ProgressView().controlSize(.large).tint(.white)
+                        if controller.slowSource { SlowSourceNote() }
+                    }
                 }
                 if controlsVisible { controls.transition(.opacity) }
                 if controller.skipAction != nil, controller.countdown == nil {
@@ -62,6 +65,7 @@ struct PlayerScreen: View {
                 PlayerStatusView(
                     phase: controller.phase,
                     title: controller.title,
+                    slowSource: controller.slowSource,
                     onRetry: { Task { await controller.retry(app: app, fallbackTitleId: titleId, queue: queue, fileId: fileId) } },
                     onClose: { app.playbackEnded() }
                 )

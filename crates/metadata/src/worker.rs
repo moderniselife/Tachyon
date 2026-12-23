@@ -117,6 +117,9 @@ pub async fn run_forever(e: Enricher, pool: PgPool, progress: Arc<Progress>, cfg
         if let Err(err) = e.repair_site_prefixed_names(200).await {
             tracing::warn!("metadata site-name repair: {err}");
         }
+        if let Err(err) = e.merge_leftover_duplicates(200).await {
+            tracing::warn!("metadata leftover duplicate merge: {err}");
+        }
         // People, ratings, logos and anime numbering: after titles, in small steps.
         let extra = match e.run_extras(cfg.batch).await {
             Ok(x) => x,

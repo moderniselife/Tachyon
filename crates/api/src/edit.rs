@@ -760,10 +760,15 @@ async fn review_matches(
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let offset = q.offset.unwrap_or(0).max(0);
     let pool = st.catalog.pool();
-    const WHERE: &str = "t.kind IN ('movie', 'show') AND NOT coalesce(t.metadata->>'matchReviewed' = 'true', false)
+    // Only titles in a library: files outside every library are not looked up, so not listed.
+    let where_ = format!(
+        "t.kind IN ('movie', 'show') AND NOT coalesce(t.metadata->>'matchReviewed' = 'true', false)
+         AND {}
          AND ((t.tmdb_id IS NULL AND t.metadata ? 'enrichedAt')
-              OR (t.metadata->>'matchSource' = 'auto' AND (t.metadata->>'matchConfidence')::float8 < $1))";
-    let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM titles t WHERE {WHERE}"))
+              OR (t.metadata->>'matchSource' = 'auto' AND (t.metadata->>'matchConfidence')::float8 < $1))",
+        tachyon_catalog::in_a_library("t")
+    );
+    let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM titles t WHERE {where_}"))
         .bind(threshold)
         .fetch_one(pool)
         .await?;
@@ -783,7 +788,7 @@ async fn review_matches(
                 (SELECT count(*) FROM files f WHERE f.state = 'available' AND f.title_id = ANY(ARRAY(
                     SELECT t.id UNION ALL SELECT e.id FROM titles se JOIN titles e ON e.parent_id = se.id WHERE se.parent_id = t.id))),
                 (SELECT f.path FROM files f WHERE f.title_id = t.id AND f.state = 'available' ORDER BY f.size DESC LIMIT 1)
-         FROM titles t WHERE {WHERE}
+         FROM titles t WHERE {where_}
          ORDER BY (t.tmdb_id IS NOT NULL), (t.metadata->>'matchConfidence')::float8 NULLS LAST, t.added_at DESC, t.id DESC
          LIMIT $2 OFFSET $3"
     ))

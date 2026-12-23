@@ -15,9 +15,16 @@ pub use catalog::{sort_name_of, Catalog};
 pub use error::{is_contention, Error, Result};
 pub use ingest::TopLevelRow;
 pub use media::*;
-pub use merge::merge_titles;
+pub use merge::{merge_titles, merge_titles_into_movie};
 pub use model::*;
 pub use quality::*;
+
+/// SQL: the title `alias` is filed in a library (or the server has no libraries at all, so that
+/// every title counts). Titles whose files match no library's rules have no library; they are
+/// not looked up on TMDB, not asked about by the AI and not listed for review.
+pub fn in_a_library(alias: &str) -> String {
+    format!("({alias}.library_id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM libraries))")
+}
 
 /// The embedded migrations, in `migrations/`.
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");

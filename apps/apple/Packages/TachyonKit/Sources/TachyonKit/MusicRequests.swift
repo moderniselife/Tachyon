@@ -78,6 +78,7 @@ public struct MusicRequest: Decodable, Hashable, Identifiable, Sendable {
     public let parentId: String?
     public let status: String
     public let detail: String?
+    public let progress: RequestProgress?
     public let userName: String?
 }
 
@@ -249,6 +250,7 @@ public struct BookRequest: Decodable, Hashable, Identifiable, Sendable {
     public let cover: String?
     public let status: String
     public let detail: String?
+    public let progress: RequestProgress?
     public let userName: String?
 }
 

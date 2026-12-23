@@ -68,6 +68,14 @@ struct RequestsView: View {
             await loadMine()
         }
         .task(id: section + ":" + query) { await search() }
+        // While something is downloading, look again so its bar moves.
+        .task(id: mine.contains { RequestProgressLogic.isMoving($0.progress) }) {
+            while mine.contains(where: { RequestProgressLogic.isMoving($0.progress) }), !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                if Task.isCancelled { return }
+                await loadMine()
+            }
+        }
     }
 
     private var prompt: String {
@@ -185,6 +193,7 @@ struct RequestsView: View {
                     .bodyText(Metrics.pick(12, tv: 18), style: .caption1).foregroundStyle(Palette.muted)
                 Text(RequestLogic.statusLabel(r.status))
                     .bodyText(Metrics.pick(12, tv: 18), weight: 600, style: .caption1).foregroundStyle(accent)
+                RequestProgressView(progress: r.progress)
             }
             Spacer(minLength: 8)
             if let id = r.titleId {

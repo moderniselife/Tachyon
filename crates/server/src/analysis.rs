@@ -268,7 +268,7 @@ const IDLE_LOOK: Duration = Duration::from_secs(60);
 /// off each is (`rn`), so a night is enough to get an evening's watching ready, nearest first.
 /// MATERIALIZED: worked out once per query. Joined to every file, Postgres otherwise
 /// inlines it and works it out again for every row (a 70 s query on a large library).
-const UPCOMING: &str = "upcoming AS MATERIALIZED (
+pub(crate) const UPCOMING: &str = "upcoming AS MATERIALIZED (
     SELECT u.id, min(u.rn) AS rn FROM (
         SELECT e2.id, row_number() OVER (PARTITION BY a.profile_id, a.show ORDER BY se2.season_number, e2.episode_number) AS rn
         FROM (SELECT DISTINCT ON (w.profile_id, se.parent_id) w.profile_id, se.parent_id AS show, se.season_number AS s, e.episode_number AS n

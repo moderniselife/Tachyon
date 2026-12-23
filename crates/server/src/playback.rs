@@ -412,8 +412,32 @@ async fn propfind_names(
     )
 }
 
+/// A file the probe worker can take: id, source name, path.
+type ToProbe = (i64, String, String);
+
+/// One indexed file of each episode people watch next, nearest first, when none of its files was probed:
+/// until one is, the length is unknown and no scan (intros, previews, volume) can take the episode.
+async fn next_up_to_probe(catalog: &Catalog) -> Result<Vec<ToProbe>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "WITH {}
+         SELECT id, name, path FROM (
+             SELECT DISTINCT ON (u.id) f.id, s.name, f.path, u.rn FROM upcoming u
+             JOIN files f ON f.title_id = u.id AND f.state = 'available' AND f.probed_at IS NULL
+             JOIN sources s ON s.id = f.source_id
+             WHERE EXISTS (SELECT 1 FROM index_entries ie WHERE ie.file_id = f.id AND ie.kind = 'open_index')
+               AND NOT EXISTS (SELECT 1 FROM files p WHERE p.title_id = u.id AND p.state = 'available'
+                               AND p.duration_ms > 0
+                               AND EXISTS (SELECT 1 FROM index_entries ie WHERE ie.file_id = p.id AND ie.kind = 'open_index'))
+             ORDER BY u.id, f.size DESC) x
+         ORDER BY rn, id LIMIT 500",
+        crate::analysis::UPCOMING
+    ))
+    .fetch_all(catalog.pool())
+    .await
+}
+
 /// Probes files that already have a cached open index (cheap: the header is local) at a
-/// bounded rate, and stores the tracks in the catalog.
+/// bounded rate, and stores the tracks in the catalog. What people watch next goes first.
 pub fn spawn_probe_worker(
     catalog: Catalog,
     app: Arc<App>,
@@ -428,53 +452,70 @@ pub fn spawn_probe_worker(
         let mut failed: HashSet<i64> = HashSet::new();
         let mut names: std::collections::HashMap<i64, String> = Default::default();
         loop {
-            let todo = match catalog.files_needing_probe(2000).await {
-                Ok(t) => t,
-                Err(e) => {
-                    tracing::warn!("probe worker: {e}");
-                    tokio::time::sleep(Duration::from_secs(60)).await;
-                    continue;
-                }
-            };
-            let mut did = false;
-            let todo: Vec<_> = todo
-                .into_iter()
-                .filter(|f| !failed.contains(&f.id.0))
-                .collect();
-            for f in todo {
-                let name = match names.get(&f.source_id.0) {
-                    Some(n) => n.clone(),
-                    None => match catalog.source(f.source_id).await {
-                        Ok(Some(s)) => {
-                            names.insert(f.source_id.0, s.name.clone());
-                            s.name
-                        }
-                        _ => continue,
-                    },
+            let mut todo = next_up_to_probe(&catalog).await.unwrap_or_else(|e| {
+                tracing::warn!("probe worker, next up: {e}");
+                vec![]
+            });
+            todo.retain(|f| !failed.contains(&f.0));
+            if todo.is_empty() {
+                // the rest, oldest first
+                let rest = match catalog.files_needing_probe(2000).await {
+                    Ok(t) => t,
+                    Err(e) => {
+                        tracing::warn!("probe worker: {e}");
+                        tokio::time::sleep(Duration::from_secs(60)).await;
+                        continue;
+                    }
                 };
-                if !app.has_index(&name, &f.path).await {
+                for f in rest.into_iter().filter(|f| !failed.contains(&f.id.0)) {
+                    let name = match names.get(&f.source_id.0) {
+                        Some(n) => n.clone(),
+                        None => match catalog.source(f.source_id).await {
+                            Ok(Some(s)) => {
+                                names.insert(f.source_id.0, s.name.clone());
+                                s.name
+                            }
+                            _ => continue,
+                        },
+                    };
+                    todo.push((f.id.0, name, f.path));
+                }
+            }
+            let mut did = false;
+            let round = std::time::Instant::now();
+            for (id, name, path) in todo {
+                // new next-up files don't wait for a long round
+                if round.elapsed() > Duration::from_secs(300) {
+                    break;
+                }
+                let watched = app
+                    .sources
+                    .get(&name)
+                    .is_some_and(|s| crate::analysis::watched_remote(&app, s));
+                if watched || !app.has_index(&name, &path).await {
                     continue;
                 }
                 did = true;
-                match playback.probe(&name, &f.path).await {
+                let id = tachyon_catalog::FileId(id);
+                match playback.probe_in_background(&name, &path).await {
                     Ok(p) => {
                         let streams = tachyon_api::stream_infos(&p);
                         if let Err(e) = catalog
-                            .record_probe(f.id, p.duration_ms.unwrap_or(0), &p.container, &streams)
+                            .record_probe(id, p.duration_ms.unwrap_or(0), &p.container, &streams)
                             .await
                         {
-                            tracing::warn!(path = %f.path, "storing probe: {e}");
-                            failed.insert(f.id.0);
+                            tracing::warn!(%path, "storing probe: {e}");
+                            failed.insert(id.0);
                         } else if let Err(e) = catalog
-                            .record_chapters(f.id, &tachyon_api::chapter_rows(&p))
+                            .record_chapters(id, &tachyon_api::chapter_rows(&p))
                             .await
                         {
-                            tracing::warn!(path = %f.path, "storing chapters: {e}");
+                            tracing::warn!(%path, "storing chapters: {e}");
                         }
                     }
                     Err(e) => {
-                        tracing::debug!(path = %f.path, "probe failed: {e}");
-                        failed.insert(f.id.0);
+                        tracing::debug!(%path, "probe failed: {e}");
+                        failed.insert(id.0);
                     }
                 }
                 tokio::time::sleep(pause).await;

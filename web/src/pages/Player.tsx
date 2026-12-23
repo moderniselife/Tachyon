@@ -15,10 +15,12 @@ import { useSubtitlesStatus, type SubtitleDownload } from '../api/subtitles';
 import type { EpisodeCard, PlayRequest, PlaySession, PlaySubtitle, PlayTrack, QueueStep } from '../api/types';
 import { activeSkip } from '../lib/markers';
 import { isEpisode } from '../api/types';
+import { useCourse, useCourseSpeed, type CourseResource } from '../api/courses';
+import { Resources } from './Course';
 import { Art } from '../components/Art';
 import { CastButtons } from '../components/CastButton';
 import { PipButton, togglePictureInPicture } from '../components/PipButton';
-import { IconAudio, IconBack, IconFullscreen, IconInfo, IconPause, IconPlay, IconSeekBack, IconSeekFwd, IconSubtitles, IconMute, IconVolume, IconQueue } from '../components/Icons';
+import { IconAudio, IconBack, IconFullscreen, IconInfo, IconPause, IconPlay, IconSeekBack, IconSeekFwd, IconSubtitles, IconMute, IconVolume, IconQueue, IconDownload } from '../components/Icons';
 import { FindSubtitles } from '../components/FindSubtitles';
 import { Menu, type MenuItem } from '../components/Menu';
 import { Scrub } from '../components/Scrub';
@@ -33,7 +35,7 @@ import {
 } from '../lib/cast';
 import { useCast } from '../lib/useCast';
 import { isBackKey } from '../lib/focus';
-import { fmtBitrate, fmtClock, fmtCodec, fmtRemaining, fmtResolution, fmtSeconds } from '../lib/format';
+import { fmtBytes, fmtBitrate, fmtClock, fmtCodec, fmtRemaining, fmtResolution, fmtSeconds } from '../lib/format';
 import { activeAudio, isBurnIn, modeLabel, usesHls } from '../lib/playback';
 import { defaultSubtitleLanguage, pickDownloadedTrack } from '../lib/subtitles';
 import { editionName, failoverVersion, groupByEdition, versionText } from '../lib/versions';
@@ -44,6 +46,8 @@ import { usePageTitle } from '../lib/usePageTitle';
 
 /** Playback speeds offered in the Audio menu. */
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+/** A course lesson offers a wider range: people watch lectures fast. */
+const COURSE_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 
 // A native host (Xbox app) plays the stream in its own full-screen player; the web page only reports progress.
 const HOSTED = hasHostPlayer();
@@ -786,6 +790,21 @@ function PlayerInner({ id }: { id: string }) {
     if (n) navigate(`/play/${n.id}`, { replace: true, state: { t0: performance.now(), note: n.note ?? undefined } });
   }, [navigate, queueId]);
 
+  // A lesson is an episode of a course: its speed is remembered per course, and its files are listed.
+  const lessonShowId = session && isEpisode(session.title as EpisodeCard) ? (session.title as EpisodeCard).showId : null;
+  const course = useCourse(lessonShowId, !!lessonShowId, 30_000).data ?? null;
+  const saveCourseSpeed = useCourseSpeed(course?.id ?? '');
+  const speedFor = useRef<string | null>(null);
+  useEffect(() => {
+    // Start each course at the speed chosen for it (once, so a change in the menu is not undone)
+    if (!course || speedFor.current === course.id) return;
+    speedFor.current = course.id;
+    setSpeed(course.speed || 1);
+  }, [course]);
+  const lessonFiles: CourseResource[] = course && session
+    ? course.sections.flatMap((sec) => (sec.lessons.some((l) => l.id === session.title.id) ? [...sec.lessons.find((l) => l.id === session.title.id)!.resources, ...sec.resources] : []))
+    : [];
+
   // autoplay countdown after the episode ends
   useEffect(() => {
     if (!ended || !nextItem || nextDismissed) {
@@ -927,7 +946,7 @@ function PlayerInner({ id }: { id: string }) {
   const audioItems: MenuItem[] = [
     ...(audioTracks.length > 0 ? [{ key: 'tracks-h', label: 'Track', section: true }, ...audioTracks] : []),
     { key: 'speed-h', label: 'Speed', section: true },
-    ...SPEEDS.map((r) => ({ key: `speed-${r}`, label: r === 1 ? 'Normal' : `${r}×`, selected: speed === r, onSelect: () => setSpeed(r) })),
+    ...(course ? COURSE_SPEEDS : SPEEDS).map((r) => ({ key: `speed-${r}`, label: r === 1 ? 'Normal' : `${r}×`, selected: speed === r, onSelect: () => { setSpeed(r); if (course) saveCourseSpeed.mutate(r); } })),
   ];
   // The subtitle burned into the current stream, if any
   const burnedRef = (): number | null => {
@@ -1042,6 +1061,14 @@ function PlayerInner({ id }: { id: string }) {
     <Menu radio placement="top" align="end" heading="Chapters"
       items={chapters.map((c, i) => ({ key: String(i), label: `${chapterName(c, i)} · ${fmtClock(c.startMs)}`, selected: i === nowChapter, onSelect: () => seekTo(c.startMs) }))}
       button={({ props }) => <button type="button" className={`${cls} focusable`} aria-label="Chapters" {...props}>{content}</button>} />
+  );
+  const filesMenu = (
+    <Menu placement="top" align="end" heading="Files for this lesson"
+      items={lessonFiles.map((r) => ({
+        key: r.id, label: r.name, hint: fmtBytes(r.size, 1),
+        onSelect: () => { const a = document.createElement('a'); a.href = mediaUrl(r.url) ?? r.url; a.download = r.name; document.body.appendChild(a); a.click(); a.remove(); },
+      }))}
+      button={({ props }) => <button type="button" className="pl-btn focusable" aria-label={`Files for this lesson, ${lessonFiles.length}`} {...props}><IconDownload size={22} /><span className="pl-btn-l">Files</span></button>} />
   );
   const subMenu = (cls: string, content: React.ReactNode) => (
     <Menu radio placement="top" align={mobile ? 'end' : 'end'} heading="Subtitles" items={subItems} footer={subNote}
@@ -1196,8 +1223,14 @@ function PlayerInner({ id }: { id: string }) {
             </button>
           </div>
         )}
+        {lessonFiles.length > 0 && (
+          <div className="pm-next">
+            <span className="facts-h">Files for this lesson</span>
+            <Resources items={lessonFiles} label="Files for this lesson" />
+          </div>
+        )}
         {ended && nextItem && countdown !== null && (
-          <div className="pm-countdown" role="status">Playing next episode in {countdown} s <button type="button" className="focusable" onClick={() => setNextDismissed(true)}>Cancel</button></div>
+          <div className="pm-countdown" role="status">Playing next {course ? 'lesson' : 'episode'} in {countdown} s <button type="button" className="focusable" onClick={() => setNextDismissed(true)}>Cancel</button></div>
         )}
       </div>
     );
@@ -1231,7 +1264,7 @@ function PlayerInner({ id }: { id: string }) {
 
       {skip && !nextCardOn && (
         <div className="pl-skip">
-          <button type="button" className="btn focusable" onClick={doSkip}>{skip.kind === 'intro' ? 'Skip intro' : nextItem ? 'Next episode' : 'Skip credits'}</button>
+          <button type="button" className="btn focusable" onClick={doSkip}>{skip.kind === 'intro' ? 'Skip intro' : nextItem ? (course ? 'Next lesson' : 'Next episode') : 'Skip credits'}</button>
         </div>
       )}
 
@@ -1253,6 +1286,7 @@ function PlayerInner({ id }: { id: string }) {
           <span className="pl-spacer" />
           {audioMenu('pl-btn', <><IconAudio size={22} /><span className="pl-btn-l">Audio</span></>)}
           {subMenu('pl-btn', <><IconSubtitles size={22} /><span className="pl-btn-l">Subtitles</span></>)}
+          {lessonFiles.length > 0 && mode !== 'tv' && filesMenu}
           {chapters.length > 1 && chapterMenu('pl-btn', <><IconQueue size={22} /><span className="pl-btn-l">Chapters</span></>)}
           {!casting && <WatchTogether party={party.party} code={party.code} ended={party.ended} start={party.start} leave={party.leave} />}
           <CastButtons media={videoRef} dep={session?.id} />

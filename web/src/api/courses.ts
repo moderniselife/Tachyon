@@ -92,14 +92,14 @@ export const useCourseCategories = (library: string) =>
   useQuery({ queryKey: ckeys.categories(library), queryFn: ({ signal }) => api.get<{ categories: { name: string; count: number }[] }>('/courses/categories', { library }, signal), staleTime: 60_000 });
 
 /** `enabled` false skips the request (the player asks only for episodes, and most are not lessons). */
-export const useCourse = (id: string | null | undefined, enabled = true) =>
+export const useCourse = (id: string | null | undefined, enabled = true, staleTime = 0) =>
   useQuery({
     queryKey: ckeys.course(id ?? ''),
     queryFn: ({ signal }) => api.get<CourseDetail>(`/courses/${id}`, undefined, signal),
     enabled: enabled && !!id,
     // A 404 means "this show is not a course": do not hammer it.
     retry: false,
-    staleTime: 30_000,
+    staleTime,
   });
 
 /** Mark a lesson, a section or the whole course done (or forget its progress). */

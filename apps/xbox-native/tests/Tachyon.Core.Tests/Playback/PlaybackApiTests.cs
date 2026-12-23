@@ -47,6 +47,7 @@ namespace Tachyon.Core.Tests.Playback
             Assert.True((bool)body["profile"]["hdr"]);
             Assert.Null(body["subtitleIndex"]);
             Assert.DoesNotContain("pgs", body["profile"]["subtitles"].ToString());
+            Assert.True((bool)body["profile"]["hardwareH264Only"]);
         }
 
         [Fact]

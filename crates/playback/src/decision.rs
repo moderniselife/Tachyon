@@ -62,6 +62,8 @@ pub struct Decision {
     pub burn_subtitle: Option<i32>,
     /// HDR is mapped to SDR.
     pub tonemap: bool,
+    /// The source is a picture no hardware decoder reads (see `VideoStream::software_only_h264`).
+    pub software_decode: bool,
 }
 
 impl Decision {
@@ -74,6 +76,7 @@ impl Decision {
             audio_index: None,
             burn_subtitle: None,
             tonemap: false,
+            software_decode: false,
         }
     }
 }
@@ -93,6 +96,74 @@ fn default_bitrate_kbps(height: i32) -> i64 {
         721..=1080 => 8_000,
         1081..=1440 => 14_000,
         _ => 20_000,
+    }
+}
+
+/// One plain sentence for the person watching: why this is not the file as it is. None for direct play and for a
+/// repackage that changes neither the picture nor the sound. `reasons` is the longer, technical list.
+pub fn conversion_note(
+    media: &MediaInfo,
+    profile: Option<&ClientProfile>,
+    d: &Decision,
+) -> Option<String> {
+    let loud = |c: &str| match norm_codec(c).as_str() {
+        "h264" => "H.264".to_string(),
+        "mpeg2video" => "MPEG-2".into(),
+        "mpeg4" => "MPEG-4".into(),
+        "vc1" => "VC-1".into(),
+        "eac3" => "Dolby Digital Plus".into(),
+        "ac3" => "Dolby Digital".into(),
+        "truehd" => "Dolby TrueHD".into(),
+        "opus" => "Opus".into(),
+        "vorbis" => "Vorbis".into(),
+        c => c.to_ascii_uppercase(),
+    };
+    match d.method {
+        Method::Direct => None,
+        Method::Remux => {
+            let a = media
+                .audio
+                .iter()
+                .find(|a| Some(a.index) == d.audio_index)?;
+            matches!(d.audio, AudioPlan::Aac { .. } | AudioPlan::Ac3 { .. }).then(|| {
+                format!(
+                    "Converting the sound: this device can't play {} in a video. The picture is untouched.",
+                    loud(&a.codec)
+                )
+            })
+        }
+        Method::Transcode => {
+            let v = media.video.as_ref()?;
+            let why = if d.burn_subtitle.is_some() {
+                "to put the picture subtitles on it".to_string()
+            } else if profile.is_some_and(|p| !p.supports_video(&v.codec)) {
+                format!("because this device can't play {} video", loud(&v.codec))
+            } else if profile.is_some_and(|p| p.hardware_h264_only) && v.software_only_h264() {
+                format!(
+                    "because this device can't play {} H.264 video",
+                    v.format_name()
+                )
+            } else if d.tonemap {
+                "because this screen can't show HDR".into()
+            } else if matches!(
+                d.video,
+                VideoPlan::Encode {
+                    max_height: Some(_),
+                    ..
+                }
+            ) {
+                "because the picture is larger than this screen".into()
+            } else if profile.is_some_and(|p| {
+                p.max_bitrate_kbps
+                    .zip(media.total_bitrate_kbps())
+                    .is_some_and(|(max, b)| b > max)
+            }) {
+                "to fit the speed of this connection".into()
+            } else {
+                "because this file can't be sent as it is".into()
+            };
+            Some(format!("Converting this video {why}."))
+        }
     }
 }
 
@@ -138,6 +209,11 @@ pub fn decide(media: &MediaInfo, profile: &ClientProfile, sel: &Selection) -> De
         if !profile.supports_video(&v.codec) {
             hard.push(format!(
                 "video codec {vcodec} is not supported by the client"
+            ));
+        } else if profile.hardware_h264_only && v.software_only_h264() {
+            hard.push(format!(
+                "{} H.264 needs a software decoder, which the client does not have",
+                v.format_name()
             ));
         }
         if let (Some(h), Some(max)) = (v.height, profile.max_height) {
@@ -239,6 +315,7 @@ pub fn decide(media: &MediaInfo, profile: &ClientProfile, sel: &Selection) -> De
             audio_index: chosen.map(|a| a.index),
             burn_subtitle: None,
             tonemap: false,
+            software_decode: false,
         };
     }
 
@@ -276,6 +353,7 @@ pub fn decide(media: &MediaInfo, profile: &ClientProfile, sel: &Selection) -> De
         audio_index: chosen.map(|a| a.index),
         burn_subtitle: burn,
         tonemap,
+        software_decode: media.video.as_ref().is_some_and(|v| v.software_only_h264()),
     }
 }
 
@@ -296,6 +374,7 @@ mod tests {
                 height: Some(h),
                 bitrate_kbps: Some(7500),
                 hdr: None,
+                pix_fmt: None,
             }),
             audio: vec![AudioStream {
                 index: 1,
@@ -697,5 +776,86 @@ mod tests {
             containers: s(&["mp4"]),
             ..tv()
         }
+    }
+
+    fn frasier(pix_fmt: Option<&str>, audio: &str) -> MediaInfo {
+        MediaInfo {
+            container: "mkv".into(),
+            video: Some(VideoStream {
+                codec: "h264".into(),
+                width: Some(1440),
+                height: Some(1080),
+                pix_fmt: pix_fmt.map(str::to_owned),
+                ..Default::default()
+            }),
+            audio: vec![crate::media::AudioStream {
+                index: 1,
+                codec: audio.into(),
+                channels: Some(2),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    /// The Xbox's profile as the app sends it.
+    fn console() -> ClientProfile {
+        serde_json::from_str(
+            r#"{"containers":["mp4","mkv","ts"],"videoCodecs":["h264","mpeg2","hevc"],"audioCodecs":["aac","mp3","pcm","ac3"],
+                "maxHeight":2160,"hdr":true,"subtitles":["srt","ass","vtt"],"hls":true,"hardwareH264Only":true}"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn h264_no_hardware_decoder_reads_is_converted_for_a_client_that_says_so() {
+        for (fmt, name) in [
+            ("yuv420p10le", "10-bit"),
+            ("yuv444p", "4:4:4"),
+            ("yuv422p10le", "10-bit 4:2:2"),
+        ] {
+            let m = frasier(Some(fmt), "aac");
+            let d = decide(&m, &console(), &Selection::default());
+            assert_eq!(d.method, Method::Transcode, "{fmt}");
+            assert!(
+                d.software_decode,
+                "the server's own decoder chip can't either"
+            );
+            assert!(d.reasons[0].starts_with(name), "{:?}", d.reasons);
+            assert_eq!(
+                conversion_note(&m, Some(&console()), &d).unwrap(),
+                format!("Converting this video because this device can't play {name} H.264 video.")
+            );
+            // a client that says nothing keeps getting the file
+            let old = ClientProfile {
+                hardware_h264_only: false,
+                ..console()
+            };
+            assert_eq!(
+                decide(&m, &old, &Selection::default()).method,
+                Method::Direct
+            );
+        }
+    }
+
+    #[test]
+    fn ordinary_and_unknown_h264_still_goes_as_it_is() {
+        for fmt in [Some("yuv420p"), Some("yuvj420p"), None] {
+            let m = frasier(fmt, "aac");
+            let d = decide(&m, &console(), &Selection::default());
+            assert_eq!(d.method, Method::Direct, "{fmt:?}");
+            assert_eq!(conversion_note(&m, Some(&console()), &d), None);
+        }
+    }
+
+    #[test]
+    fn flac_the_console_does_not_list_is_converted_and_the_picture_is_kept() {
+        let m = frasier(Some("yuv420p"), "flac");
+        let d = decide(&m, &console(), &Selection::default());
+        assert_eq!((d.method, &d.video), (Method::Remux, &VideoPlan::Copy));
+        assert_eq!(
+            conversion_note(&m, Some(&console()), &d).unwrap(),
+            "Converting the sound: this device can't play FLAC in a video. The picture is untouched."
+        );
     }
 }

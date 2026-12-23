@@ -352,6 +352,7 @@ async fn probe_queue_streams_and_index_entries() {
             height: Some(1080),
             hdr: Some("hdr10".into()),
             is_default: true,
+            pix_fmt: None,
         },
         StreamInfo {
             idx: 1,
@@ -364,6 +365,7 @@ async fn probe_queue_streams_and_index_entries() {
             height: None,
             hdr: None,
             is_default: true,
+            pix_fmt: None,
         },
     ];
     c.record_probe(ids[0], 1_440_000, "matroska", &streams)
@@ -763,6 +765,7 @@ async fn quality_view_scores_from_probe_then_name_and_keeps_playable_flag() {
         height: Some(1600),
         hdr: Some("hdr10".into()),
         is_default: true,
+        pix_fmt: None,
     };
     let before = v[3].score;
     c.record_probe(cam, 600_000, "mkv", &[vs]).await.unwrap();

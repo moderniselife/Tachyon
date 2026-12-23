@@ -150,6 +150,7 @@ pub fn media_from_probe(p: &ProbeResult) -> MediaInfo {
                     height: s.height,
                     bitrate_kbps: s.bitrate.map(|b| b / 1000),
                     hdr: s.hdr.clone(),
+                    pix_fmt: s.pix_fmt.clone(),
                 })
             }
             "audio" => m.audio.push(AudioStream {
@@ -189,6 +190,7 @@ pub fn adapt_decision(
         .ok_or_else(|| "it has no video".to_string())?;
     let mut d = old.clone();
     d.burn_subtitle = None;
+    d.software_decode = v.software_only_h264();
     // Audio: the track in the same language, else the default one
     if old.audio != AudioPlan::None {
         let lang = orig.audio_language.as_deref();
@@ -439,6 +441,7 @@ mod tests {
             audio_index: Some(1),
             burn_subtitle: Some(4),
             tonemap: false,
+            software_decode: false,
         }
     }
     fn media(vcodec: &str, acodec: &str, ch: i32) -> MediaInfo {
@@ -453,6 +456,7 @@ mod tests {
                 height: Some(1080),
                 bitrate_kbps: None,
                 hdr: None,
+                pix_fmt: None,
             }),
             audio: vec![
                 AudioStream {

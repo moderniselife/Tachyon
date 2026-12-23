@@ -42,6 +42,8 @@ final class PlaybackController {
     var showNextCard = false
     /// Why the episode that just started isn't the obvious next one; shown for about 5 s.
     var episodeNote: String?
+    @ObservationIgnored private var skippedNote: String?
+    @ObservationIgnored private var startNotes = StartNotes()
     var countdown: Int?
     var audioOptions: [MediaOption] = []
     var subtitleOptions: [MediaOption] = []
@@ -244,6 +246,8 @@ final class PlaybackController {
 
     private func begin(session s: PlaySession, client: TachyonClient) {
         session = s
+        if let note = startNotes.text(episode: skippedNote, conversion: s.note) { showEpisodeNote(note) }
+        skippedNote = nil
         PlaybackDiagnostics.shared.episodeBegan()
         PlaybackDiagnostics.shared.startSampling(owner: self) { [weak self] in self?.diagnosticsSnapshot() }
         next = queue == nil ? s.next : nil
@@ -823,9 +827,10 @@ final class PlaybackController {
         let id = next.id
         let note = next.note
         stop()
+        skippedNote = note // begin() shows it, with what the server converts
         // Its own task, so nothing that cancels the caller (the countdown) can cancel the start.
         await Task { @MainActor in await self.start(titleId: id, app: app) }.value
-        showEpisodeNote(note)
+        skippedNote = nil
     }
 
     /// Shows the server's note about the new episode for about 5 seconds.

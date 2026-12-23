@@ -138,6 +138,8 @@ namespace Tachyon.Core.Playback
         public string Method { get; set; } = "direct";
         public string HlsUrl { get; set; }
         public List<string> Reasons { get; set; } = new List<string>();
+        /// <summary>One plain sentence about what is being converted and why; null when nothing is (and from older servers).</summary>
+        public string Note { get; set; }
         public List<SubtitleTrack> Subtitles { get; set; } = new List<SubtitleTrack>();
         public Markers Markers { get; set; }
         public TrickplayManifest Trickplay { get; set; }
@@ -163,6 +165,11 @@ namespace Tachyon.Core.Playback
         public bool Hdr { get; set; }
         public List<string> Subtitles { get; set; } = new List<string>();
         public bool Hls { get; set; }
+        /// <summary>
+        /// 10-bit, 4:2:2 and 4:4:4 H.264 must be converted: Windows says it supports them (they are "H.264" too), then the
+        /// decoder fails or shows nothing.
+        /// </summary>
+        public bool HardwareH264Only { get; set; }
     }
 
     public class PlayRequest

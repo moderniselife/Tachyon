@@ -46,6 +46,7 @@ namespace Tachyon.Core.Playback
                 // Text subtitles only: the app draws them itself. PGS (picture) subtitles are not offered, so the server burns them in.
                 Subtitles = new List<string> { "srt", "ass", "vtt" },
                 Hls = true,
+                HardwareH264Only = true,
             };
         }
     }

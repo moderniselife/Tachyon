@@ -264,5 +264,16 @@ namespace Tachyon.Core.Tests.PlayerUi
             Assert.Equal("boom", SubtitleFinderLogic.ErrorMessage(new Exception("boom")));
             Assert.Equal("Something went wrong.", SubtitleFinderLogic.ErrorMessage(new Exception("")));
         }
+    
+        [Fact]
+        public void A_conversion_is_told_once_and_joins_the_skipped_episodes_note()
+        {
+            var n = new StartNotes();
+            Assert.Equal("Converting A.", n.For(null, "Converting A."));
+            Assert.Null(n.For(null, "Converting A."));           // the next episode, or another audio track
+            Assert.Equal("Now on S1E7.", n.For("Now on S1E7.", "Converting A."));
+            Assert.Equal("Now on S1E8. Converting B.", n.For("Now on S1E8.", "Converting B."));
+            Assert.Null(n.For(null, null));
+        }
     }
 }

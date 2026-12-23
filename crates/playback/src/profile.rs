@@ -23,6 +23,10 @@ pub struct ClientProfile {
     pub max_bitrate_kbps: Option<i64>,
     /// Can show HDR (otherwise HDR is tone-mapped to SDR when transcoding).
     pub hdr: bool,
+    /// Decodes H.264 in hardware only, so 10-bit, 4:2:2 and 4:4:4 H.264 must be converted. False (the default)
+    /// keeps the old behaviour: any H.264 goes to a client that lists `h264`.
+    #[serde(rename = "hardwareH264Only")]
+    pub hardware_h264_only: bool,
     /// Text/image subtitle formats the client renders: `vtt`, `srt`, `ass`, `pgs`. Empty = WebVTT only.
     pub subtitles: Vec<String>,
     /// Plays HLS (fMP4). Defaults to true.

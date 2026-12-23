@@ -440,6 +440,8 @@ public struct PlaySession: Decodable, Hashable, Sendable {
     public let subtitles: [SubtitleTrack]?
     /// Why the file is not played directly; empty for direct play.
     public let reasons: [String]
+    /// One plain sentence about what is being converted and why; nil when nothing is.
+    public let note: String?
     /// Present when intro/credits were detected.
     public let markers: Markers?
     /// Present when scrub thumbnails exist.
@@ -455,7 +457,7 @@ public struct PlaySession: Decodable, Hashable, Sendable {
 
     private enum Keys: String, CodingKey {
         case id, title, url, mime, container, startMs, durationMs, ready, tracks, video, sourceLabel, next
-        case method, hlsUrl, subtitles, reasons, markers, trickplay, fileId, versions, chapters, loudness
+        case method, hlsUrl, subtitles, reasons, note, markers, trickplay, fileId, versions, chapters, loudness
     }
 
     public init(from decoder: Decoder) throws {
@@ -477,12 +479,31 @@ public struct PlaySession: Decodable, Hashable, Sendable {
         // Lenient: a malformed subtitle list must not stop playback.
         subtitles = (try? c.decodeIfPresent([SubtitleTrack].self, forKey: .subtitles)) ?? nil
         reasons = (try? c.decodeIfPresent([String].self, forKey: .reasons)) ?? []
+        note = (try? c.decodeIfPresent(String.self, forKey: .note)) ?? nil
         markers = (try? c.decodeIfPresent(Markers.self, forKey: .markers)) ?? nil
         trickplay = (try? c.decodeIfPresent(TrickplayManifest.self, forKey: .trickplay)) ?? nil
         fileId = try? c.decodeIfPresent(String.self, forKey: .fileId)
         versions = ((try? c.decodeIfPresent([Version].self, forKey: .versions)) ?? nil) ?? []
         chapters = ((try? c.decodeIfPresent([Chapter].self, forKey: .chapters)) ?? nil) ?? []
         loudness = (try? c.decodeIfPresent(Loudness.self, forKey: .loudness)) ?? nil
+    }
+}
+
+/// The note over a video that just started: what the server skipped to get here, and what it converts and why. The same
+/// conversion is told once, not again at every episode or after every change of track.
+public struct StartNotes: Sendable {
+    private var told: String?
+
+    public init() {}
+
+    public mutating func text(episode: String?, conversion: String?) -> String? {
+        var parts: [String] = []
+        if let episode, !episode.isEmpty { parts.append(episode) }
+        if let conversion, !conversion.isEmpty, conversion != told {
+            told = conversion
+            parts.append(conversion)
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 }
 
@@ -497,9 +518,11 @@ public struct PlayProfile: Encodable, Hashable, Sendable {
     public var maxBitrateKbps: Int?
     public var hdr: Bool
     public var subtitleFormats: [String]
+    /// 10-bit, 4:2:2 and 4:4:4 H.264 must be converted: AVPlayer decodes only the ordinary kind.
+    public var hardwareH264Only = true
 
     private enum CodingKeys: String, CodingKey {
-        case containers, videoCodecs, audioCodecs, hls, maxWidth, maxHeight, maxBitrateKbps, hdr
+        case containers, videoCodecs, audioCodecs, hls, maxWidth, maxHeight, maxBitrateKbps, hdr, hardwareH264Only
         case subtitleFormats = "subtitles"
     }
 

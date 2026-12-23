@@ -82,6 +82,7 @@ fn media_info(secs: i64) -> MediaInfo {
             height: Some(180),
             bitrate_kbps: None,
             hdr: None,
+            pix_fmt: None,
         }),
         audio: vec![AudioStream {
             index: 1,

@@ -1693,6 +1693,7 @@ async fn ai_track_is_only_offered_when_the_viewer_lacks_their_language() {
                     height: Some(48),
                     hdr: None,
                     is_default: true,
+                    pix_fmt: None,
                 },
                 StreamInfo {
                     idx: 1,
@@ -1705,6 +1706,7 @@ async fn ai_track_is_only_offered_when_the_viewer_lacks_their_language() {
                     height: None,
                     hdr: None,
                     is_default: true,
+                    pix_fmt: None,
                 },
             ],
         )

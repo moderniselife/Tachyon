@@ -69,6 +69,7 @@ namespace Tachyon.XboxNative.Player
         readonly Button skipButton = Kit.Primary("Skip intro");
         readonly NextUpCard nextCard = new NextUpCard();
         readonly PlayerBanner toast = new PlayerBanner { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 380) };
+        readonly StartNotes startNotes = new StartNotes();
         readonly PlayerBanner noteBanner = new PlayerBanner { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 96) };
         readonly PlayerBanner restartBanner = new PlayerBanner { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 28, 0, 0) };
         readonly RestartingView restarting = new RestartingView();
@@ -334,12 +335,10 @@ namespace Tachyon.XboxNative.Player
             ended = false;
             advancing = false;
             status.Hide();
-            if (advancedFrom != null)
-            {
-                var note = EpisodeNotes.Between(advancedFrom, s.Title);
-                advancedFrom = null;
-                if (note != null) noteBanner.Show(note, 5000);
-            }
+            var skipped = advancedFrom == null ? null : EpisodeNotes.Between(advancedFrom, s.Title);
+            advancedFrom = null;
+            var note = startNotes.For(skipped, s.Note);
+            if (note != null) noteBanner.Show(note, 7000);
             lastItem = s.Title;
 
             chrome.Heading = PlayerHeading.Heading(s.Title);

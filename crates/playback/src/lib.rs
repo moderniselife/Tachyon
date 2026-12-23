@@ -27,7 +27,9 @@ pub mod subs;
 pub mod vtt;
 pub mod worker;
 
-pub use decision::{decide, AudioPlan, Decision, Method, Selection, VideoCodecOut, VideoPlan};
+pub use decision::{
+    conversion_note, decide, AudioPlan, Decision, Method, Selection, VideoCodecOut, VideoPlan,
+};
 pub use failover::{choose, AltKind, FailoverReport, FileFacts, Siblings, Switch};
 pub use manager::{
     Backend, FetchError, PlaybackConfig, PlaybackService, Sidecar, StartError, StartRequest,

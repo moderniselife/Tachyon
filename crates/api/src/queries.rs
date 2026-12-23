@@ -31,6 +31,7 @@ pub(crate) type TrackRow = (
     bool,
     Option<i32>,
     Option<String>,
+    Option<String>,
 );
 
 pub(crate) struct Q<'a> {
@@ -1612,6 +1613,7 @@ impl Q<'_> {
             method: "direct".into(),
             hls_url: None,
             reasons: vec![],
+            note: None,
             subtitles: vec![],
             markers: self.markers_of(target, file.duration_ms).await?,
             trickplay: self.trickplay_of(target).await?,
@@ -1744,6 +1746,7 @@ impl Q<'_> {
                         out.container = "other".into();
                         out.method = "transcode".into();
                         out.reasons = vec![format!("{name} converts this for your device")];
+                        out.note = Some(format!("{name} is converting this for your device."));
                         return Ok(out);
                     }
                     Err(e) => {
@@ -1755,6 +1758,7 @@ impl Q<'_> {
                 }
             }
         }
+        let (described, asked) = (info.clone(), request.profile.clone());
         let started = pb
             .start(tachyon_playback::StartRequest {
                 id: session_id.to_owned(),
@@ -1803,6 +1807,7 @@ impl Q<'_> {
             })
             .collect();
         out.reasons = started.decision.reasons.clone();
+        out.note = tachyon_playback::conversion_note(&described, asked.as_ref(), &started.decision);
         out.method = match started.decision.method {
             Method::Direct => "direct",
             Method::Remux => "remux",
@@ -1966,7 +1971,12 @@ impl Q<'_> {
 
     pub(crate) async fn track_rows(&self, file_id: i64) -> Result<Vec<TrackRow>, ApiError> {
         Ok(sqlx::query_as(
-            "SELECT idx, kind, codec, language, bitrate, width, height, is_default, channels, hdr FROM streams WHERE file_id = $1 ORDER BY idx",
+            // A file probed before the pixel format was recorded: its name says when it is 10-bit.
+            "SELECT idx, kind, codec, language, bitrate, width, height, is_default, channels, hdr,
+                    COALESCE(pix_fmt, CASE WHEN kind = 'video' AND codec = 'h264'
+                        AND EXISTS (SELECT 1 FROM files f WHERE f.id = file_id AND f.path ~* '(\\mhi10p?\\M|\\m10[ ._-]?bit)')
+                        THEN 'yuv420p10le' END)
+             FROM streams WHERE file_id = $1 ORDER BY idx",
         )
         .bind(file_id)
         .fetch_all(self.pool)
@@ -2086,6 +2096,7 @@ pub(crate) fn media_info(
                     height: s.6,
                     bitrate_kbps: s.4.map(|b| b / 1000),
                     hdr: s.9.clone(),
+                    pix_fmt: s.10.clone(),
                 })
             }
             "audio" => info.audio.push(media::AudioStream {
@@ -2128,6 +2139,7 @@ pub fn probed_to_info(p: &tachyon_playback::probe::ProbedStream) -> tachyon_cata
         height: p.height,
         hdr: p.hdr.clone(),
         is_default: p.default,
+        pix_fmt: p.pix_fmt.clone(),
     }
 }
 

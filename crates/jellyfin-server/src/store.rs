@@ -72,6 +72,7 @@ pub struct StreamRow {
     pub height: Option<i32>,
     pub hdr: Option<String>,
     pub is_default: bool,
+    pub pix_fmt: Option<String>,
 }
 
 #[derive(Debug, Clone, FromRow)]
@@ -230,7 +231,7 @@ pub async fn streams_for(pool: &PgPool, files: &[i64]) -> JfResult<HashMap<i64, 
         return Ok(HashMap::new());
     }
     let rows: Vec<StreamRow> = sqlx::query_as(
-        "SELECT file_id, idx, kind, codec, language, channels, bitrate, width, height, hdr, is_default
+        "SELECT file_id, idx, kind, codec, language, channels, bitrate, width, height, hdr, is_default, pix_fmt
          FROM streams WHERE file_id = ANY($1) ORDER BY file_id, idx",
     )
     .bind(files)

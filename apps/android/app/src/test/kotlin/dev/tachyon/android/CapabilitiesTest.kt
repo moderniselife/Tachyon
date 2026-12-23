@@ -22,4 +22,17 @@ class CapabilitiesTest {
         assertEquals(listOf("h264"), p.videoCodecs)
         assertTrue("aac" in p.audioCodecs)
     }
+
+    @Test fun tenBitH264IsConvertedUnlessADecoderTakesIt() {
+        assertTrue(Capabilities.build(setOf("video/avc"), 1080, false).hardwareH264Only)
+        assertFalse(Capabilities.build(setOf("video/avc"), 1080, false, h264High10 = true).hardwareH264Only)
+    }
+
+    @Test fun aConversionIsToldOnceAndJoinsTheEpisodeNote() {
+        val n = StartNotes()
+        assertEquals("Converting A.", n.text(null, "Converting A."))
+        assertNull(n.text(null, "Converting A."))
+        assertEquals("Now on S1E8. Converting B.", n.text("Now on S1E8.", "Converting B."))
+        assertEquals("Now on S1E9.", n.text("Now on S1E9.", null))
+    }
 }

@@ -103,6 +103,9 @@ pub struct DownloadPlan {
     /// Stream index of the audio track (the default one).
     pub audio_index: Option<i32>,
     pub tonemap: bool,
+    /// The source is a picture no hardware decoder reads (10-bit H.264).
+    #[serde(default)]
+    pub software_decode: bool,
     pub reasons: Vec<String>,
 }
 
@@ -154,6 +157,7 @@ pub fn plan(media: &MediaInfo, profile: &ClientProfile, requested: Quality) -> D
             audio_kbps: 0,
             audio_index,
             tonemap: false,
+            software_decode: false,
             reasons,
         };
     };
@@ -214,6 +218,7 @@ pub fn plan(media: &MediaInfo, profile: &ClientProfile, requested: Quality) -> D
         audio_kbps: rung.audio_kbps,
         audio_index,
         tonemap,
+        software_decode: media.video.as_ref().is_some_and(|v| v.software_only_h264()),
         reasons,
     }
 }
@@ -291,6 +296,7 @@ pub fn build_args(
         audio_index: plan.audio_index,
         burn_subtitle: None,
         tonemap: plan.tonemap,
+        software_decode: plan.software_decode,
     };
     let (hw, chain) = video_chain(cfg, hw, &d, Some(plan.max_height));
     let hw_decode = hw != Hwaccel::None && crate::ffmpeg::hw_decodes(cfg, &d);
@@ -486,6 +492,7 @@ mod tests {
                 height: Some(h),
                 bitrate_kbps: Some(11_000),
                 hdr: hdr.map(str::to_owned),
+                pix_fmt: None,
             }),
             audio: vec![AudioStream {
                 index: 1,

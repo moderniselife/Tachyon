@@ -320,7 +320,7 @@ impl Catalog {
             .await?;
         if !streams.is_empty() {
             let mut qb = QueryBuilder::new(
-                "INSERT INTO streams (file_id, idx, kind, codec, language, channels, bitrate, width, height, hdr, is_default) ",
+                "INSERT INTO streams (file_id, idx, kind, codec, language, channels, bitrate, width, height, hdr, is_default, pix_fmt) ",
             );
             qb.push_values(streams, |mut b, s| {
                 b.push_bind(file)
@@ -333,7 +333,8 @@ impl Catalog {
                     .push_bind(s.width)
                     .push_bind(s.height)
                     .push_bind(&s.hdr)
-                    .push_bind(s.is_default);
+                    .push_bind(s.is_default)
+                    .push_bind(&s.pix_fmt);
             });
             qb.build().execute(&mut *tx).await?;
         }
@@ -343,7 +344,7 @@ impl Catalog {
 
     pub async fn streams(&self, file: FileId) -> Result<Vec<StreamInfo>> {
         Ok(sqlx::query_as(
-            "SELECT idx, kind, codec, language, channels, bitrate, width, height, hdr, is_default
+            "SELECT idx, kind, codec, language, channels, bitrate, width, height, hdr, is_default, pix_fmt
              FROM streams WHERE file_id = $1 ORDER BY idx",
         )
         .bind(file)

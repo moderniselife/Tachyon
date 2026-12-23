@@ -91,6 +91,7 @@ pub(crate) fn file_info(item: &Item) -> Option<FileInfo> {
             height: media.height,
             hdr: None,
             is_default: true,
+            pix_fmt: None,
         });
     }
     if media.audio_codec.is_some() {
@@ -105,6 +106,7 @@ pub(crate) fn file_info(item: &Item) -> Option<FileInfo> {
             height: None,
             hdr: None,
             is_default: true,
+            pix_fmt: None,
         });
     }
     Some(FileInfo {

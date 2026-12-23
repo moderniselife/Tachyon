@@ -191,6 +191,7 @@ fn media_info(p: &ProbeResult) -> MediaInfo {
                     height: s.height,
                     bitrate_kbps: s.bitrate.map(|b| b / 1000),
                     hdr: s.hdr.clone(),
+                    pix_fmt: s.pix_fmt.clone(),
                 })
             }
             "audio" => m.audio.push(AudioStream {

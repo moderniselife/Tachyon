@@ -11,6 +11,38 @@ pub struct VideoStream {
     pub bitrate_kbps: Option<i64>,
     /// "hdr10", "hlg", "dolby-vision", ... None = SDR.
     pub hdr: Option<String>,
+    /// ffprobe's pixel format ("yuv420p", "yuv420p10le", ...). None = not known.
+    pub pix_fmt: Option<String>,
+}
+
+impl VideoStream {
+    /// H.264 in a form only software decodes: 10-bit, 4:2:2 or 4:4:4. Hardware decoders (consoles, TVs, phones)
+    /// do 8-bit 4:2:0 only, yet list plain "H.264" as supported. An unknown format counts as the ordinary one.
+    pub fn software_only_h264(&self) -> bool {
+        norm_codec(&self.codec) == "h264"
+            && self
+                .pix_fmt
+                .as_deref()
+                .is_some_and(|p| !matches!(p, "yuv420p" | "yuvj420p" | "nv12"))
+    }
+
+    /// What is special about the picture, for people: "10-bit", "4:4:4", "10-bit 4:2:2".
+    pub fn format_name(&self) -> String {
+        let p = self.pix_fmt.as_deref().unwrap_or("");
+        let mut out = vec![];
+        if let Some(bits) = ["16", "14", "12", "10", "9"]
+            .into_iter()
+            .find(|b| p.ends_with(&format!("p{b}le")) || p.ends_with(&format!("p{b}be")))
+        {
+            out.push(format!("{bits}-bit"));
+        }
+        if p.contains("444") {
+            out.push("4:4:4".into());
+        } else if p.contains("422") {
+            out.push("4:2:2".into());
+        }
+        out.join(" ")
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

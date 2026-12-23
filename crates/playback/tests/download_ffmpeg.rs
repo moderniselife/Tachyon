@@ -121,6 +121,7 @@ async fn transcodes_a_source_into_one_small_mp4() {
                     height: s.height,
                     bitrate_kbps: None,
                     hdr: None,
+                    pix_fmt: None,
                 })
             }
             "audio" => media.audio.push(AudioStream {

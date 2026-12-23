@@ -704,6 +704,7 @@ fn stream(idx: i32, kind: StreamKind, codec: &str) -> StreamInfo {
         height: None,
         hdr: None,
         is_default: idx <= 1,
+        pix_fmt: None,
     }
 }
 
@@ -827,6 +828,30 @@ async fn play_decides_per_client_profile() {
         "mkv",
     )
     .await;
+    let ten_bit = |known: bool| {
+        let mut v = stream(0, StreamKind::Video, "h264");
+        v.pix_fmt = known.then(|| "yuv420p10le".to_string());
+        vec![v, stream(1, StreamKind::Audio, "aac")]
+    };
+    let (m_ten, _) = add("Ten Bit", "movies/Ten Bit (2020).mkv", ten_bit(true), "mkv").await;
+    let (m_named, _) = add(
+        "Named Ten",
+        "movies/Named Ten (2020) [1080p][Hi10P].mkv",
+        ten_bit(false),
+        "mkv",
+    )
+    .await;
+    let (m_flac, _) = add(
+        "Flac Film",
+        "movies/Flac Film (2020).mkv",
+        vec![
+            stream(0, StreamKind::Video, "h264"),
+            stream(1, StreamKind::Audio, "flac"),
+            stream(2, StreamKind::Subtitle, "pgs"),
+        ],
+        "mkv",
+    )
+    .await;
     let (m_new, f_new) = add(
         "Unprobed Film",
         "movies/Unprobed Film (2020).mkv",
@@ -847,6 +872,25 @@ async fn play_decides_per_client_profile() {
         .unwrap()
         .starts_with("/stream/local/movies/Hevc%20Film"));
     assert_eq!(p["reasons"], json!([]));
+
+    assert!(p.get("note").is_none(), "nothing is converted");
+
+    // The Xbox: FLAC and a PGS track (the picture is copied, only the sound converted), and 10-bit H.264, known
+    // from the probe or, for files probed before that was kept, from the name
+    let console = json!({"containers": ["mp4", "mkv", "ts"], "videoCodecs": ["h264", "mpeg2", "hevc"], "audioCodecs": ["aac", "mp3", "pcm", "ac3"],
+        "maxHeight": 2160, "hdr": true, "subtitles": ["srt", "ass", "vtt"], "hls": true, "hardwareH264Only": true});
+    for (title, method, note) in [
+        (m_flac, "remux", "Converting the sound: this device can't play FLAC in a video. The picture is untouched."),
+        (m_ten, "transcode", "Converting this video because this device can't play 10-bit H.264 video."),
+        (m_named, "transcode", "Converting this video because this device can't play 10-bit H.264 video."),
+    ] {
+        let (s, p) = t
+            .call("POST", &format!("/titles/{}/play", title.0), Some(json!({"profile": console})))
+            .await;
+        assert_eq!(s, StatusCode::OK, "{p}");
+        assert_eq!((p["method"].as_str().unwrap(), p["note"].as_str().unwrap()), (method, note));
+        pb.stop(p["id"].as_str().unwrap()).await;
+    }
 
     // HEVC + AC-3 for a browser: transcode, with reasons, HLS url and subtitles
     let (s, p) = t

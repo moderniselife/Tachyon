@@ -439,6 +439,10 @@ export function handleAdmin(method: string, path: string, q: URLSearchParams, bo
     return ok({ items: rows.slice(at, at + limit), nextCursor: at + limit < rows.length ? String(at + limit) : null });
   }
 
+  if (method === 'GET' && p === '/libraries/suggestions') {
+    const have = libraries.some((l) => l.kind === 'courses');
+    return ok({ suggestions: have ? [] : [{ kind: 'courses', name: 'Courses', source: SOURCE_NAMES[0] ?? 'media', pathPrefix: 'misc/edu', files: 3120, bytes: 0.2 * TB, currentLibrary: libraries[0]?.name ?? null, rules: [{ sources: [SOURCE_NAMES[0] ?? 'media'], pathPrefixes: ['misc/edu'], excludePrefixes: [], all: false }] }] });
+  }
   if (method === 'GET' && p === '/libraries') return ok({ libraries, unassigned: { titles: 37, files: 52, bytes: 0.04 * TB }, sources: SOURCE_NAMES });
   if (method === 'POST' && p === '/libraries/refresh') return ok({ reassigned: 0 });
   if (method === 'POST' && p === '/libraries') {

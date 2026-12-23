@@ -159,7 +159,7 @@ export interface LibraryRule {
   all: boolean;
 }
 
-export type LibraryKind = 'movies' | 'shows' | 'anime' | 'mixed' | 'music' | 'photos' | 'books';
+export type LibraryKind = 'movies' | 'shows' | 'anime' | 'mixed' | 'music' | 'photos' | 'books' | 'courses';
 
 export interface AdminLibrary {
   id: string;

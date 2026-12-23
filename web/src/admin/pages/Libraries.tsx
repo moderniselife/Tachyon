@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { fmtBytes } from '../../lib/format';
 import { usePageTitle } from '../../lib/usePageTitle';
-import { useAdminLibraries, useDeleteLibrary, useRefreshLibraries, useSaveLibrary, useSyncSources } from '../api';
+import { useAddSuggestedLibrary, useAdminLibraries, useDeleteLibrary, useLibrarySuggestions, useRefreshLibraries, useSaveLibrary, useSyncSources } from '../api';
 import { fmtCount, parseLines, ruleSummary } from '../format';
 import { useSortable, type SortValue } from '../sort';
 import { hasErrors, validateLibrary } from '../validate';
@@ -14,6 +14,7 @@ const KINDS: { value: AdminLibrary['kind']; label: string }[] = [
   { value: 'shows', label: 'TV shows' },
   { value: 'anime', label: 'Anime' },
   { value: 'mixed', label: 'Mixed' },
+  { value: 'courses', label: 'Courses' },
 ];
 
 const blankRule = (): LibraryRule => ({ sources: [], pathPrefixes: [], excludePrefixes: [], all: false });
@@ -96,6 +97,28 @@ function LibraryForm({ initial, sources, onClose }: { initial: AdminLibrary | nu
   );
 }
 
+/** Folders on the sources that look like a library of their own (course folders such as misc/edu). */
+function Suggestions({ libraries }: { libraries: AdminLibrary[] }) {
+  const q = useLibrarySuggestions();
+  const add = useAddSuggestedLibrary();
+  if (!q.data?.length) return null;
+  return (
+    <Card title="Suggested libraries" className="ad-suggest">
+      <ul className="ad-suggest-list">
+        {q.data.map((s) => (
+          <li key={`${s.source}/${s.pathPrefix}`}>
+            <div>
+              <strong>{s.name}</strong> <span className="ad-muted">from {s.source}/{s.pathPrefix}</span>
+              <p className="ad-hint">{fmtCount(s.files)} files ({fmtBytes(s.bytes, 1)}) look like video courses.{s.currentLibrary ? ` They are in ${s.currentLibrary} now: adding this takes the folder out of it and moves them.` : ''} Course files never go to TMDB and never appear in Review.</p>
+            </div>
+            <button type="button" className="btn btn-primary focusable" disabled={add.isPending} onClick={() => add.mutate({ suggestion: s, libraries })}>{add.isPending ? 'Adding…' : `Add ${s.name} library`}</button>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
 const value = (l: AdminLibrary, key: string): SortValue => (l as unknown as Record<string, SortValue>)[key];
 
 export default function Libraries() {
@@ -155,6 +178,7 @@ export default function Libraries() {
       <Async q={q}>
         {(d) => (
           <>
+            <Suggestions libraries={d.libraries} />
             <Card pad={false}>
               <DataTable columns={columns} rows={sorted} rowKey={(l) => l.id} sort={sort} onSort={toggle} caption="Libraries" empty={<Empty action={<button type="button" className="btn btn-primary focusable" onClick={() => setEditing('new')}>Add library</button>}>No libraries yet. Add one to start sorting files into Movies, Shows and the like.</Empty>} />
             </Card>

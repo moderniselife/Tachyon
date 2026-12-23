@@ -1,10 +1,11 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { api, ApiError } from '../api/client';
 import { useToast } from './toast';
+import { planSuggestion, type LibrarySuggestion } from './courseSetup';
 import type { TitleCard } from '../api/types';
 import type {
   AdminCollection, BadgeConfig, CollectionInput, CollectionRules,
-  About, ActivityStats, AdminSession, AdminSource, AdminUser, Dashboard, HistoryItem, Invite, LibrariesResponse, LibraryInput,
+  AdminLibrary, About, ActivityStats, AdminSession, AdminSource, AdminUser, Dashboard, HistoryItem, Invite, LibrariesResponse, LibraryInput,
   DuplicateReport, NewInviteInput, NewUserInput, ProbeResult, SettingsResponse, SettingValue, SyncJob, TaskInfo,
   CanaryResponse, RemoteCheck, RemoteInfo, RemoteNonce, SetupStatus, SourceInput, UpdateInfo, WorkersResponse,
 } from './types';
@@ -89,6 +90,19 @@ export const useSaveLibrary = () =>
     ({ id, input }: { id?: string; input: LibraryInput }) => (id ? api.put(`/admin/libraries/${id}`, input) : api.post('/admin/libraries', input)),
     [libs, dash, ['libraries']],
     (_, v) => (v.id ? 'Library saved.' : 'Library created.'),
+  );
+export const useLibrarySuggestions = () => useQuery({ queryKey: ['admin', 'library-suggestions'], queryFn: ({ signal }) => api.get<{ suggestions: LibrarySuggestion[] }>('/admin/libraries/suggestions', undefined, signal), select: (d) => d.suggestions, staleTime: 30_000 });
+/** Create the suggested library, take its folder out of the library that holds it now, and move the files. */
+export const useAddSuggestedLibrary = () =>
+  useAct(
+    async ({ suggestion, libraries }: { suggestion: LibrarySuggestion; libraries: AdminLibrary[] }) => {
+      const plan = planSuggestion(suggestion, libraries);
+      if (plan.update) await api.put(`/admin/libraries/${plan.update.id}`, plan.update.input);
+      await api.post('/admin/libraries', plan.create);
+      await api.post('/admin/libraries/refresh');
+    },
+    [libs, dash, ['libraries'], ['admin', 'library-suggestions']],
+    'Courses library created. The course folders are moving into it.',
   );
 export const useDeleteLibrary = () => useAct((id: string) => api.del(`/admin/libraries/${id}`), [libs, dash, ['libraries'], ['admin', 'users']], 'Library deleted. Its titles are kept, unassigned.');
 export const useRefreshLibraries = () =>

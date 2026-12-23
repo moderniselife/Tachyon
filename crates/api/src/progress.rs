@@ -1,0 +1,517 @@
+//! How far along each request is: the `progress` object on the items of `GET /requests`,
+//! `GET /music/requests` and `GET /books/requests`.
+//!
+//! The state comes from the request itself (waiting, searching, sent, in the library). While a
+//! release is sent, SchroDrive's `GET /api/progress` (version 0.19, `PROGRESS_API_ENABLED=true`)
+//! adds the percentage, speed and time left of the torrents behind it, matched to the request by
+//! the release names Tachyon sent. Without SchroDrive, or without that option, the bar is simply
+//! left out and the state stays ("Sent to the download client"): nothing breaks.
+
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sqlx::PgPool;
+
+/// One torrent from SchroDrive's `/api/progress`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Torrent {
+    pub name: String,
+    /// `queued`, `downloading`, `finished`, `failed` or `paused`.
+    pub state: String,
+    #[serde(default)]
+    pub provider_name: String,
+    #[serde(default)]
+    pub percent: f64,
+    #[serde(default)]
+    pub size: f64,
+    #[serde(default)]
+    pub speed_bps: f64,
+    #[serde(default)]
+    pub eta_secs: Option<f64>,
+}
+
+const FEED_TTL: Duration = Duration::from_secs(10);
+/// An answer of "SchroDrive doesn't offer that" is not asked again for this long.
+const NO_FEED_TTL: Duration = Duration::from_secs(60);
+
+/// When it was asked, which SchroDrive, and what it said.
+type Cached = Option<(Instant, String, Option<Arc<Vec<Torrent>>>)>;
+
+/// SchroDrive's torrents, kept for 10 seconds. `None`: SchroDrive isn't set up, is too old or has
+/// the option off.
+pub(crate) async fn feed(pool: &PgPool) -> Option<Arc<Vec<Torrent>>> {
+    static CACHE: OnceLock<Mutex<Cached>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let base = crate::requests::schrodrive_url(pool).await.ok().flatten()?;
+    if let Some((at, from, v)) = cache.lock().unwrap().as_ref() {
+        if *from == base && at.elapsed() < if v.is_some() { FEED_TTL } else { NO_FEED_TTL } {
+            return v.clone();
+        }
+    }
+    let got = fetch(&base).await;
+    *cache.lock().unwrap() = Some((Instant::now(), base, got.clone()));
+    got
+}
+
+async fn fetch(base: &str) -> Option<Arc<Vec<Torrent>>> {
+    let v =
+        crate::torrents::schrodrive(base, reqwest::Method::GET, "/api/progress", None, 8, "0.19")
+            .await
+            .ok()?;
+    parse_feed(&v).map(Arc::new)
+}
+
+pub(crate) fn parse_feed(v: &Value) -> Option<Vec<Torrent>> {
+    Some(
+        v.get("torrents")?
+            .as_array()?
+            .iter()
+            .filter_map(|t| serde_json::from_value(t.clone()).ok())
+            .collect(),
+    )
+}
+
+/// What a request looks like to the progress: only the columns that matter.
+pub(crate) struct Input<'a> {
+    /// `movie`, `tv`, `album`, `audiobook` or `ebook`.
+    pub kind: &'a str,
+    pub status: &'a str,
+    pub detail: Option<&'a str>,
+    /// Release names sent so far (the `tried` column).
+    pub tried: &'a Value,
+    /// A series: episodes of the request that the library has, and how many it asked for.
+    pub episodes: Option<(usize, usize)>,
+}
+
+fn key(s: &str) -> String {
+    s.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+/// Whether SchroDrive's name for a torrent is the release Tachyon sent: the same name once
+/// punctuation is ignored, or one inside the other when it is long enough to mean something.
+fn same_release(torrent: &str, release: &str) -> bool {
+    let (t, r) = (key(torrent), key(release));
+    if t.is_empty() || r.is_empty() {
+        return false;
+    }
+    t == r || (t.len().min(r.len()) >= 15 && (t.contains(&r) || r.contains(&t)))
+}
+
+/// The releases a sent request is waiting for: the ones named in "Sent a, b", else every one tried.
+fn candidates<'a>(tried: &'a Value, detail: Option<&str>) -> Vec<&'a str> {
+    let all: Vec<&str> = tried
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let named: Vec<&str> = all
+        .iter()
+        .copied()
+        .filter(|r| detail.is_some_and(|d| d.contains(r)))
+        .collect();
+    if named.is_empty() {
+        all
+    } else {
+        named
+    }
+}
+
+fn label_for(state: &str, provider: &str) -> String {
+    let at = |s: &str| {
+        if provider.is_empty() {
+            s.to_string()
+        } else {
+            format!("{s} at {provider}")
+        }
+    };
+    match state {
+        "queued" => at("Queued"),
+        "failed" => at("Failed"),
+        "paused" => "Paused".into(),
+        "copying" => "Copying to the drive".into(),
+        _ => "Downloading".into(),
+    }
+}
+
+fn part(t: &Torrent) -> Value {
+    let state = if t.state == "finished" {
+        "copying"
+    } else {
+        &t.state
+    };
+    json!({
+        "name": t.name, "state": state, "label": label_for(state, &t.provider_name),
+        "percent": t.percent.clamp(0.0, 100.0).round(),
+        "speedBps": (t.speed_bps > 0.0).then_some(t.speed_bps as i64),
+        "etaSecs": t.eta_secs.map(|e| e as i64),
+    })
+}
+
+fn base(state: &str, label: &str, percent: Option<f64>) -> Value {
+    json!({ "state": state, "label": label, "percent": percent, "speedBps": null, "etaSecs": null, "episodes": null, "parts": [] })
+}
+
+/// The `progress` of one request, or `None` for one that has none (declined, an artist).
+/// `feed` is SchroDrive's torrents, or `None` when it doesn't offer them.
+pub(crate) fn describe(i: &Input, feed: Option<&[Torrent]>) -> Option<Value> {
+    let mut p = match i.status {
+        "declined" => return None,
+        "available" => base("available", "In the library", Some(100.0)),
+        "pending" => base("waiting", "Waiting for approval", None),
+        "failed" => base("failed", "Couldn't find a release", None),
+        "approved" | "searching" => {
+            if i.detail == Some("Waiting for it to air") {
+                base("waiting", "Waiting for it to air", None)
+            } else {
+                base("searching", "Looking for a release", None)
+            }
+        }
+        "sent" => sent(i, feed),
+        _ => return None,
+    };
+    if i.kind == "tv" {
+        if let Some((done, total)) = i.episodes.filter(|(_, t)| *t > 0) {
+            p["episodes"] = json!({ "done": done, "total": total });
+        }
+    }
+    Some(p)
+}
+
+fn sent(i: &Input, feed: Option<&[Torrent]>) -> Value {
+    let Some(feed) = feed else {
+        return base("sent", "Sent to the download client", None);
+    };
+    let wanted = candidates(i.tried, i.detail);
+    let found: Vec<&Torrent> = feed
+        .iter()
+        .filter(|t| wanted.iter().any(|r| same_release(&t.name, r)))
+        .collect();
+    if found.is_empty() {
+        return base("sent", "Waiting for the download to start", None);
+    }
+    // What is still being worked on decides the words; failed ones count only when nothing else is.
+    let live: Vec<&&Torrent> = found.iter().filter(|t| t.state != "failed").collect();
+    let state = if live.is_empty() {
+        "failed"
+    } else if live.iter().any(|t| t.state == "downloading") {
+        "downloading"
+    } else if live.iter().any(|t| t.state == "queued") {
+        "queued"
+    } else if live.iter().any(|t| t.state == "paused") {
+        "paused"
+    } else {
+        "copying"
+    };
+    let used: Vec<&Torrent> = if live.is_empty() {
+        found.clone()
+    } else {
+        live.into_iter().copied().collect()
+    };
+    let provider = {
+        let names: HashSet<&str> = used
+            .iter()
+            .filter(|t| t.state == state)
+            .map(|t| t.provider_name.as_str())
+            .collect();
+        if names.len() == 1 {
+            names.into_iter().next().unwrap_or("")
+        } else {
+            ""
+        }
+    };
+    let size: f64 = used.iter().map(|t| t.size).sum();
+    let percent = if size > 0.0 {
+        used.iter().map(|t| t.size * t.percent).sum::<f64>() / size
+    } else {
+        used.iter().map(|t| t.percent).sum::<f64>() / used.len() as f64
+    };
+    let moving: Vec<&&Torrent> = used.iter().filter(|t| t.state == "downloading").collect();
+    let speed: f64 = moving.iter().map(|t| t.speed_bps).sum();
+    let left: f64 = used
+        .iter()
+        .filter(|t| t.state != "failed")
+        .map(|t| t.size * (100.0 - t.percent).max(0.0) / 100.0)
+        .sum();
+    let mut p = base(
+        state,
+        &label_for(state, provider),
+        Some(percent.clamp(0.0, 100.0).round()),
+    );
+    if speed > 0.0 {
+        p["speedBps"] = json!(speed as i64);
+        if left > 0.0 {
+            p["etaSecs"] = json!((left / speed) as i64);
+        }
+    }
+    p["parts"] = Value::Array(found.iter().take(6).map(|t| part(t)).collect());
+    p
+}
+
+/// Episodes of a series request the library has, and how many it covers (aired ones, from
+/// TMDB's cached copy of the show). `None` for a request with no particular seasons or episodes
+/// when TMDB's list isn't known.
+pub(crate) fn episode_counts(
+    seasons: Option<&[i32]>,
+    episodes: &[crate::missing::Ep],
+    present: &std::collections::HashSet<(i32, i32)>,
+    aired: &std::collections::HashMap<i32, Vec<i32>>,
+) -> Option<(usize, usize)> {
+    let mut want: HashSet<(i32, i32)> = HashSet::new();
+    match seasons {
+        Some(list) => {
+            for s in list {
+                want.extend(aired.get(s).into_iter().flatten().map(|e| (*s, *e)));
+            }
+        }
+        None if episodes.is_empty() => {
+            for (s, eps) in aired {
+                want.extend(eps.iter().map(|e| (*s, *e)));
+            }
+        }
+        None => {}
+    }
+    want.extend(episodes.iter().map(|e| (e.season, e.episode)));
+    (!want.is_empty()).then(|| {
+        (
+            want.iter().filter(|e| present.contains(e)).count(),
+            want.len(),
+        )
+    })
+}
+
+/// The episodes a series request covers that the library has, for a request still being worked
+/// on. TMDB's show is read from the cache only (a list never waits for TMDB).
+pub(crate) async fn series_episodes(
+    pool: &PgPool,
+    tmdb_id: i64,
+    seasons: Option<&Value>,
+    episodes: Option<&Value>,
+) -> Option<(usize, usize)> {
+    let seasons: Option<Vec<i32>> = seasons.and_then(|v| serde_json::from_value(v.clone()).ok());
+    let episodes: Vec<crate::missing::Ep> = episodes
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let present = crate::missing::present_episodes(pool, tmdb_id).await.ok()?;
+    let today = chrono::Utc::now().date_naive().to_string();
+    let aired = crate::missing::show_data(pool, None, tmdb_id)
+        .await
+        .ok()
+        .flatten()
+        .map(|d| d.aired_map(&today))
+        .unwrap_or_default();
+    episode_counts(seasons.as_deref(), &episodes, &present, &aired)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn t(name: &str, state: &str, percent: f64, size: f64, speed: f64) -> Torrent {
+        Torrent {
+            name: name.into(),
+            state: state.into(),
+            provider_name: "Real-Debrid".into(),
+            percent,
+            size,
+            speed_bps: speed,
+            eta_secs: None,
+        }
+    }
+
+    fn sent_input<'a>(kind: &'a str, tried: &'a Value, detail: &'a str) -> Input<'a> {
+        Input {
+            kind,
+            status: "sent",
+            detail: Some(detail),
+            tried,
+            episodes: None,
+        }
+    }
+
+    #[test]
+    fn requests_without_a_release_say_where_they_are() {
+        let tried = json!([]);
+        let i = |status| Input {
+            kind: "movie",
+            status,
+            detail: None,
+            tried: &tried,
+            episodes: None,
+        };
+        assert_eq!(
+            describe(&i("pending"), None).unwrap()["label"],
+            "Waiting for approval"
+        );
+        assert_eq!(
+            describe(&i("searching"), None).unwrap()["state"],
+            "searching"
+        );
+        assert_eq!(describe(&i("failed"), None).unwrap()["state"], "failed");
+        let done = describe(&i("available"), None).unwrap();
+        assert_eq!(
+            (done["label"].as_str(), done["percent"].as_f64()),
+            (Some("In the library"), Some(100.0))
+        );
+        assert!(describe(&i("declined"), None).is_none());
+        let air = Input {
+            detail: Some("Waiting for it to air"),
+            ..i("approved")
+        };
+        assert_eq!(
+            describe(&air, None).unwrap()["label"],
+            "Waiting for it to air"
+        );
+    }
+
+    #[test]
+    fn without_schrodrive_the_state_stays_and_no_bar_is_made_up() {
+        let tried = json!(["Film.2024.1080p"]);
+        let p = describe(&sent_input("movie", &tried, "Sent Film.2024.1080p"), None).unwrap();
+        assert_eq!(p["state"], "sent");
+        assert_eq!(p["label"], "Sent to the download client");
+        assert!(p["percent"].is_null() && p["parts"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_torrent_is_found_by_its_release_name() {
+        let tried = json!(["Film.2024.1080p.WEB-DL"]);
+        let feed = vec![
+            t("Film 2024 1080p WEB-DL", "downloading", 40.0, 4e9, 2e7),
+            t("Other.Thing.2020", "downloading", 5.0, 1e9, 1e6),
+        ];
+        let p = describe(
+            &sent_input("movie", &tried, "Sent Film.2024.1080p.WEB-DL"),
+            Some(&feed),
+        )
+        .unwrap();
+        assert_eq!(p["state"], "downloading");
+        assert_eq!(p["percent"], 40.0);
+        assert_eq!(p["speedBps"], 20_000_000);
+        assert_eq!(p["etaSecs"], 120);
+        assert_eq!(p["parts"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn queued_at_the_provider_names_it() {
+        let tried = json!(["Film.2024.1080p.WEB-DL"]);
+        let feed = vec![t("Film.2024.1080p.WEB-DL", "queued", 0.0, 4e9, 0.0)];
+        let p = describe(
+            &sent_input("movie", &tried, "Sent Film.2024.1080p.WEB-DL"),
+            Some(&feed),
+        )
+        .unwrap();
+        assert_eq!(p["label"], "Queued at Real-Debrid");
+        assert!(p["speedBps"].is_null() && p["etaSecs"].is_null());
+    }
+
+    #[test]
+    fn a_finished_torrent_is_being_copied() {
+        let tried = json!(["Film.2024.1080p.WEB-DL"]);
+        let feed = vec![t("Film.2024.1080p.WEB-DL", "finished", 100.0, 4e9, 0.0)];
+        let p = describe(
+            &sent_input("movie", &tried, "Sent Film.2024.1080p.WEB-DL"),
+            Some(&feed),
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                p["state"].as_str(),
+                p["label"].as_str(),
+                p["percent"].as_f64()
+            ),
+            (Some("copying"), Some("Copying to the drive"), Some(100.0))
+        );
+    }
+
+    #[test]
+    fn a_season_pack_is_one_bar_with_its_episodes() {
+        let tried = json!(["Show.S01.1080p", "Show.S01.720p"]);
+        let feed = vec![
+            t("Show.S01.1080p", "downloading", 50.0, 10e9, 1e7),
+            t("Show.S01.720p", "failed", 3.0, 5e9, 0.0),
+        ];
+        let i = Input {
+            kind: "tv",
+            status: "sent",
+            detail: Some("Sent Show.S01.1080p"),
+            tried: &tried,
+            episodes: Some((3, 10)),
+        };
+        let p = describe(&i, Some(&feed)).unwrap();
+        // the older 720p release was not the one sent
+        assert_eq!(p["parts"].as_array().unwrap().len(), 1);
+        assert_eq!(p["percent"], 50.0);
+        assert_eq!(p["episodes"], json!({ "done": 3, "total": 10 }));
+        assert_eq!(p["etaSecs"], 500);
+    }
+
+    #[test]
+    fn several_releases_weigh_by_size_and_failed_ones_wait() {
+        let tried = json!(["Album.A.FLAC", "Album.A.MP3"]);
+        let feed = vec![
+            t("Album.A.FLAC", "downloading", 100.0, 1e9, 1e6),
+            t("Album.A.MP3", "downloading", 0.0, 3e9, 1e6),
+        ];
+        let i = Input {
+            kind: "album",
+            status: "sent",
+            detail: None,
+            tried: &tried,
+            episodes: None,
+        };
+        assert_eq!(describe(&i, Some(&feed)).unwrap()["percent"], 25.0);
+        let feed = vec![t("Album.A.FLAC", "failed", 10.0, 1e9, 0.0)];
+        assert_eq!(describe(&i, Some(&feed)).unwrap()["state"], "failed");
+    }
+
+    #[test]
+    fn nothing_matching_is_not_a_bar() {
+        let tried = json!(["Film.2024.1080p.WEB-DL"]);
+        let feed = vec![t(
+            "Something.Else.Entirely.2021",
+            "downloading",
+            9.0,
+            1e9,
+            1e6,
+        )];
+        let p = describe(
+            &sent_input("movie", &tried, "Sent Film.2024.1080p.WEB-DL"),
+            Some(&feed),
+        )
+        .unwrap();
+        assert_eq!(p["state"], "sent");
+        assert!(p["percent"].is_null());
+    }
+
+    #[test]
+    fn schrodrives_answer_is_read_and_a_bad_one_is_not() {
+        let v = json!({ "ok": true, "torrents": [{ "name": "A", "state": "queued", "providerName": "Real-Debrid", "percent": 0, "size": 5, "speedBps": 0, "etaSecs": null }, { "nope": 1 }] });
+        assert_eq!(parse_feed(&v).unwrap().len(), 1);
+        assert!(parse_feed(&json!({ "ok": true })).is_none());
+    }
+
+    #[test]
+    fn episodes_in_counts_what_the_library_has() {
+        let aired: std::collections::HashMap<i32, Vec<i32>> =
+            [(1, vec![1, 2, 3, 4]), (2, vec![1, 2])].into();
+        let present: HashSet<(i32, i32)> = [(1, 1), (1, 2), (2, 1)].into();
+        assert_eq!(
+            episode_counts(Some(&[1]), &[], &present, &aired),
+            Some((2, 4))
+        );
+        assert_eq!(
+            episode_counts(Some(&[1, 2]), &[], &present, &aired),
+            Some((3, 6))
+        );
+        assert_eq!(episode_counts(None, &[], &present, &aired), Some((3, 6)));
+        assert_eq!(episode_counts(Some(&[3]), &[], &present, &aired), None);
+    }
+}

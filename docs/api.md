@@ -1396,12 +1396,37 @@ Requests for titles the library doesn't have. `mode` picks who does the work:
 - `seerr`: everything goes through Seerr (Overseerr and Jellyseerr work too). The default for servers set up before
   native requests existed.
 
+#### Download progress
+
+Every item of `GET /requests`, `GET /music/requests` and `GET /books/requests` has a `progress`
+object, or `null` (declined requests, an artist request, and Seerr's requests):
+
+```json
+{ "state": "downloading", "label": "Downloading", "percent": 40, "speedBps": 20000000, "etaSecs": 120,
+  "episodes": { "done": 3, "total": 10 },
+  "parts": [{ "name": "Show.S01.1080p", "state": "downloading", "label": "Downloading", "percent": 40, "speedBps": 20000000, "etaSecs": 120 }] }
+```
+
+- `state` is one of `waiting` (needs approval, or the show hasn't aired), `searching`, `failed`,
+  `sent` (sent to the download client, nothing more known), `queued`, `downloading`, `copying`
+  (finished at the provider, being put on the drive) and `available` (in the library). `label`
+  says it in words, ready to show: "Queued at Real-Debrid", "Downloading", "Copying to the drive",
+  "In the library".
+- `percent` (0 to 100), `speedBps` and `etaSecs` are `null` when not known. Several torrents behind
+  one request (a pack in parts) are one bar: percent by size, speed added up. `parts` lists them.
+- `episodes` is only on series: how many of the episodes the request covers (aired ones) the
+  library has, for "3 of 10 episodes in".
+- The percentage, speed and time left come from SchroDrive 0.19 or newer with
+  `PROGRESS_API_ENABLED=true` (`GET /api/progress`), matched to the request by the release names
+  Tachyon sent. Without it the bar is left out (`percent` is `null`, `state` is `sent`): older
+  apps and servers without it keep working, and apps must treat every field as optional.
+
 | Route | |
 |---|---|
 | `GET /requests/status` | `{enabled, canRequest}`. |
 | `GET /requests/search?q=&page=` | Films and series: `{items: [{mediaType: "movie"\|"tv", tmdbId, title, year, overview, poster, status, titleId}]}`. `status`: `none`, `pending` (waiting for approval), `processing`, `partial`, `available`; `titleId` is set when this library already has it (and the caller may see it). `404` when requests aren't set up, `403` for a limited profile. |
 | `POST /requests` | `{mediaType, tmdbId, seasons?: number[]}` (series default to every aired season). Returns `{id, title, status}`. |
-| `GET /requests?scope=all` | The caller's requests (admins: everyone's with `scope=all`), newest first: `{items: [{id, user, mediaType, tmdbId, title, year, poster, seasons, status, createdAt, titleId, backend, detail}]}`. `status`: `pending`, `approved`, `searching`, `sent`, `declined`, `failed`, `available`. `detail` says what was sent, or why nothing fit. |
+| `GET /requests?scope=all` | The caller's requests (admins: everyone's with `scope=all`), newest first: `{items: [{id, user, mediaType, tmdbId, title, year, poster, seasons, status, createdAt, titleId, backend, detail}]}`. `status`: `pending`, `approved`, `searching`, `sent`, `declined`, `failed`, `available`. `detail` says what was sent, or why nothing fit. `progress`: see Download progress above. |
 | `DELETE /requests/{id}` | Removes a request (yours, or any as admin); a Seerr one still waiting for approval is withdrawn in Seerr too. |
 | `POST /admin/requests/{id}/approve\|decline\|retry` | Native requests: approve, decline, or search again now. `409` once available. |
 | `GET /requests/{id}/releases?part=&q=` | For people who manage requests: what the indexer has for a native request that found nothing fitting, best first. `part` is `S01E02` or `S01` (shows); `q` searches other words. Each release has `title`, `size`, `seeders`, `indexer`, `fits` and, when it doesn't, `why`. |
@@ -1445,7 +1470,7 @@ an artist's most played songs from Deezer.
 | `GET /music/catalog/albums/{mbid}` | An album's page: `{album, songs: [song]}`, the songs of its first official release in order. |
 | `GET /music/catalog/artists/{mbid}/albums` | The studio albums alone: `{albums: [album], requested}`. |
 | `POST /music/requests` | `{kind: "album"\|"artist"\|"track", mbid, watch?}`. A `track` is a single song: its MusicBrainz recording id, or `dz:<id>` for one of the `songs` above. It's searched for as a release of its own, then as the album it's on. `watch` (artists): also request albums released from now on. Returns `{id, status, title}`. |
-| `GET /music/requests?scope=all` | `{requests: [{id, kind, mbid, title, artist, year, cover, watch, parentId, status, detail, userName, createdAt}], canManage}`. |
+| `GET /music/requests?scope=all` | `{requests: [{id, kind, mbid, title, artist, year, cover, watch, parentId, status, detail, progress, userName, createdAt}], canManage}`. |
 
 `album` is `{mbid, title, artist, artistMbid, year, type, studio, cover, inLibrary, requested}` and `song` is `{id, title,
 artist, album, seconds, cover, position, inLibrary, requested}`; `requested` is the caller's request's status, when there is

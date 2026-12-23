@@ -1062,6 +1062,7 @@ struct Row {
     user_id: i64,
     profile_id: Option<i64>,
     decline_reason: Option<String>,
+    tried: Value,
     decided_by_name: Option<String>,
 }
 
@@ -1107,7 +1108,7 @@ async fn list(
     }
     let scope = crate::reqperm::profile_scope(pool, &a).await?;
     let mut rows: Vec<Row> = sqlx::query_as(
-        "SELECT r.id, u.name AS user_name, r.media_type, r.tmdb_id, r.title, r.year, r.poster_path, r.seasons, r.episodes, r.fulfilled, r.seerr_request_id, r.status, r.created_at, r.backend, r.detail, r.user_id, r.profile_id, r.decline_reason, (SELECT d.name FROM users d WHERE d.id = r.decided_by) AS decided_by_name,
+        "SELECT r.id, u.name AS user_name, r.media_type, r.tmdb_id, r.title, r.year, r.poster_path, r.seasons, r.episodes, r.fulfilled, r.seerr_request_id, r.status, r.created_at, r.backend, r.detail, r.user_id, r.profile_id, r.decline_reason, r.tried, (SELECT d.name FROM users d WHERE d.id = r.decided_by) AS decided_by_name,
                 (SELECT t.id FROM titles t WHERE t.tmdb_id = r.tmdb_id AND t.kind = CASE r.media_type WHEN 'movie' THEN 'movie' ELSE 'show' END AND t.playable AND NOT t.lang_hidden LIMIT 1) AS title_id
          FROM media_requests r JOIN users u ON u.id = r.user_id
          WHERE ($1 OR (r.user_id = $2 AND r.profile_id IS NOT NULL AND ($4::bigint IS NULL OR r.profile_id = $4))) AND ($3::text IS NULL OR r.status = $3) ORDER BY (r.status = 'pending') DESC, r.created_at DESC LIMIT 200",
@@ -1173,10 +1174,50 @@ async fn list(
             r.title_id = None;
         }
     }
+    let torrents = if rows
+        .iter()
+        .any(|r| r.backend == "native" && r.status == "sent")
+    {
+        crate::progress::feed(pool).await
+    } else {
+        None
+    };
+    let mut progress: Vec<Option<Value>> = Vec::with_capacity(rows.len());
+    for r in &rows {
+        if r.backend != "native" {
+            progress.push(None);
+            continue;
+        }
+        let episodes = if r.media_type == "tv"
+            && !matches!(r.status.as_str(), "pending" | "declined" | "available")
+        {
+            crate::progress::series_episodes(
+                pool,
+                r.tmdb_id,
+                r.seasons.as_ref(),
+                r.episodes.as_ref(),
+            )
+            .await
+        } else {
+            None
+        };
+        progress.push(crate::progress::describe(
+            &crate::progress::Input {
+                kind: &r.media_type,
+                status: &r.status,
+                detail: r.detail.as_deref(),
+                tried: &r.tried,
+                episodes,
+            },
+            torrents.as_deref().map(|v| v.as_slice()),
+        ));
+    }
     let items: Vec<Value> = rows
         .iter()
-        .map(|r| {
+        .zip(progress)
+        .map(|(r, progress)| {
             json!({
+                "progress": progress,
                 "id": r.id.to_string(), "user": r.user_name, "mediaType": r.media_type, "tmdbId": r.tmdb_id, "title": r.title, "year": r.year,
                 "poster": r.poster_path.as_ref().map(|p| format!("{TMDB_IMG}{p}")), "seasons": r.seasons, "episodes": r.episodes, "fulfilled": r.fulfilled, "status": r.status,
                 "createdAt": r.created_at, "titleId": r.title_id.map(|t| t.to_string()), "backend": r.backend, "detail": r.detail,

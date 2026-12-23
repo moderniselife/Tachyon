@@ -63,6 +63,7 @@ pub mod playlist_import;
 pub mod plexfriends;
 pub mod plexsync;
 mod preview;
+mod progress;
 mod queries;
 mod recs_eval;
 pub mod relay;

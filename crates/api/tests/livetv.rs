@@ -547,6 +547,204 @@ async fn tuner_refresh_channels_and_guide() {
 }
 
 #[tokio::test]
+async fn channels_that_keep_failing_at_the_source_go_down_and_come_back() {
+    use tachyon_api::chanhealth::{record, Source, DOWN_AFTER};
+    let t = t!(false, false);
+    let base = fake_tuner().await;
+    t.add_tuner(&base).await;
+    let ch = t.ok("GET", "/livetv/channels?nowNext=true", None).await;
+    let items = ch["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    let (c1, c2) = (
+        items[0]["id"].as_str().unwrap().to_owned(),
+        items[1]["id"].as_str().unwrap().to_owned(),
+    );
+    let (id1, id2): (i64, i64) = (c1.parse().unwrap(), c2.parse().unwrap());
+    let pool = t.cat.pool();
+    let ids = |v: &Value| -> Vec<String> {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let start = (Utc::now() - D::hours(1)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let end = (Utc::now() + D::hours(4)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let guide_ids = |v: &Value| -> Vec<String> {
+        v["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["channelId"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let g = t
+        .ok(
+            "GET",
+            &format!("/livetv/guide?start={start}&end={end}"),
+            None,
+        )
+        .await;
+    assert!(guide_ids(&g).contains(&c1));
+
+    // failures that are not the source's fault (a full tuner, our own fault) never count
+    for _ in 0..(DOWN_AFTER + 2) {
+        record(
+            pool,
+            id1,
+            false,
+            Source::Play,
+            Some("every tuner is in use"),
+        )
+        .await;
+        record(
+            pool,
+            id1,
+            false,
+            Source::Play,
+            Some("Error initializing filter 'aresample'"),
+        )
+        .await;
+    }
+    t.tv.forget_channels();
+    assert!(ids(&t.ok("GET", "/livetv/channels", None).await).contains(&c1));
+
+    // two source failures: still listed; the third marks it down and hides it everywhere
+    let why = "Sports Grid (tcl): ffmpeg exited (exit status: 8) before the stream started: Error opening input: Server returned 403 Forbidden";
+    for _ in 0..(DOWN_AFTER - 1) {
+        record(pool, id1, false, Source::Play, Some(why)).await;
+    }
+    t.tv.forget_channels();
+    assert!(ids(&t.ok("GET", "/livetv/channels", None).await).contains(&c1));
+    record(
+        pool,
+        id1,
+        false,
+        Source::Check,
+        Some("answered 404 Not Found"),
+    )
+    .await;
+    t.tv.forget_channels();
+    let list = t.ok("GET", "/livetv/channels?nowNext=true", None).await;
+    assert_eq!(
+        ids(&list),
+        vec![c2.clone()],
+        "the down channel is left out of the list"
+    );
+    assert_eq!(list["total"], 1);
+    let g = t
+        .ok(
+            "GET",
+            &format!("/livetv/guide?start={start}&end={end}"),
+            None,
+        )
+        .await;
+    assert!(!guide_ids(&g).contains(&c1), "and out of the guide: {g}");
+    assert!(guide_ids(&g).contains(&c2));
+    let now = t.ok("GET", "/livetv/now", None).await;
+    assert!(!now["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|n| n["channelId"] == c1.as_str()));
+    // the other channel is untouched; the admin sees the down one and why
+    let down = t.ok("GET", "/admin/livetv/down-channels", None).await;
+    let items = down["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{down}");
+    assert_eq!(items[0]["id"], c1.as_str());
+    assert_eq!(items[0]["timesDown"], 1);
+    assert!(items[0]["lastError"].as_str().unwrap().contains("404"));
+    let until: chrono::DateTime<Utc> = items[0]["downUntil"].as_str().unwrap().parse().unwrap();
+    assert!(
+        until > Utc::now() + D::minutes(55) && until < Utc::now() + D::minutes(65),
+        "an hour first"
+    );
+    // it can still be played by id (that is how a recheck, or a deep link, works)
+    t.ok("GET", &format!("/livetv/channels/{c1}"), None).await;
+
+    // more failures while down don't stretch it; one that works brings it back at once
+    record(
+        pool,
+        id1,
+        false,
+        Source::Check,
+        Some("answered 404 Not Found"),
+    )
+    .await;
+    let (n, until2): (i32, chrono::DateTime<Utc>) = sqlx::query_as(
+        "SELECT down_count, down_until FROM tv_channel_health WHERE channel_id = $1",
+    )
+    .bind(id1)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!((n, until2), (1, until));
+    record(pool, id1, true, Source::Check, None).await;
+    t.tv.forget_channels();
+    assert_eq!(ids(&t.ok("GET", "/livetv/channels", None).await).len(), 2);
+    assert!(
+        t.ok("GET", "/admin/livetv/down-channels", None).await["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // time is up while still failing: it is down again, for longer (2 hours)
+    for _ in 0..DOWN_AFTER {
+        record(
+            pool,
+            id2,
+            false,
+            Source::Play,
+            Some("no answer within 30 s"),
+        )
+        .await;
+    }
+    sqlx::query("UPDATE tv_channel_health SET down_until = now() - interval '1 minute' WHERE channel_id = $1")
+        .bind(id2)
+        .execute(pool)
+        .await
+        .unwrap();
+    t.tv.forget_channels();
+    assert!(
+        ids(&t.ok("GET", "/livetv/channels", None).await).contains(&c2),
+        "back for another try"
+    );
+    record(
+        pool,
+        id2,
+        false,
+        Source::Play,
+        Some("no answer within 30 s"),
+    )
+    .await;
+    let again: chrono::DateTime<Utc> =
+        sqlx::query_scalar("SELECT down_until FROM tv_channel_health WHERE channel_id = $1")
+            .bind(id2)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert!(
+        again > Utc::now() + D::minutes(115) && again < Utc::now() + D::minutes(125),
+        "{again}"
+    );
+
+    // channels already "Not working" when this shipped start down for an hour
+    sqlx::query("UPDATE tv_channel_health SET fail_streak = 0, down_count = 0, down_until = NULL, score = 0.05, last_ok = NULL, last_fail = now() - interval '1 day'")
+        .execute(pool)
+        .await
+        .unwrap();
+    let file = include_str!("../../catalog/migrations/1820_channel_down.sql");
+    let from = file.find("UPDATE tv_channel_health").unwrap();
+    let stmt = &file[from..from + file[from..].find(';').unwrap()];
+    sqlx::query(stmt).execute(pool).await.unwrap();
+    let down = t.ok("GET", "/admin/livetv/down-channels", None).await;
+    assert_eq!(down["items"].as_array().unwrap().len(), 2, "{down}");
+    t.finish().await;
+}
+
+#[tokio::test]
 async fn m3u_tuner_with_xmltv_url() {
     let t = t!(false, false);
     let base = fake_tuner().await;

@@ -56,6 +56,65 @@ impl ApiError {
     }
 }
 
+/// Words that say the failure is at the source (the channel's or provider's side): the stream
+/// refused us, isn't there, dropped, or didn't answer. Lowercase; matched against the lowercased
+/// error text. Used to mark channels down (only these failures count) and to tell a source
+/// problem from a Tachyon bug on the admin page.
+const SOURCE_WORDS: &[&str] = &[
+    "error opening input",
+    "forbidden",
+    "access denied",
+    "unauthorized",
+    "channel not found",
+    "not found",
+    "server returned",
+    "input/output error",
+    "i/o error",
+    "connection refused",
+    "connection reset",
+    "connection closed",
+    "broken pipe",
+    "timed out",
+    "timeout",
+    "no answer within",
+    "didn't send any video",
+    "sent nothing playable",
+    "sent almost nothing",
+    "the segment was empty",
+    "the playlist has no segments",
+    "no variants",
+    "off air",
+    "invalid data found when processing input",
+    "dns error",
+    "error sending request",
+    "handshake",
+    "certificate",
+    "too many requests",
+    "provider pushing back",
+    "rate limit",
+    "no segment after",
+    "answered 4",
+    "answered 5",
+    "it answered",
+    "http 429",
+    "http 502",
+    "http 503",
+    "http 504",
+    "http 424",
+    "source unreachable",
+    "source is down",
+    // the stream never showed what it carries
+    "could not find codec parameters",
+    "dimensions not set",
+    "sample rate not set",
+];
+
+/// Whether this error text reads like the source's fault (see [`SOURCE_WORDS`]).
+pub fn is_source_problem(text: &str) -> bool {
+    let t = text.to_ascii_lowercase();
+    SOURCE_WORDS.iter().any(|w| t.contains(w))
+}
+
 /// A "not found" on the way to playing a title (the title, its file or the version asked for)
 /// is `title_missing`; every other error stays as it is.
 pub fn title_gone(e: ApiError) -> ApiError {
@@ -86,6 +145,27 @@ mod tests {
             title_gone(ApiError::bad_gateway("source down")).code,
             "bad_gateway"
         );
+    }
+
+    #[test]
+    fn source_failures_are_told_apart() {
+        for e in [
+            "Sports Grid (tcl): ffmpeg exited (exit status: 8) before the stream started: [in#0] Error opening input: Server returned 403 Forbidden (access denied)",
+            "Sky (x) answered but sent nothing playable; the channel may be off air right now.",
+            "INDIA TV (vidaa): ffmpeg exited (exit status: 251): Error opening input: Input/output error",
+            "Channel not found",
+            "no answer within 30 s",
+            "answered 404 Not Found",
+        ] {
+            assert!(is_source_problem(e), "{e}");
+        }
+        for e in [
+            "ffmpeg: Error initializing filter 'aresample' with args",
+            "database error",
+            "something went wrong on the server",
+        ] {
+            assert!(!is_source_problem(e), "{e}");
+        }
     }
 
     #[test]

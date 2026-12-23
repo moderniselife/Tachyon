@@ -81,6 +81,7 @@ pub fn admin_router() -> Router<ApiState> {
         .route("/livetv/tuners/directory/add", post(admin_directory_add))
         .route("/livetv/tuners/playlists", post(admin_add_playlists))
         .route("/livetv/tuners/:id/recheck", post(admin_recheck))
+        .route("/livetv/down-channels", get(admin_down_channels))
         .route("/livetv/tuners/:id/refresh", post(admin_refresh_one))
         .route(
             "/livetv/tuners/:id/scan",
@@ -620,7 +621,9 @@ async fn play(
                 crate::chanhealth::Source::Play,
                 Some(m),
             )
-            .await
+            .await;
+            // a channel that just went down leaves the lists now, not when they are next rebuilt
+            tv.forget_channels();
         }
         Err(_) => {}
     }
@@ -927,6 +930,28 @@ async fn refresh(tv: &LiveTv, tuner: Option<i64>, wait: bool) -> Result<Response
         tv.refresh_in_background(tuner);
         Ok((StatusCode::ACCEPTED, Json(json!({ "started": true }))).into_response())
     }
+}
+
+/// `GET /admin/livetv/down-channels`: the channels marked down (their source keeps failing),
+/// when each comes back for another try, and why it went down.
+async fn admin_down_channels(
+    State(state): State<ApiState>,
+    _a: crate::admin::DiagAuthed,
+) -> Result<Json<Value>, ApiError> {
+    let items: Vec<Value> = crate::chanhealth::down_now(state.catalog.pool())
+        .await?
+        .into_iter()
+        .map(|d| {
+            json!({
+                "id": d.id.to_string(), "name": d.name, "number": d.number, "tuner": d.tuner,
+                "downUntil": d.down_until, "failures": d.failures, "timesDown": d.times_down,
+                "lastError": d.last_error, "lastFailAt": d.last_fail,
+            })
+        })
+        .collect();
+    Ok(Json(
+        json!({ "items": items, "downAfter": crate::chanhealth::DOWN_AFTER }),
+    ))
 }
 
 async fn admin_channels(

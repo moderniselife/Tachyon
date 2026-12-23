@@ -4,6 +4,13 @@
 //! any channel shown in a list without a result yet (it has one within a minute or so, the next
 //! time the list loads). Tuner devices are only learned from plays, since a check would take a
 //! tuner.
+//!
+//! A channel whose source keeps failing (403, "channel not found", I/O errors, no answer: see
+//! `playback_errors::is_source_problem`) is marked **down** after [`DOWN_AFTER`] failures in a
+//! row: the lists and the guide leave it out, and it is checked again later (internet channels
+//! every hour by the background check; any channel comes back for another try when its time is
+//! up, each stay longer than the last, up to a day). One play or check that works brings it
+//! back at once.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -40,6 +47,9 @@ pub fn next_score(old: Option<f32>, ok: bool, source: Source) -> f32 {
     }
 }
 
+/// Upstream failures in a row before a channel is marked down.
+pub const DOWN_AFTER: i32 = 3;
+
 /// Records an outcome (best effort). Only real channels (not virtual ones) are tracked.
 pub async fn record(pool: &PgPool, channel: i64, ok: bool, source: Source, error: Option<&str>) {
     let old: Option<f32> =
@@ -51,10 +61,14 @@ pub async fn record(pool: &PgPool, channel: i64, ok: bool, source: Source, error
             .flatten();
     let score = next_score(old, ok, source);
     let err = error.map(|e| e.chars().take(300).collect::<String>());
+    // Only the source's own failures count towards "down": a full tuner or a Tachyon fault says
+    // nothing about the channel.
+    let upstream = !ok && error.is_some_and(crate::playback_errors::is_source_problem);
     let r = sqlx::query(
-        "INSERT INTO tv_channel_health (channel_id, score, ok, fail, last_ok, last_fail, last_error, checked_at)
+        "INSERT INTO tv_channel_health (channel_id, score, ok, fail, last_ok, last_fail, last_error, checked_at, fail_streak)
          SELECT $1, $2, CASE WHEN $3 THEN 1 ELSE 0 END, CASE WHEN $3 THEN 0 ELSE 1 END,
-                CASE WHEN $3 THEN now() END, CASE WHEN $3 THEN NULL ELSE now() END, $4, now()
+                CASE WHEN $3 THEN now() END, CASE WHEN $3 THEN NULL ELSE now() END, $4, now(),
+                CASE WHEN $5 THEN 1 ELSE 0 END
          WHERE EXISTS (SELECT 1 FROM tv_channels WHERE id = $1)
          ON CONFLICT (channel_id) DO UPDATE SET score = $2,
              ok = tv_channel_health.ok + CASE WHEN $3 THEN 1 ELSE 0 END,
@@ -62,17 +76,86 @@ pub async fn record(pool: &PgPool, channel: i64, ok: bool, source: Source, error
              last_ok = CASE WHEN $3 THEN now() ELSE tv_channel_health.last_ok END,
              last_fail = CASE WHEN $3 THEN tv_channel_health.last_fail ELSE now() END,
              last_error = CASE WHEN $3 THEN tv_channel_health.last_error ELSE $4 END,
-             checked_at = now()",
+             checked_at = now(),
+             fail_streak = CASE WHEN $3 THEN 0 WHEN $5 THEN tv_channel_health.fail_streak + 1 ELSE tv_channel_health.fail_streak END,
+             down_until = CASE
+                 WHEN $3 THEN NULL
+                 WHEN $5 AND tv_channel_health.fail_streak + 1 >= $6
+                      AND (tv_channel_health.down_until IS NULL OR tv_channel_health.down_until <= now())
+                   THEN now() + make_interval(mins => LEAST(1440, 60 * (1 << LEAST(tv_channel_health.down_count, 5))))
+                 ELSE tv_channel_health.down_until END,
+             down_count = CASE
+                 WHEN $3 THEN 0
+                 WHEN $5 AND tv_channel_health.fail_streak + 1 >= $6
+                      AND (tv_channel_health.down_until IS NULL OR tv_channel_health.down_until <= now())
+                   THEN tv_channel_health.down_count + 1
+                 ELSE tv_channel_health.down_count END",
     )
     .bind(channel)
     .bind(score)
     .bind(ok)
     .bind(err)
+    .bind(upstream)
+    .bind(DOWN_AFTER)
     .execute(pool)
     .await;
     if let Err(e) = r {
         tracing::debug!("channel health: {e}");
     }
+}
+
+/// A channel marked down, for the admin page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DownChannel {
+    pub id: i64,
+    pub name: String,
+    pub number: String,
+    pub tuner: String,
+    pub down_until: chrono::DateTime<chrono::Utc>,
+    pub failures: i32,
+    pub times_down: i32,
+    pub last_error: Option<String>,
+    pub last_fail: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// The channels that are down now, longest-down first.
+pub async fn down_now(pool: &PgPool) -> Result<Vec<DownChannel>, sqlx::Error> {
+    type Row = (
+        i64,
+        String,
+        String,
+        String,
+        chrono::DateTime<chrono::Utc>,
+        i32,
+        i32,
+        Option<String>,
+        Option<chrono::DateTime<chrono::Utc>>,
+    );
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT c.id, c.name, c.number, t.name, h.down_until, h.fail_streak, h.down_count, h.last_error, h.last_fail
+         FROM tv_channel_health h JOIN tv_channels c ON c.id = h.channel_id JOIN tv_tuners t ON t.id = c.tuner_id
+         WHERE h.down_until > now() ORDER BY h.down_count DESC, h.last_fail DESC NULLS LAST LIMIT 2000",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(id, name, number, tuner, down_until, failures, times_down, last_error, last_fail)| {
+                DownChannel {
+                    id,
+                    name,
+                    number,
+                    tuner,
+                    down_until,
+                    failures,
+                    times_down,
+                    last_error,
+                    last_fail,
+                }
+            },
+        )
+        .collect())
 }
 
 /// Health of these channels (all known ones when `ids` is empty): id → (score, outcomes).
@@ -214,14 +297,16 @@ pub fn spawn_worker(pool: PgPool) {
         tokio::time::sleep(Duration::from_secs(300)).await;
         loop {
             let started = std::time::Instant::now();
-            // never checked first, then failing ones every 6 hours, working ones once a day
+            // channels that are down first (every hour), then never checked, then failing ones every 6
+            // hours, working ones once a day
             let due: Vec<(i64, String)> = sqlx::query_as(
                 "SELECT c.id, c.stream_url FROM tv_channels c JOIN tv_tuners t ON t.id = c.tuner_id
                  LEFT JOIN tv_channel_health h ON h.channel_id = c.id
                  WHERE t.kind = 'm3u' AND c.enabled AND NOT c.drm
                    AND (h.checked_at IS NULL
-                        OR h.checked_at < now() - CASE WHEN h.score > 0.6 THEN interval '24 hours' ELSE interval '6 hours' END)
-                 ORDER BY h.checked_at NULLS FIRST, random() LIMIT $1",
+                        OR h.checked_at < now() - CASE WHEN h.score > 0.6 THEN interval '24 hours' ELSE interval '6 hours' END
+                        OR (h.down_until IS NOT NULL AND h.checked_at < now() - interval '1 hour'))
+                 ORDER BY (h.down_until IS NOT NULL) DESC, h.checked_at NULLS FIRST, random() LIMIT $1",
             )
             .bind(PER_HOUR / 6)
             .fetch_all(&pool)

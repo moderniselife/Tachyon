@@ -344,6 +344,34 @@ impl ServerAdmin {
         });
     }
 
+    /// A courses library was added or its rules changed: what is already in the catalog from its
+    /// folders becomes courses at once, and the sources are walked once so the downloads next to
+    /// the videos (PDFs, zips, subtitles: not in the catalog until something reads them) follow.
+    async fn convert_courses(&self) {
+        match self.ingester.convert_course_libraries().await {
+            Ok(c) if c.files > 0 => {
+                tracing::info!(
+                    files = c.files,
+                    courses = c.courses,
+                    "files turned into courses"
+                );
+                let sources: Vec<String> = c
+                    .sources
+                    .into_iter()
+                    .filter(|s| self.cfg(s).is_some())
+                    .collect();
+                if !sources.is_empty() {
+                    if let Err(e) = tachyon_api::admin::AdminHooks::start_sync(self, Some(sources))
+                    {
+                        tracing::warn!("scan for course downloads not started: {e}");
+                    }
+                }
+            }
+            Ok(_) => {}
+            Err(e) => tracing::warn!("turning files into courses failed: {e}"),
+        }
+    }
+
     fn cfg(&self, name: &str) -> Option<&SourceConfig> {
         self.sources.iter().find(|s| s.name == name)
     }
@@ -754,7 +782,9 @@ impl AdminHooks for ServerAdmin {
     async fn reload_libraries(&self) {
         if let Err(e) = self.ingester.refresh_libraries().await {
             tracing::warn!("reloading library rules failed: {e}");
+            return;
         }
+        self.convert_courses().await;
     }
 
     async fn refresh_libraries(&self) -> Result<Value, String> {
@@ -802,6 +832,7 @@ impl AdminHooks for ServerAdmin {
             }
         }
         self.ingester.clear_cache().await;
+        self.convert_courses().await;
         tracing::info!(rows = moved, "library assignment refreshed");
         Ok(json!({ "reassigned": moved }))
     }

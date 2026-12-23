@@ -815,3 +815,81 @@ async fn course_folders_are_suggested_until_a_courses_library_covers_them() {
     assert_eq!(left, ["Edu"]);
     t.finish().await;
 }
+
+#[tokio::test]
+async fn scanned_courses_show_up_in_the_api_and_stay_out_of_review() {
+    let mut t = t!();
+    t.cat
+        .upsert_library(
+            "Courses",
+            LibraryKind::Courses,
+            &json!({"rules": [{"sources": ["disk"], "path_prefixes": ["edu"]}]}),
+        )
+        .await
+        .unwrap();
+    let ingest = tachyon_ingest::Ingester::new(t.cat.clone());
+    ingest.refresh_libraries().await.unwrap();
+    let ev = |p: &str, size: u64| tachyon_ingest::FileEvent::added("disk", p, Some(size));
+    ingest
+        .ingest_events(vec![
+            ev("edu/Udemy - Rust Bootcamp [FreeCourseSite.com]/Section 2 - Basics/10. Ten.mp4", 1000),
+            ev("edu/Udemy - Rust Bootcamp [FreeCourseSite.com]/Section 2 - Basics/2. Two.mp4", 1000),
+            ev("edu/Udemy - Rust Bootcamp [FreeCourseSite.com]/Section 1 - Intro/001 Welcome.mp4", 1000),
+            ev("edu/Udemy - Rust Bootcamp [FreeCourseSite.com]/Section 1 - Intro/001 Welcome - slides.pdf", 21),
+            ev("edu/Rust/slides.pdf", 21),
+        ])
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE files SET duration_ms = 300000 WHERE release ? 'course' AND NOT release ? 'media'",
+    )
+    .execute(t.cat.pool())
+    .await
+    .unwrap();
+    t.admin().await;
+    let list = t.get("/courses").await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 1, "{list}");
+    let c = &list["items"][0];
+    assert_eq!(c["title"], "Rust Bootcamp");
+    assert_eq!(c["sectionCount"], 2);
+    assert_eq!(c["lessonCount"], 3);
+    let d = t
+        .get(&format!("/courses/{}", c["id"].as_str().unwrap()))
+        .await;
+    let titles: Vec<&str> = d["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|s| s["lessons"].as_array().unwrap())
+        .map(|l| l["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, ["Welcome", "Two", "Ten"]);
+    assert_eq!(d["sections"][0]["title"], "Intro");
+    assert_eq!(
+        d["sections"][0]["lessons"][0]["resources"][0]["name"],
+        "001 Welcome - slides.pdf"
+    );
+    // the lesson plays like an episode would: it is a playable title the usual routes know
+    let lesson = d["sections"][0]["lessons"][0]["id"].as_str().unwrap();
+    let title = t.get(&format!("/titles/{lesson}")).await;
+    assert_eq!(title["kind"], "episode");
+    // the library lists it as a course; Review has nothing to say about it
+    let libs = t.get("/libraries").await;
+    assert_eq!(
+        libs.as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["name"] == "Courses")
+            .unwrap()["count"],
+        1
+    );
+    let review = t.get("/admin/review/matches").await;
+    assert_eq!(review["total"], 0, "{review}");
+    // the first lesson's own file path read as a lesson; no movie was made of anything
+    let movies: i64 = sqlx::query_scalar("SELECT count(*) FROM titles WHERE kind = 'movie'")
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+    assert_eq!(movies, 0);
+    t.finish().await;
+}

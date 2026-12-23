@@ -15,7 +15,7 @@ use tokio::sync::Mutex;
 
 use crate::error::{IngestError, Result};
 use crate::event::{decode_nats_message, FileEvent, FileEventKind};
-use crate::filter::{is_hidden_path, skip_path};
+use crate::filter::{is_hidden_path, is_video_name, skip_path};
 use crate::plan::{plan, EpisodeRef, Plan, TopRef};
 use crate::rules::LibraryRules;
 use crate::walk::walk_source;
@@ -56,6 +56,8 @@ pub struct IngestStats {
     /// Files of music, photo and book libraries (also counted in added, changed, ...); their tags
     /// are read later by the background tagger.
     pub media: u64,
+    /// Files of courses libraries (also counted in added, changed, ...).
+    pub courses: u64,
 }
 
 impl AddAssign for IngestStats {
@@ -70,6 +72,7 @@ impl AddAssign for IngestStats {
         self.unmatched += o.unmatched;
         self.failed += o.failed;
         self.media += o.media;
+        self.courses += o.courses;
     }
 }
 
@@ -132,7 +135,9 @@ impl Ingester {
     /// Re-read library rules from the catalog (also done on first use). Call after changing libraries.
     pub async fn refresh_libraries(&self) -> Result<()> {
         let libs = self.catalog.libraries().await?;
-        self.state.lock().await.rules = Some(Arc::new(LibraryRules::from_libraries(&libs)));
+        let rules = LibraryRules::from_libraries(&libs);
+        crate::filter::set_course_files(rules.has_courses());
+        self.state.lock().await.rules = Some(Arc::new(rules));
         Ok(())
     }
 
@@ -242,7 +247,9 @@ impl Ingester {
         let mut st = self.state.lock().await;
         if st.rules.is_none() {
             let libs = self.catalog.libraries().await?;
-            st.rules = Some(Arc::new(LibraryRules::from_libraries(&libs)));
+            let rules = LibraryRules::from_libraries(&libs);
+            crate::filter::set_course_files(rules.has_courses());
+            st.rules = Some(Arc::new(rules));
         }
         let rules = st.rules.clone().expect("loaded above");
 
@@ -273,6 +280,8 @@ impl Ingester {
             let mut upserts = Vec::new();
             let mut media_upserts: Vec<(FileEvent, LibraryId, tachyon_media::MediaKind)> =
                 Vec::new();
+            let mut course_upserts: Vec<(FileEvent, LibraryId, String)> = Vec::new();
+            let mut course_removed: Vec<(LibraryId, String, String)> = Vec::new();
             for (i, mut e) in evs.into_iter().enumerate() {
                 if last[&e.path] != i {
                     stats.skipped += 1;
@@ -282,12 +291,26 @@ impl Ingester {
                 if e.kind == FileEventKind::Removed {
                     // only rows that exist change, so any plausible media path may be listed
                     let name = e.path.rsplit('/').next().unwrap_or("");
+                    if let Some((lib, root)) = rules.resolve_course(&source, &e.path) {
+                        course_removed.push((lib, root, e.path.clone()));
+                    }
                     if !skip_path(&e.path)
-                        || (!is_hidden_path(&e.path) && tachyon_media::kinds::is_any_media(name))
+                        || (!is_hidden_path(&e.path)
+                            && (tachyon_media::kinds::is_any_media(name)
+                                || crate::courses::is_resource_name(name)))
                     {
                         removed.push(e.path);
                     } else {
                         stats.skipped += 1;
+                    }
+                } else if let Some((lib, root)) = rules.resolve_course(&source, &e.path) {
+                    // Everything in a courses library is read as a course: never parsed as a film
+                    // or show, so it never goes to TMDB or to Review.
+                    let name = e.path.rsplit('/').next().unwrap_or("");
+                    if is_hidden_path(&e.path) || !crate::courses::is_course_file(name) {
+                        stats.skipped += 1;
+                    } else {
+                        course_upserts.push((e, lib, root));
                     }
                 } else if let Some((lib, kind)) = media_of(&rules, &source, &e.path) {
                     media_upserts.push((e, lib, kind));
@@ -301,6 +324,11 @@ impl Ingester {
                 stats.removed += self
                     .catalog
                     .mark_files_missing_batch(source_id, part)
+                    .await?;
+            }
+            if !course_upserts.is_empty() || !course_removed.is_empty() {
+                stats += self
+                    .process_courses(source_id, &source, &rules, &course_upserts, &course_removed)
                     .await?;
             }
             let mut it = upserts.into_iter().peekable();
@@ -424,6 +452,186 @@ impl Ingester {
         // files that were ingested before (or whose library was recreated) but never queued
         self.catalog.queue_media_files(&known, false).await?;
         Ok(stats)
+    }
+
+    /// Files of courses libraries: stored without a title, then the courses they are in are
+    /// rebuilt from every file under their folder (so the order of arrival does not matter).
+    async fn process_courses(
+        &self,
+        source: SourceId,
+        source_name: &str,
+        rules: &LibraryRules,
+        items: &[(FileEvent, LibraryId, String)],
+        removed: &[(LibraryId, String, String)],
+    ) -> Result<IngestStats> {
+        let mut stats = IngestStats {
+            courses: items.len() as u64,
+            ..Default::default()
+        };
+        let files: Vec<FileUpsert> = items
+            .iter()
+            .map(|(e, _, _)| {
+                let name = e.path.rsplit('/').next().unwrap_or("");
+                FileUpsert {
+                    path: e.path.clone(),
+                    size: e.size.map(|s| s as i64),
+                    etag: e.etag.clone(),
+                    mtime: e.mtime,
+                    release: if is_video_name(name) {
+                        serde_json::json!({ "course": true })
+                    } else {
+                        // not a video: out of the probe and index queues
+                        serde_json::json!({ "course": true, "media": "resource" })
+                    },
+                    title_id: None,
+                }
+            })
+            .collect();
+        for r in self.catalog.upsert_files_batch(source, &files).await? {
+            match r.change {
+                FileChange::Added => stats.added += 1,
+                FileChange::Changed => stats.changed += 1,
+                FileChange::Relinked => stats.relinked += 1,
+                FileChange::Unchanged => stats.unchanged += 1,
+            }
+        }
+        // which courses to rebuild: the folder under the library's own folder holds them
+        let mut dirty: Vec<(LibraryId, String, String, Vec<String>)> = Vec::new();
+        let touched = items
+            .iter()
+            .map(|(e, l, r)| (l, r, &e.path))
+            .chain(removed.iter().map(|(l, r, p)| (l, r, p)));
+        for (lib, root, path) in touched {
+            let top = top_folder(root, path);
+            match dirty
+                .iter_mut()
+                .find(|(l, r, t, _)| l == lib && r == root && *t == top)
+            {
+                Some(d) => d.3.push(path.clone()),
+                None => dirty.push((*lib, root.clone(), top, vec![path.clone()])),
+            }
+        }
+        for (lib, root, top, changed) in dirty {
+            self.rebuild_courses(source, source_name, rules, lib, &root, &top, Some(&changed))
+                .await?;
+        }
+        Ok(stats)
+    }
+
+    /// Rebuilds the courses under `top` (a folder of the library that starts at `root`): the ones
+    /// that have one of the `changed` files, or all of them with `None`. Returns how many.
+    #[allow(clippy::too_many_arguments)]
+    async fn rebuild_courses(
+        &self,
+        source: SourceId,
+        source_name: &str,
+        rules: &LibraryRules,
+        lib: LibraryId,
+        root: &str,
+        top: &str,
+        changed: Option<&[String]>,
+    ) -> Result<usize> {
+        let files: Vec<(String, i64)> = self
+            .catalog
+            .course_files_under(source, top)
+            .await?
+            .into_iter()
+            // a folder inside this one that another library takes is not ours
+            .filter(|(p, _)| {
+                rules
+                    .resolve_course(source_name, p)
+                    .is_some_and(|(l, _)| l == lib)
+            })
+            .collect();
+        let paths: Vec<String> = files.iter().map(|f| f.0.clone()).collect();
+        let mut built = 0;
+        for g in crate::courses::group_courses(root, &paths) {
+            if let Some(changed) = changed {
+                let prefix = format!("{}/", g.root);
+                let hit = changed.iter().any(|c| c.starts_with(&prefix))
+                    || g.root == root
+                        && changed
+                            .iter()
+                            .any(|c| c.rsplit_once('/').is_some_and(|(d, _)| d == root));
+                if !hit {
+                    continue;
+                }
+            }
+            let own: Vec<(String, i64)> = g.files.iter().map(|i| files[*i].clone()).collect();
+            let layout = crate::courses::layout(&g.root, &own);
+            if layout.sections.is_empty() {
+                continue;
+            }
+            self.catalog
+                .apply_course(&layout.into_spec(source, lib, &g.root))
+                .await?;
+            built += 1;
+        }
+        Ok(built)
+    }
+
+    /// Turns what a courses library's rules take, as already scanned (movies and shows named
+    /// after lessons), into courses, and says which sources still have to be walked once to pick
+    /// up the downloads next to the videos (those are not in the catalog until a scan reads them).
+    pub async fn convert_course_libraries(&self) -> Result<CourseConversion> {
+        let rules = {
+            let mut st = self.state.lock().await;
+            if st.rules.is_none() {
+                let libs = self.catalog.libraries().await?;
+                st.rules = Some(Arc::new(LibraryRules::from_libraries(&libs)));
+            }
+            st.rules.clone().expect("loaded above")
+        };
+        let mut out = CourseConversion::default();
+        let sources = self.catalog.all_sources().await?;
+        for (lib, lib_rules) in rules.course_libraries() {
+            for rule in &lib_rules {
+                let wanted: Vec<&tachyon_catalog::Source> = sources
+                    .iter()
+                    .filter(|s| rule.sources.is_empty() || rule.sources.contains(&s.name))
+                    .collect();
+                let prefixes: Vec<String> = if rule.path_prefixes.is_empty() {
+                    vec![String::new()]
+                } else {
+                    rule.path_prefixes.clone()
+                };
+                for src in wanted {
+                    for prefix in &prefixes {
+                        let loose = self.catalog.files_outside_courses(src.id, prefix).await?;
+                        // the rules, not just this rule, decide (a folder can be another library's)
+                        let mine: Vec<&(i64, String, i64)> = loose
+                            .iter()
+                            .filter(|(_, p, _)| {
+                                rules
+                                    .resolve_course(&src.name, p)
+                                    .is_some_and(|(l, _)| l == lib)
+                                    && is_video_name(p.rsplit('/').next().unwrap_or(""))
+                                    && !is_hidden_path(p)
+                            })
+                            .collect();
+                        if mine.is_empty() {
+                            continue;
+                        }
+                        let ids: Vec<i64> = mine.iter().map(|f| f.0).collect();
+                        self.catalog.mark_course_files(&ids).await?;
+                        out.files += ids.len() as u64;
+                        if !out.sources.contains(&src.name) {
+                            out.sources.push(src.name.clone());
+                        }
+                        // the whole folder is rebuilt (files read as course files already there too)
+                        let root = mine
+                            .first()
+                            .and_then(|f| rules.resolve_course(&src.name, &f.1))
+                            .map(|(_, r)| r)
+                            .unwrap_or_default();
+                        out.courses += self
+                            .rebuild_courses(src.id, &src.name, &rules, lib, &root, &root, None)
+                            .await? as u64;
+                    }
+                }
+            }
+        }
+        Ok(out)
     }
 
     async fn source_id(&self, st: &mut State, name: &str) -> Result<SourceId> {
@@ -555,6 +763,29 @@ impl Ingester {
             }
         }
         Ok(stats)
+    }
+}
+
+/// What [`Ingester::convert_course_libraries`] did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CourseConversion {
+    /// Files that were movies or episodes of the old scan and are lessons now.
+    pub files: u64,
+    pub courses: u64,
+    /// Sources to scan once so the downloads next to the videos are picked up.
+    pub sources: Vec<String>,
+}
+
+/// The folder a file's course is looked for in: the one directly under the library's folder
+/// (`misc/edu/Python/...` is `misc/edu/Python`); a file straight in the library's folder gives
+/// that folder.
+fn top_folder(root: &str, path: &str) -> String {
+    let n = root.split('/').filter(|s| !s.is_empty()).count();
+    let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    if segs.len() > n + 1 {
+        segs[..=n].join("/")
+    } else {
+        root.to_owned()
     }
 }
 

@@ -9,6 +9,7 @@
 //! ingester.ingest_events(vec![ev]).await?;
 //! ```
 
+pub mod courses;
 mod error;
 mod event;
 pub mod filter;
@@ -23,7 +24,7 @@ pub use event::{
     decode_nats_message, decode_nats_payload, source_from_subject, subject_for_source, FileEvent,
     FileEventKind,
 };
-pub use ingester::{IngestConfig, IngestStats, Ingester};
+pub use ingester::{CourseConversion, IngestConfig, IngestStats, Ingester};
 pub use rules::LibraryRules;
 pub use walk::{
     parse_list_line, parse_multistatus, source_config_from_row, walk_local, walk_local_with,

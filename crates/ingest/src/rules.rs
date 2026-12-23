@@ -67,6 +67,23 @@ impl Rule {
         }
     }
 
+    /// How many folders of the path the longest matching prefix names (0 for a rule with none),
+    /// or `None` when the rule does not take the file.
+    pub fn match_depth(&self, source: &str, path: &str) -> Option<usize> {
+        if !self.matches(source, path) {
+            return None;
+        }
+        let p = norm(path);
+        Some(
+            self.path_prefixes
+                .iter()
+                .filter(|x| under(&p, x))
+                .map(|x| x.split('/').filter(|s| !s.is_empty()).count())
+                .max()
+                .unwrap_or(0),
+        )
+    }
+
     pub fn matches(&self, source: &str, path: &str) -> bool {
         if self.sources.is_empty() && self.path_prefixes.is_empty() && !self.all {
             return false;
@@ -110,11 +127,67 @@ impl LibraryRules {
     }
 
     /// Like [`resolve`](Self::resolve), with the kind of the library.
+    ///
+    /// One exception to "first wins": a courses library whose rule names a folder (`misc/edu`)
+    /// takes the files in it from an earlier library that matches more loosely (a catch-all
+    /// source rule, or a parent folder), so adding a Courses library needs no change to the others.
     pub fn resolve_kind(&self, source: &str, path: &str) -> Option<(LibraryId, LibraryKind)> {
+        let depth = |rules: &[Rule]| {
+            rules
+                .iter()
+                .filter_map(|r| r.match_depth(source, path))
+                .max()
+        };
+        let first = self
+            .libraries
+            .iter()
+            .find(|(_, _, rules)| rules.iter().any(|r| r.matches(source, path)));
+        if first.is_none_or(|(_, k, _)| *k != LibraryKind::Courses) {
+            let beaten = first.and_then(|(_, _, r)| depth(r)).unwrap_or(0);
+            if let Some((id, k, _)) = self.libraries.iter().find(|(_, k, rules)| {
+                *k == LibraryKind::Courses && depth(rules).is_some_and(|d| d > beaten)
+            }) {
+                return Some((*id, *k));
+            }
+        }
+        first.map(|(id, kind, _)| (*id, *kind))
+    }
+
+    /// The courses library a file belongs to and the folder that library starts at in the
+    /// source (the longest folder its rules name; empty when they name none).
+    pub fn resolve_course(&self, source: &str, path: &str) -> Option<(LibraryId, String)> {
+        let (lib, kind) = self.resolve_kind(source, path)?;
+        if kind != LibraryKind::Courses {
+            return None;
+        }
+        let rules = &self.libraries.iter().find(|(id, ..)| *id == lib)?.2;
+        let depth = rules
+            .iter()
+            .filter_map(|r| r.match_depth(source, path))
+            .max()
+            .unwrap_or(0);
+        let root: Vec<&str> = path
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .take(depth)
+            .collect();
+        Some((lib, root.join("/")))
+    }
+
+    /// Whether any library takes courses.
+    pub fn has_courses(&self) -> bool {
         self.libraries
             .iter()
-            .find(|(_, _, rules)| rules.iter().any(|r| r.matches(source, path)))
-            .map(|(id, kind, _)| (*id, *kind))
+            .any(|(_, k, _)| *k == LibraryKind::Courses)
+    }
+
+    /// The courses libraries with the sources and folders their rules name.
+    pub fn course_libraries(&self) -> Vec<(LibraryId, Vec<Rule>)> {
+        self.libraries
+            .iter()
+            .filter(|(_, k, _)| *k == LibraryKind::Courses)
+            .map(|(id, _, r)| (*id, r.clone()))
+            .collect()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -169,6 +242,41 @@ mod tests {
         assert_eq!(r.resolve("s", "movies/kids/a.mkv"), Some(LibraryId(2)));
         assert_eq!(r.resolve("s", "moviesx/a.mkv"), Some(LibraryId(2)));
         assert_eq!(r.resolve("s", "movies2/a.mkv"), None);
+    }
+
+    fn courses(id: i64, rules: Value) -> Library {
+        Library {
+            kind: LibraryKind::Courses,
+            ..lib(id, rules)
+        }
+    }
+
+    #[test]
+    fn a_courses_library_with_a_folder_beats_a_looser_earlier_library() {
+        let r = LibraryRules::from_libraries(&[
+            lib(1, json!({"sources": ["debrid"]})),
+            lib(2, json!({"sources": ["debrid"], "path_prefixes": ["misc"]})),
+            courses(
+                3,
+                json!({"rules": [{"sources": ["debrid"], "path_prefixes": ["misc/edu"]}]}),
+            ),
+            lib(4, json!({"all": true})),
+        ]);
+        assert_eq!(r.resolve("debrid", "misc/edu/C/a.mp4"), Some(LibraryId(3)));
+        assert_eq!(r.resolve("debrid", "misc/other/a.mkv"), Some(LibraryId(1)));
+        assert_eq!(r.resolve("debrid", "movies/a.mkv"), Some(LibraryId(1)));
+        assert_eq!(r.resolve("other", "movies/a.mkv"), Some(LibraryId(4)));
+        assert_eq!(
+            r.resolve_course("debrid", "Misc/Edu/C/a.mp4"),
+            Some((LibraryId(3), "Misc/Edu".to_owned()))
+        );
+        assert_eq!(r.resolve_course("debrid", "misc/other/a.mkv"), None);
+        // a courses library that takes a whole source does not take it from an earlier one
+        let r = LibraryRules::from_libraries(&[
+            lib(1, json!({"sources": ["a"]})),
+            courses(2, json!({"sources": ["a"]})),
+        ]);
+        assert_eq!(r.resolve("a", "x/y.mkv"), Some(LibraryId(1)));
     }
 
     #[test]

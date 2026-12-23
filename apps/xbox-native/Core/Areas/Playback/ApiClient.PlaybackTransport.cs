@@ -46,6 +46,8 @@ namespace Tachyon.Core
                 }
             }
             catch (Exception) { /* not JSON: use the reason */ }
+            // a blank message is the server's way of saying "no words of my own": use the shared sentence for the code, not the HTTP reason ("Gone")
+            if (string.IsNullOrWhiteSpace(message)) message = Tachyon.Core.Playback.PlaybackErrors.Message(code, null);
             if (string.IsNullOrWhiteSpace(message)) message = string.IsNullOrWhiteSpace(reason) ? "The server could not do that." : reason;
             return new PlaybackApiException(status, code, message);
         }

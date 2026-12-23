@@ -90,6 +90,7 @@ namespace Tachyon.XboxNative.Player.Engine
         // the screen sees is made up from them, and the engine reports their progress and gives their stream back itself.
         readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
         string _externalKind;                // PlayerSources.KindYouTube / KindAudiobook, else null
+        string _probeUrl;                    // the stream's playlist: asked once after a failure, to tell "stopped by an admin" from a broken stream
         string _ytSessionId;                 // the server's stream for a YouTube video: stopped when it is closed
         YouTubeVideo _yt;
         bool _ytLive;
@@ -123,6 +124,8 @@ namespace Tachyon.XboxNative.Player.Engine
 
         /// <summary>A plain-language reason when State is Failed.</summary>
         public string FailureMessage { get; private set; }
+        /// <summary>The server's error code when State is Failed for a reason it named (stream_stopped, channel_unavailable, title_missing), else null.</summary>
+        public string FailureCode { get; private set; }
 
         public long PositionMs
         {
@@ -209,6 +212,7 @@ namespace Tachyon.XboxNative.Player.Engine
             _titleId = titleId;
             SetState(PlayerState.Opening);
             FailureMessage = null;
+            FailureCode = null;
             try
             {
                 if (_profile == null) { RunMarker.Step("asking the device what it plays"); _profile = await DeviceProfileProvider.GetAsync(); }
@@ -222,7 +226,7 @@ namespace Tachyon.XboxNative.Player.Engine
                 _audioIndex = options.AudioIndex;
                 await StartSessionAsync(session, options, gen);
             }
-            catch (PlaybackApiException e) { if (gen == _openGeneration) Fail(e.Message); }
+            catch (PlaybackApiException e) { if (gen == _openGeneration) Fail(PlaybackErrors.Message(e), e.Code); }
             catch (OperationCanceledException) { if (gen == _openGeneration) Fail("The server took too long to start this. Try again."); }
             catch (Exception e) { if (gen == _openGeneration) Fail("Could not start playback: " + e.Message); }
         }
@@ -230,6 +234,7 @@ namespace Tachyon.XboxNative.Player.Engine
         async Task StartSessionAsync(PlaySession session, OpenOptions options, int gen)
         {
             var plan = PlaybackPlanner.Plan(session, _api.BaseUrl, _api.PlaybackToken);
+            _probeUrl = plan.Ok && plan.IsHls ? plan.Url : null;
             if (!plan.Ok) { _session = session; Fail(plan.Unsupported); Quietly(_api.PlaybackStopAsync(session.Id, 0)); return; }
 
             // If the console ends the app now there is no error to catch: leave a note for the next start (RunMarker).
@@ -249,6 +254,9 @@ namespace Tachyon.XboxNative.Player.Engine
                 if (r.Status != AdaptiveMediaSourceCreationStatus.Success)
                 {
                     _session = session;
+                    var stopped = await StoppedByServerAsync(session);
+                    if (gen != _openGeneration) return;
+                    if (stopped != null) { Fail(PlaybackErrors.Message(stopped), stopped.Code); return; }
                     Fail("The stream could not be opened (" + r.Status + ").");
                     Quietly(_api.PlaybackStopAsync(session.Id, 0));
                     return;
@@ -302,7 +310,15 @@ namespace Tachyon.XboxNative.Player.Engine
                 var why = a.Error + " 0x" + (a.ExtendedErrorCode == null ? 0 : a.ExtendedErrorCode.HResult).ToString("X8");
                 var said = a.ErrorMessage;
                 RunMarker.Step("the media failed: " + why + " " + said);
-                OnUi(() => { if (ReferenceEquals(mp, _mp)) Fail("This video could not be played on this device." + (string.IsNullOrEmpty(said) ? " (" + why + ")" : " (" + said + ")")); });
+                var sess = _session;
+                OnUi(async () =>
+                {
+                    if (!ReferenceEquals(mp, _mp)) return;
+                    var stopped = await StoppedByServerAsync(sess);
+                    if (!ReferenceEquals(mp, _mp)) return;
+                    if (stopped != null) Fail(PlaybackErrors.Message(stopped), stopped.Code);
+                    else Fail("This video could not be played on this device." + (string.IsNullOrEmpty(said) ? " (" + why + ")" : " (" + said + ")"));
+                });
             };
             mp.PlaybackSession.PlaybackStateChanged += (s, a) => OnUi(() => { if (ReferenceEquals(mp, _mp)) OnPlaybackState(mp.PlaybackSession.PlaybackState); });
             _mp = mp;
@@ -341,6 +357,7 @@ namespace Tachyon.XboxNative.Player.Engine
             _burnedSubtitleIndex = null;
             SetState(PlayerState.Opening);
             FailureMessage = null;
+            FailureCode = null;
             try
             {
                 var p = await _api.YouTubePlayAsync(videoId, false, startS);
@@ -351,14 +368,22 @@ namespace Tachyon.XboxNative.Player.Engine
                 _externalKind = PlayerSources.KindYouTube;
                 // the session id in the address is its credential; Urls.Media adds the token only for the person's own server
                 var uri = new Uri(Urls.Media(_api.BaseUrl, p.HlsUrl, _api.PlaybackToken) ?? p.HlsUrl);
+                _probeUrl = uri.ToString();
                 var made = await AdaptiveMediaSource.CreateFromUriAsync(uri);
                 if (gen != _openGeneration) return;   // the newer open (or the stop) gives this session back
-                if (made.Status != AdaptiveMediaSourceCreationStatus.Success) { Fail("The video could not be opened (" + made.Status + ")."); return; }
+                if (made.Status != AdaptiveMediaSourceCreationStatus.Success)
+                {
+                    var stopped = await StoppedByServerAsync(null);
+                    if (gen != _openGeneration) return;
+                    if (stopped != null) Fail(PlaybackErrors.Message(stopped), stopped.Code); else Fail("The video could not be opened (" + made.Status + ").");
+                    return;
+                }
                 var session = new PlaySession { Id = "", Title = PlayerSources.YouTubeItem(p), Method = "hls", DurationMs = p.DurationMs, Ready = true };
                 await BeginAsync(session, MediaSource.CreateFromAdaptiveMediaSource(made.MediaSource), new OpenOptions { StartMs = 0, AutoSubtitles = false }, gen);
             }
             catch (OperationCanceledException) { if (gen == _openGeneration) Fail("The server took too long to start this. Try again."); }
-            catch (Exception e) { if (gen == _openGeneration) Fail(e is ApiException || e is PlaybackApiException ? e.Message : Friendly.Message(e)); }
+            catch (PlaybackApiException e) { if (gen == _openGeneration) Fail(PlaybackErrors.Message(e), e.Code); }
+            catch (Exception e) { if (gen == _openGeneration) Fail(e is ApiException ? e.Message : Friendly.Message(e)); }
         }
 
         /// <summary>
@@ -376,6 +401,7 @@ namespace Tachyon.XboxNative.Player.Engine
             _burnedSubtitleIndex = null;
             SetState(PlayerState.Opening);
             FailureMessage = null;
+            FailureCode = null;
             try
             {
                 var parts = BookLogic.Parts(book);
@@ -438,6 +464,7 @@ namespace Tachyon.XboxNative.Player.Engine
             _titleId = item.TitleId;
             SetState(PlayerState.Opening);
             FailureMessage = null;
+            FailureCode = null;
             try
             {
                 var path = store.FileOf(item);
@@ -554,13 +581,15 @@ namespace Tachyon.XboxNative.Player.Engine
             Ended?.Invoke();
         }
 
-        void Fail(string message)
+        void Fail(string message, string code = null)
         {
             FailureMessage = message;
+            FailureCode = code;
             RunMarker.Step("failed: " + message);
             _tick.Stop();
             var s = _session;
-            if (Remote(s)) Quietly(_api.PlaybackStopAsync(s.Id, PositionMs));
+            // a session the server ended on purpose has nothing left to stop or save
+            if (Remote(s) && !PlaybackErrors.IsStopped(code)) Quietly(_api.PlaybackStopAsync(s.Id, PositionMs));
             TearDownPlayer();
             _session = null;
             _nextUp.Clear();
@@ -650,7 +679,7 @@ namespace Tachyon.XboxNative.Player.Engine
                 var first = q.Items[Math.Max(0, Math.Min(q.Index, q.Items.Count - 1))];
                 await OpenAsync(first.Id, options);
             }
-            catch (PlaybackApiException e) { Fail(e.Message); }
+            catch (PlaybackApiException e) { Fail(PlaybackErrors.Message(e), e.Code); }
             catch (Exception e) { Fail("Could not start the list: " + e.Message); }
         }
 
@@ -903,7 +932,7 @@ namespace Tachyon.XboxNative.Player.Engine
                 if (atEnd) { var e = YouTubePlayback.EndedPosition(durS); if (!e.HasValue) return; pos = e.Value; }
                 else pos = PositionMs / 1000.0;
                 if (pos <= 0) return;
-                Quietly(_api.YouTubeProgressAsync(_titleId, pos, durS));
+                WatchForStop(_api.YouTubeProgressAsync(_titleId, pos, durS));
             }
             else if (_book != null)
             {
@@ -919,7 +948,56 @@ namespace Tachyon.XboxNative.Player.Engine
             if (_externalKind != null) { if (!_externalEnded) ReportExternal(false); return; }
             var s = _session;
             if (!Remote(s) || _mp == null) return;
-            Quietly(_api.PlaybackProgressAsync(s.Id, PositionMs, paused));
+            ReportProgress(s, PositionMs, paused);
+        }
+
+        /// <summary>
+        /// Sends the place. The server answers `stream_stopped` (with the admin's message) once an admin has ended the session:
+        /// the player stops and says so. Any other failure is nobody's business, the next report tries again.
+        /// </summary>
+        async void ReportProgress(PlaySession s, long positionMs, bool paused)
+        {
+            try { await _api.PlaybackProgressAsync(s.Id, positionMs, paused); }
+            catch (PlaybackApiException e) when (PlaybackErrors.IsStopped(e.Code)) { OnUi(() => { if (ReferenceEquals(s, _session)) Fail(PlaybackErrors.Message(e), e.Code); }); }
+            catch (Exception) { }
+        }
+
+        /// <summary>
+        /// For a stream that has stalled: asks the server whether an admin ended it. If so the player fails with the admin's message
+        /// (and returns true), so the page does not quietly open the title again.
+        /// </summary>
+        public async Task<bool> FailIfStoppedAsync()
+        {
+            var s = _session;
+            var stopped = await StoppedByServerAsync(s);
+            if (stopped == null || !ReferenceEquals(s, _session)) return false;
+            Fail(PlaybackErrors.Message(stopped), stopped.Code);
+            return true;
+        }
+
+        /// <summary>A YouTube report that comes back `stream_stopped` ends the player with the admin's message; other failures are ignored.</summary>
+        async void WatchForStop(Task report)
+        {
+            var mp = _mp;
+            try { await report; }
+            catch (ApiException e) when (PlaybackErrors.IsStopped(e.Code)) { OnUi(() => { if (ReferenceEquals(mp, _mp)) Fail(PlaybackErrors.Message(e.Code, e.Message), e.Code); }); }
+            catch (Exception) { }
+        }
+
+        /// <summary>After the media failed: was the stream ended by an admin? Then say that, not "could not be played".</summary>
+        async Task<PlaybackApiException> StoppedByServerAsync(PlaySession s)
+        {
+            if (_offlinePath != null) return null;
+            var url = _probeUrl;
+            try
+            {
+                // a stopped stream answers 410 to its playlist (live TV, YouTube, transcodes); a direct play to its next progress report
+                if (url != null) await _api.PlaybackGetTextAsync(url);
+                else if (Remote(s) && _externalKind == null) await _api.PlaybackProgressAsync(s.Id, PositionMs, false);
+            }
+            catch (PlaybackApiException e) when (PlaybackErrors.IsStopped(e.Code)) { return e; }
+            catch (Exception) { }
+            return null;
         }
 
         // ---------- closing ----------
@@ -959,6 +1037,7 @@ namespace Tachyon.XboxNative.Player.Engine
         void ForgetExternal()
         {
             _externalKind = null;
+            _probeUrl = null;
             _ytSessionId = null;
             _yt = null;
             _ytLive = false;

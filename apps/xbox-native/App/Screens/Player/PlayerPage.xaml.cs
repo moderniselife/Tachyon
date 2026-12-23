@@ -65,6 +65,9 @@ namespace Tachyon.XboxNative.Player
         readonly Grid surface = new Grid { Background = new SolidColorBrush(Windows.UI.Colors.Transparent) };
         readonly SubtitleOverlay subtitles = new SubtitleOverlay();
         readonly Spinner spinner = new Spinner { Visibility = Visibility.Collapsed };
+        // "The source is slow, still trying…" under the spinner after 10 s of opening or buffering
+        readonly TextBlock slowNotice = Kit.Text(PlaybackErrors.SlowSourceText, 26, "Ink2Brush");
+        long waitingSinceMs = -1;
         readonly PlayerChrome chrome = new PlayerChrome();
         readonly Button skipButton = Kit.Primary("Skip intro");
         readonly NextUpCard nextCard = new NextUpCard();
@@ -119,6 +122,12 @@ namespace Tachyon.XboxNative.Player
             Root.Children.Add(surface);
             Root.Children.Add(subtitles);
             Root.Children.Add(spinner);
+            slowNotice.HorizontalAlignment = HorizontalAlignment.Center;
+            slowNotice.VerticalAlignment = VerticalAlignment.Center;
+            slowNotice.Margin = new Thickness(0, 150, 0, 0);
+            slowNotice.IsHitTestVisible = false;
+            slowNotice.Visibility = Visibility.Collapsed;
+            Root.Children.Add(slowNotice);
             Root.Children.Add(chrome);
             skipButton.HorizontalAlignment = HorizontalAlignment.Right;
             skipButton.VerticalAlignment = VerticalAlignment.Bottom;
@@ -202,6 +211,7 @@ namespace Tachyon.XboxNative.Player
             controls.Poke(clock.ElapsedMilliseconds);
             ApplyControls();
             spinner.Visibility = Visibility.Visible;
+            waitingSinceMs = clock.ElapsedMilliseconds;
             tick.Start();
             var _ = StartAsync();
         }
@@ -263,7 +273,7 @@ namespace Tachyon.XboxNative.Player
             }
             catch (Exception e)
             {
-                if (!gone) status.Show(Say(e));
+                if (!gone) status.Show(Say(e), (e as PlaybackApiException)?.Code);
             }
             try
             {
@@ -377,7 +387,10 @@ namespace Tachyon.XboxNative.Player
         {
             if (gone) return;
             chrome.SetPlaying(st == PlayerState.Playing);
-            spinner.Visibility = st == PlayerState.Opening || st == PlayerState.Buffering ? Visibility.Visible : Visibility.Collapsed;
+            var waiting = st == PlayerState.Opening || st == PlayerState.Buffering;
+            spinner.Visibility = waiting ? Visibility.Visible : Visibility.Collapsed;
+            if (!waiting) { waitingSinceMs = -1; slowNotice.Visibility = Visibility.Collapsed; }
+            else if (waitingSinceMs < 0) waitingSinceMs = clock.ElapsedMilliseconds;
             if (st == PlayerState.Failed) { var _ = HandleFailureAsync(); }
             ApplyControls();
         }
@@ -467,6 +480,8 @@ namespace Tachyon.XboxNative.Player
         {
             if (gone || engine == null) return;
             var now = clock.ElapsedMilliseconds;
+            var slow = waitingSinceMs >= 0 && spinner.Visibility == Visibility.Visible && PlaybackErrors.ShowSlowNotice(now - waitingSinceMs);
+            slowNotice.Visibility = slow ? Visibility.Visible : Visibility.Collapsed;
             if (controls.Tick(now, engine.State == PlayerState.Playing, PlayerSheet.IsOpen)) ApplyControls();
 
             if (ended && HasNextPage && !nextDismissed && countdown >= 0)
@@ -508,6 +523,7 @@ namespace Tachyon.XboxNative.Player
             {
                 var at = lastPos;
                 if (!await api.PlayerServerUpAsync(life.Token)) { if (!gone) BeginRestart(at); return; }
+                if (engine != null && await engine.FailIfStoppedAsync()) return;   // an admin ended it: say so, don't open it again
                 await Task.Delay(15_000, life.Token);
                 if (!gone && engine != null && engine.State == PlayerState.Buffering && stallReopens < 2)
                 {
@@ -528,7 +544,7 @@ namespace Tachyon.XboxNative.Player
             else try { up = await api.PlayerServerUpAsync(life.Token); } catch (Exception) { up = true; }
             if (gone) return;
             if (!up) { BeginRestart(at > 0 ? at : (args.StartMs ?? 0)); return; }
-            status.Show(engine != null && !string.IsNullOrEmpty(engine.FailureMessage) ? engine.FailureMessage : "Something went wrong while playing this.");
+            status.Show(engine != null && !string.IsNullOrEmpty(engine.FailureMessage) ? engine.FailureMessage : "Something went wrong while playing this.", engine?.FailureCode);
             ApplyControls();
         }
 

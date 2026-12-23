@@ -10,7 +10,15 @@
 //! - the request is made as background work, so it only gets half of the source's request budget,
 //! - it does not start (and pauses a file in flight) while anyone is watching from that source,
 //! - it does not start while the provider has recently said "too many requests" (`recently_busy`),
-//! - an optional bandwidth cap (MB/s, shared by all copies).
+//! - an optional bandwidth cap (MB/s, shared by all copies),
+//! - the adaptive pacer ([`crate::pacing`], an I/O lane): a start waits while the provider
+//!   recently pushed back, the source's request budget is nearly spent, background reads are
+//!   slow or over their share of the bandwidth, or after errors from the source (1, 4, 16, 60
+//!   minutes). Copies asked for by hand go first, then the cache's by score.
+//!
+//! The same worker runs the automatic cache: every few minutes it asks
+//! [`tachyon_api::copy_cache::fill_pass`] what to queue (see that module), and it never starts a
+//! cached copy that would take the disk below the free space an admin said to keep.
 //!
 //! A file is written to `<dest>.part`, checked against the size the source reported, renamed, and
 //! then recorded in the catalog as a version of the same title, which hides the remote copy
@@ -24,10 +32,13 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use tachyon_api::copy::{self as jobs, CopyJob};
+use tachyon_api::copy_cache::{self, Disk};
 use tachyon_catalog::Catalog;
 use tachyon_source::{Source, SourceError};
 use tokio::io::AsyncWriteExt;
 
+use crate::admin_hooks::Tasks;
+use crate::pacing::{Ceiling, Decision, Lane, Outcome, Pacing};
 use crate::App;
 
 /// Shares one bandwidth cap between every copy in flight.
@@ -71,6 +82,8 @@ pub trait Control: Send + Sync {
     async fn tick(&self, done: u64, total: Option<u64>) -> bool;
     /// Someone is watching from the source: the copy should stand aside.
     fn watching(&self) -> bool;
+    /// Bytes just read, and how long the read took (for the pacer's bandwidth meter).
+    fn read(&self, _bytes: u64, _took: Duration) {}
 }
 
 #[derive(Debug)]
@@ -182,9 +195,13 @@ pub async fn transfer(
         let mut ticked = Instant::now();
         let mut broke: Option<String> = None;
         while done < total.unwrap_or(u64::MAX) {
+            let read_at = Instant::now();
             let Some(chunk) = stream.next().await else {
                 break;
             };
+            if let Ok(c) = &chunk {
+                ctl.read(c.len() as u64, read_at.elapsed());
+            }
             let chunk = match chunk {
                 Ok(c) => c,
                 Err(e) => {
@@ -290,6 +307,8 @@ pub struct Copier {
     throttle: Throttle,
     /// Files in flight per source.
     running: Mutex<HashMap<String, usize>>,
+    /// The adaptive pacer's lane for copies.
+    lane: Mutex<Lane>,
 }
 
 struct JobControl {
@@ -312,6 +331,15 @@ impl Control for JobControl {
 
     fn watching(&self) -> bool {
         watching_from(&self.app, &self.source)
+            || self
+                .app
+                .sources
+                .get(&self.source)
+                .is_some_and(|s| s.recently_busy())
+    }
+
+    fn read(&self, bytes: u64, took: Duration) {
+        self.app.bg_meter.record(bytes, took);
     }
 }
 
@@ -322,13 +350,29 @@ fn watching_from(app: &App, source: &str) -> bool {
     })
 }
 
-pub fn spawn(app: Arc<App>, catalog: Catalog) {
+pub fn spawn(app: Arc<App>, catalog: Catalog, tasks: Arc<Tasks>) {
+    let pacing = {
+        let (a, b) = (app.clone(), app.clone());
+        Pacing::new(
+            app.bg_meter.clone(),
+            Arc::new(move || crate::analysis::active_files(&a)),
+            Arc::new(move |name| {
+                b.sources
+                    .get(name)
+                    .map(|s| crate::analysis::source_state(s))
+            }),
+            tasks,
+        )
+    };
     let me = Arc::new(Copier {
         app,
         catalog,
         throttle: Throttle::default(),
         running: Default::default(),
+        // viewers are handled per source by the worker itself, so the pacer's global count is off
+        lane: Mutex::new(pacing.lane("copy", Ceiling::Auto, usize::MAX / 2).io_only()),
     });
+    tokio::spawn(me.clone().cache_loop());
     // A copy that was running when the server stopped is queued again; its .part file is resumed.
     tokio::spawn(async move {
         let _ = sqlx::query("UPDATE copy_jobs SET status = 'queued', note = 'resuming after a restart' WHERE status = 'running'").execute(me.catalog.pool()).await;
@@ -347,6 +391,49 @@ pub fn spawn(app: Arc<App>, catalog: Catalog) {
 }
 
 impl Copier {
+    /// The automatic cache: every few minutes, queue what is worth copying (and drop what is not).
+    async fn cache_loop(self: Arc<Self>) {
+        // let the server settle after a start
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        loop {
+            let settings = jobs::load_settings(self.catalog.pool()).await;
+            let app = self.app.clone();
+            let weight = move |name: &str| {
+                app.sources.get(name).map_or(1.0, |s| {
+                    let st = crate::analysis::source_state(s);
+                    copy_cache::source_weight(st.rpm.is_some(), st.unhealthy)
+                })
+            };
+            match copy_cache::fill_pass(
+                self.catalog.pool(),
+                &settings,
+                &copy_cache::FsDisk,
+                &weight,
+                chrono::Utc::now(),
+            )
+            .await
+            {
+                Ok(st) => {
+                    tracing::debug!(state = %st.state, queued = st.queued, "auto cache: {}", st.message)
+                }
+                Err(e) => tracing::warn!("auto cache: {}", e.message),
+            }
+            tokio::time::sleep(Duration::from_secs(180)).await;
+        }
+    }
+
+    /// Whether a cached copy of `bytes` still fits on the destination disk without going below
+    /// the free space to keep (the disk may have filled since it was queued).
+    fn cached_copy_fits(&self, settings: &jobs::CopySettings, dest: &Source, bytes: u64) -> bool {
+        let Ok(root) = dest.local_path("") else {
+            return false;
+        };
+        match copy_cache::FsDisk.usage(&root) {
+            Some(u) => u.free.saturating_sub(bytes) >= settings.auto_cache.reserve_bytes(u.total),
+            None => false,
+        }
+    }
+
     async fn dispatch(self: &Arc<Self>) -> anyhow::Result<()> {
         let pool = self.catalog.pool();
         let settings = jobs::load_settings(pool).await;
@@ -402,9 +489,35 @@ impl Copier {
             if src.health().backing_off_ms > 0 {
                 continue;
             }
+            if job.kind == "cached" {
+                let dest = self.app.sources.get(&job.dest_source).cloned();
+                let left = (job.bytes_total - job.bytes_done).max(0) as u64;
+                if !dest.is_some_and(|d| self.cached_copy_fits(&settings, &d, left)) {
+                    waiting
+                        .entry("waiting: the disk is low, so the cache stops".into())
+                        .or_default()
+                        .push(job.id);
+                    continue;
+                }
+            }
+            // The pacer: request budget, errors, slow reads, bandwidth share. Copies asked for
+            // by hand are not held to the gap between starts as long.
+            let decision = self
+                .lane
+                .lock()
+                .unwrap()
+                .check(Some(&job.src_source), job.kind == "kept");
+            if let Decision::Wait { limit, .. } = decision {
+                waiting
+                    .entry(limit.message(Some(&job.src_source)))
+                    .or_default()
+                    .push(job.id);
+                continue;
+            }
             if !jobs::start_job(pool, job.id).await? {
                 continue;
             }
+            self.lane.lock().unwrap().started();
             *self
                 .running
                 .lock()
@@ -413,7 +526,10 @@ impl Copier {
                 .or_default() += 1;
             let me = self.clone();
             tokio::spawn(async move {
-                me.run(job.clone()).await;
+                let outcome = me.run(job.clone()).await;
+                if let Some(o) = outcome {
+                    me.lane.lock().unwrap().done(Some(&job.src_source), o);
+                }
                 let mut r = me.running.lock().unwrap();
                 if let Some(n) = r.get_mut(&job.src_source) {
                     *n = n.saturating_sub(1);
@@ -426,20 +542,21 @@ impl Copier {
         Ok(())
     }
 
-    async fn run(&self, job: CopyJob) {
+    /// Copies one file. How it went, for the pacer (`None`: paused, cancelled or deferred).
+    async fn run(&self, job: CopyJob) -> Option<Outcome> {
         let pool = self.catalog.pool();
         let (Some(src), Some(dest)) = (
             self.app.sources.get(&job.src_source).cloned(),
             self.app.sources.get(&job.dest_source).cloned(),
         ) else {
             let _ = jobs::requeue(pool, job.id, "a source is not running").await;
-            return;
+            return None;
         };
         let target = match dest.local_path(&job.dest_path) {
             Ok(p) => p,
             Err(e) => {
                 let _ = jobs::fail_job(pool, job.id, &e.to_string()).await;
-                return;
+                return Some(Outcome::FileError);
             }
         };
         tracing::info!(job = job.id, source = %job.src_source, path = %job.src_path, to = %target.display(), "copying to local storage");
@@ -470,6 +587,7 @@ impl Copier {
                     );
                     // Anything already caching this title's index (the remote copy's) stays valid for
                     // that copy; the local one is indexed on first play.
+                    Some(Outcome::Ok)
                 }
                 Err(e) => {
                     let _ = jobs::fail_job(
@@ -478,6 +596,8 @@ impl Copier {
                         &format!("copied, but recording it failed: {}", e.message),
                     )
                     .await;
+                    // the bytes arrived: the source did its part
+                    Some(Outcome::Ok)
                 }
             },
             Err(CopyError::Stopped) => {
@@ -487,6 +607,7 @@ impl Copier {
                         let _ = tokio::fs::remove_file(part_path(&target)).await;
                     }
                 }
+                None
             }
             Err(CopyError::Deferred) => {
                 let _ = jobs::requeue(
@@ -495,10 +616,17 @@ impl Copier {
                     &format!("waiting for playback from {} to finish", job.src_source),
                 )
                 .await;
+                None
             }
             Err(CopyError::Failed(msg)) => {
                 tracing::warn!(job = job.id, "copy failed: {msg}");
                 let _ = jobs::fail_job(pool, job.id, &msg).await;
+                Some(
+                    self.lane
+                        .lock()
+                        .unwrap()
+                        .classify(Some(&job.src_source), &msg),
+                )
             }
         }
     }

@@ -16,6 +16,9 @@
 //!   by the server) or `cached` (picked automatically, cleaned up when its reason is gone), with the
 //!   reason in plain words; `PUT /copy/files/:id/keep` `{"kept": bool}` keeps or un-keeps one.
 //!   Table `local_copies`, migration 1670.
+//! - `PUT /copy/settings` also takes `autoCache` (`enabled`, `limitGb`, `keepFreeGb`,
+//!   `keepFreePercent`, `staleDays`); `GET /copy` returns `autoCache`, the cache's status
+//!   (see [`crate::copy_cache`]).
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -65,6 +68,54 @@ pub struct CopySettings {
     pub source_concurrency: BTreeMap<String, u32>,
     /// Most MB/s read in total across all copies; `None` = unlimited.
     pub bandwidth_mbps: Option<f64>,
+    /// The automatic local cache (off unless an admin turns it on).
+    pub auto_cache: AutoCache,
+}
+
+/// Settings of the automatic local cache. The destination is the one above (an admin picks it;
+/// nothing here names a folder).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AutoCache {
+    /// Off by default: other servers keep working as before.
+    pub enabled: bool,
+    /// Most GB the cached copies may use together (kept copies do not count); `None` = no limit
+    /// besides the free space below.
+    pub limit_gb: Option<f64>,
+    /// Always leave at least this many GB free on the disk...
+    pub keep_free_gb: f64,
+    /// ...or this share of the disk, whichever is bigger.
+    pub keep_free_percent: f64,
+    /// A show nobody touched for this many days is no longer next up, so its copies are cleaned up.
+    pub stale_days: u32,
+}
+
+impl Default for AutoCache {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            limit_gb: None,
+            keep_free_gb: 500.0,
+            keep_free_percent: 5.0,
+            stale_days: 30,
+        }
+    }
+}
+
+const GB: f64 = 1_000_000_000.0;
+
+impl AutoCache {
+    /// Bytes the cache may use, `None` for no limit.
+    pub fn limit_bytes(&self) -> Option<u64> {
+        self.limit_gb.filter(|g| *g > 0.0).map(|g| (g * GB) as u64)
+    }
+
+    /// Bytes to leave free on a disk of `total` bytes: the bigger of the two settings.
+    pub fn reserve_bytes(&self, total: u64) -> u64 {
+        let fixed = (self.keep_free_gb.max(0.0) * GB) as u64;
+        let share = (total as f64 * self.keep_free_percent.clamp(0.0, 100.0) / 100.0) as u64;
+        fixed.max(share)
+    }
 }
 
 impl Default for CopySettings {
@@ -77,6 +128,7 @@ impl Default for CopySettings {
             concurrency: 1,
             source_concurrency: BTreeMap::new(),
             bandwidth_mbps: None,
+            auto_cache: AutoCache::default(),
         }
     }
 }
@@ -311,10 +363,10 @@ impl From<CopyJob> for CopyJobDto {
     }
 }
 
-/// Jobs the worker may start, oldest first.
+/// Jobs the worker may start: copies asked for by hand first (oldest first), then the cache's, best score first (next up before recommendations).
 pub async fn queued_jobs(pool: &PgPool) -> sqlx::Result<Vec<CopyJob>> {
     sqlx::query_as(&format!(
-        "SELECT {JOB_COLS} FROM copy_jobs WHERE status = 'queued' ORDER BY id"
+        "SELECT {JOB_COLS} FROM copy_jobs WHERE status = 'queued' ORDER BY (kind = 'cached'), score DESC, id"
     ))
     .fetch_all(pool)
     .await
@@ -718,8 +770,10 @@ async fn overview(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Va
     )
     .fetch_all(pool)
     .await?;
+    let auto_cache = crate::copy_cache::state_json(pool).await;
     Ok(Json(json!({
         "settings": settings,
+        "autoCache": auto_cache,
         "localCopies": held.into_iter().map(|(k, n, b)| (k, json!({ "files": n, "bytes": b }))).collect::<serde_json::Map<_, _>>(),
         "destinationRunning": live,
         "localSources": locals.into_iter().map(|(n, r)| json!({ "name": n, "root": r })).collect::<Vec<_>>(),
@@ -744,6 +798,20 @@ struct SettingsIn {
     /// MB/s; `0` or null removes the cap.
     #[serde(default, deserialize_with = "some_null")]
     bandwidth_mbps: Option<Option<f64>>,
+    auto_cache: Option<AutoCacheIn>,
+}
+
+/// What may change of the automatic cache's settings (absent = unchanged).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AutoCacheIn {
+    enabled: Option<bool>,
+    /// GB; `0` or null removes the limit.
+    #[serde(default, deserialize_with = "some_null")]
+    limit_gb: Option<Option<f64>>,
+    keep_free_gb: Option<f64>,
+    keep_free_percent: Option<f64>,
+    stale_days: Option<u32>,
 }
 
 fn some_null<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<f64>>, D::Error> {
@@ -822,6 +890,47 @@ async fn put_settings(
             ));
         }
         s.bandwidth_mbps = m.filter(|v| *v > 0.0);
+    }
+    if let Some(a) = b.auto_cache {
+        let c = &mut s.auto_cache;
+        if let Some(v) = a.limit_gb {
+            if v.is_some_and(|v| !v.is_finite() || v < 0.0) {
+                return Err(ApiError::bad_request(
+                    "limitGb: a number of GB, or empty for no limit",
+                ));
+            }
+            c.limit_gb = v.filter(|v| *v > 0.0);
+        }
+        if let Some(v) = a.keep_free_gb {
+            if !v.is_finite() || v < 0.0 {
+                return Err(ApiError::bad_request(
+                    "keepFreeGb: a number of GB, 0 or more",
+                ));
+            }
+            c.keep_free_gb = v;
+        }
+        if let Some(v) = a.keep_free_percent {
+            if !v.is_finite() || !(0.0..=50.0).contains(&v) {
+                return Err(ApiError::bad_request(
+                    "keepFreePercent: between 0 and 50 percent of the disk",
+                ));
+            }
+            c.keep_free_percent = v;
+        }
+        if let Some(v) = a.stale_days {
+            if !(1..=3650).contains(&v) {
+                return Err(ApiError::bad_request("staleDays: between 1 and 3650 days"));
+            }
+            c.stale_days = v;
+        }
+        if let Some(on) = a.enabled {
+            if on && s.destination.is_none() {
+                return Err(ApiError::bad_request(
+                    "choose where copies go first (Admin > Copies > Local media), then turn the automatic cache on",
+                ));
+            }
+            c.enabled = on;
+        }
     }
     aq::set_setting(
         pool,

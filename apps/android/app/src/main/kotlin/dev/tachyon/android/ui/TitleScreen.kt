@@ -359,7 +359,7 @@ fun EpisodeRow(
     // more compact (one line of story, no credits),
     // and it barely grows when focused, so a full-width row never spills off the screen.
     val pills: @Composable () -> Unit = {
-        Row(Modifier.padding(top = if (tv) 2.dp else 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.padding(top = if (tv) 0.dp else 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (onDownload != null) onDownload()
             SmallPill(if (ep.watched) "✓ Watched" else "Mark watched", ep.watched, onToggle)
             if (onLove != null) SmallPill(if (loved) "♥ Loved" else "♡ Love", loved, onLove)
@@ -382,15 +382,16 @@ fun EpisodeRow(
         }
     }
     if (tv) {
-        // On a TV the story is one focus target (Enter plays) and the actions under it are their own, so
-        // the D-pad reaches Download, Mark watched, Love and Rate; one focusable row around them would
-        // swallow every key.
-        Column(modifier.fillMaxWidth().glass(RoundedCornerShape(16.dp), GlassWeight.Thin).padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(Modifier.fillMaxWidth().tvClickable(12f, true, grow = 1.015f, onClick = onPlay).padding(2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        // On a TV the story is one focus target (Enter plays) and the actions are their own, so the D-pad
+        // reaches Download, Mark watched, Love and Rate; one focusable row around them would swallow
+        // every key. The actions sit beside the story, not under it: Up and Down then go from episode to
+        // episode, and Right and Left move between the story and its buttons.
+        Row(modifier.fillMaxWidth().glass(RoundedCornerShape(16.dp), GlassWeight.Thin).padding(6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.weight(1f).tvClickable(12f, true, grow = 1.015f, onClick = onPlay).padding(2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 still()
                 words(Modifier.weight(1f))
             }
-            Row(Modifier.padding(start = 122.dp)) { pills() }
+            Row(Modifier.focusGroup().padding(end = 4.dp)) { pills() }
         }
     } else {
         Row(

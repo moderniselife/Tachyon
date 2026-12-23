@@ -128,17 +128,20 @@ export function onHostEvent(fn: (e: HostEvent) => void): () => void {
 export const XBOX_PROFILE: ClientProfile = {
   containers: ['mp4', 'mkv'],
   videoCodecs: ['h264', 'hevc', 'vp9', 'av1'],
-  audioCodecs: ['aac', 'ac3', 'eac3', 'mp3', 'flac', 'opus'],
+  // no FLAC: a film with it froze the picture on a console when sent as it is; the server converts the sound only
+  audioCodecs: ['aac', 'ac3', 'eac3', 'mp3', 'opus'],
   maxHeight: 2160,
   hdr: true,
   subtitles: ['vtt'],
   hls: true,
+  hardwareH264Only: true,
 };
 
 /** The same app on a Windows PC: HEVC and AV1 there need Store extensions a PC may not have. */
 export const WINDOWS_PROFILE: ClientProfile = {
   ...XBOX_PROFILE,
   videoCodecs: ['h264', 'vp9'],
+  audioCodecs: [...XBOX_PROFILE.audioCodecs, 'flac'],
   maxHeight: 2160,
   hdr: false,
 };

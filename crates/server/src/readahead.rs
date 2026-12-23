@@ -40,10 +40,9 @@ fn is_unwatched() -> bool {
 const STALL: std::time::Duration = std::time::Duration::from_secs(12);
 
 /// How long a viewer reads at the very edge of what has arrived before a second connection helps.
-#[cfg(not(test))]
-const DRY: std::time::Duration = std::time::Duration::from_secs(10);
-#[cfg(test)]
-const DRY: std::time::Duration = std::time::Duration::from_millis(300);
+pub const DRY: std::time::Duration = std::time::Duration::from_secs(10);
+/// A viewer who asked for nothing this long was paused or had enough, not waiting.
+const RESTED: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// What each of two connections fetches at a time. Long, because a source that needs one may take
 /// five seconds to answer each request.
@@ -136,6 +135,8 @@ pub struct ReadaheadConfig {
     /// or more here, a viewer who runs dry on it gets a second one (see `OpenFile::boost`).
     pub parallel: usize,
     pub keep: usize,
+    /// See [`DRY`]; tests use less.
+    pub dry: std::time::Duration,
 }
 
 pub struct OpenFile {
@@ -161,7 +162,8 @@ pub struct OpenFile {
     /// parallel, so a player seeking to the end and back never costs another request.
     tail: RwLock<Option<(u64, Bytes)>>,
     /// Since when a viewer has been waiting for bytes as they arrive (None: there are some to spare).
-    dry_since: Mutex<Option<Instant>>,
+    /// With when they last asked.
+    dry_since: Mutex<Option<(Instant, Instant)>>,
     /// Two connections are reading ahead (see `boost`).
     boosted: AtomicBool,
 }
@@ -437,8 +439,12 @@ impl OpenFile {
             *dry = None;
             return;
         }
-        let since = *dry.get_or_insert(now);
-        if now.duration_since(since) < DRY
+        let since = match *dry {
+            Some((since, asked)) if now.duration_since(asked) < RESTED => since,
+            _ => now,
+        };
+        *dry = Some((since, now));
+        if now.duration_since(since) < self.cfg.dry
             || self.cfg.parallel < 2
             || self.source.kind() == tachyon_source::SourceKind::Local
             || self.source.recently_busy()
@@ -795,6 +801,7 @@ mod tests {
             window: 3,
             parallel: 2,
             keep: 8,
+            dry: DRY,
         });
         let f = OpenFile::new(
             local_source(&dir),
@@ -830,6 +837,7 @@ mod tests {
             window: 1,
             parallel: 1,
             keep: 4,
+            dry: DRY,
         });
         let f = OpenFile::new(local_source(&dir), "f.bin".into(), 50_000, None, cfg);
         let d = std::time::Duration::from_secs(120);
@@ -858,6 +866,7 @@ mod tests {
             window: 0,
             parallel: 1,
             keep: 4,
+            dry: DRY,
         });
         let f = OpenFile::new(
             local_source(&dir),
@@ -929,6 +938,7 @@ mod tests {
             window: 4,
             parallel: 1,
             keep: 12,
+            dry: DRY,
         });
         let f = OpenFile::new(src, "f.bin".into(), data.len() as u64, None, cfg);
         let mut got = Vec::new();
@@ -1039,6 +1049,7 @@ mod tests {
             window: 4,
             parallel,
             keep: 8,
+            dry: std::time::Duration::from_millis(300),
         });
         OpenFile::new(src, "f.bin".into(), size as u64, None, cfg)
     }
@@ -1092,5 +1103,21 @@ mod tests {
         let f = open(src, data.len(), 2);
         tachyon_source::background(read_through(&f, 0, 2_000_000)).await;
         assert_eq!(most.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_pause_is_not_running_dry() {
+        let data: Arc<Vec<u8>> = Arc::new(vec![5u8; 5_000_000]);
+        let (src, _) = slow_source(data.clone()).await;
+        let f = open(src, data.len(), 2);
+        let t = Instant::now();
+        let at = |ms: u64| t + std::time::Duration::from_millis(ms);
+        f.watch_supply(0, at(0));
+        // paused for a minute, then a read: that is not a minute of waiting
+        f.watch_supply(0, at(60_000));
+        assert!(!f.boosted.load(Ordering::Relaxed));
+        // waiting all along is
+        f.watch_supply(0, at(60_400));
+        assert!(f.boosted.load(Ordering::Relaxed));
     }
 }

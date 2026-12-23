@@ -75,6 +75,29 @@ data class MediaRequest(
     val status: String = "pending",
     val createdAt: String = "",
     val titleId: String? = null,
+    /** Where its download is; older servers send none. */
+    val progress: RequestProgress? = null,
+)
+
+/** Episodes of a series request that the library has. */
+@Serializable
+data class EpisodeCounts(val done: Int = 0, val total: Int = 0)
+
+/**
+ * How far a request's download is (the server's `progress`, on films and shows, music and books).
+ * Everything but [state] and [label] can be missing: no SchroDrive progress feed, or an older server.
+ */
+@Serializable
+data class RequestProgress(
+    /** waiting, searching, failed, sent, queued, downloading, copying, available. */
+    val state: String = "sent",
+    /** Ready to show: "Queued at Real-Debrid", "Downloading", "Copying to the drive". */
+    val label: String = "",
+    /** 0 to 100. */
+    val percent: Double? = null,
+    val speedBps: Double? = null,
+    val etaSecs: Double? = null,
+    val episodes: EpisodeCounts? = null,
 )
 
 @Serializable

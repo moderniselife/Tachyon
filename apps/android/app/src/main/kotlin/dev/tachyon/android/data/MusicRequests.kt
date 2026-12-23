@@ -87,6 +87,7 @@ data class MusicRequest(
     val parentId: String? = null,
     val status: String,
     val detail: String? = null,
+    val progress: RequestProgress? = null,
     val userName: String = "",
     val createdAt: String = "",
 )
@@ -145,6 +146,7 @@ data class BookRequest(
     val cover: String? = null,
     val status: String,
     val detail: String? = null,
+    val progress: RequestProgress? = null,
     val userName: String = "",
     val createdAt: String = "",
 )

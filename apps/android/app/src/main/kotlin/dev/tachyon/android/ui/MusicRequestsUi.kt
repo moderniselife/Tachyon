@@ -147,7 +147,8 @@ private fun RequestRow(vm: MusicRequestsVm, r: MusicRequest, manage: Boolean) {
             val what = if (r.kind == "artist") (if (r.watch) "Artist, and new albums" else "Artist, every studio album") else r.artist
             Text(listOfNotNull(what, r.year?.toString(), if (manage) r.userName else null).joinToString(" · "), color = TColors.Muted2, fontSize = 12.sp)
             Text(MusicLogic.statusLabel(r.status), color = LocalAccent.current, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            r.detail?.let { Text(it, color = TColors.Muted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            RequestProgressView(r.progress)
+            r.detail?.takeIf { (r.progress?.percent ?: 0.0) == 0.0 }?.let { Text(it, color = TColors.Muted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
         }
         if (manage && r.status == "pending") {
             TButton("Approve", { vm.act(r, "approve") }, primary = true)

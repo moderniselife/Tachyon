@@ -507,7 +507,8 @@ impl Indexer {
 
     async fn feed(&self) -> anyhow::Result<()> {
         // 1. Next up: for every show with activity in the last 60 days, the best file of the
-        //    next three unwatched episodes after the latest one watched.
+        //    episodes from the latest one watched on: the next four ready to start at once, and the
+        //    next twelve indexed, which intro detection needs before it can read them.
         let next: Vec<(i64, String, String)> = sqlx::query_as(
             "WITH active AS (
                  SELECT DISTINCT ON (w.profile_id, se.parent_id) w.profile_id, se.parent_id AS show,
@@ -525,8 +526,9 @@ impl Indexer {
              SELECT DISTINCT ON (f.title_id) f.id, s.name, f.path
              FROM upcoming u JOIN files f ON f.title_id = u.id AND f.state = 'available'
              JOIN sources s ON s.id = f.source_id
-             WHERE u.rn <= 4
-               AND NOT EXISTS (SELECT 1 FROM index_entries ie WHERE ie.file_id = f.id AND ie.kind = 'start_chunk')
+             WHERE u.rn <= 12
+               AND NOT EXISTS (SELECT 1 FROM index_entries ie WHERE ie.file_id = f.id
+                               AND ie.kind = CASE WHEN u.rn <= 4 THEN 'start_chunk' ELSE 'open_index' END)
              ORDER BY f.title_id, f.size DESC",
         )
         .fetch_all(self.catalog.pool())

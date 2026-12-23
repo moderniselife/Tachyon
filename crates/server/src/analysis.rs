@@ -264,11 +264,12 @@ impl Interrupts {
 /// How long the intro queue waits before looking again when it has nothing to do.
 const IDLE_LOOK: Duration = Duration::from_secs(60);
 
-/// Titles watched in the last 60 days: the next three unwatched episodes after the latest one.
-/// MATERIALIZED: worked out once per query. Used inside `EXISTS (...)` per row, Postgres otherwise
+/// Shows watched in the last 60 days: the next twelve episodes from the latest one on, and how far
+/// off each is (`rn`), so a night is enough to get an evening's watching ready, nearest first.
+/// MATERIALIZED: worked out once per query. Joined to every file, Postgres otherwise
 /// inlines it and works it out again for every row (a 70 s query on a large library).
 const UPCOMING: &str = "upcoming AS MATERIALIZED (
-    SELECT u.id FROM (
+    SELECT u.id, min(u.rn) AS rn FROM (
         SELECT e2.id, row_number() OVER (PARTITION BY a.profile_id, a.show ORDER BY se2.season_number, e2.episode_number) AS rn
         FROM (SELECT DISTINCT ON (w.profile_id, se.parent_id) w.profile_id, se.parent_id AS show, se.season_number AS s, e.episode_number AS n
               FROM watch_state w JOIN titles e ON e.id = w.title_id AND e.kind = 'episode' JOIN titles se ON se.id = e.parent_id
@@ -277,7 +278,7 @@ const UPCOMING: &str = "upcoming AS MATERIALIZED (
         JOIN titles se2 ON se2.parent_id = a.show AND se2.season_number > 0
         JOIN titles e2 ON e2.parent_id = se2.id
         WHERE (se2.season_number, e2.episode_number) >= (a.s, a.n)) u
-    WHERE u.rn <= 3)";
+    WHERE u.rn <= 12 GROUP BY u.id)";
 
 // ---- trickplay ----------------------------------------------------------------------------
 
@@ -289,12 +290,13 @@ async fn next_trickplay(catalog: &Catalog) -> Result<Option<Candidate>, sqlx::Er
          SELECT f.id, f.title_id, s.name, f.path, f.duration_ms, st.width, st.height
          FROM files f JOIN sources s ON s.id = f.source_id
          JOIN titles t ON t.id = f.title_id AND t.kind IN ('movie', 'episode')
+         LEFT JOIN upcoming u ON u.id = t.id
          JOIN index_entries ie ON ie.file_id = f.id AND ie.kind = 'open_index'
          LEFT JOIN LATERAL (SELECT width, height FROM streams WHERE file_id = f.id AND kind = 'video' ORDER BY is_default DESC, idx LIMIT 1) st ON true
          WHERE f.state = 'available' AND f.duration_ms > 60000
            AND NOT EXISTS (SELECT 1 FROM trickplay tp WHERE tp.file_id = f.id AND (tp.status = 'ready' OR tp.created_at > now() - interval '7 days'))
            AND NOT EXISTS (SELECT 1 FROM trickplay tp WHERE tp.title_id = t.id AND tp.status = 'ready')
-         ORDER BY EXISTS (SELECT 1 FROM upcoming u WHERE u.id = t.id) DESC, t.added_at DESC, f.id
+         ORDER BY u.rn NULLS LAST, t.added_at DESC, f.id
          LIMIT 1"
     ))
     .fetch_optional(catalog.pool())
@@ -426,15 +428,16 @@ async fn next_season(
 ) -> Result<Option<(i64, bool)>, sqlx::Error> {
     sqlx::query_as(&format!(
         "WITH {UPCOMING}
-         SELECT se.id, bool_or(EXISTS (SELECT 1 FROM upcoming u WHERE u.id = e.id)) AS watched FROM titles se
+         SELECT se.id, count(u.id) FILTER (WHERE m.title_id IS NULL) > 0 AS watched FROM titles se
          JOIN titles e ON e.parent_id = se.id AND e.kind = 'episode'
          JOIN files f ON f.title_id = e.id AND f.state = 'available' AND f.duration_ms > 300000
          JOIN index_entries ie ON ie.file_id = f.id AND ie.kind = 'open_index'
          LEFT JOIN media_markers m ON m.title_id = e.id
+         LEFT JOIN upcoming u ON u.id = e.id
          WHERE se.kind = 'season' AND se.season_number > 0 AND NOT (e.id = ANY($1)) AND NOT (se.id = ANY($2))
          GROUP BY se.id
          HAVING count(DISTINCT e.id) >= 2 AND count(DISTINCT e.id) FILTER (WHERE m.title_id IS NULL) > 0
-         ORDER BY watched DESC, max(e.added_at) DESC, se.id
+         ORDER BY min(u.rn) FILTER (WHERE m.title_id IS NULL) NULLS LAST, max(e.added_at) DESC, se.id
          LIMIT 1"
     ))
     .bind(skip)
@@ -881,10 +884,11 @@ async fn next_loudness(
          SELECT f.id, s.name, f.path, f.duration_ms
          FROM files f JOIN sources s ON s.id = f.source_id
          JOIN titles t ON t.id = f.title_id AND t.kind IN ('movie', 'episode')
+         LEFT JOIN upcoming u ON u.id = t.id
          JOIN index_entries ie ON ie.file_id = f.id AND ie.kind = 'open_index'
          WHERE f.state = 'available' AND f.duration_ms > 120000
            AND NOT EXISTS (SELECT 1 FROM file_loudness l WHERE l.file_id = f.id AND (l.error IS NULL OR l.measured_at > now() - interval '7 days'))
-         ORDER BY EXISTS (SELECT 1 FROM upcoming u WHERE u.id = t.id) DESC, t.added_at DESC, f.id
+         ORDER BY u.rn NULLS LAST, t.added_at DESC, f.id
          LIMIT 1"
     ))
     .fetch_optional(catalog.pool())

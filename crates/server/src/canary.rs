@@ -10,7 +10,8 @@
 //! 5. a look at each source's health and the host's IO pressure and free disk.
 //!
 //! Sources are never hammered: a run makes at most [`BUDGET`] requests to them, and a file on a
-//! source that pushed back lately (`Source::recently_busy`) is skipped. The run is stored with
+//! source that pushed back lately (`Source::recently_busy`), or that someone is watching
+//! something from, is skipped. The run is stored with
 //! `tachyon_api::canary::record`; the Health page reads it back.
 
 use std::collections::HashMap;
@@ -27,6 +28,9 @@ use tachyon_catalog::Catalog;
 use tachyon_source::Source;
 
 use crate::admin_hooks::Tasks;
+
+/// Whether someone is playing from this (remote) source: a test play would take its speed from them.
+pub type Watched = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 /// Requests a run may send to sources (one per media read it issues).
 const BUDGET: u32 = 12;
@@ -97,6 +101,7 @@ pub struct Canary {
     sources: HashMap<String, Arc<Source>>,
     data_dir: PathBuf,
     tasks: Arc<Tasks>,
+    watched: Watched,
     http: reqwest::Client,
     running: AtomicBool,
     /// Picks the next channel and title (a counter, so runs rotate).
@@ -194,6 +199,7 @@ impl Canary {
         sources: HashMap<String, Arc<Source>>,
         data_dir: PathBuf,
         tasks: Arc<Tasks>,
+        watched: Watched,
     ) -> Arc<Self> {
         tasks.register("canary", "Health canary", "Plays a movie and an episode, tunes every live TV tuner and times the main pages, so problems show up before your viewers see them. Results are on the Health page.", "interval", Some(Duration::from_secs(15 * 60)), true);
         let http = reqwest::Client::builder()
@@ -210,6 +216,7 @@ impl Canary {
             sources,
             data_dir,
             tasks,
+            watched,
             http,
             running: AtomicBool::new(false),
             rotation: AtomicU64::new(rand::random::<u16>() as u64),
@@ -555,11 +562,15 @@ impl Canary {
                 continue;
             }
             fresh.retain(|r| {
-                let b = self.sources.get(&r.2).is_some_and(|s| s.recently_busy());
-                if b {
-                    busy = Some(r.2.clone());
-                }
-                !b
+                let why = if self.sources.get(&r.2).is_some_and(|s| s.recently_busy()) {
+                    "provider pushing back"
+                } else if (self.watched)(&r.2) {
+                    "someone is watching from it"
+                } else {
+                    return true;
+                };
+                busy = Some(format!("{why} ({})", r.2));
+                false
             });
             if !fresh.is_empty() {
                 let i = rand::random::<usize>() % fresh.len();
@@ -567,7 +578,7 @@ impl Canary {
             }
         }
         match busy {
-            Some(s) => Err(format!("skipped: provider pushing back ({s})")),
+            Some(why) => Err(format!("skipped: {why}")),
             None => Err(format!("no available {kind}s to play")),
         }
     }

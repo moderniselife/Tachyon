@@ -505,6 +505,38 @@ async fn season_episodes(
         .collect())
 }
 
+/// Episodes already read for a season that was then cut short: reading them again would cost a
+/// gigabyte or more each on a Blu-ray remux, and a season watched over an evening is cut short often.
+#[derive(Default)]
+struct Kept(HashMap<i64, (Instant, Probed)>);
+
+impl Kept {
+    const FOR: Duration = Duration::from_secs(86_400);
+    const MOST: usize = 60;
+
+    /// What was read of this same file, if it is still kept.
+    fn take(&mut self, ep: &Ep) -> Option<Probed> {
+        let (at, p) = self.0.remove(&ep.title)?;
+        (at.elapsed() < Self::FOR && p.ep.url == ep.url && p.ep.duration_ms == ep.duration_ms)
+            .then_some(p)
+    }
+
+    fn keep(&mut self, probed: Vec<Probed>) {
+        self.0.retain(|_, (at, _)| at.elapsed() < Self::FOR);
+        for p in probed {
+            if self.0.len() >= Self::MOST {
+                let oldest = self
+                    .0
+                    .iter()
+                    .min_by_key(|(_, (at, _))| *at)
+                    .map(|(t, _)| *t);
+                oldest.and_then(|t| self.0.remove(&t));
+            }
+            self.0.insert(p.ep.title, (Instant::now(), p));
+        }
+    }
+}
+
 struct Probed {
     ep: Ep,
     intro: Fingerprint,
@@ -527,6 +559,7 @@ async fn markers_loop(
     // queue of episodes never keeps them waiting for good
     let mut since_film = 0u32;
     let mut interrupts = Interrupts::default();
+    let mut kept = Kept::default();
     tokio::time::sleep(Duration::from_secs(120)).await;
     loop {
         failed.retain(|_, t| t.elapsed() < Duration::from_secs(86_400));
@@ -596,6 +629,10 @@ async fn markers_loop(
                 );
                 break;
             }
+            if let Some(p) = kept.take(&ep) {
+                probed.push(p);
+                continue;
+            }
             lane.wait_turn(Some(&ep.source), watched).await;
             match lane
                 .run(Some(&ep.source), probe_episode(&s.ffmpeg, &ep, method))
@@ -626,8 +663,8 @@ async fn markers_loop(
             }
         }
         if let Some(ep) = redo.take() {
-            // starts the season over once the wait is over (the episodes already read are
-            // read again: a season is a handful of short reads)
+            // starts the season over once the wait is over, with the episodes already read
+            kept.keep(probed);
             tasks.finish(
                 "markers",
                 format!("episode {}: stopped to give way", ep.title),
@@ -936,5 +973,48 @@ async fn loudness_loop(
                 _ => String::new(),
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod kept_tests {
+    use super::*;
+
+    fn read(title: i64, url: &str) -> Probed {
+        Probed {
+            ep: Ep {
+                title,
+                source: "dav".into(),
+                url: url.into(),
+                duration_ms: 1_300_000,
+            },
+            intro: Fingerprint {
+                frames: vec![],
+                frame_ms: 0.0,
+            },
+            tail: None,
+            scan: Default::default(),
+        }
+    }
+
+    #[test]
+    fn an_episode_read_before_a_season_was_cut_short_is_not_read_again() {
+        let mut k = Kept::default();
+        k.keep(vec![read(1, "a.mkv"), read(2, "b.mkv")]);
+        assert!(k.take(&read(1, "a.mkv").ep).is_some());
+        assert!(k.take(&read(1, "a.mkv").ep).is_none(), "handed out once");
+        assert!(
+            k.take(&read(2, "better.mkv").ep).is_none(),
+            "another file of the episode is read for itself"
+        );
+        assert!(k.take(&read(3, "c.mkv").ep).is_none());
+    }
+
+    #[test]
+    fn only_so_many_are_kept() {
+        let mut k = Kept::default();
+        k.keep((0..200).map(|i| read(i, "x")).collect());
+        assert_eq!(k.0.len(), Kept::MOST);
+        assert!(k.take(&read(199, "x").ep).is_some(), "the newest stay");
     }
 }

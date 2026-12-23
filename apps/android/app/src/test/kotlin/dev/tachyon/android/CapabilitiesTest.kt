@@ -1,6 +1,7 @@
 package dev.tachyon.android
 
 import dev.tachyon.android.data.Capabilities
+import dev.tachyon.android.data.StartNotes
 import org.junit.Assert.*
 import org.junit.Test
 

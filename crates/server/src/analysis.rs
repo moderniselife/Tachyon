@@ -266,12 +266,14 @@ const IDLE_LOOK: Duration = Duration::from_secs(60);
 
 /// Shows watched in the last 60 days: the next twelve episodes from the latest one on, and how far
 /// off each is (`rn`), so a night is enough to get an evening's watching ready, nearest first.
+/// Dozens of shows have an episode at the same distance, so `last_played` settles those: the show
+/// watched last night goes before one nobody has opened for weeks.
 /// MATERIALIZED: worked out once per query. Joined to every file, Postgres otherwise
 /// inlines it and works it out again for every row (a 70 s query on a large library).
 pub(crate) const UPCOMING: &str = "upcoming AS MATERIALIZED (
-    SELECT u.id, min(u.rn) AS rn FROM (
-        SELECT e2.id, row_number() OVER (PARTITION BY a.profile_id, a.show ORDER BY se2.season_number, e2.episode_number) AS rn
-        FROM (SELECT DISTINCT ON (w.profile_id, se.parent_id) w.profile_id, se.parent_id AS show, se.season_number AS s, e.episode_number AS n
+    SELECT u.id, min(u.rn) AS rn, max(u.last_played) AS last_played FROM (
+        SELECT e2.id, a.last_played, row_number() OVER (PARTITION BY a.profile_id, a.show ORDER BY se2.season_number, e2.episode_number) AS rn
+        FROM (SELECT DISTINCT ON (w.profile_id, se.parent_id) w.profile_id, se.parent_id AS show, se.season_number AS s, e.episode_number AS n, w.last_played
               FROM watch_state w JOIN titles e ON e.id = w.title_id AND e.kind = 'episode' JOIN titles se ON se.id = e.parent_id
               WHERE w.last_played > now() - interval '60 days'
               ORDER BY w.profile_id, se.parent_id, w.last_played DESC) a
@@ -296,7 +298,7 @@ async fn next_trickplay(catalog: &Catalog) -> Result<Option<Candidate>, sqlx::Er
          WHERE f.state = 'available' AND f.duration_ms > 60000
            AND NOT EXISTS (SELECT 1 FROM trickplay tp WHERE tp.file_id = f.id AND (tp.status = 'ready' OR tp.created_at > now() - interval '7 days'))
            AND NOT EXISTS (SELECT 1 FROM trickplay tp WHERE tp.title_id = t.id AND tp.status = 'ready')
-         ORDER BY u.rn NULLS LAST, t.added_at DESC, f.id
+         ORDER BY u.rn NULLS LAST, u.last_played DESC NULLS LAST, t.added_at DESC, f.id
          LIMIT 1"
     ))
     .fetch_optional(catalog.pool())
@@ -437,7 +439,8 @@ async fn next_season(
          WHERE se.kind = 'season' AND se.season_number > 0 AND NOT (e.id = ANY($1)) AND NOT (se.id = ANY($2))
          GROUP BY se.id
          HAVING count(DISTINCT e.id) >= 2 AND count(DISTINCT e.id) FILTER (WHERE m.title_id IS NULL) > 0
-         ORDER BY min(u.rn) FILTER (WHERE m.title_id IS NULL) NULLS LAST, max(e.added_at) DESC, se.id
+         ORDER BY min(u.rn) FILTER (WHERE m.title_id IS NULL) NULLS LAST,
+                  max(u.last_played) FILTER (WHERE m.title_id IS NULL) DESC NULLS LAST, max(e.added_at) DESC, se.id
          LIMIT 1"
     ))
     .bind(skip)
@@ -946,7 +949,7 @@ async fn next_loudness(
          JOIN index_entries ie ON ie.file_id = f.id AND ie.kind = 'open_index'
          WHERE f.state = 'available' AND f.duration_ms > 120000
            AND NOT EXISTS (SELECT 1 FROM file_loudness l WHERE l.file_id = f.id AND (l.error IS NULL OR l.measured_at > now() - interval '7 days'))
-         ORDER BY u.rn NULLS LAST, t.added_at DESC, f.id
+         ORDER BY u.rn NULLS LAST, u.last_played DESC NULLS LAST, t.added_at DESC, f.id
          LIMIT 1"
     ))
     .fetch_optional(catalog.pool())
@@ -1119,5 +1122,89 @@ mod kept_tests {
             .is_ok());
         assert_eq!((runs(), k.parts.lock().unwrap().len()), (4, 0));
         std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::*;
+    use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+    use std::str::FromStr;
+
+    /// Two shows whose next episode is equally near: the one watched last goes first, even when the
+    /// other was added to the library later. Needs `TACHYON_TEST_DATABASE_URL` (skipped otherwise).
+    #[tokio::test]
+    async fn the_show_watched_last_goes_first() {
+        let Ok(url) = std::env::var("TACHYON_TEST_DATABASE_URL") else {
+            eprintln!("SKIP: TACHYON_TEST_DATABASE_URL not set");
+            return;
+        };
+        let opts = PgConnectOptions::from_str(&url).unwrap();
+        let admin = PgPoolOptions::new()
+            .max_connections(2)
+            .connect_with(opts.clone())
+            .await
+            .unwrap();
+        let name = format!("tachyon_order_{}", std::process::id());
+        sqlx::query(&format!("CREATE DATABASE {name}"))
+            .execute(&admin)
+            .await
+            .unwrap();
+        let pool = PgPoolOptions::new()
+            .max_connections(4)
+            .connect_with(opts.database(&name))
+            .await
+            .unwrap();
+        let cat = Catalog::from_pool(pool);
+        cat.migrate().await.unwrap();
+        // show, days since it was added, days since its first episode was watched
+        sqlx::raw_sql(
+            "INSERT INTO sources (name, kind) VALUES ('disk', 'local');
+             INSERT INTO users (name, password_hash) VALUES ('u', 'x');
+             INSERT INTO profiles (user_id, name) SELECT id, 'p' FROM users;
+             DO $$
+             DECLARE r record; sh bigint; se bigint; ep bigint; fi bigint; n int;
+             BEGIN
+               FOR r IN SELECT * FROM (VALUES ('Last night', 300, 1), ('Weeks ago', 1, 30)) v(name, added, seen) LOOP
+                 INSERT INTO titles (kind, name, sort_name) VALUES ('show', r.name, r.name) RETURNING id INTO sh;
+                 INSERT INTO titles (kind, parent_id, name, sort_name, season_number) VALUES ('season', sh, r.name, r.name, 1) RETURNING id INTO se;
+                 FOR n IN 1..3 LOOP
+                   INSERT INTO titles (kind, parent_id, name, sort_name, season_number, episode_number, added_at)
+                     VALUES ('episode', se, r.name, r.name, 1, n, now() - r.added * interval '1 day') RETURNING id INTO ep;
+                   INSERT INTO files (source_id, title_id, path, size, duration_ms)
+                     SELECT id, ep, r.name || n, 1000, 1500000 FROM sources RETURNING id INTO fi;
+                   INSERT INTO index_entries (file_id, kind, bytes, location) VALUES (fi, 'open_index', 0, 'x');
+                   IF n = 1 THEN
+                     INSERT INTO watch_state (profile_id, title_id, last_played)
+                       SELECT id, ep, now() - r.seen * interval '1 day' FROM profiles;
+                   END IF;
+                 END LOOP;
+               END LOOP;
+             END $$;",
+        )
+        .execute(cat.pool())
+        .await
+        .unwrap();
+
+        let (season, watched) = next_season(&cat, &[], &[]).await.unwrap().unwrap();
+        let first: String = sqlx::query_scalar("SELECT name FROM titles WHERE id = $1")
+            .bind(season)
+            .fetch_one(cat.pool())
+            .await
+            .unwrap();
+        assert_eq!((first.as_str(), watched), ("Last night", true));
+        assert_eq!(
+            next_trickplay(&cat).await.unwrap().unwrap().3,
+            "Last night1"
+        );
+        assert_eq!(next_loudness(&cat).await.unwrap().unwrap().2, "Last night1");
+        // once that season is done, the other one's turn comes
+        let (other, _) = next_season(&cat, &[], &[season]).await.unwrap().unwrap();
+        assert_ne!(other, season);
+
+        cat.pool().close().await;
+        let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
+            .execute(&admin)
+            .await;
     }
 }

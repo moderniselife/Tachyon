@@ -72,7 +72,7 @@ async fn pass(
     pool: &PgPool,
 ) -> anyhow::Result<(usize, usize, usize)> {
     // Most files first: one fix there is worth the most. Each title is asked about once a month.
-    let rows: Vec<Unmatched> = sqlx::query_as(
+    let rows: Vec<Unmatched> = sqlx::query_as(&format!(
         "SELECT t.id, t.kind, t.name, t.year, l.name AS library,
                 ARRAY(SELECT f.path FROM files f WHERE f.state = 'available' AND f.title_id IN (
                         SELECT t.id UNION ALL SELECT e.id FROM titles s JOIN titles e ON e.parent_id = s.id WHERE s.parent_id = t.id)
@@ -80,11 +80,12 @@ async fn pass(
          FROM titles t LEFT JOIN libraries l ON l.id = t.library_id
          WHERE t.kind IN ('movie', 'show') AND t.tmdb_id IS NULL AND t.playable
            AND t.metadata->>'tmdbMatched' = 'false' AND NOT (t.metadata ? 'matchReviewed')
-           AND NOT ('tmdbId' = ANY(t.locked_fields))
+           AND NOT ('tmdbId' = ANY(t.locked_fields)) AND {}
            AND coalesce((t.metadata->>'aiMatchAt')::timestamptz, 'epoch') < now() - interval '30 days'
          ORDER BY (SELECT count(*) FROM files f WHERE f.title_id = t.id) DESC, t.id
          LIMIT $1",
-    )
+        tachyon_catalog::in_a_library("t")
+    ))
     .bind(BATCH)
     .fetch_all(pool)
     .await?;

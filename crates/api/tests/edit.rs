@@ -934,6 +934,38 @@ async fn automatic_matches_record_how_sure_they_were() {
     t.finish().await;
 }
 
+/// Titles whose files are in no library (once the server has libraries) are not listed for a
+/// match: nobody sees them and TMDB is not asked about them.
+#[tokio::test]
+async fn review_lists_only_titles_in_a_library() {
+    let t = t!(true);
+    let filed = t.movie("Zzz Nothing", 2010).await;
+    let loose = t.movie("Zzz Nowhere", 2011).await;
+    let e = t.enricher.as_ref().unwrap();
+    for id in [filed, loose] {
+        e.enrich_title(id).await.unwrap();
+    }
+    // no libraries at all: both are listed
+    let (_, r) = t.call("GET", "/admin/review/matches", None).await;
+    assert_eq!(r["total"], 2);
+    let lib: i64 = sqlx::query_scalar(
+        "INSERT INTO libraries (name, kind, rules) VALUES ('Movies', 'movies', '{}') RETURNING id",
+    )
+    .fetch_one(t.cat.pool())
+    .await
+    .unwrap();
+    sqlx::query("UPDATE titles SET library_id = $2 WHERE id = $1")
+        .bind(filed)
+        .bind(lib)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    let (_, r) = t.call("GET", "/admin/review/matches", None).await;
+    assert_eq!(r["total"], 1);
+    assert_eq!(r["items"][0]["titleId"], filed.to_string());
+    t.finish().await;
+}
+
 async fn add_file(t: &T, src: SourceId, path: &str, title: i64, release: Value) -> FileId {
     let f = t
         .cat

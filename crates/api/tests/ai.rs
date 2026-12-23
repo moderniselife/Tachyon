@@ -826,6 +826,71 @@ async fn unusable_model_answers_queue_nothing() {
     t.finish().await;
 }
 
+/// Files whose title is in no library are not second-guessed (TMDB isn't asked about them
+/// either), and review items already queued for them are removed.
+#[tokio::test]
+async fn files_outside_every_library_are_not_reviewed() {
+    let t = t!();
+    let c = &t.cat;
+    let src = c
+        .upsert_source("nas", SourceKind::Local, &json!({}))
+        .await
+        .unwrap();
+    let movies = c
+        .upsert_library("Movies", LibraryKind::Movies, &json!({}))
+        .await
+        .unwrap();
+    let filed = c
+        .upsert_movie(&NewTitle {
+            library_id: Some(movies),
+            year: Some(1979),
+            ..NewTitle::new("Alien")
+        })
+        .await
+        .unwrap();
+    let loose = c
+        .upsert_movie(&NewTitle {
+            year: Some(1998),
+            ..NewTitle::new("Blade")
+        })
+        .await
+        .unwrap();
+    let mut files = vec![];
+    for (path, title) in [
+        ("Movies/zzzz qqqq xxxx.mkv", filed),
+        ("webdav/yyyy wwww vvvv.mkv", loose),
+    ] {
+        let rel = serde_json::to_value(tachyon_release_parser::parse(
+            path.rsplit('/').next().unwrap(),
+        ))
+        .unwrap();
+        let f = c
+            .upsert_file(src, path, 1000, None, None, &rel)
+            .await
+            .unwrap();
+        c.attach_file_to_title(f, title).await.unwrap();
+        files.push(f);
+    }
+    // queued before such files were left alone
+    sqlx::query("INSERT INTO ai_proposals (file_id, source_id, path, reason, current_title_id, proposal, confidence, explanation) VALUES ($1, $2, 'webdav/old.mkv', 'low-confidence', $3, '{}', 0.5, 'old')")
+        .bind(files[1].0).bind(src.0).bind(loose.0).execute(c.pool()).await.unwrap();
+    let (base, _) = mock(|_| {
+        json!({"action": "none", "confidence": 0.1, "explanation": "unclear"}).to_string()
+    })
+    .await;
+    t.configure(&base, json!({"organise": true})).await;
+    let s = t
+        .ok("POST", "/admin/ai/organise/scan?wait=true", Some(json!({})))
+        .await;
+    assert_eq!(s["reviewed"], 1, "{s}");
+    let paths: Vec<String> = sqlx::query_scalar("SELECT path FROM ai_proposals")
+        .fetch_all(c.pool())
+        .await
+        .unwrap();
+    assert_eq!(paths, vec!["Movies/zzzz qqqq xxxx.mkv".to_string()]);
+    t.finish().await;
+}
+
 // ---- natural-language search, collections and recaps -------------------------------------------------
 
 async fn film(t: &T, lib: LibraryId, name: &str, year: i32, genres: Value) -> TitleId {

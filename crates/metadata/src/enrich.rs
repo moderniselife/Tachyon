@@ -436,11 +436,12 @@ impl Enricher {
     }
 
     /// Titles still to enrich, skipping `exclude`: ones with no poster first (they look broken),
-    /// then ones Plex didn't already describe, newest first within each.
+    /// then ones Plex didn't already describe, newest first within each. Titles whose files are in
+    /// no library are left alone: they are not shown to anyone, so TMDB isn't asked about them.
     pub async fn pending(&self, limit: i64, exclude: &[i64]) -> Result<Vec<i64>, sqlx::Error> {
-        sqlx::query_scalar(
+        sqlx::query_scalar(&format!(
             "SELECT id FROM titles
-             WHERE kind IN ('movie', 'show') AND id <> ALL($2)
+             WHERE kind IN ('movie', 'show') AND id <> ALL($2) AND {}
                AND (NOT (metadata ? 'enrichedAt')
                     OR (metadata->>'tmdbMatched' = 'true' AND coalesce((metadata->>'tmdbDepth')::int, 0) < 2)
                     -- matched shows from before the episode count and next air date were kept
@@ -449,7 +450,8 @@ impl Enricher {
                     OR (metadata->>'tmdbMatched' = 'false' AND coalesce((metadata->>'matcherVersion')::int, 0) < $3
                         AND metadata->>'matchSource' IS DISTINCT FROM 'manual' AND NOT (metadata ? 'matchReviewed')))
              ORDER BY (metadata ? 'poster'), (metadata ? 'plexKey'), added_at DESC, id DESC LIMIT $1",
-        )
+            tachyon_catalog::in_a_library("titles")
+        ))
         .bind(limit)
         .bind(exclude)
         .bind(MATCHER_VERSION)
@@ -568,6 +570,111 @@ impl Enricher {
             tracing::info!("took a release site's address off {n} title names");
         }
         Ok(n)
+    }
+
+    /// Duplicates the other repairs leave behind. Each is one title that really is another:
+    ///
+    /// 1. Two films or shows with the same name that TMDB says are the same one (the second has
+    ///    the id in its metadata, the first owns the id column, which is unique per kind). The
+    ///    ordinary duplicate merge holds back anything under the review threshold, which
+    ///    "Heart Beat" without a year was; with the same name there is nothing to doubt.
+    /// 2. An unmatched title with no year next to the only unmatched title of that name that has
+    ///    one ("Heart Beat" and "Heart Beat (2024)"): the year is just missing from the folder.
+    /// 3. A film and an unmatched "show" of the same name and year whose whole content is one
+    ///    episode (a file name's "7GB - ESub" read as an episode): the file is another version of
+    ///    the film, and the show goes.
+    ///
+    /// Titles split out by hand, and ones with a locked match, are left alone. A kept title that
+    /// is in no library takes the library of the one merged into it. Returns how many merged.
+    pub async fn merge_leftover_duplicates(&self, limit: i64) -> Result<usize, EnrichError> {
+        let mut n = 0;
+        // 1. the same TMDB film or show, by name
+        let rows: Vec<(i64, i64)> = sqlx::query_as(
+            "SELECT t.id, o.id FROM titles t
+             JOIN titles o ON o.kind = t.kind AND o.tmdb_id = (t.metadata->>'tmdbId')::bigint AND o.id <> t.id
+             WHERE t.kind IN ('movie', 'show') AND t.tmdb_id IS NULL AND t.metadata->>'tmdbId' ~ '^[0-9]+$'
+               AND lower(t.name) = lower(o.name)
+               AND (t.library_id IS NULL OR o.library_id IS NULL OR t.library_id = o.library_id)
+               AND coalesce(o.match_key, '') NOT LIKE 'split:%' AND coalesce(t.match_key, '') NOT LIKE 'split:%'
+               AND NOT ('tmdbId' = ANY(t.locked_fields)) AND NOT ('tmdbId' = ANY(o.locked_fields))
+             ORDER BY t.id LIMIT $1",
+        )
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        for (from, into) in rows {
+            self.merge_keeping_library(from, into).await?;
+            n += 1;
+        }
+        // 2. a missing year on an unmatched title
+        let rows: Vec<(i64, i64)> = sqlx::query_as(
+            "SELECT t.id, (SELECT min(o.id) FROM titles o WHERE o.kind = t.kind AND o.id <> t.id AND lower(o.name) = lower(t.name)
+                              AND o.year IS NOT NULL AND o.tmdb_id IS NULL
+                              AND (t.library_id IS NULL OR o.library_id IS NULL OR t.library_id = o.library_id)
+                              AND coalesce(o.match_key, '') NOT LIKE 'split:%')
+             FROM titles t
+             WHERE t.kind IN ('movie', 'show') AND t.tmdb_id IS NULL AND t.year IS NULL
+               AND coalesce(t.match_key, '') NOT LIKE 'split:%'
+               AND (SELECT count(*) FROM titles o WHERE o.kind = t.kind AND o.id <> t.id AND lower(o.name) = lower(t.name)
+                      AND o.year IS NOT NULL AND o.tmdb_id IS NULL
+                      AND (t.library_id IS NULL OR o.library_id IS NULL OR t.library_id = o.library_id)
+                      AND coalesce(o.match_key, '') NOT LIKE 'split:%') = 1
+             ORDER BY t.id LIMIT $1",
+        )
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        for (from, into) in rows {
+            self.merge_keeping_library(from, into).await?;
+            n += 1;
+        }
+        // 3. one stray "episode" that is another version of a film
+        let rows: Vec<(i64, i64, i64)> = sqlx::query_as(
+            "SELECT s.id, m.id, (SELECT e.id FROM titles se JOIN titles e ON e.parent_id = se.id WHERE se.parent_id = s.id LIMIT 1)
+             FROM titles s JOIN titles m ON m.kind = 'movie' AND lower(m.name) = lower(s.name) AND m.year IS NOT DISTINCT FROM s.year
+             WHERE s.kind = 'show' AND s.tmdb_id IS NULL AND coalesce(s.metadata->>'tmdbMatched', 'false') <> 'true'
+               AND (s.library_id IS NULL OR m.library_id IS NULL OR s.library_id = m.library_id)
+               AND coalesce(m.match_key, '') NOT LIKE 'split:%'
+               AND (SELECT count(*) FROM titles se JOIN titles e ON e.parent_id = se.id WHERE se.parent_id = s.id AND e.kind = 'episode') = 1
+               AND (SELECT count(*) FROM titles se WHERE se.parent_id = s.id) = 1
+               AND EXISTS (SELECT 1 FROM files f WHERE f.title_id = m.id)
+             ORDER BY s.id LIMIT $1",
+        )
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        for (show, movie, episode) in rows {
+            let mut tx = self.pool.begin().await?;
+            // the episode's files and watch state become the film's; then the empty season and show go
+            tachyon_catalog::merge_titles_into_movie(&mut tx, show, episode, movie).await?;
+            tx.commit().await?;
+            n += 1;
+        }
+        if n > 0 {
+            tracing::info!("merged {n} duplicate titles left behind by earlier name fixes");
+        }
+        Ok(n)
+    }
+
+    /// Merge `from` into `into`; when `into` is in no library it takes `from`'s.
+    async fn merge_keeping_library(&self, from: i64, into: i64) -> Result<(), sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        let lib: Option<i64> = sqlx::query_scalar("SELECT library_id FROM titles WHERE id = $1")
+            .bind(from)
+            .fetch_one(&mut *tx)
+            .await?;
+        tachyon_catalog::merge_titles(&mut tx, from, into).await?;
+        if let Some(lib) = lib {
+            sqlx::query(
+                "UPDATE titles SET library_id = $2 WHERE library_id IS NULL
+                   AND (id = $1 OR parent_id = $1 OR parent_id IN (SELECT id FROM titles WHERE parent_id = $1))",
+            )
+            .bind(into)
+            .bind(lib)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await
     }
 
     /// Titles an earlier pass matched to a TMDB id another title already had (it only flagged
@@ -1468,9 +1575,10 @@ impl Enricher {
 
 /// `(enriched, total)` movies and shows.
 pub async fn counts(pool: &PgPool) -> Result<(i64, i64), sqlx::Error> {
-    sqlx::query_as(
-        "SELECT count(*) FILTER (WHERE metadata ? 'enrichedAt'), count(*) FROM titles WHERE kind IN ('movie', 'show')",
-    )
+    sqlx::query_as(&format!(
+        "SELECT count(*) FILTER (WHERE metadata ? 'enrichedAt'), count(*) FROM titles WHERE kind IN ('movie', 'show') AND {}",
+        tachyon_catalog::in_a_library("titles")
+    ))
     .fetch_one(pool)
     .await
 }

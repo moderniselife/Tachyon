@@ -2083,3 +2083,225 @@ async fn release_site_addresses_come_off_title_names() {
     );
     db.finish().await;
 }
+
+/// What the earlier name fixes leave behind: the same TMDB show twice under one name (one without
+/// a year, below the review threshold), an unmatched title that only lacks its year, and a film
+/// whose second version was read as a one-episode show. Real, different titles stay apart.
+#[tokio::test]
+async fn leftover_duplicates_are_merged() {
+    let db = db!();
+    let c = &db.cat;
+    let art_dir = tempfile::tempdir().unwrap();
+    let art = ArtStore::new(art_dir.path()).unwrap();
+    let tmdb = TmdbClient::new(
+        "key",
+        Some("http://127.0.0.1:9/3"),
+        Some("http://127.0.0.1:9/t/p"),
+    )
+    .unwrap();
+    let e = Enricher::new(c.pool().clone(), tmdb, art);
+    let p = c.pool();
+    let lib: i64 = sqlx::query_scalar(
+        "INSERT INTO libraries (name, kind, rules) VALUES ('Movies', 'movies', '{}') RETURNING id",
+    )
+    .fetch_one(p)
+    .await
+    .unwrap();
+    let src = c
+        .upsert_source("s", SourceKind::Local, &json!({"root": "/tmp"}))
+        .await
+        .unwrap();
+    let ins = |kind: &'static str,
+               name: &'static str,
+               year: Option<i32>,
+               tmdb: Option<i64>,
+               meta: Value,
+               library: Option<i64>| async move {
+        sqlx::query_scalar::<_, i64>(
+            "INSERT INTO titles (kind, name, sort_name, year, tmdb_id, metadata, library_id)
+             VALUES ($1, $2, lower($2), $3, $4, $5, $6) RETURNING id",
+        )
+        .bind(kind)
+        .bind(name)
+        .bind(year)
+        .bind(tmdb)
+        .bind(meta)
+        .bind(library)
+        .fetch_one(p)
+        .await
+        .unwrap()
+    };
+    let file = |title: i64, path: &'static str| async move {
+        sqlx::query("INSERT INTO files (source_id, path, size, title_id, state) VALUES ($1, $2, 1, $3, 'available')")
+            .bind(src.0).bind(path).bind(title).execute(p).await.unwrap();
+    };
+    // 1. same TMDB show, same name; the second has the id in its metadata and a low confidence
+    let owner = ins(
+        "show",
+        "Heart Beat",
+        Some(2024),
+        Some(248_064),
+        json!({"enrichedAt": "2026-01-01T00:00:00Z"}),
+        None,
+    )
+    .await;
+    let twin = ins(
+        "show",
+        "Heart Beat",
+        None,
+        None,
+        json!({"enrichedAt": "2026-01-01T00:00:00Z", "tmdbId": 248064, "matchSource": "auto", "matchConfidence": 0.6, "tmdbDuplicateOf": owner}),
+        Some(lib),
+    )
+    .await;
+    file(twin, "hb/s01e01.mkv").await;
+    // not the same name: left to the ordinary duplicate merge and its threshold
+    let other_name = ins(
+        "show",
+        "Heartbeat",
+        None,
+        None,
+        json!({"enrichedAt": "2026-01-01T00:00:00Z", "tmdbId": 248064}),
+        None,
+    )
+    .await;
+    // 2. unmatched, no year, and exactly one unmatched title of that name with a year
+    let with_year = ins(
+        "show",
+        "Sshhh",
+        Some(2023),
+        None,
+        json!({"enrichedAt": "2026-01-01T00:00:00Z", "tmdbMatched": false}),
+        None,
+    )
+    .await;
+    let no_year = ins(
+        "show",
+        "Sshhh",
+        None,
+        None,
+        json!({"enrichedAt": "2026-01-01T00:00:00Z", "tmdbMatched": false}),
+        None,
+    )
+    .await;
+    file(no_year, "sshhh/e1.mkv").await;
+    // two candidates with a year: ambiguous, left alone
+    let _a = ins("show", "Pilot Light", Some(2001), None, json!({}), None).await;
+    let _b = ins("show", "Pilot Light", Some(2002), None, json!({}), None).await;
+    let ambiguous = ins("show", "Pilot Light", None, None, json!({}), None).await;
+    // 3. a film and a one-episode show of the same name and year
+    let film = ins(
+        "movie",
+        "A Deadly Affair",
+        Some(2026),
+        None,
+        json!({}),
+        Some(lib),
+    )
+    .await;
+    file(film, "movies/A Deadly Affair 720p.mkv").await;
+    let show = ins(
+        "show",
+        "A Deadly Affair",
+        Some(2026),
+        None,
+        json!({}),
+        Some(lib),
+    )
+    .await;
+    let season: i64 = sqlx::query_scalar("INSERT INTO titles (kind, parent_id, library_id, name, sort_name, season_number) VALUES ('season', $1, $2, 'Season 1', 'season 1', 1) RETURNING id").bind(show).bind(lib).fetch_one(p).await.unwrap();
+    let ep: i64 = sqlx::query_scalar("INSERT INTO titles (kind, parent_id, library_id, name, sort_name, episode_number) VALUES ('episode', $1, $2, '7GB - ESub', '7gb', 1) RETURNING id").bind(season).bind(lib).fetch_one(p).await.unwrap();
+    file(ep, "movies/A Deadly Affair 1080p 7GB - ESub.mkv").await;
+    // a real show with a film of its name stays: it is matched on TMDB
+    let real_show = ins(
+        "show",
+        "Heartbeat Real",
+        Some(2016),
+        Some(777),
+        json!({"tmdbMatched": true}),
+        None,
+    )
+    .await;
+    let real_film = ins("movie", "Heartbeat Real", Some(2016), None, json!({}), None).await;
+    file(real_film, "r/film.mkv").await;
+
+    let n = e.merge_leftover_duplicates(100).await.unwrap();
+    assert_eq!(n, 3, "merged {n}");
+    let exists = |id: i64| async move {
+        sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM titles WHERE id = $1)")
+            .bind(id)
+            .fetch_one(p)
+            .await
+            .unwrap()
+    };
+    let owner_of = |path: &'static str| async move {
+        sqlx::query_scalar::<_, i64>("SELECT title_id FROM files WHERE path = $1")
+            .bind(path)
+            .fetch_one(p)
+            .await
+            .unwrap()
+    };
+    assert!(!exists(twin).await && exists(owner).await);
+    assert_eq!(owner_of("hb/s01e01.mkv").await, owner);
+    let lib_of: Option<i64> = sqlx::query_scalar("SELECT library_id FROM titles WHERE id = $1")
+        .bind(owner)
+        .fetch_one(p)
+        .await
+        .unwrap();
+    assert_eq!(
+        lib_of,
+        Some(lib),
+        "the kept show takes the library of the one merged in"
+    );
+    assert!(exists(other_name).await);
+    assert!(!exists(no_year).await && exists(with_year).await);
+    assert_eq!(owner_of("sshhh/e1.mkv").await, with_year);
+    assert!(exists(ambiguous).await);
+    assert!(!exists(show).await && !exists(season).await && !exists(ep).await);
+    assert_eq!(
+        owner_of("movies/A Deadly Affair 1080p 7GB - ESub.mkv").await,
+        film
+    );
+    assert!(exists(film).await);
+    assert!(exists(real_show).await && exists(real_film).await);
+    assert_eq!(
+        e.merge_leftover_duplicates(100).await.unwrap(),
+        0,
+        "nothing left to do"
+    );
+    db.finish().await;
+}
+
+/// Titles whose files are in no library are not queued for TMDB and not counted, when the server
+/// has libraries at all; a server with none keeps matching everything.
+#[tokio::test]
+async fn titles_outside_every_library_are_not_looked_up() {
+    let db = db!();
+    let c = &db.cat;
+    let art_dir = tempfile::tempdir().unwrap();
+    let art = ArtStore::new(art_dir.path()).unwrap();
+    let tmdb = TmdbClient::new(
+        "key",
+        Some("http://127.0.0.1:9/3"),
+        Some("http://127.0.0.1:9/t/p"),
+    )
+    .unwrap();
+    let e = Enricher::new(c.pool().clone(), tmdb, art);
+    let p = c.pool();
+    let loose: i64 = sqlx::query_scalar("INSERT INTO titles (kind, name, sort_name) VALUES ('movie', 'Loose', 'loose') RETURNING id").fetch_one(p).await.unwrap();
+    assert_eq!(
+        e.pending(10, &[]).await.unwrap(),
+        vec![loose],
+        "no libraries: everything counts"
+    );
+    let lib: i64 = sqlx::query_scalar(
+        "INSERT INTO libraries (name, kind, rules) VALUES ('Movies', 'movies', '{}') RETURNING id",
+    )
+    .fetch_one(p)
+    .await
+    .unwrap();
+    let filed: i64 = sqlx::query_scalar("INSERT INTO titles (kind, name, sort_name, library_id) VALUES ('movie', 'Filed', 'filed', $1) RETURNING id").bind(lib).fetch_one(p).await.unwrap();
+    assert_eq!(e.pending(10, &[]).await.unwrap(), vec![filed]);
+    assert_eq!(e.counts().await.unwrap(), (0, 1));
+    db.finish().await;
+}

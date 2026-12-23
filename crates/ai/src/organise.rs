@@ -277,6 +277,17 @@ struct Pending {
 impl AiService {
     async fn files_to_review(&self, limit: i64) -> Result<Vec<Pending>, sqlx::Error> {
         let mut out: Vec<Pending> = vec![];
+        // Files outside every library are not matched on TMDB, so not second-guessed either.
+        let in_library = tachyon_catalog::in_a_library("t");
+        let low_confidence = format!(
+            "SELECT f.id, f.source_id, s.name AS source, f.path, f.release, f.title_id, l.name AS library FROM files f JOIN sources s ON s.id = f.source_id
+                 JOIN titles t ON t.id = f.title_id LEFT JOIN titles se ON se.id = t.parent_id LEFT JOIN titles sh ON sh.id = se.parent_id LEFT JOIN libraries l ON l.id = t.library_id
+                 WHERE f.state = 'available' AND coalesce(f.release->>'title', '') <> ''
+                   AND {in_library}
+                   AND similarity(lower(f.release->>'title'), lower(CASE t.kind WHEN 'movie' THEN t.name WHEN 'episode' THEN sh.name END)) < 0.3
+                   AND NOT EXISTS (SELECT 1 FROM ai_proposals p WHERE p.file_id = f.id)
+                 ORDER BY f.added_at DESC LIMIT $1",
+        );
         let queries: [(&str, &str); 3] = [
             (
                 "unmatched",
@@ -295,12 +306,7 @@ impl AiService {
             ),
             (
                 "low-confidence",
-                "SELECT f.id, f.source_id, s.name AS source, f.path, f.release, f.title_id, l.name AS library FROM files f JOIN sources s ON s.id = f.source_id
-                 JOIN titles t ON t.id = f.title_id LEFT JOIN titles se ON se.id = t.parent_id LEFT JOIN titles sh ON sh.id = se.parent_id LEFT JOIN libraries l ON l.id = t.library_id
-                 WHERE f.state = 'available' AND coalesce(f.release->>'title', '') <> ''
-                   AND similarity(lower(f.release->>'title'), lower(CASE t.kind WHEN 'movie' THEN t.name WHEN 'episode' THEN sh.name END)) < 0.3
-                   AND NOT EXISTS (SELECT 1 FROM ai_proposals p WHERE p.file_id = f.id)
-                 ORDER BY f.added_at DESC LIMIT $1",
+                &low_confidence,
             ),
         ];
         for (reason, sql) in queries {
@@ -373,6 +379,19 @@ impl AiService {
         })
     }
 
+    /// Proposals still waiting for a decision about a file whose title is in no library (queued
+    /// before such files were left alone): they are removed. Returns how many.
+    pub async fn drop_proposals_outside_libraries(&self) -> Result<u64, AiError> {
+        let r = sqlx::query(&format!(
+            "DELETE FROM ai_proposals p WHERE p.status = 'pending' AND p.reason = 'low-confidence'
+               AND EXISTS (SELECT 1 FROM titles t WHERE t.id = p.current_title_id AND NOT {})",
+            tachyon_catalog::in_a_library("t")
+        ))
+        .execute(&self.pool)
+        .await?;
+        Ok(r.rows_affected())
+    }
+
     /// Review up to `limit` files and queue proposals. Returns a summary; only one scan runs at a time.
     pub async fn scan(self: &Arc<Self>, limit: i64) -> Result<Value, AiError> {
         let s = self.gate(Feature::Organise)?;
@@ -402,6 +421,9 @@ impl AiService {
         s: &crate::config::Settings,
         limit: i64,
     ) -> Result<Value, AiError> {
+        if let Err(e) = self.drop_proposals_outside_libraries().await {
+            tracing::warn!("removing review items outside every library failed: {e}");
+        }
         let files = self.files_to_review(limit).await?;
         let (mut queued, mut applied, mut undecided, mut failed) = (0, 0, 0, 0);
         let mut stopped: Option<String> = None;

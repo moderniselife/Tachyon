@@ -91,3 +91,26 @@ pub fn merge_titles<'a>(
         Ok(())
     })
 }
+
+/// A show that holds a single episode which is really another version of the film `movie`:
+/// the episode's files and watch state move onto the film, and the season and show are removed.
+pub async fn merge_titles_into_movie(
+    tx: &mut Transaction<'_, Postgres>,
+    show: i64,
+    episode: i64,
+    movie: i64,
+) -> Result<(), sqlx::Error> {
+    let season: Option<i64> = sqlx::query_scalar("SELECT parent_id FROM titles WHERE id = $1")
+        .bind(episode)
+        .fetch_one(&mut **tx)
+        .await?;
+    merge_titles(tx, episode, movie).await?;
+    if let Some(season) = season {
+        sqlx::query("DELETE FROM titles WHERE id = $1")
+            .bind(season)
+            .execute(&mut **tx)
+            .await?;
+    }
+    // what is left of the show (favourites, ratings) goes to the film too
+    merge_titles(tx, show, movie).await
+}

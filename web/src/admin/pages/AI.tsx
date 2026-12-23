@@ -129,16 +129,52 @@ function Form({ data }: { data: AiConfigResponse }) {
               <li key={f.key}>
                 <Toggle checked={d.features[f.key]} onChange={(v) => setFeature(f.key, v)} label={f.label} description={f.description} />
                 <div className="ai-budget">
-                  <Field label={`Monthly budget (${f.unit})`} error={errors[`budgets.${f.key}`]}>
-                    <input className="ad-input" inputMode="numeric" value={d.budgets[f.key]} placeholder="No limit" onChange={(e) => setD((x) => ({ ...x, budgets: { ...x.budgets, [f.key]: e.target.value } }))} />
-                  </Field>
-                  <Meter label={`Used in ${data.usage.month}`} value={budgetPercent(u.used, u.budget)} text={formatUsage(u.used, u.budget, f.unit)} />
+                  {f.key === 'organise' ? (
+                    <p className="ad-hint">Limited by the monthly spending cap below, not by tokens. Used this month: {u.used.toLocaleString('en-US')} {f.unit}{u.costUsd ? `, $${u.costUsd.toFixed(2)}` : ''}.</p>
+                  ) : (
+                    <>
+                      <Field label={`Monthly budget (${f.unit})`} error={errors[`budgets.${f.key}`]}>
+                        <input className="ad-input" inputMode="numeric" value={d.budgets[f.key]} placeholder="No limit" onChange={(e) => setD((x) => ({ ...x, budgets: { ...x.budgets, [f.key]: e.target.value } }))} />
+                      </Field>
+                      <Meter label={`Used in ${data.usage.month}`} value={budgetPercent(u.used, u.budget)} text={formatUsage(u.used, u.budget, f.unit)} />
+                    </>
+                  )}
                   {c.features[f.key] && !available && <Pill tone="warn" title="Switched on, but not usable yet">{f.key === 'subtitles' && !c.sttConfigured ? 'Needs speech-to-text' : f.key === 'posters' ? 'Needs a model (its own or the language model)' : 'Needs a configured model'}</Pill>}
                 </div>
               </li>
             );
           })}
         </ul>
+      </Card>
+
+      <Card title="Spending">
+        <p className="ad-hint">
+          What every language-model call costs together, worked out from the model&rsquo;s token prices. When the cap is used up, the model is not asked again until next month.
+          Prices are known for Claude and common OpenAI models; a local or unlisted model counts as free.
+        </p>
+        <Field label="Monthly spending cap (US dollars)" hint="Leave empty for no cap." error={errors.spendCap}>
+          <input className="ad-input ai-narrow" inputMode="decimal" value={d.spendCap} placeholder="No cap" onChange={(e) => setD((x) => ({ ...x, spendCap: e.target.value }))} />
+        </Field>
+        {data.usage.spend && (
+          <>
+            <Meter
+              label={`Spent in ${data.usage.month}`}
+              value={data.usage.spend.capUsd ? Math.min(100, (data.usage.spend.usd / data.usage.spend.capUsd) * 100) : 0}
+              text={`$${data.usage.spend.usd.toFixed(2)}${data.usage.spend.capUsd !== null ? ` of $${data.usage.spend.capUsd.toFixed(2)}` : ' (no cap)'}`}
+              tone={data.usage.spend.capReached ? 'bad' : undefined}
+            />
+            {data.usage.spend.capReached && <p className="ad-hint ai-state"><Pill tone="warn">Cap reached: the model is not being asked until next month or until you raise the cap</Pill></p>}
+            {!data.usage.spend.priced && <p className="ad-hint ai-state"><Pill tone="muted">This model has no known price, so its spending is not counted</Pill></p>}
+          </>
+        )}
+      </Card>
+
+      <Card title="Match assistant">
+        <Toggle checked={d.reviewer.enabled} onChange={(v) => setD((x) => ({ ...x, reviewer: { ...x.reviewer, enabled: v } }))} label="Work through unmatched titles and the review list all the time" description="Shows each title TMDB found nothing for to the model, searches TMDB with what it suggests, and applies matches it is sure of. Also applies the proposals in To review it is sure of. The rest wait for you with the model's reasoning. Needs Organisation assistant switched on." />
+        <Field label="Confidence needed" hint="Between 0.5 and 1. Below this, titles and proposals wait for you." error={errors.reviewerThreshold}>
+          <input className="ad-input ai-narrow" inputMode="decimal" value={d.reviewer.threshold} onChange={(e) => setD((x) => ({ ...x, reviewer: { ...x.reviewer, threshold: e.target.value } }))} disabled={!d.reviewer.enabled} />
+        </Field>
+        <p className="ad-hint">Its progress is on <Link to="/admin/review" className="ai-link">Review</Link>.</p>
       </Card>
 
       <Card title="Organisation assistant">

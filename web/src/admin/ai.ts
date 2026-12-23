@@ -7,7 +7,7 @@ export type AiFeature = 'subtitles' | 'translation' | 'organise' | 'search' | 'r
 export const AI_FEATURES: { key: AiFeature; label: string; description: string; unit: string }[] = [
   { key: 'subtitles', label: 'AI subtitles', description: 'Transcribe the audio of a file that has no subtitles in the viewer’s language (needs speech-to-text).', unit: 'audio minutes' },
   { key: 'translation', label: 'AI translation', description: 'Translate any text subtitle track into another language.', unit: 'tokens' },
-  { key: 'organise', label: 'Organisation assistant', description: 'Propose fixes for unmatched and mis-filed files, for you to review.', unit: 'tokens' },
+  { key: 'organise', label: 'Organisation assistant', description: 'Works through unmatched titles and the review list all the time: matches what it is sure of, proposes fixes for the rest. Limited by the monthly spending cap, not by tokens.', unit: 'tokens' },
   { key: 'search', label: 'Natural-language search and collections', description: 'Turn “90s heist films we haven’t seen” into rules; make smart collections from a sentence.', unit: 'tokens' },
   { key: 'recap', label: '“Previously on” recaps', description: 'Spoiler-free recaps built from the episodes a profile has watched.', unit: 'tokens' },
   { key: 'posters', label: 'AI art direction for generated posters', description: 'A model that can see picks the frames, the layout, the title colour and writes a tagline for titles with no poster. Off, posters are still made, from the frames’ scores.', unit: 'tokens' },
@@ -42,6 +42,10 @@ export interface AiConfig {
   budgets: Record<AiFeature, number | null>;
   available: Record<AiFeature, boolean>;
   autoApply: { enabled: boolean; threshold: number };
+  /** What every model call together may cost in a month, in US dollars; null = no cap. */
+  spendCapUsd: number | null;
+  /** The match assistant: works through unmatched titles and To review all the time. */
+  reviewer: { enabled: boolean; threshold: number };
 }
 
 export interface AiUsageEntry {
@@ -52,11 +56,21 @@ export interface AiUsageEntry {
   used: number;
   budget: number | null;
   unit: string;
+  /** What this feature's calls cost this month. */
+  costUsd?: number;
+}
+
+export interface AiSpend {
+  usd: number;
+  capUsd: number | null;
+  capReached: boolean;
+  /** False when the model has no known price (then spending is not counted). */
+  priced: boolean;
 }
 
 export interface AiConfigResponse {
   config: AiConfig;
-  usage: { month: string; features: Record<AiFeature, AiUsageEntry> };
+  usage: { month: string; features: Record<AiFeature, AiUsageEntry>; spend?: AiSpend };
   proposals: { pending: number; accepted: number; rejected: number; undone: number };
 }
 
@@ -71,6 +85,9 @@ export interface AiDraft {
   /** Empty = no limit. */
   budgets: Record<AiFeature, string>;
   autoApply: { enabled: boolean; threshold: string };
+  /** Dollars; empty = no cap. */
+  spendCap: string;
+  reviewer: { enabled: boolean; threshold: string };
 }
 
 export function draftFromConfig(c: AiConfig): AiDraft {
@@ -86,6 +103,8 @@ export function draftFromConfig(c: AiConfig): AiDraft {
     features: { ...c.features },
     budgets,
     autoApply: { enabled: c.autoApply.enabled, threshold: String(c.autoApply.threshold) },
+    spendCap: c.spendCapUsd === null ? '' : String(c.spendCapUsd),
+    reviewer: { enabled: c.reviewer.enabled, threshold: String(c.reviewer.threshold) },
   };
 }
 
@@ -108,6 +127,9 @@ export function draftErrors(d: AiDraft): Record<string, string> {
   for (const f of AI_FEATURES) if (d.budgets[f.key].trim() && !wholeNumber(d.budgets[f.key])) e[`budgets.${f.key}`] = 'A whole number, or leave empty for no limit.';
   const t = Number(d.autoApply.threshold);
   if (!Number.isFinite(t) || t < 0.5 || t > 1) e.threshold = 'Between 0.5 and 1.';
+  if (d.spendCap.trim() && !(/^\d+(\.\d{1,2})?$/.test(d.spendCap.trim()))) e.spendCap = 'An amount in dollars such as 10 or 7.50, or leave empty for no cap.';
+  const rt = Number(d.reviewer.threshold);
+  if (!Number.isFinite(rt) || rt < 0.5 || rt > 1) e.reviewerThreshold = 'Between 0.5 and 1.';
   return e;
 }
 
@@ -143,6 +165,12 @@ export function buildUpdate(d: AiDraft, c: AiConfig): Record<string, unknown> {
   if (d.autoApply.enabled !== c.autoApply.enabled) auto.enabled = d.autoApply.enabled;
   if (Number(d.autoApply.threshold) !== c.autoApply.threshold) auto.threshold = Number(d.autoApply.threshold);
   if (Object.keys(auto).length) out.autoApply = auto;
+  const cap = d.spendCap.trim() === '' ? null : Number(d.spendCap);
+  if (cap !== c.spendCapUsd) out.spendCapUsd = cap;
+  const rev: Record<string, unknown> = {};
+  if (d.reviewer.enabled !== c.reviewer.enabled) rev.enabled = d.reviewer.enabled;
+  if (Number(d.reviewer.threshold) !== c.reviewer.threshold) rev.threshold = Number(d.reviewer.threshold);
+  if (Object.keys(rev).length) out.reviewer = rev;
   return out;
 }
 
@@ -151,6 +179,28 @@ export interface AiTestResult {
   stt?: { ok: boolean; ms: number; error?: string };
   posters?: { ok: boolean; ms: number; model?: string; reply?: string; error?: string };
 }
+
+/** The match assistant's progress, for the line on Review. */
+export interface ReviewerStatus {
+  enabled: boolean;
+  threshold: number;
+  /** Titles it has settled or looked at, of `total` (those plus what it has still to ask about). */
+  checked: number;
+  total: number;
+  matched: number;
+  needYou: number;
+  toReview: number;
+  proposalsApplied: number;
+  lastRunAt: string | null;
+  lastResult: string | null;
+  spendUsd: number;
+  capUsd: number | null;
+  capReached: boolean;
+  pace: { parallel: number; inFlight: number; waitingSecs: number; pushedBack: number };
+}
+
+export const useReviewerStatus = () =>
+  useQuery({ queryKey: ['admin', 'ai', 'reviewer'], queryFn: ({ signal }) => api.get<ReviewerStatus>('/admin/ai/reviewer', undefined, signal), refetchInterval: 15_000, staleTime: 5_000, retry: false });
 
 export const useAiConfig = () => useQuery({ queryKey: ['admin', 'ai', 'config'], queryFn: ({ signal }) => api.get<AiConfigResponse>('/admin/ai/config', undefined, signal), staleTime: 5_000 });
 export const useSaveAiConfig = () => useAct((body: Record<string, unknown>) => api.put<AiConfigResponse>('/admin/ai/config', body), [['admin', 'ai'], ['ai', 'status']], 'AI settings saved.');

@@ -37,7 +37,7 @@ fn ai_err(e: AiError) -> ApiError {
         AiError::Off | AiError::FeatureOff(_) | AiError::NotConfigured(_) => {
             ApiError::unavailable(&e.to_string())
         }
-        AiError::Budget(_) => ApiError {
+        AiError::Budget(_) | AiError::SpendCap(_) => ApiError {
             status: StatusCode::TOO_MANY_REQUESTS,
             code: "budget_exhausted",
             message: e.to_string(),
@@ -371,7 +371,7 @@ async fn recap(
             json!({ "available": true, "text": text, "cached": cached }),
         )),
         Ok(None) => Ok(Json(json!({ "available": false }))),
-        Err(e @ AiError::Budget(_)) => {
+        Err(e @ (AiError::Budget(_) | AiError::SpendCap(_))) => {
             Ok(Json(json!({ "available": false, "reason": e.to_string() })))
         }
         Err(e) => Err(ai_err(e)),
@@ -547,8 +547,18 @@ pub(crate) fn admin_router() -> Router<ApiState> {
         .route("/ai/proposals/:id/undo", post(admin_undo))
         .route("/ai/organise/scan", post(admin_scan))
         .route("/ai/organise/status", get(admin_scan_status))
+        .route("/ai/reviewer", get(admin_reviewer))
         .route("/ai/audit", get(admin_audit))
         .route("/ai/collection-rules", post(admin_collection_rules))
+}
+
+/// `GET /admin/ai/reviewer`: what the match assistant has done and still has to do, and what it
+/// has cost this month (the progress line on Review).
+async fn admin_reviewer(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+) -> Result<Json<Value>, ApiError> {
+    Ok(Json(ai_of(&st)?.reviewer_status().await.map_err(ai_err)?))
 }
 
 async fn config_view(ai: &AiService) -> Result<Value, ApiError> {

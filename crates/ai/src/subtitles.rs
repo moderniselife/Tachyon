@@ -338,7 +338,7 @@ impl AiService {
                 let tr = stt
                     .transcribe(&wav, "chunk.wav", "audio/wav", lang.as_deref(), secs)
                     .await?;
-                self.record(Feature::Subtitles, 0, 0, secs.round() as i64)
+                self.record(Feature::Subtitles, 0, 0, secs.round() as i64, 0)
                     .await;
                 transcribe::append(&mut cues, transcribe::stitch(at, at + secs, &tr.segments));
             }

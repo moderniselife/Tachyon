@@ -126,6 +126,7 @@ impl SttClient {
                 timeout: Duration::from_secs(s.stt_timeout_secs),
                 retries: s.retries,
                 base: Duration::from_millis(s.retry_base_ms),
+                pace: None,
             },
         })
     }

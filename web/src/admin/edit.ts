@@ -101,6 +101,8 @@ export interface ReviewItem {
   poster: string | null;
   files: number;
   path: string | null;
+  /** What the AI match assistant made of it, when it looked: its guess and why it did not apply it. */
+  ai?: { guess: string | null; reason: string | null; confidence: number | null; tmdbId: number | null; at: string | null } | null;
 }
 export interface ReviewMatches {
   total: number;

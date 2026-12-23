@@ -15,9 +15,26 @@ const base: AiConfig = {
   budgets: { subtitles: 1200, translation: 3000000, organise: 500000, search: 500000, recap: 500000, posters: 400000 },
   available: { subtitles: false, translation: false, organise: false, search: false, recap: false, posters: false },
   autoApply: { enabled: false, threshold: 0.95 },
+  spendCapUsd: 10,
+  reviewer: { enabled: true, threshold: 0.85 },
 };
 
 describe('AI settings draft', () => {
+  it('sends the spending cap and the match assistant settings only when they change', () => {
+    const d = draftFromConfig(base);
+    d.spendCap = '25.50';
+    d.reviewer.enabled = false;
+    d.reviewer.threshold = '0.9';
+    expect(buildUpdate(d, base)).toEqual({ spendCapUsd: 25.5, reviewer: { enabled: false, threshold: 0.9 } });
+    d.spendCap = '  ';
+    expect(buildUpdate(d, base).spendCapUsd).toBeNull();
+    d.spendCap = 'ten';
+    expect(draftErrors(d).spendCap).toBeTruthy();
+    d.spendCap = '10';
+    d.reviewer.threshold = '2';
+    expect(draftErrors(d).reviewerThreshold).toBeTruthy();
+  });
+
   it('sends nothing when nothing changed', () => {
     expect(buildUpdate(draftFromConfig(base), base)).toEqual({});
   });

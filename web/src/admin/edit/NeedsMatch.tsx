@@ -18,6 +18,11 @@ function Row({ item, onFix }: { item: ReviewItem; onFix: () => void }) {
           {item.year ? ` (${item.year})` : ''}
         </p>
         {item.path && <code className="rv-path" title={item.path}>{item.path}</code>}
+        {item.ai?.reason && (
+          <p className="rv-why">
+            AI{item.ai.guess ? ` thought “${item.ai.guess}”` : ' looked at this'}{item.ai.confidence != null ? ` (${Math.round(item.ai.confidence * 100)}% sure)` : ''} but did not apply it: {item.ai.reason}
+          </p>
+        )}
         <p className="rv-current">{item.files} {item.files === 1 ? 'file' : 'files'}{item.tmdbId ? `, now matched to TMDB ${item.tmdbId}` : ', not matched to anything'}</p>
       </div>
       <div className="rv-actions">

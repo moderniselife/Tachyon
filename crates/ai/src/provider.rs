@@ -83,8 +83,15 @@ impl LlmClient {
                 timeout: Duration::from_secs(s.timeout_secs),
                 retries: s.retries,
                 base: Duration::from_millis(s.retry_base_ms),
+                pace: None,
             },
         })
+    }
+
+    /// Report push-backs and rate-limit headers to `pace`.
+    pub fn paced(mut self, pace: std::sync::Arc<crate::pacer::Pacer>) -> Self {
+        self.retry.pace = Some(pace);
+        self
     }
 
     pub fn model(&self) -> &str {

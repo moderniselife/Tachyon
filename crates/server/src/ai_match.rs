@@ -4,21 +4,33 @@
 //! one of the real TMDB results (or none). Sure answers are applied: the title is matched, or
 //! merged into the title that already is that film or show. Runs with AI organisation.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures::StreamExt;
+
 use serde_json::{json, Value};
 use sqlx::PgPool;
-use tachyon_ai::{AiService, Feature};
+use tachyon_ai::reviewer::AskTitle;
+use tachyon_ai::{AiError, AiService, Feature};
 use tachyon_metadata::tmdb::SearchHit;
 use tachyon_metadata::Enricher;
 
 use crate::admin_hooks::Tasks;
 
-const EVERY: Duration = Duration::from_secs(20 * 60);
-const BATCH: i64 = 40;
-/// Applied at or above this confidence (the model's own, checked against TMDB's results).
-const APPLY_AT: f64 = 0.85;
+/// Titles taken from the database at a time; they are worked through side by side, as many at
+/// once as the model's pacing allows.
+const BATCH: i64 = 48;
+/// The first pass starts this long after the server does (not after the last pass: a restart
+/// must not push it back).
+const START_AFTER: Duration = Duration::from_secs(30);
+/// Nothing to do, or switched off: look again after this.
+const IDLE: Duration = Duration::from_secs(10 * 60);
+/// The monthly spending cap is used up: look again after this (the month may have turned).
+const CAPPED: Duration = Duration::from_secs(15 * 60);
+/// The provider or network failed: try again after this.
+const RETRY: Duration = Duration::from_secs(5 * 60);
 
 const GUESS_SYSTEM: &str = "You identify films and TV shows from messy media-library folder and file names. \
 Answer with JSON only: {\"title\": string, \"year\": number|null, \"kind\": \"movie\"|\"show\", \"alternatives\": [string]}. \
@@ -33,95 +45,197 @@ pub fn spawn(ai: Arc<AiService>, enricher: Enricher, pool: PgPool, tasks: Arc<Ta
     tasks.register(
         "ai-match",
         "AI match assistant",
-        "Shows titles TMDB found nothing for to the language model, searches TMDB with what it suggests, and applies the matches it is sure of. Runs while AI organisation is on.",
-        "interval",
-        Some(EVERY),
+        "Works through titles TMDB found nothing for and the To review list, all the time and as fast as the model's rate limits allow: shows each title to the language model, searches TMDB with what it suggests and applies the matches it is sure of. Stops for the month when the spending cap is used up. Runs while AI organisation is on.",
+        "continuous",
+        None,
         false,
     );
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(300)).await;
+        tokio::time::sleep(START_AFTER).await;
         loop {
-            if ai.feature_on(Feature::Organise) {
+            let s = ai.settings();
+            let wait = if !(s.reviewer_enabled && ai.feature_on(Feature::Organise)) {
+                IDLE
+            } else {
                 tasks.start("ai-match");
-                let r = match pass(&ai, &enricher, &pool).await {
-                    Ok((looked, matched, merged)) => {
-                        format!("looked at {looked}, matched {matched}, merged {merged}")
-                    }
-                    Err(e) => format!("stopped: {e}"),
-                };
-                tasks.finish("ai-match", r);
-            }
-            tokio::time::sleep(EVERY).await;
+                let c = cycle(&ai, &enricher, &pool).await;
+                let text = c.text();
+                ai.note_run(&text).await;
+                tasks.finish("ai-match", text);
+                c.wait()
+            };
+            tasks.schedule_at(
+                "ai-match",
+                chrono::Utc::now() + chrono::Duration::from_std(wait).unwrap_or_default(),
+            );
+            tokio::time::sleep(wait).await;
         }
     });
 }
 
-#[derive(sqlx::FromRow)]
-struct Unmatched {
-    id: i64,
-    kind: String,
-    name: String,
-    year: Option<i32>,
-    library: Option<String>,
-    paths: Vec<String>,
+#[derive(Default)]
+struct Cycle {
+    looked: usize,
+    matched: usize,
+    merged: usize,
+    unsure: usize,
+    retry_later: usize,
+    files: usize,
+    proposals: u64,
+    /// Why it stopped early, and whether that is the spending cap.
+    stopped: Option<(String, bool)>,
 }
 
-async fn pass(
-    ai: &AiService,
-    e: &Enricher,
-    pool: &PgPool,
-) -> anyhow::Result<(usize, usize, usize)> {
-    // Most files first: one fix there is worth the most. Each title is asked about once a month.
-    let rows: Vec<Unmatched> = sqlx::query_as(&format!(
-        "SELECT t.id, t.kind, t.name, t.year, l.name AS library,
-                ARRAY(SELECT f.path FROM files f WHERE f.state = 'available' AND f.title_id IN (
-                        SELECT t.id UNION ALL SELECT e.id FROM titles s JOIN titles e ON e.parent_id = s.id WHERE s.parent_id = t.id)
-                      ORDER BY f.path LIMIT 4) AS paths
-         FROM titles t LEFT JOIN libraries l ON l.id = t.library_id
-         WHERE t.kind IN ('movie', 'show') AND t.tmdb_id IS NULL AND t.playable
-           AND t.metadata->>'tmdbMatched' = 'false' AND NOT (t.metadata ? 'matchReviewed')
-           AND NOT ('tmdbId' = ANY(t.locked_fields)) AND {}
-           AND coalesce((t.metadata->>'aiMatchAt')::timestamptz, 'epoch') < now() - interval '30 days'
-         ORDER BY (SELECT count(*) FROM files f WHERE f.title_id = t.id) DESC, t.id
-         LIMIT $1",
-        tachyon_catalog::in_a_library("t")
-    ))
-    .bind(BATCH)
-    .fetch_all(pool)
-    .await?;
-    let (mut matched, mut merged) = (0, 0);
-    let looked = rows.len();
-    for t in rows {
-        let outcome = match one(ai, e, pool, &t).await {
-            Ok(o) => o,
-            Err(err) => {
-                let msg = err.to_string();
-                // Out of budget, switched off, the model unreachable: stop the pass, try later.
-                if msg.contains("budget")
-                    || msg.contains("switched off")
-                    || msg.contains("not set up")
-                {
-                    anyhow::bail!(msg);
-                }
-                tracing::info!(title = t.id, "AI match: {msg}");
-                json!({ "error": msg })
-            }
-        };
-        match outcome.get("applied").and_then(Value::as_str) {
-            Some("matched") => matched += 1,
-            Some("merged") => merged += 1,
-            _ => {}
+impl Cycle {
+    fn text(&self) -> String {
+        let mut t = format!(
+            "looked at {}, matched {}, merged {}, {} left for you",
+            self.looked, self.matched, self.merged, self.unsure
+        );
+        if self.files > 0 {
+            t += &format!(", reviewed {} files", self.files);
         }
-        let mut note = outcome;
-        note["at"] = json!(chrono::Utc::now().to_rfc3339());
-        sqlx::query("UPDATE titles SET metadata = metadata || jsonb_build_object('aiMatchAt', now(), 'aiMatch', $2::jsonb) WHERE id = $1")
-            .bind(t.id)
-            .bind(&note)
-            .execute(pool)
-            .await
-            .ok();
+        if self.proposals > 0 {
+            t += &format!(", applied {} proposals", self.proposals);
+        }
+        if self.retry_later > 0 {
+            t += &format!(", {} to retry", self.retry_later);
+        }
+        if let Some((why, _)) = &self.stopped {
+            t += &format!("; stopped: {why}");
+        }
+        t
     }
-    Ok((looked, matched, merged))
+
+    /// How long to wait before the next pass.
+    fn wait(&self) -> Duration {
+        match &self.stopped {
+            Some((_, true)) => CAPPED,
+            Some(_) => RETRY,
+            None if self.looked == 0 && self.files == 0 => IDLE,
+            None if self.looked > 0 && self.retry_later >= self.looked => RETRY,
+            None => Duration::from_secs(2),
+        }
+    }
+}
+
+/// One round: apply what the To review list already holds, then ask about the next batch of
+/// titles (side by side, at the pace the model allows) and about a batch of unmatched files.
+async fn cycle(ai: &Arc<AiService>, e: &Enricher, pool: &PgPool) -> Cycle {
+    let mut c = Cycle::default();
+    let s = ai.settings();
+    // Proposals already waiting need no model call: apply the sure ones even when the cap is used up.
+    match ai.apply_sure_proposals(s.reviewer_threshold, 500).await {
+        Ok(n) => c.proposals += n,
+        Err(err) => tracing::warn!("AI reviewer: applying proposals failed: {err}"),
+    }
+    let rows = match ai.next_titles(BATCH).await {
+        Ok(r) => r,
+        Err(err) => {
+            c.stopped = Some((err.to_string(), false));
+            return c;
+        }
+    };
+    let apply_lock = tokio::sync::Mutex::new(());
+    let stop = AtomicBool::new(false);
+    let mut results = futures::stream::iter(rows)
+        .map(|t| {
+            let (stop, apply_lock) = (&stop, &apply_lock);
+            async move {
+                if stop.load(Ordering::Relaxed) {
+                    return Item::Skipped;
+                }
+                let outcome = match one(ai, e, pool, apply_lock, &t).await {
+                    Ok(o) => o,
+                    Err(err) => {
+                        if let Some(ae) = err.downcast_ref::<AiError>() {
+                            if ae.is_stop() {
+                                stop.store(true, Ordering::Relaxed);
+                                let cap = matches!(ae, AiError::SpendCap(_));
+                                return Item::Stopped(ae.to_string(), cap);
+                            }
+                            // The provider or the network failed: ask again next round, not next month.
+                            if ae.is_transient() {
+                                tracing::info!(title = t.id, "AI match: {ae}");
+                                return Item::Retry;
+                            }
+                        }
+                        let msg = err.to_string();
+                        tracing::info!(title = t.id, "AI match: {msg}");
+                        json!({ "error": msg })
+                    }
+                };
+                let applied = outcome
+                    .get("applied")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                let mut note = outcome;
+                note["at"] = json!(chrono::Utc::now().to_rfc3339());
+                // a merged title is gone: only a surviving one keeps its note
+                sqlx::query("UPDATE titles SET metadata = metadata || jsonb_build_object('aiMatchAt', now(), 'aiMatch', $2::jsonb) WHERE id = $1")
+                    .bind(t.id)
+                    .bind(&note)
+                    .execute(pool)
+                    .await
+                    .ok();
+                Item::Done(applied)
+            }
+        })
+        .buffer_unordered(tachyon_ai::pacer::MAX_PARALLEL);
+    while let Some(item) = results.next().await {
+        match item {
+            Item::Done(applied) => {
+                c.looked += 1;
+                match applied.as_deref() {
+                    Some("matched") => c.matched += 1,
+                    Some("merged") => c.merged += 1,
+                    _ => c.unsure += 1,
+                }
+            }
+            Item::Retry => {
+                c.looked += 1;
+                c.retry_later += 1;
+            }
+            Item::Stopped(why, cap) => {
+                c.stopped.get_or_insert((why, cap));
+            }
+            Item::Skipped => {}
+        }
+    }
+    drop(results);
+    ai.note_matched(c.matched as i64, c.merged as i64, 0).await;
+    // Unmatched and mis-filed files get proposals; the sure ones are applied just below.
+    if c.stopped.is_none() {
+        match ai.scan(50).await {
+            Ok(v) => {
+                c.files = v["reviewed"].as_u64().unwrap_or(0) as usize;
+                if let Some(why) = v["stopped"].as_str() {
+                    c.stopped = Some((why.to_owned(), why.contains("cap")));
+                }
+            }
+            // another scan (the admin's button) is running: it will do the same work
+            Err(AiError::Other(_)) => {}
+            Err(err) if err.is_stop() => {
+                c.stopped = Some((err.to_string(), matches!(err, AiError::SpendCap(_))));
+            }
+            Err(err) => tracing::warn!("AI reviewer: reviewing files failed: {err}"),
+        }
+        match ai.apply_sure_proposals(s.reviewer_threshold, 500).await {
+            Ok(n) => {
+                c.proposals += n;
+                ai.note_matched(0, 0, n as i64).await;
+            }
+            Err(err) => tracing::warn!("AI reviewer: applying proposals failed: {err}"),
+        }
+    }
+    c
+}
+
+enum Item {
+    Done(Option<String>),
+    Retry,
+    Stopped(String, bool),
+    Skipped,
 }
 
 fn hit_json(h: &SearchHit) -> Value {
@@ -135,7 +249,13 @@ fn hit_json(h: &SearchHit) -> Value {
 }
 
 /// Asks about one title and applies a sure answer. Returns what happened, for the title's notes.
-async fn one(ai: &AiService, e: &Enricher, pool: &PgPool, t: &Unmatched) -> anyhow::Result<Value> {
+async fn one(
+    ai: &AiService,
+    e: &Enricher,
+    pool: &PgPool,
+    apply_lock: &tokio::sync::Mutex<()>,
+    t: &AskTitle,
+) -> anyhow::Result<Value> {
     let user = json!({ "libraryTitle": t.name, "year": t.year, "kind": t.kind, "library": t.library, "files": t.paths }).to_string();
     let guess = ai
         .complete_json(Feature::Organise, GUESS_SYSTEM, &user, 1024, 2, |v| {
@@ -225,9 +345,12 @@ async fn one(ai: &AiService, e: &Enricher, pool: &PgPool, t: &Unmatched) -> anyh
         })
         .await?;
     let mut note = json!({ "guess": title, "tmdbId": pick, "confidence": confidence, "reason": reason, "model": ai.settings().llm.model });
-    let Some(tmdb_id) = pick.filter(|_| confidence >= APPLY_AT) else {
+    let Some(tmdb_id) = pick.filter(|_| confidence >= ai.settings().reviewer_threshold) else {
         return Ok(note);
     };
+    // One title is applied at a time: two of a batch may be the same film, and the second then
+    // finds the first as its owner and merges into it.
+    let _applying = apply_lock.lock().await;
     // Already another title's match: this is that film or show.
     let owner: Option<i64> = sqlx::query_scalar(
         "SELECT o.id FROM titles o JOIN titles t ON t.id = $1 WHERE o.kind = t.kind AND o.tmdb_id = $2 AND o.id <> t.id AND (t.library_id IS NULL OR o.library_id IS NOT DISTINCT FROM t.library_id) LIMIT 1",
@@ -264,4 +387,60 @@ async fn one(ai: &AiService, e: &Enricher, pool: &PgPool, t: &Unmatched) -> anyh
     );
     note["applied"] = json!("matched");
     Ok(note)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_next_pass_waits_as_long_as_it_has_to() {
+        let busy = Cycle {
+            looked: 40,
+            matched: 30,
+            ..Default::default()
+        };
+        assert_eq!(busy.wait(), Duration::from_secs(2), "more to do: carry on");
+        assert_eq!(Cycle::default().wait(), IDLE, "nothing to do");
+        let capped = Cycle {
+            looked: 3,
+            stopped: Some(("cap".into(), true)),
+            ..Default::default()
+        };
+        assert_eq!(capped.wait(), CAPPED);
+        let down = Cycle {
+            looked: 3,
+            stopped: Some(("provider".into(), false)),
+            ..Default::default()
+        };
+        assert_eq!(down.wait(), RETRY);
+        let all_failed = Cycle {
+            looked: 5,
+            retry_later: 5,
+            ..Default::default()
+        };
+        assert_eq!(
+            all_failed.wait(),
+            RETRY,
+            "do not hammer a provider that is failing"
+        );
+    }
+
+    #[test]
+    fn the_task_line_says_what_happened() {
+        let c = Cycle {
+            looked: 10,
+            matched: 6,
+            merged: 1,
+            unsure: 3,
+            files: 4,
+            proposals: 2,
+            retry_later: 1,
+            stopped: Some(("the monthly spending cap of $10.00 is used up".into(), true)),
+        };
+        assert_eq!(
+            c.text(),
+            "looked at 10, matched 6, merged 1, 3 left for you, reviewed 4 files, applied 2 proposals, 1 to retry; stopped: the monthly spending cap of $10.00 is used up"
+        );
+    }
 }

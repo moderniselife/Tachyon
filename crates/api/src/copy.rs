@@ -12,6 +12,10 @@
 //! - `PUT /copy/settings`: destination, layout, concurrency, bandwidth.
 //! - `GET /copy/jobs?status=&titleId=`, `POST /copy/jobs`, `POST /copy/jobs/:id/{pause,resume,cancel,retry}`,
 //!   `DELETE /copy/jobs/finished`.
+//! - `GET /copy/files?kind=`: the copies on local disk, each `kept` (copied by hand, never cleaned up
+//!   by the server) or `cached` (picked automatically, cleaned up when its reason is gone), with the
+//!   reason in plain words; `PUT /copy/files/:id/keep` `{"kept": bool}` keeps or un-keeps one.
+//!   Table `local_copies`, migration 1670.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -38,6 +42,8 @@ pub(crate) fn admin_router() -> Router<ApiState> {
         .route("/copy/jobs", get(list_jobs).post(create_jobs))
         .route("/copy/jobs/finished", delete(clear_finished))
         .route("/copy/jobs/:id/:action", post(job_action))
+        .route("/copy/files", get(list_files))
+        .route("/copy/files/:id/keep", axum::routing::put(keep_file))
 }
 
 // ---- settings -----------------------------------------------------------------------------
@@ -227,12 +233,17 @@ pub struct CopyJob {
     pub error: Option<String>,
     pub note: Option<String>,
     pub dest_file_id: Option<i64>,
+    pub requested_by: Option<i64>,
+    /// `kept` (asked for by hand) or `cached` (picked by the automatic cache).
+    pub kind: String,
+    pub reason: String,
+    pub score: f32,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub started_at: Option<chrono::DateTime<chrono::Utc>>,
     pub finished_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
-const JOB_COLS: &str = "id, batch_id, title_id, src_file_id, src_source, src_path, dest_source, dest_path, label, status, bytes_total, bytes_done, attempts, error, note, dest_file_id, created_at, started_at, finished_at";
+const JOB_COLS: &str = "id, batch_id, title_id, src_file_id, src_source, src_path, dest_source, dest_path, label, status, bytes_total, bytes_done, attempts, error, note, dest_file_id, requested_by, kind, reason, score, created_at, started_at, finished_at";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -255,6 +266,11 @@ pub struct CopyJobDto {
     pub error: Option<String>,
     /// Why a queued job is waiting ("waiting for playback to finish").
     pub note: Option<String>,
+    /// `kept` (asked for by hand) or `cached` (picked by the automatic cache).
+    pub kind: String,
+    /// Why the cache picked it ("Next up for Joe"); empty for a kept copy.
+    pub reason: String,
+    pub score: f32,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub started_at: Option<chrono::DateTime<chrono::Utc>>,
     pub finished_at: Option<chrono::DateTime<chrono::Utc>>,
@@ -285,6 +301,9 @@ impl From<CopyJob> for CopyJobDto {
             attempts: j.attempts,
             error: j.error,
             note: j.note,
+            kind: j.kind,
+            reason: j.reason,
+            score: j.score,
             created_at: j.created_at,
             started_at: j.started_at,
             finished_at: j.finished_at,
@@ -417,6 +436,28 @@ pub async fn finish_copy(pool: &PgPool, job: &CopyJob, size: u64) -> Result<i64,
     .bind(job.id)
     .execute(&mut *tx)
     .await?;
+    // The copy is kept (asked for by hand) or cached (picked by the automatic cache), as its job was.
+    // A file that is already a local copy keeps the stronger of the two: a kept copy stays kept.
+    sqlx::query(
+        "INSERT INTO local_copies (dest_file_id, title_id, src_file_id, kind, reason, score, bytes, kept_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $4 = 'kept' THEN $8 END)
+         ON CONFLICT (dest_file_id) DO UPDATE SET src_file_id = EXCLUDED.src_file_id, bytes = EXCLUDED.bytes,
+             wanted_at = now(),
+             kind = CASE WHEN local_copies.kind = 'kept' OR EXCLUDED.kind = 'kept' THEN 'kept' ELSE 'cached' END,
+             kept_by = coalesce(EXCLUDED.kept_by, local_copies.kept_by),
+             reason = CASE WHEN EXCLUDED.kind = 'cached' AND local_copies.kind = 'cached' THEN EXCLUDED.reason ELSE local_copies.reason END,
+             score = CASE WHEN EXCLUDED.kind = 'cached' AND local_copies.kind = 'cached' THEN EXCLUDED.score ELSE local_copies.score END",
+    )
+    .bind(id)
+    .bind(job.title_id)
+    .bind(job.src_file_id)
+    .bind(&job.kind)
+    .bind(&job.reason)
+    .bind(job.score)
+    .bind(size as i64)
+    .bind(job.requested_by)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query("UPDATE copy_jobs SET status = 'done', bytes_done = $2, bytes_total = $2, dest_file_id = $3, error = NULL, note = NULL, finished_at = now(), updated_at = now() WHERE id = $1")
         .bind(job.id)
         .bind(size as i64)
@@ -469,7 +510,17 @@ type LeafRow = (
     Option<String>,
 );
 
-/// Queues a copy of each of `titles` (expanded to movies and episodes) to the destination.
+/// Who wants a copy, and so what kind it is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Origin {
+    /// An admin copied it by hand (`by`: their user id): kept until an admin says otherwise.
+    Kept { by: Option<i64> },
+    /// The automatic cache picked it: cleaned up when `reason` stops being true.
+    Cached { reason: String, score: f32 },
+}
+
+/// Queues a copy of each of `titles` (expanded to movies and episodes) to the destination, as
+/// copies kept by hand (`by` is the admin).
 pub async fn queue_titles(
     pool: &PgPool,
     settings: &CopySettings,
@@ -477,6 +528,22 @@ pub async fn queue_titles(
     pick_file: Option<i64>,
     by: Option<i64>,
 ) -> Result<Queued, ApiError> {
+    queue_titles_as(pool, settings, titles, pick_file, &Origin::Kept { by }).await
+}
+
+/// [`queue_titles`] for either kind. Asking by hand for something the cache already has (copied
+/// or still queued) makes it a kept copy; the cache never turns a kept copy into a cached one.
+pub async fn queue_titles_as(
+    pool: &PgPool,
+    settings: &CopySettings,
+    titles: &[i64],
+    pick_file: Option<i64>,
+    origin: &Origin,
+) -> Result<Queued, ApiError> {
+    let (copy_kind, by, reason, score) = match origin {
+        Origin::Kept { by } => ("kept", *by, "", 0.0f32),
+        Origin::Cached { reason, score } => ("cached", None, reason.as_str(), *score),
+    };
     let dest = settings.destination.clone().ok_or_else(|| {
         ApiError::bad_request("choose where copies go first (Admin > Copies > Local media)")
     })?;
@@ -549,7 +616,14 @@ pub async fn queue_titles(
             reason: reason.into(),
         };
         let versions = all.remove(&id).unwrap_or_default();
-        if versions.iter().any(|v| v.source == dest) {
+        if let Some(local) = versions.iter().find(|v| v.source == dest) {
+            if copy_kind == "kept" {
+                sqlx::query("UPDATE local_copies SET kind = 'kept', kept_by = $2, reason = '', wanted_at = now() WHERE dest_file_id = $1 AND kind = 'cached'")
+                    .bind(local.file_id)
+                    .bind(by)
+                    .execute(pool)
+                    .await?;
+            }
             out.skipped.push(skip("already on local storage"));
             continue;
         }
@@ -576,9 +650,18 @@ pub async fn queue_titles(
                 .push(skip("another copy in this batch has the same name"));
             continue;
         }
+        if copy_kind == "kept" {
+            // Already queued by the cache: it is wanted by hand now, so it is kept (and goes first).
+            sqlx::query("UPDATE copy_jobs SET kind = 'kept', reason = '', requested_by = $3 WHERE dest_source = $1 AND dest_path = $2 AND kind = 'cached' AND status IN ('queued', 'running', 'paused')")
+                .bind(&dest)
+                .bind(&path)
+                .bind(by)
+                .execute(pool)
+                .await?;
+        }
         let r = sqlx::query(
-            "INSERT INTO copy_jobs (batch_id, title_id, src_file_id, src_source, src_path, dest_source, dest_path, label, bytes_total, requested_by)
-             SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
+            "INSERT INTO copy_jobs (batch_id, title_id, src_file_id, src_source, src_path, dest_source, dest_path, label, bytes_total, requested_by, kind, reason, score)
+             SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
              WHERE NOT EXISTS (SELECT 1 FROM copy_jobs WHERE dest_source = $6 AND dest_path = $7 AND status IN ('queued', 'running', 'paused'))
              ON CONFLICT DO NOTHING",
         )
@@ -592,6 +675,9 @@ pub async fn queue_titles(
         .bind(&label)
         .bind(chosen.size)
         .bind(by)
+        .bind(copy_kind)
+        .bind(reason)
+        .bind(score)
         .execute(pool)
         .await?;
         if r.rows_affected() == 0 {
@@ -626,8 +712,15 @@ async fn overview(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Va
         sqlx::query_as("SELECT id, name, kind FROM libraries ORDER BY name")
             .fetch_all(pool)
             .await?;
+    let held: Vec<(String, i64, i64)> = sqlx::query_as(
+        "SELECT lc.kind, count(*), coalesce(sum(lc.bytes), 0)::bigint FROM local_copies lc
+         WHERE EXISTS (SELECT 1 FROM files f WHERE f.id = lc.dest_file_id AND f.state = 'available') GROUP BY lc.kind",
+    )
+    .fetch_all(pool)
+    .await?;
     Ok(Json(json!({
         "settings": settings,
+        "localCopies": held.into_iter().map(|(k, n, b)| (k, json!({ "files": n, "bytes": b }))).collect::<serde_json::Map<_, _>>(),
         "destinationRunning": live,
         "localSources": locals.into_iter().map(|(n, r)| json!({ "name": n, "root": r })).collect::<Vec<_>>(),
         "libraries": libraries.into_iter().map(|(id, name, kind)| json!({ "id": id.to_string(), "name": name, "kind": kind })).collect::<Vec<_>>(),
@@ -844,6 +937,150 @@ async fn job_action(
             ))),
         },
     }
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct LocalCopyRow {
+    dest_file_id: i64,
+    title_id: i64,
+    label: String,
+    kind: String,
+    reason: String,
+    score: f32,
+    bytes: i64,
+    source: Option<String>,
+    kept_by: Option<String>,
+    created_at: chrono::DateTime<chrono::Utc>,
+    wanted_at: chrono::DateTime<chrono::Utc>,
+    last_played: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LocalCopyDto {
+    file_id: String,
+    title_id: String,
+    label: String,
+    /// `kept` or `cached`.
+    kind: String,
+    /// Plain words: "Kept by Joe", "Next up for Joe", "On 3 watchlists".
+    reason: String,
+    score: f32,
+    bytes: i64,
+    /// The remote source this copy came from, when it is still known.
+    source: Option<String>,
+    created_at: chrono::DateTime<chrono::Utc>,
+    wanted_at: chrono::DateTime<chrono::Utc>,
+    last_played: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+impl From<LocalCopyRow> for LocalCopyDto {
+    fn from(r: LocalCopyRow) -> Self {
+        let reason = if r.kind == "kept" {
+            format!("Kept by {}", r.kept_by.as_deref().unwrap_or("an admin"))
+        } else if r.reason.is_empty() {
+            "Picked by the automatic cache".into()
+        } else {
+            r.reason
+        };
+        Self {
+            file_id: r.dest_file_id.to_string(),
+            title_id: r.title_id.to_string(),
+            label: r.label,
+            kind: r.kind,
+            reason,
+            score: r.score,
+            bytes: r.bytes,
+            source: r.source,
+            created_at: r.created_at,
+            wanted_at: r.wanted_at,
+            last_played: r.last_played,
+        }
+    }
+}
+
+/// Every copy that is on local disk, with what it is and why.
+const LOCAL_COPIES: &str = "SELECT lc.dest_file_id, lc.title_id,
+        CASE t.kind WHEN 'episode' THEN format('%s S%sE%s', coalesce(sh.name, t.name), lpad(coalesce(se.season_number, 0)::text, 2, '0'), lpad(coalesce(t.episode_number, 0)::text, 2, '0'))
+                    ELSE t.name || CASE WHEN t.year IS NOT NULL THEN format(' (%s)', t.year) ELSE '' END END AS label,
+        lc.kind, lc.reason, lc.score, lc.bytes, rs.name AS source, u.name AS kept_by, lc.created_at, lc.wanted_at,
+        (SELECT max(w.last_played) FROM watch_state w WHERE w.title_id = lc.title_id) AS last_played
+     FROM local_copies lc
+     JOIN titles t ON t.id = lc.title_id
+     JOIN files lf ON lf.id = lc.dest_file_id AND lf.state = 'available'
+     LEFT JOIN titles se ON t.kind = 'episode' AND se.id = t.parent_id
+     LEFT JOIN titles sh ON t.kind = 'episode' AND sh.id = se.parent_id
+     LEFT JOIN files rf ON rf.id = lc.src_file_id
+     LEFT JOIN sources rs ON rs.id = rf.source_id
+     LEFT JOIN users u ON u.id = lc.kept_by";
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FilesQuery {
+    /// `kept` or `cached`; both when absent.
+    kind: Option<String>,
+    limit: Option<i64>,
+}
+
+async fn list_files(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Query(q): Query<FilesQuery>,
+) -> Result<Json<Value>, ApiError> {
+    if q.kind
+        .as_deref()
+        .is_some_and(|k| k != "kept" && k != "cached")
+    {
+        return Err(ApiError::bad_request("kind: kept or cached"));
+    }
+    let rows: Vec<LocalCopyRow> = sqlx::query_as(&format!(
+        "{LOCAL_COPIES} WHERE ($1::text IS NULL OR lc.kind = $1)
+         ORDER BY lc.kind, lc.score DESC, lc.created_at DESC, lc.dest_file_id LIMIT $2"
+    ))
+    .bind(q.kind)
+    .bind(q.limit.unwrap_or(500).clamp(1, 5000))
+    .fetch_all(st.catalog.pool())
+    .await?;
+    Ok(Json(
+        json!({ "files": rows.into_iter().map(LocalCopyDto::from).collect::<Vec<_>>() }),
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+struct KeepIn {
+    kept: bool,
+}
+
+/// Keeps a copy (nothing cleans it up) or lets go of it (it becomes a cached copy that goes
+/// first when the cache needs room, until the cache finds a reason to want it).
+async fn keep_file(
+    State(st): State<ApiState>,
+    a: AdminAuthed,
+    Path(id): Path<i64>,
+    Json(b): Json<KeepIn>,
+) -> Result<Json<LocalCopyDto>, ApiError> {
+    let pool = st.catalog.pool();
+    let r = if b.kept {
+        sqlx::query("UPDATE local_copies SET kind = 'kept', kept_by = $2, reason = '', wanted_at = now() WHERE dest_file_id = $1")
+            .bind(id)
+            .bind(a.0.user)
+            .execute(pool)
+            .await?
+    } else {
+        sqlx::query("UPDATE local_copies SET kind = 'cached', reason = 'No longer kept', score = 0, wanted_at = now() WHERE dest_file_id = $1")
+            .bind(id)
+            .execute(pool)
+            .await?
+    };
+    if r.rows_affected() == 0 {
+        return Err(ApiError::not_found("no such copy"));
+    }
+    let row: LocalCopyRow = sqlx::query_as(&format!("{LOCAL_COPIES} WHERE lc.dest_file_id = $1"))
+        .bind(id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| ApiError::not_found("that copy's file is gone"))?;
+    Ok(Json(row.into()))
 }
 
 async fn clear_finished(

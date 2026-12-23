@@ -246,6 +246,10 @@ impl Catalog {
             .bind(file)
             .execute(&mut *tx)
             .await?;
+        sqlx::query("DELETE FROM local_copies WHERE dest_file_id = $1")
+            .bind(file)
+            .execute(&mut *tx)
+            .await?;
         let r = sqlx::query("DELETE FROM files WHERE id = $1")
             .bind(file)
             .execute(&mut *tx)

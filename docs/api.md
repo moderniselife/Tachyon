@@ -807,6 +807,96 @@ interface BookDetail extends BookCard {
 
 Reading progress is per profile, so two profiles on one account keep their own place.
 
+## Courses
+
+A library of kind `courses` holds video courses (Udemy downloads, "100 Days of Code", a folder of lectures). `GET /libraries` lists it like any library with `kind: "courses"` and the number of courses as `count`; open it with `GET /courses?library={id}`.
+
+A course is stored as a **show**, its sections as **seasons** and its lessons as **episodes**. So everything that works for an episode works for a lesson, and apps should reuse it:
+
+- **Play** a lesson with `POST /titles/{lessonId}/play` (same body, same session, same subtitles, same `/sessions/{id}/progress` and `/sessions/{id}/stop` as any episode). Progress and "watched" are the normal ones: a lesson counts as done at 92% (or 3 minutes before the end of anything over 30 minutes).
+- **Autoplay**: the play response's `next` is the lesson after this one (the first of the next section after a section's last); it is empty after the last lesson.
+- **Subtitles** next to a lesson (`.srt`, `.vtt`) are attached to its play session like those of an episode.
+- The title routes (`/titles/{courseId}`, `/children`) work too, for old apps that do not know courses, but the routes below give what a course page needs.
+
+```ts
+interface CourseCard {
+  id: string;                 // the course's title id
+  libraryId: string | null;
+  title: string; instructor: string | null; category: string | null;   // "Programming", "Design", "Business" ...
+  art: Art;                   // the cover; poster is null when there is none (use art.bg / art.ink)
+  sectionCount: number; lessonCount: number; completedLessons: number;
+  percent: number;            // whole percent of lessons done; 100 only when all are
+  durationMs: number;         // all lessons together
+  continueLessonId: string | null;  // what "Continue course" opens
+  completed: boolean;
+  lastPlayedAt: string | null;      // this profile's last play in the course (ISO 8601)
+  addedAt: string;
+  speed: number;              // playback speed chosen for this course, 1.0 when none
+}
+interface CourseDetail extends CourseCard {
+  description: string | null;
+  continue: { lessonId; sectionId; sectionTitle; title; index: number; positionMs: number | null; resuming: boolean } | null;
+  sections: {
+    id; number: number; title; lessonCount; completedLessons; percent; completed: boolean; durationMs;
+    resources: Resource[];    // files for the whole section
+    lessons: {
+      id;                     // play it with POST /titles/{id}/play
+      number: number;         // inside its section, from 1
+      index: number;          // in the whole course, from 1
+      title; durationMs: number | null; positionMs: number | null;
+      watched: boolean; progress: number | null;   // 0..1 for a lesson part-way through
+      resources: Resource[];  // files for this lesson
+    }[];
+  }[];
+  resources: Resource[];      // files for the whole course (syllabus, source code)
+}
+interface Resource {
+  id; name; kind: "pdf" | "archive" | "code" | "document" | "image" | "subtitle" | "other";
+  mime; size: number;         // bytes
+  url: string;                // /api/v1/courses/{courseId}/resources/{id}/file
+}
+```
+
+`continue` and `continueLessonId` follow the same rule as "Continue watching" for a show: the lesson you stopped part-way through, else the one after the last lesson you finished, else the first one not done. When every lesson is done it is the first lesson, `completed` is true and an app says "Watch again". `resuming` is true when it is part-way through (the button says "Continue", otherwise "Start").
+
+Only lessons whose file is currently available are listed and counted; a course with none is not listed.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /courses?library=&q=&category=&status=&sort=&limit=&cursor=` | `{items: CourseCard[], nextCursor}`. `q` searches title, instructor and category; `category` is exact (case-insensitive); `status` is `inprogress`, `notstarted` or `completed`; `sort` is `recent` (added, default), `name`, `lastPlayed` or `progress`. A "Continue learning" row is `?status=inprogress&sort=lastPlayed`. |
+| `GET /courses/categories?library=` | `{categories: [{name, count}]}`, most courses first, for filter chips. |
+| `GET /courses/{id}` | `CourseDetail`. `404` when it is not a course or in a library the profile cannot see. |
+| `PUT /courses/{id}/speed` | Body `{speed: 1.25}` (0.25 to 4); remembered per profile and course; answers `{speed}`. Apps offer 0.5 to 3. Apply it to the player when a lesson of the course starts. |
+| `DELETE /courses/{id}/speed` | Back to 1.0; `204`. |
+| `POST /courses/{id}/done`, `DELETE ...` | Mark every lesson done, or forget all progress; `204`. |
+| `POST /courses/{id}/sections/{sectionId}/done`, `DELETE ...` | The same for one section. |
+| `POST /courses/{id}/lessons/{lessonId}/done`, `DELETE ...` | The same for one lesson (`POST /titles/{lessonId}/watched` does the same). `404` when the section or lesson is not in that course. |
+| `GET /courses/{id}/resources/{resourceId}/file` | Download a resource: `Range`-capable, `Content-Disposition: attachment` with its name. Apps without a way to open the file (TVs) list the names only. |
+
+Example (shortened):
+
+```json
+{
+  "id": "812", "libraryId": "7", "title": "Rust for Beginners", "instructor": "Ada Lovelace", "category": "Programming",
+  "art": { "poster": "/api/v1/art/9f2c...", "backdrop": null, "thumb": null, "bg": "#1b2a41", "ink": "#e8eef7" },
+  "sectionCount": 2, "lessonCount": 4, "completedLessons": 2, "percent": 50, "durationMs": 2400000,
+  "continueLessonId": "820", "completed": false, "lastPlayedAt": "2026-03-02T19:40:11Z", "addedAt": "2026-02-11T08:00:00Z", "speed": 1.25,
+  "description": "A first course in Rust.",
+  "continue": { "lessonId": "820", "sectionId": "817", "sectionTitle": "Ownership", "title": "Borrowing", "index": 3, "positionMs": null, "resuming": false },
+  "sections": [{
+    "id": "813", "number": 1, "title": "Getting started", "lessonCount": 2, "completedLessons": 2, "percent": 100, "completed": true, "durationMs": 1200000,
+    "resources": [],
+    "lessons": [{
+      "id": "814", "number": 1, "index": 1, "title": "Welcome", "durationMs": 600000, "positionMs": null, "watched": true, "progress": null,
+      "resources": [{ "id": "31", "name": "slides.pdf", "kind": "pdf", "mime": "application/pdf", "size": 482113, "url": "/api/v1/courses/812/resources/31/file" }]
+    }]
+  }],
+  "resources": [{ "id": "32", "name": "code.zip", "kind": "archive", "mime": "application/zip", "size": 90211, "url": "/api/v1/courses/812/resources/32/file" }]
+}
+```
+
+Admin: a `courses` library is created like any other (`POST /admin/libraries` with `kind: "courses"`); files in it are never sent to TMDB and never listed for review. `GET /admin/libraries/suggestions` lists folders that look like a good home for a library (today: course folders such as `misc/edu`, as `{kind: "courses", name, source, pathPrefix, files, bytes, currentLibrary, rules}`; `rules` is ready to post as the new library's rules, and `currentLibrary` names the library the files are in now, which is tried first when it also matches: exclude the folder there), which the setup screen offers as one-click libraries.
+
 ## Admin
 
 Everything under `/api/v1/admin/*` needs an admin bearer token (`Authorization: Bearer`, or `?token=` for the SSE log stream). A signed-in non-admin gets `403 forbidden`; no token gets `401`. Admin status is read from the database on every request, so promoting or demoting a user takes effect immediately. Errors use the usual `{error:{code,message}}` envelope. `users` in the login response carries `admin: true` for admins.

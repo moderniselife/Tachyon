@@ -22,6 +22,7 @@ pub mod charts;
 pub mod collections;
 pub mod copy;
 pub mod copy_cache;
+pub mod courses;
 mod crashes;
 pub mod datamove;
 mod discord;
@@ -415,6 +416,7 @@ where
         .merge(people::router())
         .merge(discover::router())
         .merge(categories::router())
+        .merge(courses::router())
         .merge(newhot::router())
         .merge(missing::router())
         .merge(preview::router())

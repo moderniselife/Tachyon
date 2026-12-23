@@ -136,7 +136,7 @@ private object Routes {
     const val CATEGORY = "category/{id}"
     const val MUSIC_ARTIST_REQ = "music-request/artist/{id}"
     const val MUSIC_ALBUM_REQ = "music-request/album/{id}"
-    const val PLAYER = "player/{id}?queue={queue}&file={file}"
+    const val PLAYER = "player/{id}?queue={queue}&file={file}&course={course}&speed={speed}"
     const val COURSES = "courses/{id}"
     const val COURSE = "course/{id}"
     fun library(id: String) = "library/$id"
@@ -148,8 +148,10 @@ private object Routes {
     fun tmdb(media: String, id: Long) = "tmdb/$media/$id"
     fun courses(id: String) = "courses/$id"
     fun course(id: String) = "course/$id"
-    fun player(id: String, queue: String? = null, file: String? = null): String {
-        val q = listOfNotNull(queue?.let { "queue=" + android.net.Uri.encode(it) }, file?.let { "file=" + android.net.Uri.encode(it) })
+    /** A lesson of [course]: the player keeps that course's playback speed, starting at [speed]. */
+    fun lesson(id: String, course: String, speed: Float) = player(id, course = course, speed = speed)
+    fun player(id: String, queue: String? = null, file: String? = null, course: String? = null, speed: Float? = null): String {
+        val q = listOfNotNull(queue?.let { "queue=" + android.net.Uri.encode(it) }, file?.let { "file=" + android.net.Uri.encode(it) }, course?.let { "course=" + android.net.Uri.encode(it) }, speed?.let { "speed=$it" })
         return "player/$id" + if (q.isEmpty()) "" else "?" + q.joinToString("&")
     }
     fun offlinePlay(id: String) = "offlineplay/$id"
@@ -523,7 +525,10 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                 val id = e.arg("id")
                 val vm: CourseVm = viewModel(key = "course-$id", factory = VmFactory { CourseVm(app, id) })
                 shell(Routes.course(id)) { _ ->
-                    CourseScreen(vm, onPlay = { lesson -> nav.navigate(Routes.player(lesson)) })
+                    CourseScreen(vm, onPlay = { lesson ->
+                        val speed = (vm.state as? Load.Ok)?.value?.speed
+                        nav.navigate(Routes.lesson(lesson, id, dev.tachyon.android.data.CourseLogic.speedOf(speed)))
+                    })
                 }
             }
             composable(Routes.BOOK, idArg) { e ->
@@ -571,12 +576,16 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                     navArgument("id") { type = NavType.StringType },
                     navArgument("queue") { type = NavType.StringType; nullable = true; defaultValue = null },
                     navArgument("file") { type = NavType.StringType; nullable = true; defaultValue = null },
+                    navArgument("course") { type = NavType.StringType; nullable = true; defaultValue = null },
+                    navArgument("speed") { type = NavType.StringType; nullable = true; defaultValue = null },
                 ),
             ) { e ->
                 val id = e.arg("id")
                 val queue = e.arguments?.getString("queue")
                 val file = e.arguments?.getString("file")
-                val vm: PlayerVm = viewModel(key = "play-$id-$queue-$file", factory = VmFactory { PlayerVm(app, id, queue, file) })
+                val course = e.arguments?.getString("course")
+                val courseSpeed = dev.tachyon.android.data.CourseLogic.speedOf(e.arguments?.getString("speed")?.toDoubleOrNull())
+                val vm: PlayerVm = viewModel(key = "play-$id-$queue-$file", factory = VmFactory { PlayerVm(app, id, queue, file, course, courseSpeed) })
                 PlayerScreen(vm, onExit = { nav.popBackStack() })
             }
         }

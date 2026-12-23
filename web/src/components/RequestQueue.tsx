@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import { requestParts, useBulkDecide, useDecide, useEditRequest, useMyRequests, type MediaRequest } from '../api/requests';
 import { bulkActions, declineBody, lifecycleLabel, lifecycleOf, parseSeasons } from '../lib/requestFlow';
+import { RequestProgress } from './RequestProgress';
 
 function Row({ r, picked, onPick }: { r: MediaRequest; picked: boolean; onPick: (on: boolean) => void }) {
   const decide = useDecide();
@@ -24,6 +25,7 @@ function Row({ r, picked, onPick }: { r: MediaRequest; picked: boolean; onPick: 
         <span className="req-meta">{[r.year, r.mediaType === 'tv' ? 'Series' : 'Film', requestParts(r), `Requested by ${r.user}`, new Date(r.createdAt).toLocaleDateString()].filter(Boolean).join(' · ')}</span>
         {r.declineReason && <span className="req-meta">Declined: {r.declineReason}</span>}
         {r.detail && life === 'failed' && <span className="req-meta">{r.detail}</span>}
+        <RequestProgress progress={r.progress} />
       </span>
       <span className={`chip is-static req-status req-${r.status}`}>{lifecycleLabel[life]}</span>
       {native && !declining && !editing && (

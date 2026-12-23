@@ -8,6 +8,7 @@ import { Async, Card, Field, PageHeader, Pill, Toggle, TableWrap } from '../ui';
 import SearchBanner from '../SearchBanner';
 import PrivateTrackers, { type PrivateTracker } from './PrivateTrackers';
 import ReleasePicker from './ReleasePicker';
+import { RequestProgress } from '../../components/RequestProgress';
 
 interface Quality {
   resolution: number;
@@ -169,7 +170,7 @@ export default function Requests() {
                       <td>{new Date(r.createdAt).toLocaleDateString()}</td>
                       <td>
                         <Pill tone={tone(r.status)} title={r.detail ?? undefined}>{statusLabel[r.status] ?? r.status}</Pill>
-                        {r.detail && <div className="ad-muted ad-small">{r.detail}</div>}
+                        {r.progress && ['sent', 'queued', 'downloading', 'copying'].includes(r.progress.state) ? <RequestProgress progress={r.progress} /> : r.detail && <div className="ad-muted ad-small">{r.detail}</div>}
                       </td>
                       <td className="ad-actions">
                         {r.backend === 'native' && r.status === 'pending' && (

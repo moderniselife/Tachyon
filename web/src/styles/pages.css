@@ -237,6 +237,11 @@ a.ep:hover { background: rgba(255, 255, 255, 0.05); }
 .req-actions { display: flex; gap: 10px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
 .req-error { color: var(--bad, #ff6b6b); font-size: 13px; }
 .req-mine li { display: flex; gap: 12px; align-items: center; padding: 8px 10px; border-radius: 12px; border: 1px solid var(--line); }
+.req-progress { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; }
+.req-bar { display: block; height: 6px; max-width: 320px; border-radius: 3px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
+.req-bar-fill { display: block; height: 100%; border-radius: 3px; background: var(--accent, #7aa2ff); transition: width 0.6s ease; }
+.req-bar-copying { background: #7be495; }
+.req-bar-queued { background: rgba(255, 255, 255, 0.35); }
 .req-status.req-available { color: #7be495; }
 .req-status.req-declined { color: #ff8a8a; }
 .req-status.req-failed, .req-status.req-pending { color: #ffc46b; }

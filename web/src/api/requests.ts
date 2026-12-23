@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
-import type { Lifecycle, QuotaState } from '../lib/requestFlow';
+import { isMoving, type Lifecycle, type QuotaState, type RequestProgress } from '../lib/requestFlow';
 
 export interface RequestsStatus {
   enabled: boolean;
@@ -99,6 +99,8 @@ export interface MediaRequest {
   canRetry?: boolean;
   /** Parts (`S01E02`, `S01`) the last search found no fitting release for; manage-request views only. */
   missedParts?: string[];
+  /** Where its download is (older servers send none). */
+  progress?: RequestProgress | null;
 }
 
 export const rkeys = {
@@ -146,8 +148,10 @@ export const useShowSeasons = (tmdbId: number, enabled: boolean) =>
     staleTime: 60_000,
     retry: false,
   });
+/** A list with something downloading looks again this often, so its bar moves. */
+const MOVING_REFRESH_MS = 10_000;
 export const useMyRequests = (scope: 'mine' | 'all' = 'mine', status?: string, refetchInterval?: number) =>
-  useQuery({ refetchInterval, queryKey: [...rkeys.list(scope), status ?? ''], queryFn: ({ signal }) => api.get<{ items: MediaRequest[] }>('/requests', scope === 'all' ? { scope, status } : undefined, signal) });
+  useQuery<{ items: MediaRequest[] }>({ refetchInterval: refetchInterval ?? ((q) => (isMoving(q.state.data?.items) ? MOVING_REFRESH_MS : false)), queryKey: [...rkeys.list(scope), status ?? ''], queryFn: ({ signal }) => api.get<{ items: MediaRequest[] }>('/requests', scope === 'all' ? { scope, status } : undefined, signal) });
 
 /** Missing seasons and episodes of a show in the library (off when `enabled` is false). */
 export const useMissing = (titleId: string | undefined, enabled: boolean) =>
@@ -376,6 +380,7 @@ export interface MusicRequest {
   parentId?: string | null;
   status: string;
   detail?: string | null;
+  progress?: RequestProgress | null;
   userName: string;
   createdAt: string;
 }
@@ -408,7 +413,8 @@ export const useArtistAlbums = (mbid: string | null) =>
   });
 
 export const useMusicRequests = (scope: 'mine' | 'all' = 'mine') =>
-  useQuery({
+  useQuery<{ requests: MusicRequest[]; canManage: boolean }>({
+    refetchInterval: (q) => (isMoving(q.state.data?.requests) ? MOVING_REFRESH_MS : false),
     queryKey: ['requests', 'music', 'list', scope],
     queryFn: ({ signal }) => api.get<{ requests: MusicRequest[]; canManage: boolean }>('/music/requests', scope === 'all' ? { scope } : undefined, signal),
   });
@@ -454,6 +460,7 @@ export interface BookRequest {
   cover?: string | null;
   status: string;
   detail?: string | null;
+  progress?: RequestProgress | null;
   userName: string;
   createdAt: string;
 }
@@ -468,7 +475,8 @@ export const useBookSearch = (q: string, kind: BookKind) =>
   });
 
 export const useBookRequests = (scope: 'mine' | 'all' = 'mine') =>
-  useQuery({
+  useQuery<{ requests: BookRequest[]; canManage: boolean }>({
+    refetchInterval: (q) => (isMoving(q.state.data?.requests) ? MOVING_REFRESH_MS : false),
     queryKey: ['requests', 'books', 'list', scope],
     queryFn: ({ signal }) => api.get<{ requests: BookRequest[]; canManage: boolean }>('/books/requests', scope === 'all' ? { scope } : undefined, signal),
   });

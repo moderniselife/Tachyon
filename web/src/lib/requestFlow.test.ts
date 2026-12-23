@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ago, bulkActions, checkTemplate, declineBody, lifecycleOf, parseSeasons, quotaLines, quotaText, requestChip, unreadBadge } from './requestFlow';
+import { ago, bulkActions, checkTemplate, declineBody, episodesLine, etaText, isMoving, lifecycleOf, parseSeasons, progressLine, quotaLines, quotaText, requestChip, unreadBadge, type RequestProgress } from './requestFlow';
 
 const q = (limit: number, days: number, used: number) => ({ limit, days, used, remaining: Math.max(0, limit - used), restricted: used >= limit });
 
@@ -59,5 +59,29 @@ describe('notifications', () => {
   it('checks a webhook template the way the server does', () => {
     expect(checkTemplate('{"s": "{{subject}}", "{{media}}": {"id": "{{media_tmdbid}}"}}')).toBeNull();
     expect(checkTemplate('{"s": {{subject}}')).not.toBeNull();
+  });
+});
+
+describe('download progress', () => {
+  const p = (o: Partial<RequestProgress>): RequestProgress => ({ state: 'downloading', label: 'Downloading', ...o });
+  it('says what a download is doing in one line', () => {
+    expect(progressLine(p({ percent: 40.4, speedBps: 20_000_000, etaSecs: 120 }))).toBe('Downloading · 40% · 20 MB/s · 2 min left');
+    expect(progressLine(p({ state: 'queued', label: 'Queued at Real-Debrid', percent: 0 }))).toBe('Queued at Real-Debrid');
+    expect(progressLine(p({ state: 'copying', label: 'Copying to the drive', percent: 100 }))).toBe('Copying to the drive');
+    expect(progressLine(p({ percent: 5, speedBps: 800_000 }))).toBe('Downloading · 5% · 800 KB/s');
+  });
+  it('words the time left', () => {
+    expect(etaText(20)).toBe('under a minute left');
+    expect(etaText(3600)).toBe('1 h left');
+    expect(etaText(4500)).toBe('1 h 15 min left');
+  });
+  it('counts episodes in, only when the server says', () => {
+    expect(episodesLine(p({ episodes: { done: 3, total: 10 } }))).toBe('3 of 10 episodes in');
+    expect(episodesLine(p({}))).toBeNull();
+  });
+  it('keeps refreshing only while something is on its way', () => {
+    expect(isMoving([{ progress: p({}) }, { progress: null }])).toBe(true);
+    expect(isMoving([{ progress: p({ state: 'searching', label: 'Looking for a release' }) }, {}])).toBe(false);
+    expect(isMoving(undefined)).toBe(false);
   });
 });

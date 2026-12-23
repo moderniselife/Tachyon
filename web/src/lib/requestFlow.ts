@@ -105,3 +105,50 @@ export function checkTemplate(tpl: string): string | null {
     return e instanceof Error ? e.message : 'Not valid JSON';
   }
 }
+
+/** How far a request's download is (the server's `progress`); every field but `state` and `label` may be missing. */
+export interface RequestProgress {
+  state: 'waiting' | 'searching' | 'failed' | 'sent' | 'queued' | 'downloading' | 'copying' | 'available';
+  label: string;
+  percent?: number | null;
+  speedBps?: number | null;
+  etaSecs?: number | null;
+  /** Series: episodes the request covers that the library has. */
+  episodes?: { done: number; total: number } | null;
+  parts?: { name: string; state: string; label: string; percent?: number | null; speedBps?: number | null; etaSecs?: number | null }[];
+}
+
+/** "about 5 min left", "1 h 20 min left". */
+export function etaText(secs: number): string {
+  if (secs < 60) return 'under a minute left';
+  const min = Math.round(secs / 60);
+  if (min < 60) return `${min} min left`;
+  const h = Math.floor(min / 60);
+  return min % 60 === 0 ? `${h} h left` : `${h} h ${min % 60} min left`;
+}
+
+function speedText(bps: number): string {
+  const mb = bps / 1_000_000;
+  return mb >= 1 ? `${mb.toFixed(mb >= 10 ? 0 : 1)} MB/s` : `${Math.max(1, Math.round(bps / 1000))} KB/s`;
+}
+
+/** The line under a request that is on its way: "Downloading · 40% · 20 MB/s · 2 min left". */
+export function progressLine(p: RequestProgress): string {
+  const bits = [p.label];
+  if (p.state === 'downloading' || p.state === 'queued') {
+    if (p.percent != null && p.state === 'downloading') bits.push(`${Math.round(p.percent)}%`);
+    if (p.speedBps) bits.push(speedText(p.speedBps));
+    if (p.etaSecs != null) bits.push(etaText(p.etaSecs));
+  }
+  return bits.join(' · ');
+}
+
+/** "3 of 10 episodes in". */
+export function episodesLine(p: RequestProgress): string | null {
+  return p.episodes && p.episodes.total > 0 ? `${p.episodes.done} of ${p.episodes.total} episodes in` : null;
+}
+
+/** Whether a list should keep refreshing: something in it is on its way to the drive. */
+export function isMoving(items: { progress?: RequestProgress | null }[] | undefined): boolean {
+  return !!items?.some((r) => r.progress && ['sent', 'queued', 'downloading', 'copying'].includes(r.progress.state));
+}

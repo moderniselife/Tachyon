@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ApiError } from '../api/client';
 import { musicStatusLabel, useBookRequestAction, useBookRequests, useBookSearch, useRequestBook, type BookHit, type BookKind, type BookRequest } from '../api/requests';
+import { RequestProgress } from './RequestProgress';
 
 const kindLabel: Record<BookKind, string> = { audiobook: 'Audiobook', ebook: 'E-book' };
 
@@ -50,7 +51,8 @@ function RequestLine({ r, manage }: { r: BookRequest; manage: boolean }) {
       <span className="req-text">
         <strong>{r.title}</strong>
         <span className="req-meta">{[kindLabel[r.kind], r.author, r.year, manage ? r.userName : null, new Date(r.createdAt).toLocaleDateString()].filter(Boolean).join(' · ')}</span>
-        {r.detail && <span className="req-meta">{r.detail}</span>}
+        {r.detail && !r.progress?.percent && <span className="req-meta">{r.detail}</span>}
+        <RequestProgress progress={r.progress} />
       </span>
       <span className={`chip is-static req-status req-${r.status}`}>{musicStatusLabel[r.status] ?? r.status}</span>
       {manage && r.status === 'pending' && (

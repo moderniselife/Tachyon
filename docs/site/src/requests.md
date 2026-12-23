@@ -31,7 +31,7 @@ The page also lists **Your requests** with their status, and **Remove** cancels 
 
 With SchroDrive as the indexer, one search covers everything SchroDrive can reach:
 
-- **Its own indexers**, added on SchroDrive's **Indexers** page. These replace Prowlarr and Jackett.
+- **Its own indexers**, added on **Admin, Indexers**. These replace Prowlarr and Jackett. **Bring over from Prowlarr** adds the ones you have there, and private trackers need their login typed in once. Needs SchroDrive 0.17 or newer.
 - **Prowlarr or Jackett**, if you still have one set up there.
 - **Torrentio** and SchroDrive's other scrapers, when they are switched on there. They look a title up by its IMDb number, so they keep working when the indexers don't. Set `TORRENTIO_ENABLED=true` in SchroDrive.
 
@@ -63,6 +63,12 @@ On **Admin, Requests**, under **Private trackers**, choose **Add a private track
 Many trackers only allow certain programs. Check that yours allows SchroDrive (it says so honestly) or use qBittorrent as the download client.
 
 **Admin, Downloads** shows what SchroDrive is downloading and seeding itself, what each torrent still owes its tracker, and your overall ratio on each. You can add, pause and remove torrents and set speed limits there. Removing one that still owes seeding offers to wait until it is done.
+
+## A VPN for downloads
+
+What SchroDrive downloads itself, private trackers included, can go through your VPN. On **Admin, Downloads**, under **VPN or proxy**, paste the WireGuard or OpenVPN file from your provider (Mullvad, Windscribe and others), or fill in a SOCKS5 proxy. Then press **Check for leaks**.
+
+Only torrents use it. SchroDrive gives its torrent client a network where the VPN is the only way out, for name lookups too, so torrents stop when the VPN does. SchroDrive needs version 0.18 or newer, and its container needs `NET_ADMIN` and `/dev/net/tun`: its own guide has the lines to add.
 
 ## Quotas
 

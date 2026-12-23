@@ -162,7 +162,16 @@ async fn fake(enabled: bool) -> (String, Log) {
                 ("GET", "/api/local-torrents") if !enabled => js(json!({ "ok": true, "enabled": false, "torrents": [] })),
                 ("GET", "/api/local-torrents") => js(json!({ "ok": true, "enabled": true, "status": { "free_bytes": 5 }, "trackers": [],
                     "torrents": [{ "hash": "aa", "need_met": false, "path": "/secret/place", "files": [{ "path": "x" }] }] })),
+                ("GET", "/api/local-torrents/vpn") => js(json!({ "ok": true, "enabled": true, "vpn": { "state": "off", "from": null } })),
+                ("PUT", "/api/local-torrents/vpn") => js(json!({ "ok": true, "vpn": { "state": "connected", "kind": "wireguard" } })),
+                ("POST", "/api/local-torrents/vpn/check") => js(json!({ "ok": true, "hidden": true, "inside": { "address": "1.2.3.4", "dns_seen_as": ["1.2.3.4"] }, "outside": { "address": "5.6.7.8" } })),
                 ("POST" | "PUT" | "DELETE", p) if p.starts_with("/api/local-torrents") => js(json!({ "ok": true, "hash": "aa", "removed": false })),
+                ("GET", "/api/indexers") => js(json!({ "ok": true, "problems": [], "prowlarr": true, "indexers": [
+                    { "id": "0a1b", "name": "Site", "last_ok": 5, "settings": [{ "name": "cat-id", "options": { "size_desc": "Size" } }] }] })),
+                ("POST", "/api/indexers/import") => js(json!({ "ok": true, "import": { "added": ["A"], "needs_login": ["B"], "already": [], "not_available": [] } })),
+                ("POST", "/api/indexers/0a1b/test") => js(json!({ "ok": true, "results": 0, "error": "The site is down" })),
+                ("POST", "/api/indexers") => (StatusCode::BAD_REQUEST, js(json!({ "ok": false, "error": "There is no tracker called \"x\"" }))).into_response(),
+                ("PUT" | "DELETE", "/api/indexers/0a1b") => js(json!({ "ok": true, "indexer": { "id": "0a1b", "retry_at": null } })),
                 _ => StatusCode::NOT_FOUND.into_response(),
             }
         }
@@ -333,6 +342,23 @@ async fn the_downloads_page_goes_through_to_schrodrive() {
         (Some(5), Some(false))
     );
     assert!(!v.to_string().contains("secret"));
+    let (_, v) = t.call("GET", "/admin/torrent-vpn", None).await;
+    assert_eq!(v["vpn"]["state"], "off", "{v}");
+    let (s, _) = t.call("PUT", "/admin/torrent-vpn", Some(json!({}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (_, v) = t
+        .call(
+            "PUT",
+            "/admin/torrent-vpn",
+            Some(json!({ "config": "[Interface]" })),
+        )
+        .await;
+    assert_eq!(v["state"], "connected", "{v}");
+    let (_, v) = t.call("POST", "/admin/torrent-vpn/check", None).await;
+    assert_eq!(
+        (&v["hidden"], &v["inside"]["dnsSeenAs"]),
+        (&json!(true), &json!(["1.2.3.4"]))
+    );
     let hash = "ab".repeat(20);
     for (m, p, b) in [
         ("POST", format!("/admin/torrents/{hash}/pause"), None),
@@ -378,5 +404,80 @@ async fn the_downloads_page_goes_through_to_schrodrive() {
         (rules["ratio"].as_f64(), rules["keep_ratio"].as_f64()),
         (Some(1.0), Some(1.0))
     );
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn the_indexers_page_goes_through_to_schrodrive() {
+    let Some(t) = T::new().await else { return };
+    let (_, v) = t.call("GET", "/admin/indexers", None).await;
+    assert_eq!(v, json!({ "configured": false }));
+    let (base, log) = fake(false).await;
+    t.call(
+        "PUT",
+        "/admin/requests/config",
+        Some(json!({ "client": { "kind": "schrodrive", "url": base } })),
+    )
+    .await;
+    let (s, v) = t.call("GET", "/admin/indexers", None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(
+        (&v["searched"], &v["localTorrents"], &v["prowlarr"]),
+        (&json!(false), &json!(false), &json!(true))
+    );
+    assert_eq!(v["indexers"][0]["lastOk"], 5);
+    assert_eq!(
+        v["indexers"][0]["settings"][0]["options"],
+        json!({ "size_desc": "Size" }),
+        "values that go back must not change"
+    );
+    let (_, v) = t.call("POST", "/admin/indexers/import", None).await;
+    assert_eq!(v["needsLogin"], json!(["B"]));
+    let (s, v) = t.call("POST", "/admin/indexers/0a1b/test", None).await;
+    assert_eq!(
+        (s, &v["error"]),
+        (StatusCode::OK, &json!("The site is down"))
+    );
+    let (s, v) = t
+        .call(
+            "POST",
+            "/admin/indexers",
+            Some(json!({ "definition": "x" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(v["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("no tracker called"));
+    let set = json!({ "url": "https://a.example/", "settings": { "cat-id": "size_desc" } });
+    let (s, _) = t
+        .call("PUT", "/admin/indexers/0a1b", Some(set.clone()))
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        t.call("DELETE", "/admin/indexers/0a1b", None).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        t.call("DELETE", "/admin/indexers/..%2Flocal-torrents", None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    // An older SchroDrive has no such page
+    let (_, v) = t.call("GET", "/admin/indexers/available", None).await;
+    assert!(v["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("0.17 or newer"));
+    {
+        let log = log.lock().unwrap();
+        let (_, sent) = log
+            .iter()
+            .find(|l| l.0 == "PUT /api/indexers/0a1b")
+            .unwrap();
+        assert_eq!(*sent, set);
+    }
     t.finish().await;
 }

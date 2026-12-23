@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import { api } from '../api/client';
 import { Dot } from './ui';
 
@@ -36,6 +37,7 @@ export default function SearchBanner() {
           <strong>{say.title}</strong>
           <span>{say.text}</span>
         </div>
+        <div className="ad-needs-acts"><Link to="/admin/indexers" className="btn btn-sm focusable">Open Indexers</Link></div>
       </li>
     </ul></div>
   );

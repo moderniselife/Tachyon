@@ -57,7 +57,8 @@ export const NAV: NavGroup[] = [
     label: 'Requests',
     pages: [
       { to: '/admin/requests', label: 'Requests', badge: 'requests', words: 'approve indexer quality seerr download client', icon: 'M4 13v7h16v-7M4 13l3-8h10l3 8M4 13h5l1 2.5h4l1-2.5h5' },
-      { to: '/admin/downloads', label: 'Downloads', words: 'torrents schrodrive seeding ratio private trackers magnet', icon: `${ring(12, 12, 8.5)}M12 7.5v8M8.5 12.5l3.5 3.5 3.5-3.5` },
+      { to: '/admin/indexers', label: 'Indexers', words: 'trackers torrent sites prowlarr jackett search schrodrive', icon: `${ring(10.5, 10.5, 6.5)}M15.5 15.5l5 5M7.5 10.5h6` },
+      { to: '/admin/downloads', label: 'Downloads', words: 'torrents schrodrive seeding ratio private trackers magnet vpn proxy wireguard openvpn leak', icon: `${ring(12, 12, 8.5)}M12 7.5v8M8.5 12.5l3.5 3.5 3.5-3.5` },
       { to: '/admin/charts', label: 'Top 10 charts', words: 'new hot streaming services', icon: 'M9 20V9h6v11M3 20v-6h6M15 12.5h6V20M2 20h20M12 6V3' },
       { to: '/admin/playlist-import', label: 'Playlist import', words: 'music songs', icon: 'M4 6h12M4 12h8M4 18h6M18 9v8M14.5 14l3.5 3.5 3.5-3.5' },
     ],

@@ -71,6 +71,7 @@ pub mod releases;
 pub mod reqperm;
 pub mod requests;
 mod searchhealth;
+mod stopstream;
 mod torrents;
 pub mod trackers;
 mod trailers;
@@ -108,7 +109,7 @@ pub use tachyon_playback;
 use tachyon_playback::{FetchError, PlayRequest, PlaybackService};
 
 use dto::*;
-pub use error::ApiError;
+pub use error::{ApiError, STREAM_STOPPED_DEFAULT};
 
 /// What the API needs from the media server.
 pub trait MediaHooks: Send + Sync + 'static {
@@ -210,6 +211,10 @@ pub struct ApiState {
     /// TMDB enrichment, for searching and re-matching; without it those routes answer 503.
     pub enricher: Option<Arc<tachyon_metadata::Enricher>>,
     sessions: Arc<Mutex<HashMap<String, Session>>>,
+    /// Sessions an admin stopped, so their next request says so.
+    stops: Arc<stopstream::Book>,
+    /// Who the running live TV and YouTube sessions belong to (for Now Playing).
+    others: Arc<Mutex<HashMap<String, stopstream::Other>>>,
     /// The automation event bus (`/automation/*`).
     automation: Arc<automation::Hub>,
     admin: Arc<admin::AdminState>,
@@ -244,6 +249,8 @@ impl ApiState {
             art: None,
             enricher: None,
             sessions: Default::default(),
+            stops: Default::default(),
+            others: Default::default(),
             automation: Default::default(),
             admin: Arc::new(admin::AdminState::none()),
             badges: Default::default(),
@@ -386,6 +393,7 @@ where
     S: Clone + Send + Sync + 'static,
 {
     let playback = state.hooks.playback();
+    let stops = state.stops.clone();
     let r = Router::new()
         .merge(admin::invite_router())
         .merge(ops::public_router())
@@ -458,10 +466,15 @@ where
         .merge(media::routes())
         .fallback(|| async { ApiError::not_found("no such route") })
         .with_state(state);
-    match playback {
+    let r = match playback {
         Some(p) => r.merge(playback_router(p)),
         None => r,
-    }
+    };
+    // a stopped session's playlists, segments and subtitles answer "stream stopped"
+    r.layer(axum::middleware::from_fn_with_state(
+        stops,
+        stopstream::refuse_stopped,
+    ))
 }
 
 /// A probe result's chapters as catalog rows (for `Catalog::record_chapters`).
@@ -1427,6 +1440,10 @@ async fn progress(
     Path(id): Path<String>,
     Json(p): Json<Progress>,
 ) -> Result<StatusCode, ApiError> {
+    // an admin ended this stream: say so (the message they wrote) instead of "no such session"
+    if let Some(m) = state.stops.stopped(&id) {
+        return Err(ApiError::stream_stopped(&m));
+    }
     let s = session_for(&state, &a, &id)?;
     if let Some(f) = &state.friends {
         f.touch(&id);
@@ -1489,6 +1506,10 @@ async fn stop(
     Path(id): Path<String>,
     Json(p): Json<Progress>,
 ) -> Result<StatusCode, ApiError> {
+    // A player closing the stream an admin stopped is just cleaning up: nothing left to end.
+    if state.stops.stopped(&id).is_some() {
+        return Ok(StatusCode::NO_CONTENT);
+    }
     let s = session_for(&state, &a, &id)?;
     // A player torn down mid-load can say 0 on its way out: the last report is the better word.
     let p = Progress {

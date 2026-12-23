@@ -739,6 +739,7 @@ impl ApiState {
                 )
             })
             .collect();
+        out.extend(self.other_streams());
         out.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
         out.into_iter().map(|(_, v)| v).collect()
     }
@@ -1025,6 +1026,7 @@ pub async fn setting(catalog: &Catalog, key: &str) -> Value {
 
 pub fn router() -> Router<ApiState> {
     Router::new()
+        .merge(crate::stopstream::admin_router())
         .route("/dashboard", get(dashboard))
         .route("/sessions", get(sessions))
         .route("/activity/history", get(history))
@@ -2552,6 +2554,9 @@ mod tests {
         assert!(read_only_may("POST", "/youtube/videos/xyz/play"));
         assert!(read_only_may("POST", "/youtube/sessions/s1/stop"));
         assert!(!read_only_may("POST", "/sessions/abc/progress"));
+        // an admin ending someone's stream is not "stopping your own test play"
+        assert!(!read_only_may("POST", "/admin/sessions/abc/stop"));
+        assert!(!read_only_may("POST", "/api/v1/admin/sessions/stop-all"));
         assert!(!read_only_may("POST", "/titles/5/watched"));
         assert!(!read_only_may("DELETE", "/titles/5/play"));
         assert!(!read_only_may("POST", "/admin/users"));

@@ -580,6 +580,7 @@ async fn favourite_off(
 async fn play(
     State(state): State<ApiState>,
     a: Authed,
+    ci: crate::admin::ClientInfo,
     Path(cid): Path<String>,
     body: bytes::Bytes,
 ) -> Result<Json<Value>, ApiError> {
@@ -625,6 +626,23 @@ async fn play(
         Err(_) => {}
     }
     let p = started?;
+    // who is watching, for the admin's Now Playing (and its Stop button)
+    let (user_name, profile_name) =
+        crate::stopstream::names_of(state.catalog.pool(), a.profile.0).await;
+    state.register_other(
+        &p.session.id,
+        crate::stopstream::Other {
+            user: a.user,
+            profile: a.profile.0,
+            user_name,
+            profile_name,
+            title: p.channel.name.clone(),
+            video: None,
+            client: ci.client.clone(),
+            ip: ci.ip.clone(),
+            started_at: Utc::now(),
+        },
+    );
     let url = format!("/api/v1/livetv/hls/{}/index.m3u8", p.session.id);
     Ok(Json(json!({
         "id": p.session.id,

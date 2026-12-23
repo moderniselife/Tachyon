@@ -2,6 +2,9 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 
+/// What a viewer is told when an admin stopped their stream without writing a message.
+pub const STREAM_STOPPED_DEFAULT: &str = "This stream was stopped by the server";
+
 /// An API error: `{error: {code, message}}` with an HTTP status.
 #[derive(Debug)]
 pub struct ApiError {
@@ -51,6 +54,24 @@ impl ApiError {
     /// The thing existed but is finished with (a cancelled transcode job).
     pub fn gone(m: &str) -> Self {
         Self::new(StatusCode::GONE, "gone", m)
+    }
+    /// An admin ended this stream (Now Playing's Stop). `message` is what they wrote, shown to
+    /// the viewer as it is; blank gives [`STREAM_STOPPED_DEFAULT`]. `data.custom` says whether the
+    /// text is the admin's own.
+    pub fn stream_stopped(message: &str) -> Self {
+        let custom = !message.trim().is_empty();
+        Self {
+            data: Some(serde_json::json!({ "custom": custom })),
+            ..Self::new(
+                StatusCode::GONE,
+                "stream_stopped",
+                if custom {
+                    message.trim()
+                } else {
+                    STREAM_STOPPED_DEFAULT
+                },
+            )
+        }
     }
     pub fn conflict(m: &str) -> Self {
         Self::new(StatusCode::CONFLICT, "conflict", m)

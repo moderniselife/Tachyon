@@ -21,6 +21,7 @@ mod channels;
 pub mod charts;
 pub mod collections;
 pub mod copy;
+pub mod copy_cache;
 mod crashes;
 pub mod datamove;
 mod discord;

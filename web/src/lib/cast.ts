@@ -41,6 +41,7 @@ export function castProfile(opts: { uhd?: boolean } = {}): ClientProfile {
     hdr: false,
     subtitles: ['vtt'],
     hls: true,
+    hardwareH264Only: true,
   };
 }
 

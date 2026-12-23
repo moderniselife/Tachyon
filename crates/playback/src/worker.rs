@@ -703,6 +703,7 @@ mod tests {
             audio_index: Some(1),
             burn_subtitle: None,
             tonemap: false,
+            software_decode: false,
         }
     }
 

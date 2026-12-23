@@ -471,8 +471,8 @@ pub async fn finish_copy(pool: &PgPool, job: &CopyJob, size: u64) -> Result<i64,
         .execute(&mut *tx)
         .await?;
     sqlx::query(
-        "INSERT INTO streams (file_id, idx, kind, codec, language, channels, bitrate, width, height, hdr, is_default)
-         SELECT $1, idx, kind, codec, language, channels, bitrate, width, height, hdr, is_default FROM streams WHERE file_id = $2",
+        "INSERT INTO streams (file_id, idx, kind, codec, language, channels, bitrate, width, height, hdr, is_default, pix_fmt)
+         SELECT $1, idx, kind, codec, language, channels, bitrate, width, height, hdr, is_default, pix_fmt FROM streams WHERE file_id = $2",
     )
     .bind(id)
     .bind(job.src_file_id)

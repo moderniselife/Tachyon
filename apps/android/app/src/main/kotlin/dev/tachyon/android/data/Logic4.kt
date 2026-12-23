@@ -144,6 +144,7 @@ object CastLogic {
         hdr = false,
         subtitles = listOf("vtt"),
         hls = true,
+        hardwareH264Only = true,
     )
 
     /** Heuristic: the Cast SDK has no 4K flag, only the model name. */

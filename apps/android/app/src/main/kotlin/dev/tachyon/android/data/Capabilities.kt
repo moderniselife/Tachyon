@@ -1,5 +1,6 @@
 package dev.tachyon.android.data
 
+import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.view.Display
 
@@ -29,7 +30,7 @@ object Capabilities {
     )
 
     /** Pure so it can be unit-tested: [decoderMimes] are the MIME types the device can decode. */
-    fun build(decoderMimes: Set<String>, maxHeight: Int, hdr: Boolean): DeviceProfile {
+    fun build(decoderMimes: Set<String>, maxHeight: Int, hdr: Boolean, h264High10: Boolean = false): DeviceProfile {
         val lower = decoderMimes.map { it.lowercase() }.toSet()
         // H.264 + AAC are mandatory on every Android device even if enumeration comes back empty.
         val video = (videoMimes.filterKeys { it in lower }.values.toSet() + "h264").toList()
@@ -42,8 +43,17 @@ object Capabilities {
             hdr = hdr,
             subtitles = listOf("srt", "ass", "vtt", "pgs"),
             hls = true,
+            hardwareH264Only = !h264High10,
         )
     }
+
+    /** Whether a decoder says it takes 10-bit H.264. Nearly none do, though every one lists "video/avc". */
+    private fun decodesHigh10(): Boolean = runCatching {
+        MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.any { c ->
+            !c.isEncoder && c.supportedTypes.any { it.equals("video/avc", ignoreCase = true) } &&
+                c.getCapabilitiesForType("video/avc").profileLevels.any { it.profile == MediaCodecInfo.CodecProfileLevel.AVCProfileHigh10 }
+        }
+    }.getOrDefault(false)
 
     fun detect(display: Display?): DeviceProfile {
         val mimes = runCatching {
@@ -54,6 +64,20 @@ object Capabilities {
         }.getOrDefault(emptySet())
         val height = runCatching { display?.mode?.physicalHeight ?: 1080 }.getOrDefault(1080).coerceAtLeast(480)
         val hdr = runCatching { display?.hdrCapabilities?.supportedHdrTypes?.isNotEmpty() == true }.getOrDefault(false)
-        return build(mimes, height, hdr)
+        return build(mimes, height, hdr, decodesHigh10())
+    }
+}
+
+/**
+ * The note over a video that just started: what the server skipped to get here, and what it converts and why. The same
+ * conversion is told once, not again at every episode or after every change of track.
+ */
+class StartNotes {
+    private var told: String? = null
+
+    fun text(episode: String?, conversion: String?): String? {
+        val c = conversion?.takeIf { it.isNotBlank() && it != told }
+        if (c != null) told = c
+        return listOfNotNull(episode?.takeIf { it.isNotBlank() }, c).joinToString(" ").ifEmpty { null }
     }
 }

@@ -141,6 +141,7 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(p["containers"] as? [String], ["mp4", "mov"])
         XCTAssertEqual(p["hls"] as? Bool, true)
         XCTAssertEqual(p["audioCodecs"] as? [String], ["aac", "ac3", "eac3"])
+        XCTAssertEqual(p["hardwareH264Only"] as? Bool, true)
     }
 }
 

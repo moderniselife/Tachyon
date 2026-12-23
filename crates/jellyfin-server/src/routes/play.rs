@@ -294,6 +294,7 @@ async fn transcode_url(
                         height: s.height,
                         hdr: s.hdr.clone(),
                         is_default: s.default,
+                        pix_fmt: s.pix_fmt.clone(),
                     })
                     .collect();
                 &probed[..]
@@ -322,6 +323,7 @@ async fn transcode_url(
                     height: s.height,
                     bitrate_kbps: s.bitrate.map(|b| b / 1000),
                     hdr: s.hdr.clone(),
+                    pix_fmt: s.pix_fmt.clone(),
                 })
             }
             "audio" => info.audio.push(media::AudioStream {

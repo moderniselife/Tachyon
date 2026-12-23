@@ -402,6 +402,9 @@ pub struct PlaySession {
     pub hls_url: Option<String>,
     /// Why the file is not played directly (empty for direct play).
     pub reasons: Vec<String>,
+    /// The same in one plain sentence, for the player to show; absent when nothing is converted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// Text subtitles (embedded and sidecar files) the client can load as WebVTT.
     pub subtitles: Vec<SubtitleDto>,
     /// Intro and credits positions, when detected (episodes; films: credits, and chapter-named intros).

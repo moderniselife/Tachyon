@@ -223,6 +223,7 @@ impl T {
             height: None,
             hdr: None,
             is_default: true,
+            pix_fmt: None,
         };
         self.cat.record_probe(f, 60_000, "mkv", &[a]).await.unwrap();
         f

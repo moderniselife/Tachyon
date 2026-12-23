@@ -529,6 +529,9 @@ pub fn build_args(cfg: &FfmpegConfig, job: &Job) -> Vec<String> {
 
 /// Whether hardware decoding is attempted: only when every filter we need exists in hardware.
 pub(crate) fn hw_decodes(cfg: &FfmpegConfig, d: &Decision) -> bool {
+    if d.software_decode {
+        return false;
+    }
     match cfg.hwaccel {
         Hwaccel::Vaapi => {
             cfg.caps.has_filter("scale_vaapi")
@@ -685,6 +688,7 @@ mod tests {
             audio_index: Some(1),
             burn_subtitle: None,
             tonemap: false,
+            software_decode: false,
         }
     }
     fn enc(h: Option<i32>) -> VideoPlan {
@@ -1019,6 +1023,18 @@ mod tests {
             "{vf}"
         );
         assert!(has(&a, &["-c:v", "h264_vaapi"]));
+    }
+
+    #[test]
+    fn a_picture_the_chip_cannot_read_is_decoded_in_software_and_still_encoded_on_it() {
+        let mut d = decision(enc(None), AudioPlan::Copy);
+        let gpu = run(&cfg(Hwaccel::Nvenc), &d, 0);
+        assert!(has(&gpu, &["-hwaccel", "cuda"]));
+        d.software_decode = true;
+        let a = run(&cfg(Hwaccel::Nvenc), &d, 0);
+        assert!(!a.contains(&"-hwaccel".to_string()));
+        assert_eq!(val(&a, "-vf"), "format=yuv420p");
+        assert!(has(&a, &["-c:v", "h264_nvenc"]));
     }
 
     #[test]

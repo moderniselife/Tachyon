@@ -278,6 +278,7 @@ impl T {
                 height: None,
                 hdr: None,
                 is_default: i == 0,
+                pix_fmt: None,
             })
             .collect();
         self.cat

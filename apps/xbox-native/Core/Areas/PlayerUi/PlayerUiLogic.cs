@@ -27,6 +27,24 @@ namespace Tachyon.Core.PlayerUi
         }
     }
 
+    /// <summary>
+    /// The note over a video that just started: what the server skipped to get here, and what it converts and why. The same
+    /// conversion is told once, not again at every episode or after every change of track.
+    /// </summary>
+    public sealed class StartNotes
+    {
+        string told;
+
+        /// <summary>The text to show, or null for none.</summary>
+        public string For(string episode, string conversion)
+        {
+            var c = string.IsNullOrWhiteSpace(conversion) || conversion == told ? null : conversion;
+            if (c != null) told = c;
+            var both = string.Join(" ", new[] { episode, c }.Where(t => !string.IsNullOrWhiteSpace(t)));
+            return both.Length == 0 ? null : both;
+        }
+    }
+
     /// <summary>The speed menu's names ("Normal", "1.5×"); the same words as the Apple player.</summary>
     public static class PlayerSpeed
     {

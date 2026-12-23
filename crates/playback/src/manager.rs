@@ -664,6 +664,7 @@ impl PlaybackService {
                 audio_index: None,
                 burn_subtitle: None,
                 tonemap: false,
+                software_decode: false,
             },
         };
         let profile: ClientProfile = req.request.profile.clone().unwrap_or_default();

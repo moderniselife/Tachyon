@@ -73,6 +73,14 @@ final class TasteTests: XCTestCase {
         XCTAssertNil(plain.credits)
     }
 
+    func testAConversionIsToldOnceAndJoinsTheEpisodeNote() {
+        var n = StartNotes()
+        XCTAssertEqual(n.text(episode: nil, conversion: "Converting A."), "Converting A.")
+        XCTAssertNil(n.text(episode: nil, conversion: "Converting A."))
+        XCTAssertEqual(n.text(episode: "Now on S1E8.", conversion: "Converting B."), "Now on S1E8. Converting B.")
+        XCTAssertEqual(n.text(episode: "Now on S1E9.", conversion: nil), "Now on S1E9.")
+    }
+
     func testEpisodeNote() throws {
         let plain = try decode(EpisodeCard.self, Fixtures.episodeCard)
         XCTAssertNil(plain.note)

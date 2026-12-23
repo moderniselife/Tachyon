@@ -727,6 +727,13 @@ class PlayerVm(private val app: AppContainer, startId: String, private val queue
     val hasPrevious: Boolean get() = queue?.hasPrevious == true
     /** Shown briefly over the episode that just started, when the server skipped or jumped to get to it. */
     var episodeNote by mutableStateOf<String?>(null)
+    private val startNotes = StartNotes()
+
+    /** What the server answered, with a note over the video when it converts something. */
+    private fun show(r: Load<PlaySession>) {
+        session = r
+        if (r is Load.Ok) episodeNote = startNotes.text(episodeNote, r.value.note)
+    }
 
     init {
         if (queueId != null) viewModelScope.launch { runCatching { app.api.queue(queueId) }.getOrNull()?.let { q ->
@@ -755,7 +762,7 @@ class PlayerVm(private val app: AppContainer, startId: String, private val queue
                 val next = app.api.play(currentId, app.deviceProfile, audioIndex, null, startMs, fileId)
                 subtitleIndex = null
                 pendingSubtitle = SubtitleLogic.pickDownloaded(current.subtitles.map { it.index }, next.subtitles)?.index
-                session = Load.Ok(next)
+                show(Load.Ok(next))
                 onDone()
             } catch (e: kotlin.coroutines.cancellation.CancellationException) {
                 throw e
@@ -792,7 +799,7 @@ class PlayerVm(private val app: AppContainer, startId: String, private val queue
             val r = loading { app.api.play(id, app.deviceProfile, audioIndex, subtitleIndex, startMs, fileId) }
             // nothing answering: the server is restarting, so wait for it instead of failing
             if (r is Load.Err && !app.api.serverUp()) { serverGone(startMs ?: 0L); return@launch }
-            session = r
+            show(r)
         }
     }
 
@@ -800,14 +807,14 @@ class PlayerVm(private val app: AppContainer, startId: String, private val queue
     fun reload(audioIndex: Int? = this.audioIndex, subtitleIndex: Int? = null, startMs: Long) {
         this.audioIndex = audioIndex; this.subtitleIndex = subtitleIndex
         session = Load.Loading
-        viewModelScope.launch { session = loading { app.api.play(currentId, app.deviceProfile, this@PlayerVm.audioIndex, this@PlayerVm.subtitleIndex, startMs, fileId) } }
+        viewModelScope.launch { show(loading { app.api.play(currentId, app.deviceProfile, this@PlayerVm.audioIndex, this@PlayerVm.subtitleIndex, startMs, fileId) }) }
     }
 
     /** Another version of the same title at the same position. Track picks are per file, so they reset. */
     fun switchVersion(newFileId: String, startMs: Long) {
         fileId = newFileId; audioIndex = null; subtitleIndex = null
         session = Load.Loading
-        viewModelScope.launch { session = loading { app.api.play(currentId, app.deviceProfile, null, null, startMs, newFileId) } }
+        viewModelScope.launch { show(loading { app.api.play(currentId, app.deviceProfile, null, null, startMs, newFileId) }) }
     }
 
     /** Next entry of the queue, or the next episode the server prepared. */

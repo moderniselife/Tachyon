@@ -19,6 +19,8 @@ pub struct ProbedStream {
     pub width: Option<i32>,
     pub height: Option<i32>,
     pub hdr: Option<String>,
+    /// ffprobe's `pix_fmt` (`yuv420p`, `yuv420p10le`, ...); video only.
+    pub pix_fmt: Option<String>,
     /// ffprobe's `field_order` (`progressive`, `tt`, `bb`, `tb`, `bt`); video only.
     pub field_order: Option<String>,
     pub default: bool,
@@ -170,6 +172,13 @@ pub fn parse_ffprobe(json: &str) -> anyhow::Result<ProbeResult> {
             width: s.get("width").and_then(num::<i32>),
             height: s.get("height").and_then(num::<i32>),
             hdr,
+            pix_fmt: (kind == "video")
+                .then(|| {
+                    s.get("pix_fmt")
+                        .and_then(|p| p.as_str())
+                        .map(str::to_string)
+                })
+                .flatten(),
             field_order: if kind == "video" {
                 s.get("field_order")
                     .and_then(|f| f.as_str())

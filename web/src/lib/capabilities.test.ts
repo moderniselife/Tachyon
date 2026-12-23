@@ -50,6 +50,11 @@ describe('buildProfile', () => {
     expect(p.maxHeight).toBeUndefined();
   });
 
+  it('asks for 10-bit H.264 to be converted only where the browser cannot decode it', () => {
+    expect(buildProfile(env({ types: ['avc1'] })).hardwareH264Only).toBeUndefined();
+    expect(buildProfile(env({ types: ['avc1.64'] })).hardwareH264Only).toBe(true);
+  });
+
   it('no MSE and no native HLS means no HLS', () => {
     const p = buildProfile({ canPlayType: (t) => (t === 'video/mp4' ? 'probably' : '') });
     expect(p.hls).toBe(false);

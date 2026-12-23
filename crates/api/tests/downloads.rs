@@ -314,6 +314,7 @@ fn stream(idx: i32, kind: StreamKind, codec: &str) -> StreamInfo {
         height: Some(1080),
         hdr: None,
         is_default: idx <= 1,
+        pix_fmt: None,
     }
 }
 

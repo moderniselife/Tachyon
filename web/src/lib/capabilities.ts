@@ -60,6 +60,8 @@ export function buildProfile(env: CapabilityEnv): ClientProfile {
     subtitles: ['vtt'],
     hls,
   };
+  // High 10: Chrome and Edge decode it in software, Safari and most TVs' browsers don't
+  if (!mse('video/mp4; codecs="avc1.6E0028"')) profile.hardwareH264Only = true;
   const h = maxHeightFor(env.screenHeight);
   if (h) profile.maxHeight = h;
   if (env.downlinkMbps && env.downlinkMbps > 0) profile.maxBitrateKbps = Math.max(1500, Math.round(env.downlinkMbps * 1000 * 0.8));

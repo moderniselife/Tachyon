@@ -202,6 +202,8 @@ data class PlaySession(
     val method: String = "direct", // direct | remux | transcode
     val hlsUrl: String? = null,
     val reasons: List<String> = emptyList(),
+    /** One plain sentence about what is being converted and why; null when nothing is. */
+    val note: String? = null,
     val subtitles: List<SubtitleTrack> = emptyList(),
     val markers: Markers? = null,
     val trickplay: TrickplayManifest? = null,
@@ -308,6 +310,8 @@ data class DeviceProfile(
     val hdr: Boolean,
     val subtitles: List<String>,
     val hls: Boolean,
+    /** 10-bit, 4:2:2 and 4:4:4 H.264 must be converted: this device's decoders take the ordinary kind only. */
+    val hardwareH264Only: Boolean = false,
 )
 
 @Serializable

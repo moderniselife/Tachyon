@@ -210,6 +210,8 @@ pub struct StreamInfo {
     pub height: Option<i32>,
     pub hdr: Option<String>,
     pub is_default: bool,
+    /// ffprobe's pixel format (video only): colour depth and sampling.
+    pub pix_fmt: Option<String>,
 }
 
 #[derive(Debug, Clone, FromRow, Serialize)]

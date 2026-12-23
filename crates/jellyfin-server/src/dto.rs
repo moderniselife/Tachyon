@@ -847,6 +847,7 @@ mod tests {
             height: h,
             hdr: None,
             is_default: def,
+            pix_fmt: None,
         };
         HashMap::from([(
             9,

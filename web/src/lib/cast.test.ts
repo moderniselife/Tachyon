@@ -30,7 +30,7 @@ describe('browser gating', () => {
 describe('castProfile', () => {
   it('is H.264 at 1080p by default', () => {
     const p = castProfile();
-    expect(p).toEqual({ containers: ['mp4', 'ts'], videoCodecs: ['h264'], audioCodecs: ['aac', 'ac3', 'eac3', 'mp3'], maxHeight: 1080, hdr: false, subtitles: ['vtt'], hls: true });
+    expect(p).toEqual({ containers: ['mp4', 'ts'], videoCodecs: ['h264'], audioCodecs: ['aac', 'ac3', 'eac3', 'mp3'], maxHeight: 1080, hdr: false, subtitles: ['vtt'], hls: true, hardwareH264Only: true });
   });
   it('adds HEVC and 2160p for 4K devices', () => {
     const p = castProfile({ uhd: true });

@@ -204,6 +204,7 @@ interface PlaySession {
   method: "direct" | "remux" | "transcode";
   hlsUrl: string | null;         // HLS master playlist when method != "direct" (and then equal to url)
   reasons: string[];             // why the file is not played directly; [] for direct play
+  note?: string;                 // the same in one plain sentence to show in the player; absent when nothing is converted
   subtitles: SubtitleTrack[];    // text subtitles, as WebVTT
   markers?: Markers;             // present when intro/credits were detected
   trickplay?: TrickplayManifest; // present when scrub thumbnails exist
@@ -447,6 +448,7 @@ interface PlayRequest {
     hdr: boolean;                // can show HDR; false = HDR is tone-mapped to SDR when transcoding
     subtitles: string[];         // "vtt" "srt" "ass" "pgs"; empty = WebVTT only
     hls: boolean;                // plays HLS fMP4 (default true)
+    hardwareH264Only?: boolean;  // convert 10-bit, 4:2:2 and 4:4:4 H.264, which hardware decoders can't play (default false)
   };
   audioIndex?: number;           // a tracks[].index of type audio
   subtitleIndex?: number;        // the subtitle the client will show (tracks[] or subtitles[] index)

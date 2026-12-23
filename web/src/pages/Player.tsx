@@ -82,6 +82,9 @@ function subLabel(t: PlaySubtitle): string {
   return t.external && !t.generated ? `${base} (file)` : base;
 }
 
+/** The conversion the person was last told about: the same one isn't repeated at every episode or track change. */
+let toldConversion: string | null = null;
+
 function FactsCard({ s, startedIn, className = '', onVersion }: { s: PlaySession; startedIn: number | null; className?: string; onVersion?: (fileId: string) => void }) {
   const video = s.video ? [fmtResolution(s.video.width, s.video.height), fmtCodec(s.video.codec), fmtBitrate(s.video.bitrateKbps)].filter(Boolean) : [];
   const vtxt = video.length > 2 ? `${video[0]} ${video[1]} · ${video[2]}` : video.join(' ') || 'Unknown';
@@ -237,6 +240,11 @@ function PlayerInner({ id }: { id: string }) {
         stopped.current = false;
         sessionRef.current = s;
         setSession(s);
+        const conversion = s.note;
+        if (conversion && conversion !== toldConversion) {
+          toldConversion = conversion;
+          setNotice((n) => (n ? `${n} ${conversion}` : conversion));
+        }
         setDur(s.durationMs ?? 0);
         setPos(s.startMs);
         setAudioIdx(activeAudio(s, w.audio)?.index ?? null);

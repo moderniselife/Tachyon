@@ -282,6 +282,8 @@ export interface ClientProfile {
   hdr: boolean;
   subtitles: string[];
   hls: boolean;
+  /** 10-bit, 4:2:2 and 4:4:4 H.264 must be converted: this device decodes H.264 in hardware only. */
+  hardwareH264Only?: boolean;
 }
 
 export interface PlayRequest {
@@ -331,6 +333,7 @@ export interface PlaySession {
   method: PlayMethod;
   hlsUrl: string | null;         // HLS master playlist when method is remux or transcode (same as url)
   reasons: string[];             // why the file is not played directly
+  note?: string;                 // the same in one plain sentence, shown as the video starts
   subtitles: PlaySubtitle[];     // text subtitles as WebVTT; image subtitles are only in tracks (burn-in)
   markers?: Markers;             // intro and credits, when detected
   trickplay?: TrickplayManifest; // scrub previews, when generated

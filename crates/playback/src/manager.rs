@@ -463,16 +463,27 @@ impl PlaybackService {
 
     /// ffprobe of a file through the loopback stream.
     pub async fn probe(&self, source: &str, path: &str) -> anyhow::Result<ProbeResult> {
+        let url = self.backend.loopback_url(source, path);
+        self.probe_at(source, path, &url).await
+    }
+
+    /// The same for a file nobody is waiting for: read as background work, so it takes nothing from
+    /// a viewer and is not taken for one.
+    pub async fn probe_in_background(
+        &self,
+        source: &str,
+        path: &str,
+    ) -> anyhow::Result<ProbeResult> {
+        let url = format!("{}?bg=1", self.backend.loopback_url(source, path));
+        self.probe_at(source, path, &url).await
+    }
+
+    async fn probe_at(&self, source: &str, path: &str, url: &str) -> anyhow::Result<ProbeResult> {
         let t0 = Instant::now();
         let req0 = self.backend.upstream_requests(source);
         let indexed_duration = self.backend.prepare(source, path).await;
         let prepared = t0.elapsed();
-        let mut r = run_ffprobe(
-            &self.cfg.ffprobe_path,
-            &self.backend.loopback_url(source, path),
-            Duration::from_secs(30),
-        )
-        .await?;
+        let mut r = run_ffprobe(&self.cfg.ffprobe_path, url, Duration::from_secs(30)).await?;
         let (ms, reqs) = (
             t0.elapsed().as_millis() as u64,
             self.backend.upstream_requests(source).saturating_sub(req0),

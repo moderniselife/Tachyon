@@ -203,10 +203,14 @@ impl Indexer {
     }
 
     /// Whether anyone read from `source` for playback in the last minute.
+    /// Tachyon's own scanning is not a viewer: it held new indexes up all night, and they it.
     fn watching_from(&self, source: &str) -> bool {
-        self.app.open.lock().unwrap().iter().any(|((s, _), f)| {
-            s == source && f.last_used.lock().unwrap().elapsed() < Duration::from_secs(60)
-        })
+        self.app
+            .open
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|((s, _), f)| s == source && f.viewed_within(Duration::from_secs(60)))
     }
 
     /// Nobody has streamed anything for ten minutes: background work may use the source's
@@ -218,7 +222,7 @@ impl Indexer {
             .lock()
             .unwrap()
             .values()
-            .any(|f| f.last_used.lock().unwrap().elapsed() < Duration::from_secs(600))
+            .any(|f| f.viewed_within(Duration::from_secs(600)))
     }
 
     /// Whether anyone streamed in the last two minutes.
@@ -228,7 +232,7 @@ impl Indexer {
             .lock()
             .unwrap()
             .values()
-            .any(|f| f.last_used.lock().unwrap().elapsed() < Duration::from_secs(120))
+            .any(|f| f.viewed_within(Duration::from_secs(120)))
     }
 
     fn pop(&self) -> Option<Job> {
@@ -743,6 +747,38 @@ mod tests {
     }
 
     use super::*;
+
+    #[tokio::test]
+    async fn background_scanning_is_not_somebody_watching() {
+        let dir = std::env::temp_dir().join(format!("tachyon-ix-view-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("m")).unwrap();
+        std::fs::write(dir.join("m/f.bin"), vec![1u8; 1000]).unwrap();
+        let (conf, d) = (dir.join("tachyon.toml"), dir.to_string_lossy());
+        std::fs::write(
+            &conf,
+            format!("cache_dir = \"{d}/c\"\n[[sources]]\nname = \"l\"\nkind = \"local\"\nroot = \"{d}/m\"\n"),
+        )
+        .unwrap();
+        let app = crate::load_with(&conf, crate::WebAdditions::default()).unwrap();
+        let pool = sqlx::PgPool::connect_lazy("postgres://nobody@127.0.0.1:1/none").unwrap();
+        let ix = Indexer::new(app.clone(), Catalog::from_pool(pool), 1);
+        let f = crate::readahead::OpenFile::new(
+            app.sources["l"].clone(),
+            "f.bin".into(),
+            1000,
+            None,
+            app.readahead.clone(),
+        );
+        app.open
+            .lock()
+            .unwrap()
+            .insert(("l".into(), "f.bin".into()), f.clone());
+        tachyon_source::background(async { f.ensure_window(0) }).await;
+        assert!(!ix.watching_from("l") && ix.idle() && !ix.busy());
+        f.ensure_window(0);
+        assert!(ix.watching_from("l") && !ix.idle() && ix.busy());
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn job_order() {

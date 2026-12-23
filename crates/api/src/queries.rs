@@ -1613,7 +1613,7 @@ impl Q<'_> {
             hls_url: None,
             reasons: vec![],
             subtitles: vec![],
-            markers: self.markers_of(target).await?,
+            markers: self.markers_of(target, file.duration_ms).await?,
             trickplay: self.trickplay_of(target).await?,
             chapters: Vec::new(),
             loudness: None,

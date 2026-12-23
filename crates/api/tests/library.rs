@@ -1554,6 +1554,43 @@ async fn trickplay_and_markers_are_served() {
         t.get(&format!("/titles/{}/markers", ep.0)).await["creditsStartMs"],
         1400000
     );
+    // positions found in a file of another length (another release, cut differently) are not
+    // given for this one; the same length, or not knowing, still gets them
+    sqlx::query("UPDATE files SET duration_ms = 2955000 WHERE title_id = $1")
+        .bind(ep.0)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE media_markers SET file_duration_ms = 2955000 - 88000 WHERE title_id = $1")
+        .bind(ep.0)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    assert!(
+        t.call("POST", &format!("/titles/{}/play", ep.0), None)
+            .await
+            .1
+            .get("markers")
+            .is_none(),
+        "found in a shorter file: not this one's"
+    );
+    sqlx::query("UPDATE media_markers SET file_duration_ms = 2955000 + 1000 WHERE title_id = $1")
+        .bind(ep.0)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    assert_eq!(
+        t.call("POST", &format!("/titles/{}/play", ep.0), None)
+            .await
+            .1["markers"]["introEndMs"],
+        95000,
+        "a second's difference is the same cut"
+    );
+    sqlx::query("UPDATE media_markers SET file_duration_ms = NULL WHERE title_id = $1")
+        .bind(ep.0)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
     // credits only is still a marker
     sqlx::query(
         "UPDATE media_markers SET intro_start_ms = NULL, intro_end_ms = NULL WHERE title_id = $1",

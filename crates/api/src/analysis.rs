@@ -16,15 +16,39 @@ use crate::{ApiError, ApiState, Authed};
 /// file_id, interval_ms, tile_width, tile_height, tile_columns, tile_rows, thumb_count, sheet_count
 type TrickplayRow = (i64, i32, i32, i32, i32, i32, i32, i32);
 
+/// intro start, intro end, credits start, length of the file they were found in
+type MarkerRow = (Option<i64>, Option<i64>, Option<i64>, Option<i64>);
+
+/// How far two files of the same title may differ in length and still share marker positions.
+const MARKER_LENGTH_SLACK_MS: i64 = 2_000;
+
+/// Whether markers found in a file `found_in` long suit a file `played` long. Unknown on either
+/// side fits.
+pub(crate) fn markers_fit_file(found_in: Option<i64>, played: Option<i64>) -> bool {
+    match (found_in, played) {
+        (Some(a), Some(b)) => (a - b).abs() <= MARKER_LENGTH_SLACK_MS,
+        _ => true,
+    }
+}
+
 impl Q<'_> {
-    /// Intro and credits positions of an episode or film, when any were found.
-    pub async fn markers_of(&self, title: TitleId) -> Result<Option<Markers>, ApiError> {
-        let row: Option<(Option<i64>, Option<i64>, Option<i64>)> =
-            sqlx::query_as("SELECT intro_start_ms, intro_end_ms, credits_start_ms FROM media_markers WHERE title_id = $1")
-                .bind(title.0)
-                .fetch_optional(self.pool)
-                .await?;
+    /// Intro and credits positions of an episode or film, when any were found. `file_ms` is the
+    /// length of the file being played: positions found in a file of a different length (another
+    /// release, cut differently) would land in the wrong place, so none are given for it.
+    pub async fn markers_of(
+        &self,
+        title: TitleId,
+        file_ms: Option<i64>,
+    ) -> Result<Option<Markers>, ApiError> {
+        let row: Option<MarkerRow> = sqlx::query_as(
+            "SELECT intro_start_ms, intro_end_ms, credits_start_ms, file_duration_ms FROM media_markers WHERE title_id = $1",
+        )
+        .bind(title.0)
+        .fetch_optional(self.pool)
+        .await?;
         Ok(row
+            .filter(|r| markers_fit_file(r.3, file_ms))
+            .map(|(a, b, c, _)| (a, b, c))
             .filter(|r| (r.0.is_some() && r.1.is_some()) || r.2.is_some())
             .map(|(intro_start_ms, intro_end_ms, credits_start_ms)| Markers {
                 intro_start_ms,
@@ -203,7 +227,7 @@ pub(crate) async fn markers(
     let id = crate::parse_id(&id)?;
     let q = state.qa(&a).await?;
     q.check_title(id).await?;
-    Ok(Json(q.markers_of(id).await?))
+    Ok(Json(q.markers_of(id, None).await?))
 }
 
 pub(crate) async fn trickplay_manifest(
@@ -255,4 +279,18 @@ pub(crate) async fn trickplay_sheet(
         bytes,
     )
         .into_response())
+}
+
+#[cfg(test)]
+mod marker_fit_tests {
+    use super::markers_fit_file;
+
+    #[test]
+    fn markers_only_fit_a_file_of_the_same_length() {
+        assert!(markers_fit_file(Some(2_955_072), Some(2_955_072)));
+        assert!(markers_fit_file(Some(2_955_072), Some(2_956_000)));
+        assert!(!markers_fit_file(Some(2_955_072), Some(2_866_848)));
+        assert!(markers_fit_file(None, Some(2_866_848)));
+        assert!(markers_fit_file(Some(2_955_072), None));
+    }
 }

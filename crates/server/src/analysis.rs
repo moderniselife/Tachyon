@@ -702,7 +702,7 @@ async fn film_markers(
     };
     let intro = from_chapters.and_then(|m| m.intro_start_ms.zip(m.intro_end_ms));
     let r = sqlx::query(
-        "INSERT INTO media_markers (title_id, intro_start_ms, intro_end_ms, credits_start_ms, source) VALUES ($1, $2, $3, $4, $5)
+        "INSERT INTO media_markers (title_id, intro_start_ms, intro_end_ms, credits_start_ms, source, file_duration_ms) VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (title_id) DO NOTHING",
     )
     .bind(title)
@@ -710,6 +710,7 @@ async fn film_markers(
     .bind(intro.map(|i| i.1))
     .bind(credits)
     .bind(how)
+    .bind(duration_ms)
     .execute(catalog.pool())
     .await;
     if let Err(e) = r {
@@ -785,9 +786,9 @@ async fn store(catalog: &Catalog, probed: &[Probed], method: Method) -> usize {
             any += 1;
         }
         let r = sqlx::query(
-            "INSERT INTO media_markers (title_id, intro_start_ms, intro_end_ms, credits_start_ms, source) VALUES ($1, $2, $3, $4, $5)
+            "INSERT INTO media_markers (title_id, intro_start_ms, intro_end_ms, credits_start_ms, source, file_duration_ms) VALUES ($1, $2, $3, $4, $5, $6)
              ON CONFLICT (title_id) DO UPDATE SET intro_start_ms = EXCLUDED.intro_start_ms, intro_end_ms = EXCLUDED.intro_end_ms,
-                 credits_start_ms = EXCLUDED.credits_start_ms, source = EXCLUDED.source, detected_at = now()
+                 credits_start_ms = EXCLUDED.credits_start_ms, source = EXCLUDED.source, file_duration_ms = EXCLUDED.file_duration_ms, detected_at = now()
              WHERE media_markers.source <> 'manual'",
         )
         .bind(p.ep.title)
@@ -795,6 +796,7 @@ async fn store(catalog: &Catalog, probed: &[Probed], method: Method) -> usize {
         .bind(intro.map(|i| i.1))
         .bind(credits.map(|c| c.0))
         .bind(source)
+        .bind(dur)
         .execute(catalog.pool())
         .await;
         if let Err(e) = r {

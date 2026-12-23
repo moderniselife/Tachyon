@@ -173,6 +173,11 @@ fn io_pressure_avg60(s: &str) -> Option<f64> {
         .ok()
 }
 
+/// The server's answer to a play request for a title that is gone (`title_missing`).
+fn is_title_missing(err: &str) -> bool {
+    err.starts_with("HTTP 404") && err.contains("isn't in the library any more")
+}
+
 fn snippet(b: &[u8]) -> String {
     let s = String::from_utf8_lossy(b);
     let v: Option<Value> = serde_json::from_str(&s).ok();
@@ -592,45 +597,68 @@ impl Canary {
     async fn play_probe(&self, kind: &str, label: &str, token: &str, run: &mut Run) -> Vec<Probe> {
         let (sid, kid) = (format!("{kind}_start"), format!("{kind}_seek"));
         let (sname, kname) = (format!("{label} start"), format!("{label} seek to 40%"));
-        let (title, tname, source, _size, file) = match self.pick(kind, run).await {
-            Ok(p) => p,
-            Err(why) => {
+        // A title that was merged or removed since the library was read (the server says
+        // `title_missing`) says nothing about playback: take another, and don't count it.
+        let mut gone = 0;
+        let (title, tname, source, file, t0, play) = loop {
+            let (title, tname, source, _size, file) = match self.pick(kind, run).await {
+                Ok(p) => p,
+                Err(why) => {
+                    let why = if gone > 0 {
+                        format!("skipped: {gone} picked titles were no longer in the library")
+                    } else {
+                        why
+                    };
+                    return vec![
+                        Probe::skipped(&sid, &sname, &why),
+                        Probe::skipped(&kid, &kname, &why),
+                    ];
+                }
+            };
+            if run.budget < 2 {
+                let why = "skipped: this run's source request budget is used";
                 return vec![
-                    Probe::skipped(&sid, &sname, &why),
-                    Probe::skipped(&kid, &kname, &why),
-                ]
+                    Probe::skipped(&sid, &sname, why),
+                    Probe::skipped(&kid, &kname, why),
+                ];
+            }
+            run.titles.push(title);
+            let t0 = Instant::now();
+            match self
+                .post(
+                    &format!("/api/v1/titles/{title}/play"),
+                    token,
+                    json!({ "profile": chrome_profile(), "fileId": file }),
+                )
+                .await
+            {
+                Ok(p) => break (title, tname, source, file, t0, p),
+                Err(e) if is_title_missing(&e) && gone < 3 => {
+                    gone += 1;
+                    run.skip_titles.push(title);
+                    continue;
+                }
+                Err(e) if is_title_missing(&e) => {
+                    let why = "skipped: the picked titles were no longer in the library";
+                    return vec![
+                        Probe::skipped(&sid, &sname, why),
+                        Probe::skipped(&kid, &kname, why),
+                    ];
+                }
+                Err(e) => {
+                    return vec![
+                        Probe::failed(
+                            &sid,
+                            &sname,
+                            Some(t0.elapsed().as_millis() as u64),
+                            format!("{tname}: could not start: {e}"),
+                        ),
+                        Probe::skipped(&kid, &kname, "start failed"),
+                    ]
+                }
             }
         };
-        if run.budget < 2 {
-            let why = "skipped: this run's source request budget is used";
-            return vec![
-                Probe::skipped(&sid, &sname, why),
-                Probe::skipped(&kid, &kname, why),
-            ];
-        }
-        run.titles.push(title);
-        let t0 = Instant::now();
-        let play = match self
-            .post(
-                &format!("/api/v1/titles/{title}/play"),
-                token,
-                json!({ "profile": chrome_profile(), "fileId": file }),
-            )
-            .await
-        {
-            Ok(p) => p,
-            Err(e) => {
-                return vec![
-                    Probe::failed(
-                        &sid,
-                        &sname,
-                        Some(t0.elapsed().as_millis() as u64),
-                        format!("{tname}: could not start: {e}"),
-                    ),
-                    Probe::skipped(&kid, &kname, "start failed"),
-                ]
-            }
-        };
+        let _ = (title, file);
         let session = play
             .get("id")
             .and_then(Value::as_str)
@@ -1006,6 +1034,25 @@ impl Canary {
         None
     }
 
+    /// Whether the channel has nothing on now and nothing next (its schedule is empty).
+    async fn nothing_scheduled(&self, cid: &str, token: &str) -> bool {
+        match self
+            .fetch(
+                &format!("/api/v1/livetv/channels/{cid}"),
+                token,
+                None,
+                None,
+                true,
+            )
+            .await
+        {
+            Ok(f) => serde_json::from_slice::<Value>(&f.body).is_ok_and(|v| {
+                v.get("now").is_none_or(Value::is_null) && v.get("next").is_none_or(Value::is_null)
+            }),
+            Err(_) => false,
+        }
+    }
+
     /// `follow` (an admin token): a built-in channel whose programme is waited for after the slate.
     async fn live_one(
         &self,
@@ -1083,7 +1130,18 @@ impl Canary {
                 json!({}),
             )
             .await;
+        // Nothing on the schedule is not a playback fault, and the words should say so.
+        let unscheduled = match (&result, &programme) {
+            (Ok(_), Some(None)) => self.nothing_scheduled(cid, token).await,
+            _ => false,
+        };
         match (result, programme) {
+            (Ok(_), Some(None)) if unscheduled => Probe::failed(
+                id,
+                name,
+                Some(t0.elapsed().as_millis() as u64),
+                format!("{cname}: nothing is scheduled on this channel, so only the slate plays (its schedule has not been planned)"),
+            ),
             (Ok(_), Some(None)) => Probe::failed(
                 id,
                 name,
@@ -1192,6 +1250,15 @@ mod tests {
         let p = "some avg10=0.50 avg60=1.25 avg300=0.10 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n";
         assert_eq!(io_pressure_avg60(p), Some(1.25));
         assert_eq!(io_pressure_avg60(""), None);
+    }
+
+    #[test]
+    fn a_missing_title_is_told_from_other_failures() {
+        let body = br#"{"error":{"code":"title_missing","message":"This title isn't in the library any more","data":{"reason":"no such title"}}}"#;
+        let e = format!("HTTP 404: {}", snippet(body));
+        assert!(is_title_missing(&e));
+        assert!(!is_title_missing("HTTP 404: no such session"));
+        assert!(!is_title_missing("HTTP 502: source down"));
     }
 
     #[test]

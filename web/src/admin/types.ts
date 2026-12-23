@@ -620,7 +620,6 @@ export interface CanaryResponse {
   intervalMinutes: number;
   running: boolean;
   slowMs: number;
-  failMs: number;
   runs: CanaryRunInfo[];
   probes: CanaryProbeSummary[];
   latest: CanaryLatest | null;

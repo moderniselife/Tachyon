@@ -113,7 +113,7 @@ export default function Health() {
                 <Headline {...h} />
                 <p className="ad-hint">
                   {d.latest ? `Last check ${fmtRelative(d.latest.at, now)}, took ${fmtMs(d.latest.durationMs)}. ` : ''}
-                  {d.enabled ? `Runs every ${d.intervalMinutes} ${d.intervalMinutes === 1 ? 'minute' : 'minutes'}. A start over ${d.failMs / 1000} seconds fails; over ${d.slowMs / 1000} seconds is slow.` : 'Health checks are switched off below.'}
+                  {d.enabled ? `Runs every ${d.intervalMinutes} ${d.intervalMinutes === 1 ? 'minute' : 'minutes'}. A start over ${d.slowMs / 1000} seconds is slow; a check fails only when it did not play.` : 'Health checks are switched off below.'}
                 </p>
               </Card>
               <Card title="Checks" pad={false}>

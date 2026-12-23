@@ -453,17 +453,19 @@ impl LiveManager {
         ch: &ChannelRef,
         decision: &LiveDecision,
     ) -> Result<(), String> {
-        self.spawn_with(run, ch, decision, false).await
+        self.spawn_with(run, ch, decision, false, false).await
     }
 
     /// `patient`: give ffmpeg ten seconds and 20 MB to learn what the stream carries, for one that
-    /// opened on an ad break or a slow segment.
+    /// opened on an ad break or a slow segment. `compat`: the plainest arguments (ffmpeg picks
+    /// the streams itself, no audio filter), for a stream whose layout the usual ones choke on.
     async fn spawn_with(
         &self,
         run: &Run,
         ch: &ChannelRef,
         decision: &LiveDecision,
         patient: bool,
+        compat: bool,
     ) -> Result<(), String> {
         let _ = tokio::fs::remove_dir_all(&run.dir).await;
         tokio::fs::create_dir_all(&run.dir)
@@ -485,6 +487,9 @@ impl LiveManager {
         insert_input_args(&mut args, ffmpeg_header_args(&headers));
         if patient {
             patient_probe(&mut args);
+        }
+        if compat {
+            compat_args(&mut args);
         }
         let log = std::fs::File::create(run.dir.join("ffmpeg.log")).map_err(|e| e.to_string())?;
         let child = Command::new(&self.cfg.ffmpeg.path)
@@ -584,16 +589,42 @@ impl LiveManager {
             }
             // It opened on something ffmpeg couldn't size up in two seconds (an ad break, a slow
             // first segment): the same again, with time to look. VLC and Kodi just keep going.
+            let mut first = first;
             if undetermined(&first) {
                 tracing::info!(channel = ch.id, "retrying the live run with a longer probe");
-                self.spawn_with(run, ch, &decision, true)
+                self.spawn_with(run, ch, &decision, true, false)
                     .await
                     .map_err(StartErr::Failed)?;
                 match self.wait_ready(run, ch).await {
                     Ok(()) => return Ok(()),
-                    Err(_) => {
+                    Err(e) => {
                         let old = run.child.lock().unwrap().take();
                         kill_child(old).await;
+                        if !undetermined(&e) {
+                            first = e;
+                        }
+                    }
+                }
+            }
+            // "Output file does not contain any stream" or a filter that would not start: once
+            // more with ffmpeg's own choice of streams and no audio filter, and time to look.
+            if layout_trouble(&first) {
+                tracing::info!(
+                    channel = ch.id,
+                    "retrying the live run with the plainest arguments"
+                );
+                self.spawn_with(run, ch, &decision, true, true)
+                    .await
+                    .map_err(StartErr::Failed)?;
+                match self.wait_ready(run, ch).await {
+                    Ok(()) => {
+                        let _ = run.decision.set(decision);
+                        return Ok(());
+                    }
+                    Err(e) => {
+                        let old = run.child.lock().unwrap().take();
+                        kill_child(old).await;
+                        first = e;
                     }
                 }
             }
@@ -943,9 +974,44 @@ fn undetermined(err: &str) -> bool {
         "Could not find codec parameters",
         "unspecified size",
         "Could not write header",
+        // the probe window saw no picture and no sound yet (an ad break, a slow start)
+        "does not contain any stream",
     ]
     .iter()
     .any(|m| err.contains(m))
+}
+
+/// ffmpeg could not build its output from what the stream carries: nothing was mapped, or a
+/// filter would not take the stream's channel layout.
+fn layout_trouble(err: &str) -> bool {
+    [
+        "does not contain any stream",
+        "Error initializing filter",
+        "Error reinitializing filters",
+        "Error while filtering",
+        "Impossible to convert between the formats",
+        "Cannot find a matching stream for unlabeled input pad",
+    ]
+    .iter()
+    .any(|m| err.contains(m))
+}
+
+/// The plainest arguments: no `-map` (ffmpeg picks the best picture and sound itself) and no
+/// audio filter (the AAC encoder still makes stereo).
+fn compat_args(args: &mut Vec<String>) {
+    let mut out = Vec::with_capacity(args.len());
+    let mut i = 0;
+    while i < args.len() {
+        let drop_pair = (args[i] == "-map" && args.get(i + 1).is_some_and(|v| v.ends_with('?')))
+            || args[i] == "-af";
+        if drop_pair {
+            i += 2;
+        } else {
+            out.push(std::mem::take(&mut args[i]));
+            i += 1;
+        }
+    }
+    *args = out;
 }
 
 /// Ten seconds and 20 MB to learn the stream, in place of the quick look.
@@ -961,6 +1027,39 @@ fn patient_probe(args: &mut [String]) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_stream_with_no_usable_streams_is_retried_plainly() {
+        let e = "Sky News Now (x): ffmpeg exited (exit status: 234) before the stream started: [out#0/hls @ 0x1] Output file does not contain any stream | Error opening output files: Invalid argument";
+        assert!(super::undetermined(e));
+        assert!(super::layout_trouble(e));
+        assert!(super::layout_trouble(
+            "Error initializing filter 'aresample'"
+        ));
+        assert!(!super::layout_trouble("Server returned 403 Forbidden"));
+        let mut a: Vec<String> = [
+            "-i",
+            "u",
+            "-map",
+            "0:v:0?",
+            "-map",
+            "0:a:0?",
+            "-sn",
+            "-c:a",
+            "aac",
+            "-ac",
+            "2",
+            "-af",
+            "aresample=async=1000",
+            "-f",
+            "hls",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        super::compat_args(&mut a);
+        assert_eq!(a.join(" "), "-i u -sn -c:a aac -ac 2 -f hls");
+    }
+
     #[test]
     fn a_stream_that_opened_on_an_ad_gets_a_longer_look() {
         assert!(super::undetermined("Pluto TV (PlutoTV): ffmpeg exited (exit status: 1) before the stream started: [null @ 0x1] dimensions not set"));

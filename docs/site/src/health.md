@@ -22,7 +22,7 @@ Each check is timed:
 
 - Up to 6 seconds is **Fine**.
 - Over 6 seconds is **Slow**.
-- Over 15 seconds, or an error, is **Failed**.
+- **Failed** means it did not play: an error, or no answer at all (no answer within 30 seconds). A slow start is only ever Slow, however long it took.
 - **Skipped** is not counted against the run, and says why.
 
 A run is fine when no check failed.

@@ -135,7 +135,7 @@ const CANARY_PROBES: [string, string, number][] = [
   ['movie_start', 'Movie start', 1400], ['movie_seek', 'Movie seek to 40%', 900], ['episode_start', 'Episode start', 1200], ['episode_seek', 'Episode seek to 40%', 800],
   ['direct_pattern', 'Direct play: tail read', 600], ['live_1', 'Live TV: HDHomeRun', 3100], ['search', 'Search', 90], ['home', 'Home page', 140], ['admin', 'Admin dashboard', 60],
 ];
-const grade = (ms: number): ProbeStatus => (ms > 15_000 ? 'fail' : ms > 6_000 ? 'slow' : 'ok');
+const grade = (ms: number): ProbeStatus => (ms > 6_000 ? 'slow' : 'ok');
 const rnd = (i: number, k: number) => {
   const x = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453;
   return x - Math.floor(x);
@@ -151,7 +151,7 @@ const canaryRuns: { id: number; at: string; durationMs: number; probes: CanaryPr
     if (id === 'episode_start' && i % 97 === 3) ms = 7_300;
     if (id === 'episode_start' && i % 53 === 9) return { id, name, status: 'skipped', detail: 'skipped: provider pushing back (seedbox-b)' } as CanaryProbe;
     const status = grade(ms);
-    return { id, name, status, ms, detail: status === 'ok' ? undefined : undefined, error: status === 'fail' ? `took ${(ms / 1000).toFixed(1)} s (over 15 s)` : undefined };
+    return { id, name, status, ms, detail: status === 'ok' ? undefined : undefined, error: undefined };
   });
   return { id: 1000 + n, at: ago(i * 900 + 60), durationMs: 9000 + Math.round(rnd(i, 99) * 4000), probes };
 });
@@ -175,7 +175,7 @@ function canaryResponse(days: number): CanaryResponse {
   const runInfo: CanaryRunInfo[] = runs.map((r) => ({ id: r.id, at: r.at, ok: !r.probes.some((x) => x.status === 'fail'), durationMs: r.durationMs, failed: r.probes.filter((x) => x.status === 'fail').map((x) => x.id) }));
   const last = runs[runs.length - 1];
   return {
-    days, enabled: true, intervalMinutes: 15, running: false, slowMs: 6000, failMs: 15000, runs: runInfo, probes,
+    days, enabled: true, intervalMinutes: 15, running: false, slowMs: 6000, runs: runInfo, probes,
     latest: last ? {
       id: last.id, at: last.at, ok: !last.probes.some((x) => x.status === 'fail'), durationMs: last.durationMs, probes: last.probes,
       sources: sources.filter((x) => x.kind === 'http').map((x) => ({ name: x.name, health: x.health, p50Ms: x.latencyP50Ms, p95Ms: x.latencyP95Ms, learnedRequestsPerMinute: x.name === 'seedbox-a' ? 96 : null, requestsLastMinute: x.name === 'seedbox-a' ? 31 : 4, recentlyBusy: x.name === 'seedbox-b', freeConnections: x.connections ? x.connections.max - x.connections.inUse : 0, maxConnections: x.maxConnections ?? 0 })),

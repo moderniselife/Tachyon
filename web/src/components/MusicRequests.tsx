@@ -2,6 +2,7 @@ import '../styles/musicrequest.css';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError } from '../api/client';
+import { RequestProgress } from './RequestProgress';
 import {
   musicAlbumHref,
   musicArtistHref,
@@ -100,7 +101,8 @@ function RequestLine({ r, manage }: { r: MusicRequest; manage: boolean }) {
         <span className="req-meta">
           {[r.kind === 'artist' ? (r.watch ? 'Artist, and new albums' : 'Artist, every studio album') : r.artist, r.year, manage ? r.userName : null, new Date(r.createdAt).toLocaleDateString()].filter(Boolean).join(' · ')}
         </span>
-        {r.detail && <span className="req-meta">{r.detail}</span>}
+        {r.detail && !r.progress?.percent && <span className="req-meta">{r.detail}</span>}
+        <RequestProgress progress={r.progress} />
       </span>
       <span className={`chip is-static req-status req-${r.status}`}>{musicStatusLabel[r.status] ?? r.status}</span>
       {manage && r.status === 'pending' && (

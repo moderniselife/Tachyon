@@ -11,6 +11,7 @@ import { MusicRequests } from '../components/MusicRequests';
 import { BookRequests } from '../components/BookRequests';
 import { SeasonChecklist } from '../components/Missing';
 import { usePageTitle } from '../lib/usePageTitle';
+import { RequestProgress } from '../components/RequestProgress';
 
 function Hit({ h, canRequest, blocked }: { h: RequestHit; canRequest: boolean; blocked: boolean }) {
   const create = useCreateRequest();
@@ -120,7 +121,7 @@ export default function Requests() {
           {mine.data.items.map((r) => (
             <li key={r.id}>
               <span className="req-poster req-poster-sm" aria-hidden="true">{r.poster ? <img src={r.poster} alt="" loading="lazy" /> : null}</span>
-              <span className="req-text"><strong>{r.titleId ? r.title : <Link to={tmdbHref(r.mediaType, r.tmdbId)} className="focusable">{r.title}</Link>}</strong><span className="req-meta">{[r.year, r.mediaType === 'tv' ? 'Series' : 'Film', requestParts(r), new Date(r.createdAt).toLocaleDateString()].filter(Boolean).join(' · ')}</span>{r.declineReason && <span className="req-meta">Declined: {r.declineReason}</span>}</span>
+              <span className="req-text"><strong>{r.titleId ? r.title : <Link to={tmdbHref(r.mediaType, r.tmdbId)} className="focusable">{r.title}</Link>}</strong><span className="req-meta">{[r.year, r.mediaType === 'tv' ? 'Series' : 'Film', requestParts(r), new Date(r.createdAt).toLocaleDateString()].filter(Boolean).join(' · ')}</span>{r.declineReason && <span className="req-meta">Declined: {r.declineReason}</span>}<RequestProgress progress={r.progress} /></span>
               <span className={`chip is-static req-status req-${r.status}`}>{lifecycleLabel[r.lifecycle ?? lifecycleOf(r.status)] ?? statusLabel[r.status]}</span>
               {r.titleId && <Link className="btn focusable" to={`/title/${r.titleId}`}>Watch</Link>}
               {(!r.titleId || r.status !== 'available') && (

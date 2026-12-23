@@ -36,6 +36,8 @@ class ApiException(
     val isUnauthorized get() = status == 401
     /** The account has two-step sign-in: ask for the code from the authenticator app. */
     val needsTwoFactorCode get() = code == "two_factor_required"
+    /** An admin stopped this stream: [message] is what they wrote (or the default words). */
+    val isStreamStopped get() = code == "stream_stopped"
 }
 
 /** What the HTTP layer needs to know about the signed-in session. */
@@ -98,7 +100,7 @@ class ApiClient(
         if (!ok) {
             val err = runCatching { json.decodeFromString(ApiErrorEnvelope.serializer(), text).error }.getOrNull()
             if (code == 401 && !path.startsWith("/auth/")) onUnauthorized()
-            throw ApiException(code, err?.code ?: "http_$code", err?.message?.ifBlank { null } ?: message.ifBlank { "Request failed" }, err?.data?.profiles.orEmpty())
+            throw ApiException(code, err?.code ?: "http_$code", err?.message?.ifBlank { null } ?: err?.code?.let { dev.tachyon.android.util.PlaybackErrors.defaultFor(it) } ?: message.ifBlank { "Request failed" }, err?.data?.profiles.orEmpty())
         }
         return withContext(Dispatchers.Default) { decode(text) }
     }

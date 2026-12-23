@@ -148,8 +148,16 @@ class YouTubePlayerVm(private val app: AppContainer, val videoId: String, privat
     suspend fun restartNotice() = app.api.restartNotice()
     fun report(positionS: Double, durationS: Double?) {
         if (positionS > 0) lastPosS = positionS
-        app.scope.launch { runCatching { app.api.youtubeProgress(videoId, positionS, durationS) } }
+        app.scope.launch {
+            try { app.api.youtubeProgress(videoId, positionS, durationS) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: ApiException) { if (e.isStreamStopped) streamStopped(e.message) }
+            catch (_: Exception) { }
+        }
     }
+    /** An admin stopped this stream: the words to show until the viewer leaves. */
+    var stoppedMessage by mutableStateOf<String?>(null); private set
+    fun streamStopped(message: String?) { if (stoppedMessage == null) stoppedMessage = dev.tachyon.android.util.PlaybackErrors.stopped(message) }
     fun stop(session: String) { app.scope.launch { runCatching { app.api.youtubeStop(session) } } }
 }
 
@@ -338,6 +346,7 @@ fun YouTubeSignInRows(vm: YouTubeVm) {
 
 @Composable
 fun YouTubePlayerScreen(vm: YouTubePlayerVm, onExit: () -> Unit) {
+    vm.stoppedMessage?.let { msg -> StreamStopped(msg, onLeave = onExit); return }
     if (vm.restarting) {
         ServerRestarting((vm.lastPosS * 1000).toLong(), { vm.stayAway(); onExit() }, live = vm.wasLive, title = (vm.play as? Load.Ok)?.value?.video?.title)
         return
@@ -396,7 +405,9 @@ private fun YouTubeContent(vm: YouTubePlayerVm, play: YouTubePlay, onExit: () ->
             override fun onPlayerError(e: PlaybackException) {
                 if (!play.live && player.currentPosition > 0) vm.lastPosS = player.currentPosition / 1000.0
                 val why = e.localizedMessage ?: "Playback failed"
-                vm.checkServer { error = why }
+                val http = generateSequence<Throwable>(e) { it.cause }.filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+                val stopped = dev.tachyon.android.util.PlaybackErrors.stoppedFromResponse(http?.responseCode ?: 0, http?.responseBody)
+                vm.checkServer { if (stopped != null) vm.streamStopped(stopped) else error = why }
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) { if (!isPlaying) report() }
             override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) report(ended = true) }

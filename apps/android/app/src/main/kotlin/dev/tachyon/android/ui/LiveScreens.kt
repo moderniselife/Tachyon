@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -53,6 +54,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import dev.tachyon.android.data.*
+import dev.tachyon.android.util.PlaybackErrors
 import dev.tachyon.android.util.Urls
 import kotlinx.coroutines.delay
 import java.time.Instant
@@ -312,13 +314,15 @@ fun LivePlayerScreen(vm: LivePlayerVm, channels: List<Channel>, onExit: () -> Un
         ServerRestarting(0L, { vm.stayAway(); onExit() }, live = true, title = name)
         return
     }
+    vm.stoppedMessage?.let { msg -> StreamStopped(msg, onLeave = onExit); return }
     when (val s = vm.session) {
         is Load.Loading -> Box(Modifier.fillMaxSize().background(Color.Black)) {
             BackHandler { onExit() }
             // always a way out while it tunes
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Spinner()
+                Box(Modifier.size(56.dp)) { CircularProgressIndicator(color = LocalAccent.current, strokeWidth = 3.dp) }
                 Text("Tuning in…", color = TColors.Muted2)
+                SlowSourceNote(true)
                 Text("Some channels take up to 45 seconds to start.", color = TColors.Dim, fontSize = 12.sp)
                 TButton("Cancel", onExit)
             }
@@ -326,7 +330,10 @@ fun LivePlayerScreen(vm: LivePlayerVm, channels: List<Channel>, onExit: () -> Un
         is Load.Err -> Box(Modifier.fillMaxSize().background(Color.Black)) {
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(s.message, color = TColors.Muted2)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { TButton("Try again", { vm.start(vm.channelId) }, primary = true); TButton("Back", onExit) }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (PlaybackErrors.retryable(s.code)) TButton("Try again", { vm.start(vm.channelId) }, primary = true)
+                    TButton("Back", onExit, primary = !PlaybackErrors.retryable(s.code))
+                }
             }
         }
         is Load.Ok -> key(s.value.id) { LiveContent(vm, s.value, channels, onExit) }
@@ -359,14 +366,19 @@ private fun LiveContent(vm: LivePlayerVm, session: LivePlaySession, channels: Li
     var buffering by remember { mutableStateOf(true) }
     var started by remember { mutableStateOf(false) }
     // started on the server but no picture arrives: say so after 25 s instead of a spinner forever
-    LaunchedEffect(player) { delay(25_000); if (!started && error == null) error = "${session.channel.name} isn't sending a picture. Try another channel, or this one again in a minute." }
+    LaunchedEffect(player) { delay(25_000); if (!started && error == null) error = PlaybackErrors.CHANNEL_UNAVAILABLE }
     var overlay by remember { mutableStateOf(true) }
     var last by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var partyOpen by remember { mutableStateOf(false) }
     DisposableEffect(player) {
         val l = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) { buffering = state == Player.STATE_BUFFERING; if (state == Player.STATE_READY) started = true }
-            override fun onPlayerError(e: PlaybackException) { val why = e.localizedMessage ?: "Playback failed"; vm.checkServer { error = why } }
+            override fun onPlayerError(e: PlaybackException) {
+                val http = generateSequence<Throwable>(e) { it.cause }.filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+                val stopped = PlaybackErrors.stoppedFromResponse(http?.responseCode ?: 0, http?.responseBody)
+                // a stopped stream says so; any other failure is a channel that isn't giving us anything
+                vm.checkServer { if (stopped != null) vm.streamStopped(stopped) else error = PlaybackErrors.CHANNEL_UNAVAILABLE }
+            }
         }
         player.addListener(l)
         onDispose { vm.stop(session.id); player.removeListener(l); player.release() }
@@ -397,7 +409,7 @@ private fun LiveContent(vm: LivePlayerVm, session: LivePlaySession, channels: Li
         }.androidTap { overlay = !overlay; last = System.currentTimeMillis() },
     ) {
         AndroidView(factory = { ctx -> PlayerView(ctx).apply { useController = false; resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT; this.player = player; isFocusable = false } }, modifier = Modifier.fillMaxSize())
-        if (buffering && error == null) Spinner()
+        if (buffering && error == null) SlowSourceSpinner(!started)
         error?.let { msg ->
             Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Can't play this channel", fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
@@ -510,4 +522,12 @@ private fun LivePartyPanel(vm: LivePlayerVm, serverBase: String, onClose: () -> 
             }
         }
     }
+}
+
+/** "The source is slow, still trying…" once this has been on screen for 10 seconds. */
+@Composable
+private fun SlowSourceNote(waiting: Boolean) {
+    var slow by remember { mutableStateOf(false) }
+    LaunchedEffect(waiting) { slow = false; if (waiting) { delay(PlaybackErrors.SLOW_AFTER_MS); slow = true } }
+    if (slow && waiting) Text(PlaybackErrors.SLOW_SOURCE, color = TColors.Muted2, fontSize = 14.sp)
 }

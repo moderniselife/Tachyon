@@ -12,6 +12,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import dev.tachyon.android.AppContainer
 import dev.tachyon.android.data.*
+import dev.tachyon.android.util.PlaybackErrors
 import dev.tachyon.android.util.Urls
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -811,6 +812,7 @@ class PlayerVm(
             val r = loading { app.api.play(id, app.deviceProfile, audioIndex, subtitleIndex, startMs, fileId) }
             // nothing answering: the server is restarting, so wait for it instead of failing
             if (r is Load.Err && !app.api.serverUp()) { serverGone(startMs ?: 0L); return@launch }
+            if (r is Load.Err && r.code == "stream_stopped") { streamStopped(r.message); return@launch }
             show(r)
         }
     }
@@ -849,8 +851,18 @@ class PlayerVm(
 
     // Fire-and-forget on the app scope so the final stop survives the screen leaving.
     fun report(sessionId: String, positionMs: Long, paused: Boolean) {
-        app.scope.launch { runCatching { app.api.progress(sessionId, positionMs, paused) } }
+        app.scope.launch {
+            try { app.api.progress(sessionId, positionMs, paused) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: ApiException) { if (e.isStreamStopped) streamStopped(e.message) }
+            catch (_: Exception) { }
+        }
     }
+
+    /** An admin stopped this stream: the words to show, until the viewer goes back to the title page. */
+    var stoppedMessage by mutableStateOf<String?>(null)
+        private set
+    fun streamStopped(message: String?) { if (stoppedMessage == null) stoppedMessage = PlaybackErrors.stopped(message) }
 
     fun stop(sessionId: String, positionMs: Long) {
         app.scope.launch { runCatching { app.api.stop(sessionId, positionMs) } }

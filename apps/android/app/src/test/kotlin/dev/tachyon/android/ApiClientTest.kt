@@ -116,6 +116,24 @@ class ApiClientTest {
         assertEquals(1, unauthorized)
     }
 
+    @Test fun playbackErrorsKeepTheirWordsAndHaveDefaults() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(410).setBody("{\"error\":{\"code\":\"stream_stopped\",\"message\":\"Server maintenance, back in 10 minutes\"}}"))
+        try { api.progress("s1", 1000, false); fail() } catch (e: ApiException) {
+            assertTrue(e.isStreamStopped); assertEquals("Server maintenance, back in 10 minutes", e.message)
+        }
+        // no message from the server: the same words the docs list
+        server.enqueue(MockResponse().setResponseCode(410).setBody("{\"error\":{\"code\":\"stream_stopped\",\"message\":\"\"}}"))
+        try { api.progress("s1", 1000, false); fail() } catch (e: ApiException) { assertEquals("This stream was stopped by the server", e.message) }
+        server.enqueue(MockResponse().setResponseCode(404).setBody("{\"error\":{\"code\":\"title_missing\"}}"))
+        try { api.play("t1", DeviceProfile(emptyList(), emptyList(), emptyList(), 1080, false, emptyList(), true)); fail() } catch (e: ApiException) {
+            assertEquals("This title isn't in the library any more", e.message)
+        }
+        server.enqueue(MockResponse().setResponseCode(424).setBody("{\"error\":{\"code\":\"channel_unavailable\"}}"))
+        try { api.livePlay("c1", DeviceProfile(emptyList(), emptyList(), emptyList(), 1080, false, emptyList(), true)); fail() } catch (e: ApiException) {
+            assertEquals("This channel isn't available right now", e.message)
+        }
+    }
+
     @Test fun setupFlow() = runBlocking {
         server.enqueue(ok("{\"needed\":true}"))
         assertTrue(api.setupNeeded())

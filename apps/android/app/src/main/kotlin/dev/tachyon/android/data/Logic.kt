@@ -6,7 +6,8 @@ import kotlin.math.min
 /** Load state shared by every screen. */
 sealed interface Load<out T> {
     data object Loading : Load<Nothing>
-    data class Err(val message: String) : Load<Nothing>
+    /** [code] is the server's `error.code` when it sent one (see Playback errors in docs/api.md). */
+    data class Err(val message: String, val code: String? = null) : Load<Nothing>
     data class Ok<T>(val value: T) : Load<T>
 }
 
@@ -23,7 +24,7 @@ suspend fun <T> loading(block: suspend () -> T): Load<T> = try {
 } catch (e: Exception) {
     // the screen shows a short message; the log keeps what actually went wrong
     android.util.Log.w("Tachyon", "load failed", e)
-    Load.Err(friendly(e))
+    Load.Err(friendly(e), (e as? ApiException)?.code)
 }
 
 fun friendly(e: Throwable): String = when (e) {

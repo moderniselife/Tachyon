@@ -48,6 +48,6 @@
     <!-- 4K and HDR on Xbox, and 3.25 GB of memory instead of about 1 GB
          (learn.microsoft.com/windows/uwp/audio-video-camera/hevc-xbox). Restricted: the Store asks why (this is a 4K video
          player). With it the app can't run beside a game, or play music in the background. -->
-    <rescap:Capability Name="hevcPlayback" />
+    
   </Capabilities>
 </Package>

@@ -9,6 +9,7 @@ struct CourseView: View {
     /// Sections shown open; the one holding the next lesson starts open.
     @State private var open: Set<String> = []
     @State private var openedFirst = false
+    @State private var markError: String?
 
     var body: some View {
         ScrollView {
@@ -78,16 +79,46 @@ struct CourseView: View {
     private func actions(_ d: CourseDetail) -> some View {
         VStack(alignment: .leading, spacing: Metrics.pick(6, tv: 12)) {
             if let lesson = d.continueLessonId {
-                Button {
-                    app.playLesson(lesson, course: d.card)
-                } label: {
-                    Label(d.continueLabel, systemImage: d.card.completed ? "arrow.counterclockwise" : "play.fill")
+                HStack(spacing: Metrics.pick(12, tv: 20)) {
+                    Button {
+                        app.playLesson(lesson, course: d.card)
+                    } label: {
+                        Label(d.continueLabel, systemImage: d.card.completed ? "arrow.counterclockwise" : "play.fill")
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    Menu {
+                        Button { mark(done: true) } label: { Label("Mark course done", systemImage: "checkmark.circle") }
+                        Button { mark(done: false) } label: { Label("Reset progress", systemImage: "arrow.counterclockwise") }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                    }
+                    .buttonStyle(IconButtonStyle())
+                    .accessibilityLabel("More")
                 }
-                .buttonStyle(PrimaryButtonStyle())
                 if let next = d.continueLesson, !d.card.completed {
                     Text("Lesson \(next.index): \(next.title)")
                         .bodyText(Metrics.pick(13, tv: 20), style: .footnote).foregroundStyle(Palette.muted)
                 }
+                if d.card.speed != 1 {
+                    Text("Plays at \(PlayerSpeed.label(Float(d.card.speed))) in this course")
+                        .bodyText(Metrics.pick(13, tv: 20), style: .footnote).foregroundStyle(Palette.muted)
+                }
+            }
+            if let e = markError { Text(e).bodyText(Metrics.pick(13, tv: 20), style: .footnote).foregroundStyle(Palette.muted) }
+        }
+    }
+
+    /// Marks the course, a section or a lesson done (or forgets its progress), then reads the page again.
+    private func mark(sectionId: String? = nil, lessonId: String? = nil, done: Bool) {
+        Task {
+            guard let client = app.client else { return }
+            do {
+                try await client.markCourse(id: id, sectionId: sectionId, lessonId: lessonId, done: done)
+                markError = nil
+                app.refreshToken += 1
+            } catch {
+                markError = "That didn't save. Try again."
+                app.handle(error)
             }
         }
     }
@@ -98,6 +129,7 @@ struct CourseView: View {
     private func section(_ s: CourseSection, in d: CourseDetail) -> some View {
         let isOpen = open.contains(s.id)
         VStack(alignment: .leading, spacing: Metrics.pick(2, tv: 6)) {
+            HStack(spacing: Metrics.pick(4, tv: 12)) {
             Button {
                 if isOpen { open.remove(s.id) } else { open.insert(s.id) }
             } label: {
@@ -119,6 +151,18 @@ struct CourseView: View {
             }
             .buttonStyle(FocusRingStyle(radius: 12))
             .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+            Menu {
+                if s.completed {
+                    Button { mark(sectionId: s.id, done: false) } label: { Label("Mark section not done", systemImage: "arrow.counterclockwise") }
+                } else {
+                    Button { mark(sectionId: s.id, done: true) } label: { Label("Mark section done", systemImage: "checkmark.circle") }
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+            }
+            .buttonStyle(IconButtonStyle())
+            .accessibilityLabel("More for \(s.title)")
+            }
             if isOpen {
                 ForEach(s.lessons) { l in lessonRow(l, in: d) }
             }
@@ -153,6 +197,13 @@ struct CourseView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(FocusRingStyle(radius: 12))
+        .contextMenu {
+            if l.watched {
+                Button { mark(lessonId: l.id, done: false) } label: { Label("Mark not done", systemImage: "arrow.counterclockwise") }
+            } else {
+                Button { mark(lessonId: l.id, done: true) } label: { Label("Mark done", systemImage: "checkmark.circle") }
+            }
+        }
         .accessibilityLabel("Lesson \(l.index), \(l.title)\(l.watched ? ", done" : "")")
     }
 }

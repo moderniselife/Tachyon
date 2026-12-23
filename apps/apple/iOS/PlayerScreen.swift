@@ -255,7 +255,7 @@ struct PlayerScreen: View {
                     }
                 }
                 Section("Speed") {
-                    ForEach(PlaybackController.speeds, id: \.self) { r in
+                    ForEach(controller.speedOptions, id: \.self) { r in
                         Button {
                             controller.setSpeed(r)
                         } label: {

@@ -89,6 +89,41 @@ object SubtitleLogic {
 }
 
 /** Requests screen helpers. */
+/** Words for a request's download progress; same rules as web/src/lib/requestFlow.ts. */
+object RequestProgressLogic {
+    /** On its way to the drive: a list showing one keeps refreshing. */
+    fun isMoving(p: RequestProgress?): Boolean = p != null && p.state in setOf("sent", "queued", "downloading", "copying")
+
+    fun eta(secs: Double): String {
+        if (secs < 60) return "under a minute left"
+        val min = Math.round(secs / 60).toInt()
+        if (min < 60) return "$min min left"
+        return if (min % 60 == 0) "${min / 60} h left" else "${min / 60} h ${min % 60} min left"
+    }
+
+    fun speed(bps: Double): String {
+        val mb = bps / 1_000_000
+        return if (mb >= 1) String.format(java.util.Locale.US, if (mb >= 10) "%.0f MB/s" else "%.1f MB/s", mb) else "${maxOf(1, Math.round(bps / 1000).toInt())} KB/s"
+    }
+
+    /** "Downloading · 40% · 20 MB/s · 2 min left". */
+    fun line(p: RequestProgress): String {
+        val bits = mutableListOf(p.label)
+        if (p.state == "downloading" || p.state == "queued") {
+            if (p.state == "downloading") p.percent?.let { bits += "${Math.round(it)}%" }
+            p.speedBps?.takeIf { it > 0 }?.let { bits += speed(it) }
+            p.etaSecs?.let { bits += eta(it) }
+        }
+        return bits.joinToString(" · ")
+    }
+
+    /** "3 of 10 episodes in", for a series whose total is known. */
+    fun episodes(p: RequestProgress): String? = p.episodes?.takeIf { it.total > 0 }?.let { "${it.done} of ${it.total} episodes in" }
+
+    /** 0..1 for a bar, or null when no percentage is known. */
+    fun fraction(p: RequestProgress): Float? = p.percent?.let { (it / 100).coerceIn(0.0, 1.0).toFloat() }
+}
+
 object RequestLogic {
     /** Labels for Seerr's status (search hits) and the request status (your requests). */
     fun statusLabel(status: String): String = when (status) {

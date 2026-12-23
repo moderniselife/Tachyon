@@ -112,7 +112,8 @@ private fun BookRequestRow(vm: BookRequestsVm, r: BookRequest, manage: Boolean) 
             Text(r.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(listOfNotNull(BookLogic.kindLabel(r.kind), r.author, r.year?.toString(), if (manage) r.userName else null).joinToString(" · "), color = TColors.Muted2, fontSize = 12.sp)
             Text(MusicLogic.statusLabel(r.status), color = LocalAccent.current, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            r.detail?.let { Text(it, color = TColors.Muted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            RequestProgressView(r.progress)
+            r.detail?.takeIf { (r.progress?.percent ?: 0.0) == 0.0 }?.let { Text(it, color = TColors.Muted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
         }
         if (manage && r.status == "pending") {
             TButton("Approve", { vm.act(r, "approve") }, primary = true)

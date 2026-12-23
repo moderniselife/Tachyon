@@ -105,6 +105,18 @@ fun RequestsScreen(vm: RequestsVm, onOpenTitle: (String) -> Unit, onOpenTmdb: (S
         Text("Requests aren't set up on this server. An admin can connect Seerr under Admin > Requests.", color = TColors.Muted, modifier = Modifier.padding(pad))
         return
     }
+    // While something is downloading, look again so its bar moves.
+    val moving = when {
+        vm.music -> ((vm.musicVm.mine as? Load.Ok)?.value?.requests ?: emptyList()).any { RequestProgressLogic.isMoving(it.progress) }
+        vm.books -> ((vm.booksVm.mine as? Load.Ok)?.value?.requests ?: emptyList()).any { RequestProgressLogic.isMoving(it.progress) }
+        else -> ((vm.mine as? Load.Ok)?.value ?: emptyList()).any { RequestProgressLogic.isMoving(it.progress) }
+    }
+    LaunchedEffect(moving, vm.section) {
+        while (moving) {
+            delay(10_000)
+            when { vm.music -> vm.musicVm.refresh(); vm.books -> vm.booksVm.refresh(); else -> vm.refreshMine() }
+        }
+    }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = pad, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text("Requests", fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = if (tv) 30.sp else 28.sp) }
         if (status?.music == true || status?.books == true) item {
@@ -183,6 +195,7 @@ private fun MineRow(vm: RequestsVm, r: MediaRequest, onOpenTitle: (String) -> Un
             Text(r.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(RequestLogic.meta(r.year, r.mediaType), color = TColors.Muted2, fontSize = 12.sp)
             Text(RequestLogic.statusLabel(r.status), color = LocalAccent.current, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            RequestProgressView(r.progress)
         }
         if (r.titleId != null) TButton("Watch", { onOpenTitle(r.titleId) }) else TButton("Remove", { vm.cancel(r) })
     }

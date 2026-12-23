@@ -310,6 +310,7 @@ fun RequestLine(r: MediaRequest, onPlay: (String) -> Unit, onOpenTitle: (String)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(r.title, color = TColors.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 StatusDot(dot, label)
+                RequestProgressView(r.progress)
             }
         }
         val id = r.titleId

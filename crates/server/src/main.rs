@@ -2598,6 +2598,62 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// Background analysis leaves a remote source to the person playing from it (over HTTP, or through
+    /// a folder it is mounted at), but may read another source, or a disk.
+    #[tokio::test]
+    async fn a_watched_remote_source_is_known_through_its_mount_too() {
+        let dir = std::env::temp_dir().join(format!("tachyon-watched-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("disk")).unwrap();
+        std::fs::create_dir_all(dir.join("drive")).unwrap();
+        std::fs::write(dir.join("disk/f.bin"), vec![1u8; 1000]).unwrap();
+        let conf = dir.join("tachyon.toml");
+        let d = dir.to_string_lossy();
+        std::fs::write(
+            &conf,
+            format!(
+                "cache_dir = \"{d}/cache\"\n\
+                 [[sources]]\nname = \"disk\"\nkind = \"local\"\nroot = \"{d}/disk\"\n\
+                 [[sources]]\nname = \"mounts\"\nkind = \"local\"\nroot = \"{d}/drive\"\n\
+                 [[sources]]\nname = \"dav\"\nkind = \"http\"\nbase_url = \"http://127.0.0.1:9\"\n\
+                 [[sources]]\nname = \"other\"\nkind = \"http\"\nbase_url = \"http://127.0.0.1:9\"\n\
+                 [[path_map]]\nprefix = \"{d}/drive/dav/\"\nsource = \"dav\"\n"
+            ),
+        )
+        .unwrap();
+        let app = load_with(&conf, WebAdditions::default()).unwrap();
+        let watched = |name: &str| analysis::watched_remote(&app, &app.sources[name]);
+        let play = |name: &'static str, background: bool| {
+            let app = app.clone();
+            async move {
+                let file = readahead::OpenFile::new(
+                    app.sources["disk"].clone(),
+                    "f.bin".into(),
+                    1000,
+                    None,
+                    app.readahead.clone(),
+                );
+                if background {
+                    tachyon_source::background(async { file.ensure_window(0) }).await;
+                } else {
+                    file.ensure_window(0);
+                }
+                app.open
+                    .lock()
+                    .unwrap()
+                    .insert((name.to_string(), "f.bin".to_string()), file);
+            }
+        };
+        play("dav", true).await;
+        assert!(!watched("dav"), "the analysis is not its own viewer");
+        play("disk", false).await;
+        assert!(!watched("disk"), "a disk has room for both");
+        play("dav", false).await;
+        assert!(watched("dav"));
+        assert!(watched("mounts"), "its folder is the same storage");
+        assert!(!watched("other"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn remote_mounts_are_the_mapped_folders_of_local_sources() {
         let local: SourceConfig =

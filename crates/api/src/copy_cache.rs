@@ -600,6 +600,8 @@ pub struct DiskUsage {
 pub trait Disk: Send + Sync {
     /// Total and free bytes of the file system holding `root`; `None` when it cannot be read.
     fn usage(&self, root: &std::path::Path) -> Option<DiskUsage>;
+    /// Deletes the file `rel` below `root` (already gone is fine) and the folders it leaves empty.
+    fn remove(&self, root: &std::path::Path, rel: &str) -> std::io::Result<()>;
 }
 
 /// The real disk (`statvfs`).
@@ -611,6 +613,32 @@ impl Disk for FsDisk {
             total: d.total,
             free: d.free,
         })
+    }
+
+    fn remove(&self, root: &std::path::Path, rel: &str) -> std::io::Result<()> {
+        use std::path::Component;
+        let rel = std::path::Path::new(rel.trim_start_matches('/'));
+        if rel.components().any(|c| !matches!(c, Component::Normal(_))) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "a path with .. in it",
+            ));
+        }
+        let file = root.join(rel);
+        match std::fs::remove_file(&file) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        // the show and season folders it leaves empty, never the root itself
+        let mut dir = file.parent();
+        while let Some(d) = dir {
+            if d == root || !d.starts_with(root) || std::fs::remove_dir(d).is_err() {
+                break;
+            }
+            dir = d.parent();
+        }
+        Ok(())
     }
 }
 
@@ -720,6 +748,156 @@ pub fn plan_fill(c: &[Sized], space: &Space, room: usize) -> FillPlan {
     FillPlan { take, blocked }
 }
 
+// ---- cleaning up ------------------------------------------------------------------------------
+
+/// A cached copy that nobody asked for since this long is removed when its reason is gone.
+pub const STALE_GRACE: Duration = Duration::days(3);
+/// ...but a title someone has finished goes sooner, so the space comes back.
+pub const WATCHED_GRACE: Duration = Duration::hours(1);
+/// Something waiting replaces a cached copy only when it scores clearly more (this share): two
+/// near-equal titles are not swapped back and forth.
+pub const SWAP_MARGIN: f32 = 0.8;
+/// How many waiting candidates may push copies out in one pass.
+const SWAPS_PER_PASS: usize = 10;
+
+/// A cached copy on disk, as cleaning up sees it.
+#[derive(Debug, Clone)]
+pub struct Held {
+    pub file_id: i64,
+    pub title_id: i64,
+    pub label: String,
+    pub bytes: u64,
+    pub score: f32,
+    pub wanted_at: DateTime<Utc>,
+    pub last_played: Option<DateTime<Utc>>,
+    /// Being played now (or its season is), or its file is open: never removed.
+    pub protected: bool,
+    /// Still on the candidate list.
+    pub wanted: bool,
+    /// Someone has finished it.
+    pub watched: bool,
+    /// An episode of a show nobody has touched for the "untouched for N days" setting.
+    pub show_idle: bool,
+}
+
+/// Why a copy goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// Finished, and nothing else wants it.
+    Watched,
+    /// Its reason is gone: the show sat untouched, or it left the watchlists and recommendations.
+    Stale,
+    /// The cache was over its limit or the disk below the free space to keep: lowest score first.
+    Space,
+    /// Something likely to be watched sooner needs the room.
+    Room,
+}
+
+impl Why {
+    pub fn text(self, held: &Held, stale_days: u32) -> String {
+        match self {
+            Why::Watched => "Watched, and nothing else needs it".into(),
+            Why::Stale if held.show_idle => {
+                format!("Nobody has watched the show for {stale_days} days")
+            }
+            Why::Stale => "No longer on a watchlist or in recommendations".into(),
+            Why::Space => "Removed to free space (lowest score first)".into(),
+            Why::Room => "Replaced by something more likely to be watched soon".into(),
+        }
+    }
+}
+
+/// Which cached copies to remove. Never a protected one; kept copies are not in `held` at all.
+/// 1. copies whose reason is gone (and not wanted for a while: [`STALE_GRACE`], or
+///    [`WATCHED_GRACE`] when finished);
+/// 2. while the cache is over its limit or the disk below the free space to keep: the lowest
+///    score first, the longest unplayed first among equals;
+/// 3. for each waiting candidate (best first) that does not fit: the lowest-scored copies that
+///    score clearly less ([`SWAP_MARGIN`]), when removing them makes it fit.
+pub fn plan_cleanup(
+    held: &[Held],
+    space: &Space,
+    waiting: &[Sized],
+    now: DateTime<Utc>,
+) -> Vec<(usize, Why)> {
+    let mut out: Vec<Option<Why>> = vec![None; held.len()];
+    let (mut cached, mut free) = (space.cached, space.free);
+    let take =
+        |out: &mut Vec<Option<Why>>, i: usize, why: Why, cached: &mut u64, free: &mut u64| {
+            out[i] = Some(why);
+            *cached = cached.saturating_sub(held[i].bytes);
+            *free = free.saturating_add(held[i].bytes);
+        };
+    for (i, h) in held.iter().enumerate() {
+        if h.protected || h.wanted {
+            continue;
+        }
+        let (why, grace) = if h.watched {
+            (Why::Watched, WATCHED_GRACE)
+        } else {
+            (Why::Stale, STALE_GRACE)
+        };
+        if now - h.wanted_at >= grace {
+            take(&mut out, i, why, &mut cached, &mut free);
+        }
+    }
+    // lowest score first; among equals the one played longest ago (never played: oldest)
+    let mut order: Vec<usize> = (0..held.len()).filter(|i| !held[*i].protected).collect();
+    order.sort_by(|a, b| {
+        held[*a]
+            .score
+            .total_cmp(&held[*b].score)
+            .then(held[*a].last_played.cmp(&held[*b].last_played))
+            .then(held[*a].file_id.cmp(&held[*b].file_id))
+    });
+    loop {
+        let over = space.limit.map_or(0, |l| cached.saturating_sub(l));
+        let low = space.reserve.saturating_sub(free);
+        if over.max(low) == 0 {
+            break;
+        }
+        let Some(i) = order.iter().copied().find(|i| out[*i].is_none()) else {
+            break;
+        };
+        take(&mut out, i, Why::Space, &mut cached, &mut free);
+    }
+    let mut sp = Space {
+        cached,
+        free,
+        ..*space
+    };
+    for x in waiting.iter().take(SWAPS_PER_PASS) {
+        if sp.disk_low() && sp.free + x.size < sp.reserve {
+            continue;
+        }
+        let mut chosen: Vec<usize> = Vec::new();
+        let mut trial = sp;
+        for i in order.iter().copied().filter(|i| out[*i].is_none()) {
+            if trial.fits(x.size) {
+                break;
+            }
+            if held[i].score >= x.score * SWAP_MARGIN {
+                break;
+            }
+            chosen.push(i);
+            trial.cached = trial.cached.saturating_sub(held[i].bytes);
+            trial.free = trial.free.saturating_add(held[i].bytes);
+        }
+        if !trial.fits(x.size) {
+            continue;
+        }
+        for i in chosen {
+            take(&mut out, i, Why::Room, &mut sp.cached, &mut sp.free);
+        }
+        sp.cached += x.size;
+        sp.free = sp.free.saturating_sub(x.size);
+    }
+    out.into_iter()
+        .enumerate()
+        .filter_map(|(i, w)| w.map(|w| (i, w)))
+        .collect()
+}
+
 // ---- the pass -------------------------------------------------------------------------------
 
 /// Setting key of the cache's own status (what the Copies page shows).
@@ -745,6 +923,9 @@ pub struct CacheState {
     pub active: u64,
     /// Queued by the latest pass.
     pub queued: u64,
+    /// Cached copies the latest pass removed, and their size.
+    pub removed: u64,
+    pub removed_bytes: u64,
 }
 
 /// The saved status as JSON (`null` before the first pass).
@@ -812,6 +993,194 @@ async fn remote_files(
         .collect())
 }
 
+/// What there is room for and what is worth adding, given the candidates and the disk.
+async fn situation(
+    pool: &PgPool,
+    auto: &crate::copy::AutoCache,
+    list: &[Candidate],
+    remote: &HashMap<i64, (u64, String)>,
+    usage: DiskUsage,
+) -> Result<(Space, Vec<Sized>, i64), ApiError> {
+    let (cached, _) = usage_by_kind(pool).await?;
+    // What is already copied or on its way is not queued again.
+    let have: HashSet<i64> = sqlx::query_scalar(
+        "SELECT lc.title_id FROM local_copies lc JOIN files f ON f.id = lc.dest_file_id AND f.state = 'available'
+         UNION SELECT title_id FROM copy_jobs WHERE status IN ('queued', 'running', 'paused')",
+    )
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .collect();
+    let (active, active_total, active_left): (i64, i64, i64) = sqlx::query_as(
+        "SELECT count(*), coalesce(sum(bytes_total), 0)::bigint, coalesce(sum(greatest(bytes_total - bytes_done, 0)), 0)::bigint
+         FROM copy_jobs WHERE kind = 'cached' AND status IN ('queued', 'running', 'paused')",
+    )
+    .fetch_one(pool)
+    .await?;
+    let any_active: i64 = sqlx::query_scalar(
+        "SELECT coalesce(sum(greatest(bytes_total - bytes_done, 0)), 0)::bigint FROM copy_jobs WHERE kind = 'kept' AND status IN ('queued', 'running', 'paused')",
+    )
+    .fetch_one(pool)
+    .await?;
+    let space = Space {
+        limit: auto.limit_bytes(),
+        cached: cached + active_total.max(0) as u64,
+        free: usage
+            .free
+            .saturating_sub((active_left.max(0) + any_active.max(0)) as u64),
+        reserve: auto.reserve_bytes(usage.total),
+    };
+    let sized: Vec<Sized> = list
+        .iter()
+        .filter(|c| !c.already_local && !have.contains(&c.title_id))
+        .filter_map(|c| {
+            remote.get(&c.title_id).map(|(size, _)| Sized {
+                title_id: c.title_id,
+                score: c.score,
+                reason: c.reason.clone(),
+                size: *size,
+            })
+        })
+        .collect();
+    Ok((space, sized, active))
+}
+
+/// The cached copies on disk, with what cleaning up needs to know about each.
+async fn held_copies(
+    pool: &PgPool,
+    settings: &crate::copy::CopySettings,
+    list: &[Candidate],
+    in_use: InUse<'_>,
+    now: DateTime<Utc>,
+) -> Result<Vec<(Held, crate::copy::LocalCopyRow)>, ApiError> {
+    let rows: Vec<crate::copy::LocalCopyRow> = sqlx::query_as(&format!(
+        "{} WHERE lc.kind = 'cached'",
+        crate::copy::LOCAL_COPIES
+    ))
+    .fetch_all(pool)
+    .await?;
+    let titles: Vec<i64> = rows.iter().map(|r| r.title_id).collect();
+    let watched: HashSet<i64> = sqlx::query_scalar(
+        "SELECT DISTINCT title_id FROM watch_state WHERE played AND title_id = ANY($1)",
+    )
+    .bind(&titles)
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .collect();
+    let cutoff = now - Duration::days(i64::from(settings.auto_cache.stale_days));
+    let idle: HashSet<i64> = sqlx::query_scalar(
+        "SELECT e.id FROM titles e JOIN titles se ON se.id = e.parent_id
+         WHERE e.id = ANY($1) AND e.kind = 'episode' AND NOT EXISTS (
+             SELECT 1 FROM watch_state w JOIN titles x ON x.id = w.title_id JOIN titles xs ON xs.id = x.parent_id
+             WHERE xs.parent_id = se.parent_id AND w.updated_at > $2)",
+    )
+    .bind(&titles)
+    .bind(cutoff)
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .collect();
+    let wanted: HashSet<i64> = list.iter().map(|c| c.title_id).collect();
+    let playing: HashSet<i64> = list
+        .iter()
+        .filter(|c| c.playing)
+        .map(|c| c.title_id)
+        .collect();
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            let h = Held {
+                file_id: r.dest_file_id,
+                title_id: r.title_id,
+                label: r.label.clone(),
+                bytes: r.bytes.max(0) as u64,
+                score: r.score,
+                wanted_at: r.wanted_at,
+                last_played: r.last_played,
+                protected: playing.contains(&r.title_id) || in_use(&r.dest_source, &r.dest_path),
+                wanted: wanted.contains(&r.title_id),
+                watched: watched.contains(&r.title_id),
+                show_idle: idle.contains(&r.title_id),
+            };
+            (h, r)
+        })
+        .collect())
+}
+
+/// Removes what [`plan_cleanup`] says: the file on disk first, then its rows (the remote copy
+/// comes back by itself, as the shadow goes with the file). Returns how many and how many bytes.
+#[allow(clippy::too_many_arguments)]
+async fn clean_up(
+    pool: &PgPool,
+    settings: &crate::copy::CopySettings,
+    list: &[Candidate],
+    space: &Space,
+    waiting: &[Sized],
+    in_use: InUse<'_>,
+    disk: &dyn Disk,
+    now: DateTime<Utc>,
+) -> Result<(u64, u64), ApiError> {
+    // rows of copies whose file is gone from the catalogue are just tidied away
+    sqlx::query(
+        "DELETE FROM local_copies lc WHERE NOT EXISTS (SELECT 1 FROM files f WHERE f.id = lc.dest_file_id AND f.state = 'available')",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query("DELETE FROM copy_cleanups WHERE at < $1")
+        .bind(now - Duration::days(30))
+        .execute(pool)
+        .await?;
+    let held = held_copies(pool, settings, list, in_use, now).await?;
+    let hs: Vec<Held> = held.iter().map(|h| h.0.clone()).collect();
+    let plan = plan_cleanup(&hs, space, waiting, now);
+    let catalog = tachyon_catalog::Catalog::from_pool(pool.clone());
+    let (mut n, mut bytes) = (0u64, 0u64);
+    for (i, why) in plan {
+        let (h, row) = &held[i];
+        let Some(root) = row.root.as_deref() else {
+            continue;
+        };
+        if let Err(e) = disk.remove(std::path::Path::new(root), &row.dest_path) {
+            tracing::warn!("auto cache: cannot remove {}: {e}", row.dest_path);
+            continue;
+        }
+        catalog
+            .delete_file(tachyon_catalog::FileId(h.file_id))
+            .await
+            .map_err(|e| ApiError::internal(&e.to_string()))?;
+        sqlx::query("INSERT INTO copy_cleanups (at, title_id, label, bytes, why) VALUES ($1, $2, $3, $4, $5)")
+            .bind(now)
+            .bind(h.title_id)
+            .bind(&h.label)
+            .bind(h.bytes as i64)
+            .bind(why.text(h, settings.auto_cache.stale_days))
+            .execute(pool)
+            .await?;
+        n += 1;
+        bytes += h.bytes;
+    }
+    Ok((n, bytes))
+}
+
+/// What the cache removed lately, newest first, for the Copies page.
+pub async fn recent_cleanups(pool: &PgPool, limit: i64) -> Result<serde_json::Value, ApiError> {
+    type Cleanup = (DateTime<Utc>, Option<i64>, String, i64, String);
+    let rows: Vec<Cleanup> = sqlx::query_as(
+        "SELECT at, title_id, label, bytes, why FROM copy_cleanups ORDER BY at DESC, id DESC LIMIT $1",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    Ok(serde_json::Value::Array(
+        rows.into_iter()
+            .map(|(at, title, label, bytes, why)| {
+                serde_json::json!({ "at": at, "titleId": title.map(|t| t.to_string()), "label": label, "bytes": bytes, "why": why })
+            })
+            .collect(),
+    ))
+}
+
 /// One round of the cache: read the signals, tell cached copies why they are wanted, drop queued
 /// copies nobody wants any more, and queue the best ones that fit. `weight` says how much a
 /// source's titles gain from a local copy (see [`source_weight`]). Saves and returns the status.
@@ -820,6 +1189,35 @@ pub async fn fill_pass(
     settings: &crate::copy::CopySettings,
     disk: &dyn Disk,
     weight: &(dyn Fn(&str) -> f32 + Sync),
+    now: DateTime<Utc>,
+) -> Result<CacheState, ApiError> {
+    pass(pool, settings, disk, weight, None, now).await
+}
+
+/// Whether a file of the destination is being read right now: `(source, path)`.
+pub type InUse<'a> = &'a (dyn Fn(&str, &str) -> bool + Sync);
+
+/// The whole round: [`fill_pass`] preceded by cleaning up (see [`plan_cleanup`]): cached copies
+/// whose reason is gone are removed, then the lowest scores go when the cache is over its limit or
+/// the disk is low, or when something better is waiting for room. Never a kept copy, never one that
+/// is being played (`in_use`, and the titles [`candidates`] flags as playing).
+pub async fn cache_pass(
+    pool: &PgPool,
+    settings: &crate::copy::CopySettings,
+    disk: &dyn Disk,
+    weight: &(dyn Fn(&str) -> f32 + Sync),
+    in_use: InUse<'_>,
+    now: DateTime<Utc>,
+) -> Result<CacheState, ApiError> {
+    pass(pool, settings, disk, weight, Some(in_use), now).await
+}
+
+async fn pass(
+    pool: &PgPool,
+    settings: &crate::copy::CopySettings,
+    disk: &dyn Disk,
+    weight: &(dyn Fn(&str) -> f32 + Sync),
+    clean: Option<InUse<'_>>,
     now: DateTime<Utc>,
 ) -> Result<CacheState, ApiError> {
     let auto = &settings.auto_cache;
@@ -859,7 +1257,7 @@ pub async fn fill_pass(
     let usage = root
         .as_deref()
         .and_then(|r| disk.usage(std::path::Path::new(r)));
-    let Some(usage) = usage else {
+    let Some(mut usage) = usage else {
         say(
             &mut st,
             "noDisk",
@@ -911,51 +1309,22 @@ pub async fn fill_pass(
     .execute(pool)
     .await?;
 
-    // What is already copied or on its way is not queued again.
-    let have: HashSet<i64> = sqlx::query_scalar(
-        "SELECT lc.title_id FROM local_copies lc JOIN files f ON f.id = lc.dest_file_id AND f.state = 'available'
-         UNION SELECT title_id FROM copy_jobs WHERE status IN ('queued', 'running', 'paused')",
-    )
-    .fetch_all(pool)
-    .await?
-    .into_iter()
-    .collect();
-    let (active, active_total, active_left): (i64, i64, i64) = sqlx::query_as(
-        "SELECT count(*), coalesce(sum(bytes_total), 0)::bigint, coalesce(sum(greatest(bytes_total - bytes_done, 0)), 0)::bigint
-         FROM copy_jobs WHERE kind = 'cached' AND status IN ('queued', 'running', 'paused')",
-    )
-    .fetch_one(pool)
-    .await?;
-    let any_active: i64 = sqlx::query_scalar(
-        "SELECT coalesce(sum(greatest(bytes_total - bytes_done, 0)), 0)::bigint FROM copy_jobs WHERE kind = 'kept' AND status IN ('queued', 'running', 'paused')",
-    )
-    .fetch_one(pool)
-    .await?;
-    let space = Space {
-        limit: auto.limit_bytes(),
-        cached: cached + active_total.max(0) as u64,
-        free: usage
-            .free
-            .saturating_sub((active_left.max(0) + any_active.max(0)) as u64),
-        reserve: auto.reserve_bytes(usage.total),
-    };
+    let (mut space, mut sized, mut active) = situation(pool, auto, &list, &remote, usage).await?;
+    if let Some(in_use) = clean {
+        let gone = clean_up(pool, settings, &list, &space, &sized, in_use, disk, now).await?;
+        st.removed = gone.0;
+        st.removed_bytes = gone.1;
+        if gone.0 > 0 {
+            // the files are gone: the disk has that much more room, and what was removed is not a copy
+            usage.free = usage.free.saturating_add(gone.1);
+            (space, sized, active) = situation(pool, auto, &list, &remote, usage).await?;
+        }
+    }
+    (st.cached_bytes, st.kept_bytes) = usage_by_kind(pool).await?;
     st.free_bytes = Some(usage.free);
     st.total_bytes = Some(usage.total);
     st.reserve_bytes = Some(space.reserve);
     st.active = active.max(0) as u64;
-
-    let sized: Vec<Sized> = list
-        .iter()
-        .filter(|c| !c.already_local && !have.contains(&c.title_id))
-        .filter_map(|c| {
-            remote.get(&c.title_id).map(|(size, _)| Sized {
-                title_id: c.title_id,
-                score: c.score,
-                reason: c.reason.clone(),
-                size: *size,
-            })
-        })
-        .collect();
     let room = MAX_ACTIVE.saturating_sub(active.max(0) as usize);
     let plan = plan_fill(&sized, &space, room);
     let mut queued = 0u64;
@@ -1281,5 +1650,147 @@ mod tests {
         };
         assert_eq!(a.limit_bytes(), Some(10_000 * G));
         assert!(!crate::copy::AutoCache::default().enabled, "off by default");
+    }
+
+    fn held(id: i64, bytes: u64, score: f32) -> Held {
+        Held {
+            file_id: id,
+            title_id: id,
+            label: format!("copy {id}"),
+            bytes,
+            score,
+            wanted_at: at(10),
+            last_played: None,
+            protected: false,
+            wanted: true,
+            watched: false,
+            show_idle: false,
+        }
+    }
+
+    fn roomy() -> Space {
+        space(None, 0, 1000 * G, 0)
+    }
+
+    #[test]
+    fn a_copy_goes_when_its_reason_is_gone_and_a_while_has_passed() {
+        let mut gone = held(1, G, 50.0);
+        gone.wanted = false;
+        let mut finished = held(2, G, 50.0);
+        finished.wanted = false;
+        finished.watched = true;
+        let wanted = held(3, G, 50.0);
+        let hs = [gone, finished, wanted];
+        let s = space(None, 3 * G, 100 * G, 0);
+        // just after it was last wanted: only nothing is removed
+        assert!(plan_cleanup(&hs, &s, &[], at(10)).is_empty());
+        // an hour on: the finished one goes, the one that merely dropped off waits
+        let now = at(10) + Duration::hours(2);
+        assert_eq!(plan_cleanup(&hs, &s, &[], now), vec![(1, Why::Watched)]);
+        // three days on: both, never the one still wanted
+        let now = at(10) + Duration::days(4);
+        assert_eq!(
+            plan_cleanup(&hs, &s, &[], now),
+            vec![(0, Why::Stale), (1, Why::Watched)]
+        );
+    }
+
+    #[test]
+    fn what_is_being_played_is_never_removed() {
+        let mut p = held(1, G, 0.0);
+        p.wanted = false;
+        p.protected = true;
+        let mut q = held(2, G, 90.0);
+        q.protected = true;
+        let hs = [p, q];
+        // stale, over the limit, and the disk is low: still there
+        let s = space(Some(0), 2 * G, 0, 100 * G);
+        let waiting = [Sized {
+            title_id: 9,
+            score: 500.0,
+            reason: String::new(),
+            size: G,
+        }];
+        assert!(plan_cleanup(&hs, &s, &waiting, at(10) + Duration::days(60)).is_empty());
+    }
+
+    #[test]
+    fn space_comes_back_lowest_score_first_then_longest_unplayed() {
+        let mut a = held(1, G, 40.0);
+        a.last_played = Some(at(9));
+        let mut b = held(2, G, 40.0);
+        b.last_played = Some(at(1));
+        let c = held(3, G, 10.0);
+        let d = held(4, G, 90.0);
+        let hs = [a, b, c, d];
+        // 4 GB cached, the limit is 2: two go, the 10 first, then the 40 played longest ago
+        let s = space(Some(2 * G), 4 * G, 1000 * G, 0);
+        assert_eq!(
+            plan_cleanup(&hs, &s, &[], at(10)),
+            vec![(1, Why::Space), (2, Why::Space)]
+        );
+        // a disk that is 1.5 GB short of the free space to keep: two copies go, the same way
+        let s = space(None, 4 * G, 9 * G - G / 2, 10 * G);
+        assert_eq!(
+            plan_cleanup(&hs, &s, &[], at(10)),
+            vec![(1, Why::Space), (2, Why::Space)]
+        );
+        // nothing to do when there is room
+        assert!(plan_cleanup(&hs, &roomy(), &[], at(10)).is_empty());
+    }
+
+    #[test]
+    fn something_clearly_better_takes_the_room_of_something_worse() {
+        let hs = [held(1, 2 * G, 30.0), held(2, 2 * G, 70.0)];
+        // the cache is full (4 of 4 GB); a 2 GB candidate scoring 90 replaces the 30, not the 70
+        let s = space(Some(4 * G), 4 * G, 1000 * G, 0);
+        let waiting = [Sized {
+            title_id: 9,
+            score: 90.0,
+            reason: String::new(),
+            size: 2 * G,
+        }];
+        assert_eq!(
+            plan_cleanup(&hs, &s, &waiting, at(10)),
+            vec![(0, Why::Room)]
+        );
+        // not clearly better (the 70 is within 80 % of 80): nothing is swapped
+        let waiting = [Sized {
+            score: 80.0,
+            ..waiting[0].clone()
+        }];
+        let hs2 = [held(1, 2 * G, 70.0), held(2, 2 * G, 75.0)];
+        assert!(plan_cleanup(&hs2, &s, &waiting, at(10)).is_empty());
+        // too big to ever fit: nothing is removed for it
+        let waiting = [Sized {
+            size: 50 * G,
+            score: 500.0,
+            ..waiting[0].clone()
+        }];
+        assert!(plan_cleanup(&hs, &s, &waiting, at(10)).is_empty());
+    }
+
+    #[test]
+    fn the_real_disk_removes_a_file_and_the_folders_it_leaves_empty_but_not_the_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("TV/Lost (2004)/Season 01")).unwrap();
+        std::fs::write(root.join("TV/Lost (2004)/Season 01/a.mkv"), b"x").unwrap();
+        std::fs::write(root.join("TV/Lost (2004)/Season 01/b.mkv"), b"x").unwrap();
+        FsDisk
+            .remove(root, "TV/Lost (2004)/Season 01/a.mkv")
+            .unwrap();
+        assert!(
+            root.join("TV/Lost (2004)/Season 01/b.mkv").exists(),
+            "a sibling stays, and so its folders"
+        );
+        FsDisk
+            .remove(root, "TV/Lost (2004)/Season 01/b.mkv")
+            .unwrap();
+        assert!(!root.join("TV").exists(), "empty show folders go");
+        assert!(root.exists());
+        // already gone is fine; a path that climbs out is refused
+        FsDisk.remove(root, "TV/none.mkv").unwrap();
+        assert!(FsDisk.remove(root, "../x").is_err());
     }
 }

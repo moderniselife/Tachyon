@@ -771,9 +771,11 @@ async fn overview(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Va
     .fetch_all(pool)
     .await?;
     let auto_cache = crate::copy_cache::state_json(pool).await;
+    let cleaned = crate::copy_cache::recent_cleanups(pool, 50).await?;
     Ok(Json(json!({
         "settings": settings,
         "autoCache": auto_cache,
+        "cleanedUp": cleaned,
         "localCopies": held.into_iter().map(|(k, n, b)| (k, json!({ "files": n, "bytes": b }))).collect::<serde_json::Map<_, _>>(),
         "destinationRunning": live,
         "localSources": locals.into_iter().map(|(n, r)| json!({ "name": n, "root": r })).collect::<Vec<_>>(),
@@ -1049,19 +1051,23 @@ async fn job_action(
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
-struct LocalCopyRow {
-    dest_file_id: i64,
-    title_id: i64,
-    label: String,
-    kind: String,
-    reason: String,
-    score: f32,
-    bytes: i64,
+pub(crate) struct LocalCopyRow {
+    pub(crate) dest_file_id: i64,
+    pub(crate) title_id: i64,
+    pub(crate) label: String,
+    pub(crate) kind: String,
+    pub(crate) reason: String,
+    pub(crate) score: f32,
+    pub(crate) bytes: i64,
     source: Option<String>,
     kept_by: Option<String>,
     created_at: chrono::DateTime<chrono::Utc>,
-    wanted_at: chrono::DateTime<chrono::Utc>,
-    last_played: Option<chrono::DateTime<chrono::Utc>>,
+    pub(crate) wanted_at: chrono::DateTime<chrono::Utc>,
+    pub(crate) last_played: Option<chrono::DateTime<chrono::Utc>>,
+    /// The local file's source, its path in it and the source's folder on disk.
+    pub(crate) dest_source: String,
+    pub(crate) dest_path: String,
+    pub(crate) root: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1109,14 +1115,16 @@ impl From<LocalCopyRow> for LocalCopyDto {
 }
 
 /// Every copy that is on local disk, with what it is and why.
-const LOCAL_COPIES: &str = "SELECT lc.dest_file_id, lc.title_id,
+pub(crate) const LOCAL_COPIES: &str = "SELECT lc.dest_file_id, lc.title_id,
         CASE t.kind WHEN 'episode' THEN format('%s S%sE%s', coalesce(sh.name, t.name), lpad(coalesce(se.season_number, 0)::text, 2, '0'), lpad(coalesce(t.episode_number, 0)::text, 2, '0'))
                     ELSE t.name || CASE WHEN t.year IS NOT NULL THEN format(' (%s)', t.year) ELSE '' END END AS label,
         lc.kind, lc.reason, lc.score, lc.bytes, rs.name AS source, u.name AS kept_by, lc.created_at, lc.wanted_at,
-        (SELECT max(w.last_played) FROM watch_state w WHERE w.title_id = lc.title_id) AS last_played
+        (SELECT max(w.last_played) FROM watch_state w WHERE w.title_id = lc.title_id) AS last_played,
+        ls.name AS dest_source, lf.path AS dest_path, ls.config->>'root' AS root
      FROM local_copies lc
      JOIN titles t ON t.id = lc.title_id
      JOIN files lf ON lf.id = lc.dest_file_id AND lf.state = 'available'
+     JOIN sources ls ON ls.id = lf.source_id
      LEFT JOIN titles se ON t.kind = 'episode' AND se.id = t.parent_id
      LEFT JOIN titles sh ON t.kind = 'episode' AND sh.id = se.parent_id
      LEFT JOIN files rf ON rf.id = lc.src_file_id

@@ -9,6 +9,9 @@
 
 use std::collections::BTreeMap;
 
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
 use axum::extract::{Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -249,59 +252,217 @@ fn fits(lib_kind: &str, guess: &str) -> bool {
 }
 
 /// The files that no library holds, as the stats count them (the title, its season's or its
-/// show's library is empty), one row per source and first two folders.
+/// show's library is empty), one row per source, first two folders and whether the file is a
+/// copy of one a library holds through another source.
+///
+/// A copy is a file of the same size, in another source, as a file that is in a library, and
+/// either with the same name (this covers the same path under a mount of the other source:
+/// `kdrama/Show/E01.mkv` and `webdav/971188/kdrama/Show/E01.mkv`) or, for files from 1 MB up,
+/// read as the same release (title, year, season and episodes) under another name. Same name with
+/// another size is not a copy. The library side is cut to the sizes that are unassigned before
+/// it is joined, and everything is hash joins over one pass of the files.
 const UNASSIGNED_SQL: &str = "
+    WITH u AS (
+        SELECT f.id, f.source_id, f.path, f.size, f.release, t.kind::text AS tkind,
+               lower(regexp_replace(f.path, '^.*/', '')) AS base,
+               CASE WHEN f.size >= 1048576 AND coalesce(f.release->>'title', '') <> ''
+                    THEN lower(f.release->>'title') || '|' || coalesce(f.release->>'year', '') || '|'
+                         || coalesce(f.release->>'season', '') || '|' || coalesce(f.release->>'episodes', '')
+               END AS ident
+        FROM files f
+        LEFT JOIN titles t ON t.id = f.title_id
+        LEFT JOIN titles se ON se.id = t.parent_id
+        LEFT JOIN titles sh ON sh.id = se.parent_id
+        WHERE f.state = 'available' AND coalesce(t.library_id, se.library_id, sh.library_id) IS NULL
+    ),
+    lib AS (
+        SELECT f.source_id, f.size, s.name AS source,
+               lower(regexp_replace(f.path, '^.*/', '')) AS base,
+               CASE WHEN f.size >= 1048576 AND coalesce(f.release->>'title', '') <> ''
+                    THEN lower(f.release->>'title') || '|' || coalesce(f.release->>'year', '') || '|'
+                         || coalesce(f.release->>'season', '') || '|' || coalesce(f.release->>'episodes', '')
+               END AS ident
+        FROM files f
+        JOIN sources s ON s.id = f.source_id
+        JOIN titles t ON t.id = f.title_id
+        LEFT JOIN titles se ON se.id = t.parent_id
+        LEFT JOIN titles sh ON sh.id = se.parent_id
+        WHERE f.state = 'available' AND coalesce(t.library_id, se.library_id, sh.library_id) IS NOT NULL
+          AND f.size IN (SELECT size FROM u)
+    ),
+    copy AS (
+        SELECT id, min(source) AS via FROM (
+            SELECT u.id, lib.source FROM u JOIN lib ON lib.size = u.size AND lib.base = u.base AND lib.source_id <> u.source_id
+            UNION ALL
+            SELECT u.id, lib.source FROM u JOIN lib ON lib.size = u.size AND lib.ident = u.ident AND lib.source_id <> u.source_id
+            WHERE u.ident IS NOT NULL
+        ) m GROUP BY id
+    )
     SELECT s.name,
-           CASE WHEN strpos(f.path, '/') > 0 THEN split_part(f.path, '/', 1) ELSE '' END,
-           CASE WHEN length(f.path) - length(replace(f.path, '/', '')) >= 2 THEN split_part(f.path, '/', 2) ELSE '' END,
-           count(*), coalesce(sum(f.size), 0)::bigint,
-           count(*) FILTER (WHERE coalesce(f.release->>'kind', '') = 'Episode' OR coalesce(t.kind::text, '') = 'episode'),
-           count(*) FILTER (WHERE (coalesce(f.release->>'kind', '') = 'Movie' OR coalesce(t.kind::text, '') = 'movie')
-                              AND NOT (coalesce(f.release->>'kind', '') = 'Episode' OR coalesce(t.kind::text, '') = 'episode')),
-           count(*) FILTER (WHERE lower(f.path) ~ '\\.(mp3|flac|m4a|ogg|opus|wav|aac|wma|alac)$'),
-           count(*) FILTER (WHERE lower(f.path) ~ '\\.(epub|mobi|azw3?|pdf|cbz|cbr|fb2)$'),
-           count(*) FILTER (WHERE f.release ? 'course')
-    FROM files f
-    JOIN sources s ON s.id = f.source_id
-    LEFT JOIN titles t ON t.id = f.title_id
-    LEFT JOIN titles se ON se.id = t.parent_id
-    LEFT JOIN titles sh ON sh.id = se.parent_id
-    WHERE f.state = 'available' AND coalesce(t.library_id, se.library_id, sh.library_id) IS NULL
-    GROUP BY 1, 2, 3";
+           CASE WHEN strpos(u.path, '/') > 0 THEN split_part(u.path, '/', 1) ELSE '' END,
+           CASE WHEN length(u.path) - length(replace(u.path, '/', '')) >= 2 THEN split_part(u.path, '/', 2) ELSE '' END,
+           (c.id IS NOT NULL),
+           count(*), coalesce(sum(u.size), 0)::bigint,
+           count(*) FILTER (WHERE coalesce(u.release->>'kind', '') = 'Episode' OR coalesce(u.tkind, '') = 'episode'),
+           count(*) FILTER (WHERE (coalesce(u.release->>'kind', '') = 'Movie' OR coalesce(u.tkind, '') = 'movie')
+                              AND NOT (coalesce(u.release->>'kind', '') = 'Episode' OR coalesce(u.tkind, '') = 'episode')),
+           count(*) FILTER (WHERE lower(u.path) ~ '\\.(mp3|flac|m4a|ogg|opus|wav|aac|wma|alac)$'),
+           count(*) FILTER (WHERE lower(u.path) ~ '\\.(epub|mobi|azw3?|pdf|cbz|cbr|fb2)$'),
+           count(*) FILTER (WHERE u.release ? 'course'),
+           coalesce(array_agg(DISTINCT c.via) FILTER (WHERE c.via IS NOT NULL), '{}')
+    FROM u
+    JOIN sources s ON s.id = u.source_id
+    LEFT JOIN copy c ON c.id = u.id
+    GROUP BY 1, 2, 3, 4";
 
-type SqlRow = (String, String, String, i64, i64, i64, i64, i64, i64, i64);
+type SqlRow = (
+    String,
+    String,
+    String,
+    bool,
+    i64,
+    i64,
+    i64,
+    i64,
+    i64,
+    i64,
+    i64,
+    Vec<String>,
+);
 
-fn rows_of(r: Vec<SqlRow>) -> Vec<Row> {
-    r.into_iter()
-        .map(
-            |(source, top, sub, files, bytes, episodes, movies, music, books, courses)| Row {
-                source,
-                top,
-                sub,
-                agg: Agg {
-                    files,
-                    bytes,
-                    episodes,
-                    movies,
-                    music,
-                    books,
-                    courses,
-                },
-            },
-        )
-        .collect()
+/// Files of one source under one top folder that are copies, and where the originals are.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct CopyRow {
+    pub source: String,
+    pub prefix: String,
+    pub files: i64,
+    pub bytes: i64,
+    pub via: Vec<String>,
 }
 
-/// `GET /admin/libraries/unassigned`: the groups, what is left out, and totals.
+fn rows_of(r: Vec<SqlRow>) -> (Vec<Row>, Vec<CopyRow>) {
+    let (mut rows, mut copies) = (Vec::new(), Vec::new());
+    for (source, top, sub, copy, files, bytes, episodes, movies, music, books, courses, via) in r {
+        if copy {
+            match copies
+                .iter_mut()
+                .find(|c: &&mut CopyRow| c.source == source && c.prefix == top)
+            {
+                Some(c) => {
+                    c.files += files;
+                    c.bytes += bytes;
+                    for v in via {
+                        if !c.via.contains(&v) {
+                            c.via.push(v);
+                        }
+                    }
+                }
+                None => copies.push(CopyRow {
+                    source,
+                    prefix: top,
+                    files,
+                    bytes,
+                    via,
+                }),
+            }
+            continue;
+        }
+        rows.push(Row {
+            source,
+            top,
+            sub,
+            agg: Agg {
+                files,
+                bytes,
+                episodes,
+                movies,
+                music,
+                books,
+                courses,
+            },
+        });
+    }
+    for c in &mut copies {
+        c.via.sort();
+    }
+    copies.sort_by(|a, b| {
+        b.bytes
+            .cmp(&a.bytes)
+            .then_with(|| (&a.source, &a.prefix).cmp(&(&b.source, &b.prefix)))
+    });
+    (rows, copies)
+}
+
+/// How long a report is reused (the query reads every file once).
+const REPORT_TTL: Duration = Duration::from_secs(300);
+
+/// `GET /admin/libraries/unassigned`: the groups, the copies, what is left out, and totals.
 async fn unassigned(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
+    Ok(Json(report(&st).await?))
+}
+
+/// The report, from the last five minutes when it is there (changes to rules and to what is left
+/// out clear it).
+pub(crate) async fn report(st: &ApiState) -> Result<Value, ApiError> {
+    if let Some((at, v)) = st.admin.report.lock().expect("report cache").as_ref() {
+        if at.elapsed() < REPORT_TTL {
+            return Ok(v.clone());
+        }
+    }
+    let v = build_report(st).await?;
+    *st.admin.report.lock().expect("report cache") = Some((Instant::now(), v.clone()));
+    Ok(v)
+}
+
+pub(crate) fn clear_report(st: &ApiState) {
+    *st.admin.report.lock().expect("report cache") = None;
+}
+
+/// What the dashboard says about files in no library, without waiting for the report: the
+/// copies in the last report, and a new report is started in the background when it is old.
+pub(crate) fn copies_known(st: &ApiState) -> (i64, i64) {
+    let known = st
+        .admin
+        .report
+        .lock()
+        .expect("report cache")
+        .as_ref()
+        .map(|(at, v)| {
+            (
+                at.elapsed() < REPORT_TTL,
+                v["copies"]["files"].as_i64().unwrap_or(0),
+                v["copies"]["bytes"].as_i64().unwrap_or(0),
+            )
+        });
+    match known {
+        Some((true, f, b)) => (f, b),
+        other => {
+            if !st.admin.report_running.swap(true, Ordering::SeqCst) {
+                let st2 = st.clone();
+                tokio::spawn(async move {
+                    let _ = report(&st2).await;
+                    st2.admin.report_running.store(false, Ordering::SeqCst);
+                });
+            }
+            other.map(|(_, f, b)| (f, b)).unwrap_or((0, 0))
+        }
+    }
+}
+
+async fn build_report(st: &ApiState) -> Result<Value, ApiError> {
     let pool = st.catalog.pool();
-    let rows = rows_of(sqlx::query_as(UNASSIGNED_SQL).fetch_all(pool).await?);
+    let (rows, copy_rows) = rows_of(sqlx::query_as(UNASSIGNED_SQL).fetch_all(pool).await?);
     let libs = aq::libraries(pool).await?;
-    let left: Vec<(String, String)> = sqlx::query_as(
-        "SELECT source, path_prefix FROM library_left_out ORDER BY source, path_prefix",
+    let left_all: Vec<(String, String, bool)> = sqlx::query_as(
+        "SELECT source, path_prefix, copies_only FROM library_left_out ORDER BY source, path_prefix",
     )
     .fetch_all(pool)
     .await?;
+    let left: Vec<(String, String)> = left_all
+        .iter()
+        .filter(|l| !l.2)
+        .map(|l| (l.0.clone(), l.1.clone()))
+        .collect();
     let groups = build_groups(rows);
     let rules: Vec<Value> = libs
         .iter()
@@ -353,7 +514,26 @@ async fn unassigned(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<
         bytes: total.bytes - waiting.bytes - left_out.bytes,
         ..Default::default()
     };
-    Ok(Json(json!({
+    let (mut copies, mut copies_left) = (Agg::default(), Agg::default());
+    let copy_groups: Vec<Value> = copy_rows
+        .iter()
+        .map(|c| {
+            let is_left = left_all
+                .iter()
+                .any(|(s, p, only)| *only && *s == c.source && (p.is_empty() || *p == c.prefix));
+            let a = Agg {
+                files: c.files,
+                bytes: c.bytes,
+                ..Default::default()
+            };
+            copies.add(&a);
+            if is_left {
+                copies_left.add(&a);
+            }
+            json!({ "source": c.source, "pathPrefix": c.prefix, "files": c.files, "bytes": c.bytes, "via": c.via, "leftOut": is_left })
+        })
+        .collect();
+    Ok(json!({
         "groups": shown,
         "moreGroups": cut,
         "totals": {
@@ -362,7 +542,8 @@ async fn unassigned(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<
             "leftOut": { "files": left_out.files, "bytes": left_out.bytes },
             "waitingForRefresh": { "files": waiting.files, "bytes": waiting.bytes },
         },
-    })))
+        "copies": { "files": copies.files, "bytes": copies.bytes, "leftOut": { "files": copies_left.files, "bytes": copies_left.bytes }, "groups": copy_groups },
+    }))
 }
 
 #[derive(Deserialize)]
@@ -441,6 +622,7 @@ async fn add_rule(
         .await
         .map_err(|e| ApiError::internal(&e))?;
     crate::admin::clear_cache(&st);
+    clear_report(&st);
     Ok(Json(r))
 }
 
@@ -450,6 +632,9 @@ struct LeftOutIn {
     source: String,
     #[serde(default)]
     path_prefix: String,
+    /// Leave out the copies found under this folder, not the folder.
+    #[serde(default)]
+    copies_only: bool,
 }
 
 /// `POST /admin/libraries/left-out`: keep this folder out of the suggestions for good.
@@ -459,12 +644,14 @@ async fn leave_out(
     Json(b): Json<LeftOutIn>,
 ) -> Result<Json<Value>, ApiError> {
     sqlx::query(
-        "INSERT INTO library_left_out (source, path_prefix) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+        "INSERT INTO library_left_out (source, path_prefix, copies_only) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
     )
     .bind(&b.source)
     .bind(b.path_prefix.trim().trim_matches('/'))
+    .bind(b.copies_only)
     .execute(st.catalog.pool())
     .await?;
+    clear_report(&st);
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -474,11 +661,15 @@ async fn undo_leave_out(
     _a: AdminAuthed,
     Query(b): Query<LeftOutIn>,
 ) -> Result<Json<Value>, ApiError> {
-    sqlx::query("DELETE FROM library_left_out WHERE source = $1 AND path_prefix = $2")
-        .bind(&b.source)
-        .bind(b.path_prefix.trim().trim_matches('/'))
-        .execute(st.catalog.pool())
-        .await?;
+    sqlx::query(
+        "DELETE FROM library_left_out WHERE source = $1 AND path_prefix = $2 AND copies_only = $3",
+    )
+    .bind(&b.source)
+    .bind(b.path_prefix.trim().trim_matches('/'))
+    .bind(b.copies_only)
+    .execute(st.catalog.pool())
+    .await?;
+    clear_report(&st);
     Ok(Json(json!({ "ok": true })))
 }
 

@@ -179,9 +179,21 @@ impl T {
         kind: &str,
         lib: Option<LibraryId>,
     ) {
+        self.put_release(source, path, size, json!({ "kind": kind }), lib)
+            .await;
+    }
+
+    async fn put_release(
+        &self,
+        source: SourceId,
+        path: &str,
+        size: i64,
+        release: Value,
+        lib: Option<LibraryId>,
+    ) {
         let f = self
             .cat
-            .upsert_file(source, path, size, None, None, &json!({ "kind": kind }))
+            .upsert_file(source, path, size, None, None, &release)
             .await
             .unwrap();
         if let Some(lib) = lib {
@@ -422,5 +434,185 @@ async fn adding_a_suggestion_writes_the_rule_and_the_group_stops_being_suggested
         )
         .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
+    t.finish().await;
+}
+
+const GB: i64 = 1_000_000_000;
+
+fn episode(title: &str, season: u32, ep: u32) -> Value {
+    json!({"kind": "Episode", "title": title, "season": season, "episodes": [ep]})
+}
+
+#[tokio::test]
+async fn copies_of_files_a_library_has_are_counted_apart_not_suggested() {
+    let Some((t, dav, _, shows)) = setup().await else {
+        return;
+    };
+    let mounts = t
+        .cat
+        .upsert_source("mounts", SourceKind::Local, &json!({}))
+        .await
+        .unwrap();
+    // The library has these through `dav`.
+    t.put_release(
+        dav,
+        "shows/Show/E01.mkv",
+        GB,
+        episode("Show", 1, 1),
+        Some(shows),
+    )
+    .await;
+    t.put_release(
+        dav,
+        "shows/Show/E02.mkv",
+        GB + 1,
+        episode("Show", 1, 2),
+        Some(shows),
+    )
+    .await;
+    t.put_release(
+        dav,
+        "shows/Show/E03.mkv",
+        GB + 2,
+        episode("Show", 1, 3),
+        Some(shows),
+    )
+    .await;
+    t.put_release(
+        dav,
+        "shows/Tiny/T01.mkv",
+        5_000,
+        episode("Tiny", 1, 1),
+        Some(shows),
+    )
+    .await;
+    // Copies: the same path under a mount of `dav` (name and size), and the same file under
+    // another name, read as the same episode (SchroDrive's other views).
+    t.put_release(
+        mounts,
+        "webdav/dav/shows/Show/E01.mkv",
+        GB,
+        episode("Show", 1, 1),
+        None,
+    )
+    .await;
+    t.put_release(
+        mounts,
+        "realdebrid/__all__/Show.S01E02.1080p.mkv",
+        GB + 1,
+        episode("Show", 1, 2),
+        None,
+    )
+    .await;
+    // Look-alikes that are not copies: the same name with another size, the same size under
+    // another name that reads as another episode, a small file (under 1 MB) renamed, the same
+    // name and size inside the same source, and a pair where neither is in a library.
+    t.put_release(
+        mounts,
+        "webdav/dav/shows/Show/E03.mkv",
+        GB + 99,
+        episode("Show", 1, 3),
+        None,
+    )
+    .await;
+    t.put_release(
+        mounts,
+        "realdebrid/__all__/Other.S02E05.mkv",
+        GB + 2,
+        episode("Other", 2, 5),
+        None,
+    )
+    .await;
+    t.put_release(
+        mounts,
+        "realdebrid/__all__/Tiny.S01E01.mkv",
+        5_000,
+        episode("Tiny", 1, 1),
+        None,
+    )
+    .await;
+    t.put_release(dav, "backup/Show/E01.mkv", GB, episode("Show", 1, 1), None)
+        .await;
+    t.put_release(dav, "pair/A.mkv", 7 * GB, json!({"kind": "Movie"}), None)
+        .await;
+    t.put_release(mounts, "pair/A.mkv", 7 * GB, json!({"kind": "Movie"}), None)
+        .await;
+
+    let v = t.get("/admin/libraries/unassigned").await;
+    assert_eq!(v["copies"]["files"], 2, "{v}");
+    assert_eq!(v["copies"]["bytes"], 2 * GB + 1);
+    let copies = v["copies"]["groups"].as_array().unwrap();
+    let find = |p: &str| {
+        copies
+            .iter()
+            .find(|c| c["source"] == "mounts" && c["pathPrefix"] == p)
+            .unwrap_or_else(|| panic!("no copies in {p}: {v}"))
+    };
+    assert_eq!(
+        (
+            find("webdav")["files"].as_i64(),
+            find("webdav")["via"].clone()
+        ),
+        (Some(1), json!(["dav"]))
+    );
+    assert_eq!(find("realdebrid")["files"], 1);
+    assert_eq!(copies.len(), 2);
+    // The look-alikes are still in no library; the copies are not counted among them.
+    assert_eq!(
+        group(&v, "mounts", "webdav")["files"],
+        1,
+        "only the other-size look-alike"
+    );
+    assert_eq!(group(&v, "mounts", "realdebrid")["files"], 2);
+    assert_eq!(group(&v, "dav", "backup")["files"], 1);
+    assert_eq!(group(&v, "mounts", "pair")["files"], 1);
+    assert_eq!(v["totals"]["files"], 88 + 6);
+    assert_eq!(v["totals"]["needRule"]["files"], 88 + 6);
+
+    // The dashboard does not count copies as files in no library either.
+    let raw = t.get("/admin/libraries").await["unassigned"]["files"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(raw, 88 + 6 + 2);
+    let d = t.get("/admin/dashboard").await;
+    assert_eq!(d["unassigned"]["files"], 88 + 6);
+
+    // Leave out is remembered, only for the copies, and can be undone.
+    t.post_ok(
+        "/admin/libraries/left-out",
+        json!({"source": "mounts", "pathPrefix": "webdav", "copiesOnly": true}),
+    )
+    .await;
+    let v = t.get("/admin/libraries/unassigned").await;
+    assert_eq!(v["copies"]["leftOut"]["files"], 1);
+    let copies = v["copies"]["groups"].as_array().unwrap();
+    assert_eq!(
+        copies.iter().find(|c| c["pathPrefix"] == "webdav").unwrap()["leftOut"],
+        true
+    );
+    assert_eq!(
+        copies
+            .iter()
+            .find(|c| c["pathPrefix"] == "realdebrid")
+            .unwrap()["leftOut"],
+        false
+    );
+    assert_eq!(
+        group(&v, "mounts", "webdav")["leftOut"],
+        false,
+        "the folder itself is not left out"
+    );
+    let (s, _) = t
+        .call(
+            "DELETE",
+            "/admin/libraries/left-out?source=mounts&pathPrefix=webdav&copiesOnly=true",
+            None,
+        )
+        .await;
+    assert!(s.is_success());
+    assert_eq!(
+        t.get("/admin/libraries/unassigned").await["copies"]["leftOut"]["files"],
+        0
+    );
     t.finish().await;
 }

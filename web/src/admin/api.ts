@@ -116,8 +116,10 @@ export const useAddRuleFor = () =>
   );
 export const useLeaveOut = () =>
   useAct(
-    (v: { source: string; pathPrefix: string; undo?: boolean }) =>
-      v.undo ? api.del(`/admin/libraries/left-out?source=${encodeURIComponent(v.source)}&pathPrefix=${encodeURIComponent(v.pathPrefix)}`) : api.post('/admin/libraries/left-out', { source: v.source, pathPrefix: v.pathPrefix }),
+    (v: { source: string; pathPrefix: string; undo?: boolean; copiesOnly?: boolean }) =>
+      v.undo
+        ? api.del(`/admin/libraries/left-out?source=${encodeURIComponent(v.source)}&pathPrefix=${encodeURIComponent(v.pathPrefix)}${v.copiesOnly ? '&copiesOnly=true' : ''}`)
+        : api.post('/admin/libraries/left-out', { source: v.source, pathPrefix: v.pathPrefix, ...(v.copiesOnly ? { copiesOnly: true } : {}) }),
     [unassignedKey, dash],
     (_, v) => (v.undo ? 'It will be suggested again.' : 'Left out. It stays out of the suggestions.'),
   );

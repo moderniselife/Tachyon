@@ -16,11 +16,11 @@ const group = (over: Partial<UnassignedGroup>): UnassignedGroup => ({
 });
 const libs = [{ id: '2', name: 'Shows', kind: 'shows' }] as AdminLibrary[];
 
-function server(groups: UnassignedGroup[]) {
+function server(groups: UnassignedGroup[], copies: UnassignedResponse['copies'] = { files: 0, bytes: 0, leftOut: { files: 0, bytes: 0 }, groups: [] }) {
   const calls: { method: string; path: string; body: unknown }[] = [];
   const open = groups.filter((g) => !g.leftOut);
   const sum = (l: UnassignedGroup[]) => ({ files: l.reduce((n, g) => n + g.files, 0), bytes: l.reduce((n, g) => n + g.bytes, 0) });
-  const reply: UnassignedResponse = { groups, moreGroups: 0, totals: { ...sum(groups), needRule: sum(open), leftOut: sum(groups.filter((g) => g.leftOut)), waitingForRefresh: { files: 0, bytes: 0 } } };
+  const reply: UnassignedResponse = { groups, copies, moreGroups: 0, totals: { ...sum(groups), needRule: sum(open), leftOut: sum(groups.filter((g) => g.leftOut)), waitingForRefresh: { files: 0, bytes: 0 } } };
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://x');
     const method = init?.method ?? 'GET';
@@ -83,6 +83,21 @@ describe('Files not in any library', () => {
     await act(async () => { button(host, 'Suggest again')!.click(); });
     await tick();
     expect(calls[0]).toMatchObject({ method: 'DELETE', path: '/admin/libraries/left-out?source=webdav&pathPrefix=kdrama' });
+    done();
+  });
+
+  it('shows copies apart, with Leave out for them, not counted as missing', async () => {
+    const calls = server([group({})], { files: 32458, bytes: 50 * TB, leftOut: { files: 0, bytes: 0 }, groups: [{ source: 'mounts', pathPrefix: 'webdav', files: 32458, bytes: 50 * TB, via: ['webdav971188'], leftOut: false }] });
+    const { host, done } = await mount();
+    const text = host.textContent ?? '';
+    expect(text).toContain('32,458 copies found (55.0 TB)');
+    expect(text).toContain('already in your library through another source');
+    expect(text).toContain('in your library through webdav971188');
+    expect(text).toContain('100 files (1.1 TB) are not in any library');
+    const leave = [...host.querySelectorAll('.ad-copies button')].find((b) => b.textContent === 'Leave out') as HTMLButtonElement;
+    await act(async () => { leave.click(); });
+    await tick();
+    expect(calls[0]).toMatchObject({ method: 'POST', path: '/admin/libraries/left-out', body: { source: 'mounts', pathPrefix: 'webdav', copiesOnly: true } });
     done();
   });
 });

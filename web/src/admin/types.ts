@@ -194,8 +194,20 @@ export interface UnassignedGroup {
   leftOut: boolean;
 }
 
+/** Files under a folder that a library already holds through another source. */
+export interface CopyGroup {
+  source: string;
+  pathPrefix: string;
+  files: number;
+  bytes: number;
+  /** The sources the library's copies are in. */
+  via: string[];
+  leftOut: boolean;
+}
+
 export interface UnassignedResponse {
   groups: UnassignedGroup[];
+  copies: { files: number; bytes: number; leftOut: { files: number; bytes: number }; groups: CopyGroup[] };
   moreGroups: number;
   totals: {
     files: number;

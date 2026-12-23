@@ -3,7 +3,7 @@ import { fmtBytes } from '../lib/format';
 import { useAddRuleFor, useLeaveOut, useUnassigned } from './api';
 import { fmtCount } from './format';
 import { Card, Pill } from './ui';
-import type { AdminLibrary, UnassignedGroup } from './types';
+import type { AdminLibrary, CopyGroup, UnassignedGroup } from './types';
 
 const GUESS_LABEL: Record<NonNullable<UnassignedGroup['guess']>, string> = { shows: 'Shows', movies: 'Movies', music: 'Music', books: 'Books', courses: 'Courses' };
 
@@ -62,12 +62,37 @@ function GroupRow({ g, libraries }: { g: UnassignedGroup; libraries: AdminLibrar
   );
 }
 
+/** Files that are the same as ones a library has through another source: left out unless you say otherwise. */
+function Copies({ copies }: { copies: { files: number; bytes: number; leftOut: { files: number }; groups: CopyGroup[] } }) {
+  const leave = useLeaveOut();
+  if (copies.files === 0) return null;
+  return (
+    <div className="ad-copies">
+      <p className="ad-note"><strong>{fmtCount(copies.files)} copies found ({fmtBytes(copies.bytes, 1)})</strong>: files already in your library through another source. They are not counted as missing from a library.</p>
+      <ul className="ad-suggest-list">
+        {copies.groups.map((c) => (
+          <li key={`${c.source}/${c.pathPrefix}`}>
+            <div>
+              <strong>{where(c)}</strong> <span className="ad-muted">{fmtCount(c.files)} copies ({fmtBytes(c.bytes, 1)}){c.via.length ? `, in your library through ${c.via.join(', ')}` : ''}</span>
+            </div>
+            {c.leftOut ? (
+              <button type="button" className="btn btn-sm focusable" disabled={leave.isPending} onClick={() => leave.mutate({ source: c.source, pathPrefix: c.pathPrefix, copiesOnly: true, undo: true })}>Left out (undo)</button>
+            ) : (
+              <button type="button" className="btn btn-primary focusable" disabled={leave.isPending} onClick={() => leave.mutate({ source: c.source, pathPrefix: c.pathPrefix, copiesOnly: true })}>Leave out</button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** Rules suggested for the files no library takes: add one to a library, or leave the folder out. */
 export function UnassignedFiles({ libraries }: { libraries: AdminLibrary[] }) {
   const q = useUnassigned();
   const leave = useLeaveOut();
   const d = q.data;
-  if (!d || d.totals.files === 0) return null;
+  if (!d || (d.totals.files === 0 && d.copies.files === 0)) return null;
   const open = d.groups.filter((g) => !g.leftOut);
   const left = d.groups.filter((g) => g.leftOut);
   const t = d.totals;
@@ -82,6 +107,7 @@ export function UnassignedFiles({ libraries }: { libraries: AdminLibrary[] }) {
           : 'Every file is in a library, or left out on purpose.'}
         {notes.length ? ` (${notes.join('; ')}.)` : ''}
       </p>
+      <Copies copies={d.copies} />
       {open.length > 0 && <ul className="ad-suggest-list">{open.map((g) => <GroupRow key={`${g.source}/${g.pathPrefix}`} g={g} libraries={libraries} />)}</ul>}
       {d.moreGroups > 0 && <p className="ad-hint">{d.moreGroups} smaller folders are not listed. Add rules for the big ones first and this list refills.</p>}
       {left.length > 0 && (

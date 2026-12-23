@@ -51,7 +51,9 @@ function unassignedGroups() {
     leftOut: leftOut.has(`${g.source}/${g.pathPrefix}`),
   }));
   const sum = (list: typeof groups) => ({ files: list.reduce((n, g) => n + g.files, 0), bytes: list.reduce((n, g) => n + g.bytes, 0) });
-  return { groups, moreGroups: 0, totals: { ...sum(groups), needRule: sum(groups.filter((g) => !g.leftOut)), leftOut: sum(groups.filter((g) => g.leftOut)), waitingForRefresh: { files: 0, bytes: 0 } } };
+  const copyGroups = [{ source: 'mounts', pathPrefix: 'webdav', files: 32458, bytes: 50 * TB, via: [SOURCE_NAMES[0] ?? 'webdav'], leftOut: leftOut.has('mounts/webdav#copies') }];
+  const copies = { files: 32458, bytes: 50 * TB, leftOut: sum(copyGroups.filter((c) => c.leftOut) as unknown as typeof groups), groups: copyGroups };
+  return { groups, copies, moreGroups: 0, totals: { ...sum(groups), needRule: sum(groups.filter((g) => !g.leftOut)), leftOut: sum(groups.filter((g) => g.leftOut)), waitingForRefresh: { files: 0, bytes: 0 } } };
 }
 
 let libraries: AdminLibrary[] = [
@@ -467,7 +469,8 @@ export function handleAdmin(method: string, path: string, q: URLSearchParams, bo
     return ok({ reassigned: 1 });
   }
   if (p === '/libraries/left-out') {
-    const key = method === 'POST' ? `${(body as { source: string; pathPrefix: string }).source}/${(body as { source: string; pathPrefix: string }).pathPrefix}` : `${q.get('source')}/${q.get('pathPrefix')}`;
+    const bb = body as { source: string; pathPrefix: string; copiesOnly?: boolean };
+    const key = method === 'POST' ? `${bb.source}/${bb.pathPrefix}${bb.copiesOnly ? '#copies' : ''}` : `${q.get('source')}/${q.get('pathPrefix')}${q.get('copiesOnly') ? '#copies' : ''}`;
     if (method === 'POST') leftOut.add(key);
     else leftOut.delete(key);
     return ok({ ok: true });

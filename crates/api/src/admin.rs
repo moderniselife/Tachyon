@@ -260,6 +260,10 @@ pub(crate) struct AdminState {
     pub started: Instant,
     pub started_at: DateTime<Utc>,
     cache: Mutex<Option<(Instant, Value)>>,
+    /// The Libraries page's report on files in no library (grouped, copies found): it reads
+    /// every file, so it is reused for a few minutes.
+    pub(crate) report: Mutex<Option<(Instant, Value)>>,
+    pub(crate) report_running: std::sync::atomic::AtomicBool,
 }
 
 impl AdminState {
@@ -269,6 +273,8 @@ impl AdminState {
             started: Instant::now(),
             started_at: Utc::now(),
             cache: Mutex::new(None),
+            report: Mutex::new(None),
+            report_running: std::sync::atomic::AtomicBool::new(false),
         }
     }
     pub(crate) fn none() -> Self {
@@ -1129,6 +1135,10 @@ async fn library_summary(st: &ApiState) -> Result<Value, ApiError> {
         })
         .collect();
     let (ut, uf, ub) = of(None);
+    // Copies of files a library already holds through another source are not "in no library".
+    let (cf, cb) = crate::library_suggest::copies_known(st);
+    let (uf, ub) = ((uf - cf).max(0), (ub - cb).max(0));
+    let ut = if uf == 0 { 0 } else { ut };
     let v = json!({
         "libraries": rows,
         "unassigned": { "titles": ut, "files": uf, "bytes": ub },

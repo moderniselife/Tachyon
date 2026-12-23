@@ -18,6 +18,7 @@ namespace Tachyon.Core.Tests.Playback
             Assert.Equal("Bearer tok.p2", sent.Request.Headers.Authorization.ToString());
             Assert.Equal("p2", sent.Header("X-Tachyon-Profile"));
             Assert.Equal("120", sent.Header("X-Tachyon-Tz-Offset"));
+            Assert.Equal("Xbox", sent.Header("X-Tachyon-Client")); // or Now Playing says "Unknown"
             Assert.Equal("http://srv:8790/api/v1/sessions/s2/progress", sent.Uri.ToString());
         }
 

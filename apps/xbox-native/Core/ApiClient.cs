@@ -68,6 +68,9 @@ namespace Tachyon.Core
         public TimeSpan RequestTimeout { get; set; } = TimeSpan.FromSeconds(30);
         public TimeSpan PlayTimeout { get; set; } = DefaultPlayTimeout;
 
+        /// <summary>What the server calls this device: sent as X-Tachyon-Client with every call, playback ones too.</summary>
+        internal const string ClientName = "Xbox";
+
         /// <summary>Minutes east of UTC, sent as X-Tachyon-Tz-Offset so recommendations know the time of day here.</summary>
         public Func<int> TzOffsetMinutes { get; set; } = () => (int)TimeZoneInfo.Local.GetUtcOffset(DateTime.UtcNow).TotalMinutes;
 
@@ -165,7 +168,7 @@ namespace Tachyon.Core
                 if (own && !string.IsNullOrEmpty(c.Token)) req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", c.Token);
                 if (own && !string.IsNullOrEmpty(c.ProfileId)) req.Headers.TryAddWithoutValidation("X-Tachyon-Profile", c.ProfileId);
                 // what the server calls this device (a phone asked to sign it in sees "Xbox", not nothing)
-                req.Headers.TryAddWithoutValidation("X-Tachyon-Client", "Xbox");
+                req.Headers.TryAddWithoutValidation("X-Tachyon-Client", ClientName);
                 req.Headers.TryAddWithoutValidation("X-Tachyon-Tz-Offset", TzOffsetMinutes().ToString(System.Globalization.CultureInfo.InvariantCulture));
                 req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
                 if (method == HttpMethod.Post || method == HttpMethod.Put || method == PatchMethod)

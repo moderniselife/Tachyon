@@ -682,3 +682,195 @@ async fn episodes_get_the_same_treatment() {
     assert!(d.get("moreVersions").is_none());
     t.finish().await;
 }
+
+/// Runs a queued job to the end, as the worker does, and returns the local file's id.
+async fn finish_next(t: &T, size: u64) -> i64 {
+    let job = copy::queued_jobs(t.cat.pool()).await.unwrap().remove(0);
+    assert!(copy::start_job(t.cat.pool(), job.id).await.unwrap());
+    copy::finish_copy(t.cat.pool(), &job, size).await.unwrap()
+}
+
+#[tokio::test]
+async fn copies_are_kept_or_cached_and_say_why() {
+    let Some(t) = T::new().await else { return };
+    let s = seed(&t).await;
+    set_destination(&t).await;
+    let settings = copy::load_settings(t.cat.pool()).await;
+
+    // by hand: kept, "Kept by joe"
+    let (_, q) = t
+        .call(
+            "POST",
+            "/admin/copy/jobs",
+            Some(json!({"titleIds": [s.movie.0.to_string()]})),
+        )
+        .await;
+    assert_eq!(q["created"], 1);
+    let (_, j) = t.call("GET", "/admin/copy/jobs", None).await;
+    assert_eq!(j["jobs"][0]["kind"], "kept");
+    let kept_file = finish_next(&t, 4_000_000_000).await;
+
+    // by the cache: cached, with its reason and score
+    let q = copy::queue_titles_as(
+        t.cat.pool(),
+        &settings,
+        &[s.episodes[0].0],
+        None,
+        &copy::Origin::Cached {
+            reason: "Next up for Joe".into(),
+            score: 90.0,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(q.created, 1);
+    let cached_file = finish_next(&t, 1_000_000_000).await;
+
+    let (st, v) = t.call("GET", "/admin/copy/files", None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let files = v["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2, "{v}");
+    let by_id = |id: i64| {
+        files
+            .iter()
+            .find(|f| f["fileId"].as_str() == Some(id.to_string().as_str()))
+            .unwrap()
+            .clone()
+    };
+    let k = by_id(kept_file);
+    assert_eq!(k["kind"], "kept");
+    assert_eq!(k["reason"], "Kept by joe");
+    assert_eq!(k["label"], "Heat (1995)");
+    assert_eq!(k["bytes"], 4_000_000_000i64);
+    assert_eq!(k["source"], "dav");
+    let c = by_id(cached_file);
+    assert_eq!(c["kind"], "cached");
+    assert_eq!(c["reason"], "Next up for Joe");
+    assert_eq!(c["label"], "Lost S01E01");
+    let (_, only) = t.call("GET", "/admin/copy/files?kind=cached", None).await;
+    assert_eq!(only["files"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        t.call("GET", "/admin/copy/files?kind=nope", None).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let (_, o) = t.call("GET", "/admin/copy", None).await;
+    assert_eq!(o["localCopies"]["kept"]["files"], 1);
+    assert_eq!(o["localCopies"]["cached"]["bytes"], 1_000_000_000i64);
+
+    // asking for the cached episode by hand keeps it
+    let (_, q) = t
+        .call(
+            "POST",
+            "/admin/copy/jobs",
+            Some(json!({"titleIds": [s.episodes[0].0.to_string()]})),
+        )
+        .await;
+    assert_eq!(q["skipped"][0]["reason"], "already on local storage");
+    let (_, v) = t.call("GET", "/admin/copy/files?kind=kept", None).await;
+    assert_eq!(v["files"].as_array().unwrap().len(), 2, "{v}");
+
+    // un-keep: a cached copy that nothing wants yet; keep again
+    let (st, v) = t
+        .call(
+            "PUT",
+            &format!("/admin/copy/files/{kept_file}/keep"),
+            Some(json!({"kept": false})),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["kind"], "cached");
+    assert_eq!(v["reason"], "No longer kept");
+    let (_, v) = t
+        .call(
+            "PUT",
+            &format!("/admin/copy/files/{kept_file}/keep"),
+            Some(json!({"kept": true})),
+        )
+        .await;
+    assert_eq!(v["kind"], "kept");
+    assert_eq!(v["reason"], "Kept by joe");
+    let (st, _) = t
+        .call(
+            "PUT",
+            "/admin/copy/files/999999/keep",
+            Some(json!({"kept": true})),
+        )
+        .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    // a copy whose local file is gone is not listed
+    t.cat.delete_file(FileId(cached_file)).await.unwrap();
+    let (_, v) = t.call("GET", "/admin/copy/files", None).await;
+    assert_eq!(v["files"].as_array().unwrap().len(), 1);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn asking_for_what_the_cache_queued_keeps_it() {
+    let Some(t) = T::new().await else { return };
+    let s = seed(&t).await;
+    set_destination(&t).await;
+    let settings = copy::load_settings(t.cat.pool()).await;
+    copy::queue_titles_as(
+        t.cat.pool(),
+        &settings,
+        &[s.movie.0],
+        None,
+        &copy::Origin::Cached {
+            reason: "On 2 watchlists".into(),
+            score: 55.0,
+        },
+    )
+    .await
+    .unwrap();
+    // the same title by hand: still one job, now a kept one
+    let (_, q) = t
+        .call(
+            "POST",
+            "/admin/copy/jobs",
+            Some(json!({"titleIds": [s.movie.0.to_string()]})),
+        )
+        .await;
+    assert_eq!(q["created"], 0);
+    assert_eq!(q["skipped"][0]["reason"], "already queued");
+    let (_, j) = t.call("GET", "/admin/copy/jobs", None).await;
+    assert_eq!(j["jobs"].as_array().unwrap().len(), 1);
+    assert_eq!(j["jobs"][0]["kind"], "kept");
+    assert_eq!(j["jobs"][0]["reason"], "");
+    finish_next(&t, 4_000_000_000).await;
+    let (_, v) = t.call("GET", "/admin/copy/files", None).await;
+    assert_eq!(v["files"][0]["kind"], "kept");
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn copies_made_before_kinds_existed_are_kept() {
+    let Some(t) = T::new().await else { return };
+    let s = seed(&t).await;
+    set_destination(&t).await;
+    t.call(
+        "POST",
+        "/admin/copy/jobs",
+        Some(json!({"titleIds": [s.movie.0.to_string()]})),
+    )
+    .await;
+    let local = finish_next(&t, 4_000_000_000).await;
+    // what a server upgraded from before migration 1670 looks like: the shadow, no local_copies row
+    sqlx::query("DELETE FROM local_copies")
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    let (_, v) = t.call("GET", "/admin/copy/files", None).await;
+    assert!(v["files"].as_array().unwrap().is_empty());
+    // the migration's own statement files them
+    let sql = include_str!("../../catalog/migrations/1670_local_copies.sql");
+    let backfill = &sql[sql.find("INSERT INTO local_copies").unwrap()..];
+    sqlx::query(backfill).execute(t.cat.pool()).await.unwrap();
+    let (_, v) = t.call("GET", "/admin/copy/files", None).await;
+    assert_eq!(v["files"].as_array().unwrap().len(), 1, "{v}");
+    assert_eq!(v["files"][0]["fileId"], local.to_string());
+    assert_eq!(v["files"][0]["kind"], "kept");
+    assert_eq!(v["files"][0]["reason"], "Kept by joe");
+    assert_eq!(v["files"][0]["bytes"], 4_000_000_000i64);
+    t.finish().await;
+}

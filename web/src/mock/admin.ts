@@ -646,6 +646,9 @@ export function handleAdmin(method: string, path: string, q: URLSearchParams, bo
   if (method === 'POST' && p === '/indexers/import') return ok({ added: ['Open Harbour'], needsLogin: ['Quiet Library'], already: [], notAvailable: ['Old Tracker'] });
   if (p.endsWith('/test')) return ok({ results: 50, error: null });
   if (p.startsWith('/indexers')) return ok({ ...indexers.indexers[0], lastResults: 50 });
+  if (p === '/torrent-vpn/check') return ok({ hidden: true, inside: { address: '198.51.100.7', dnsSeenAs: ['198.51.100.7'] }, outside: { address: '203.0.113.20' } });
+  if (method === 'GET' && p === '/torrent-vpn') return ok({ enabled: true, vpn });
+  if (p === '/torrent-vpn') return ok(vpn);
   if (method === 'GET' && p === '/torrents') return ok(torrents);
   if (p.startsWith('/torrents') || p.startsWith('/torrent-')) return ok({ ok: true, removed: true });
   if (method === 'GET' && p === '/about') return ok(about());
@@ -660,6 +663,8 @@ const indexers = {
     { ...site, id: 'b2', definition: 'quietlibrary', name: 'Quiet Library', type: 'private', state: 'resting', error: 'Quiet Library said: Wrong password', retryAt: Date.now() + 3_000_000, settings: [{ name: 'username', type: 'text', label: 'Username', value: 'joe', secret: false }, { name: 'password', type: 'password', label: 'Password', value: '••••••••', secret: true }, { name: 'freeleech', type: 'checkbox', label: 'Search freeleech only', value: false, secret: false }] },
   ],
 };
+
+const vpn = { state: 'connected', from: 'saved', kind: 'wireguard', server: 'vpn.example.org:51820', dns: ['10.64.0.1'], error: null };
 
 const torrents = {
   configured: true, enabled: true, status: { interface: 'wg0', freeBytes: 4.2e12, downLimitKbps: 0, upLimitKbps: 5000 },

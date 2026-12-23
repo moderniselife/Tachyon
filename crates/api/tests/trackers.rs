@@ -162,6 +162,9 @@ async fn fake(enabled: bool) -> (String, Log) {
                 ("GET", "/api/local-torrents") if !enabled => js(json!({ "ok": true, "enabled": false, "torrents": [] })),
                 ("GET", "/api/local-torrents") => js(json!({ "ok": true, "enabled": true, "status": { "free_bytes": 5 }, "trackers": [],
                     "torrents": [{ "hash": "aa", "need_met": false, "path": "/secret/place", "files": [{ "path": "x" }] }] })),
+                ("GET", "/api/local-torrents/vpn") => js(json!({ "ok": true, "enabled": true, "vpn": { "state": "off", "from": null } })),
+                ("PUT", "/api/local-torrents/vpn") => js(json!({ "ok": true, "vpn": { "state": "connected", "kind": "wireguard" } })),
+                ("POST", "/api/local-torrents/vpn/check") => js(json!({ "ok": true, "hidden": true, "inside": { "address": "1.2.3.4", "dns_seen_as": ["1.2.3.4"] }, "outside": { "address": "5.6.7.8" } })),
                 ("POST" | "PUT" | "DELETE", p) if p.starts_with("/api/local-torrents") => js(json!({ "ok": true, "hash": "aa", "removed": false })),
                 ("GET", "/api/indexers") => js(json!({ "ok": true, "problems": [], "prowlarr": true, "indexers": [
                     { "id": "0a1b", "name": "Site", "last_ok": 5, "settings": [{ "name": "cat-id", "options": { "size_desc": "Size" } }] }] })),
@@ -339,6 +342,23 @@ async fn the_downloads_page_goes_through_to_schrodrive() {
         (Some(5), Some(false))
     );
     assert!(!v.to_string().contains("secret"));
+    let (_, v) = t.call("GET", "/admin/torrent-vpn", None).await;
+    assert_eq!(v["vpn"]["state"], "off", "{v}");
+    let (s, _) = t.call("PUT", "/admin/torrent-vpn", Some(json!({}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (_, v) = t
+        .call(
+            "PUT",
+            "/admin/torrent-vpn",
+            Some(json!({ "config": "[Interface]" })),
+        )
+        .await;
+    assert_eq!(v["state"], "connected", "{v}");
+    let (_, v) = t.call("POST", "/admin/torrent-vpn/check", None).await;
+    assert_eq!(
+        (&v["hidden"], &v["inside"]["dnsSeenAs"]),
+        (&json!(true), &json!(["1.2.3.4"]))
+    );
     let hash = "ab".repeat(20);
     for (m, p, b) in [
         ("POST", format!("/admin/torrents/{hash}/pause"), None),

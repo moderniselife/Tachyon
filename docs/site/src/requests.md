@@ -64,6 +64,12 @@ Many trackers only allow certain programs. Check that yours allows SchroDrive (i
 
 **Admin, Downloads** shows what SchroDrive is downloading and seeding itself, what each torrent still owes its tracker, and your overall ratio on each. You can add, pause and remove torrents and set speed limits there. Removing one that still owes seeding offers to wait until it is done.
 
+## A VPN for downloads
+
+What SchroDrive downloads itself, private trackers included, can go through your VPN. On **Admin, Downloads**, under **VPN or proxy**, paste the WireGuard or OpenVPN file from your provider (Mullvad, Windscribe and others), or fill in a SOCKS5 proxy. Then press **Check for leaks**.
+
+Only torrents use it. SchroDrive gives its torrent client a network where the VPN is the only way out, for name lookups too, so torrents stop when the VPN does. SchroDrive needs version 0.18 or newer, and its container needs `NET_ADMIN` and `/dev/net/tun`: its own guide has the lines to add.
+
 ## Quotas
 
 A quota is a number of requests per number of days. Set the defaults on **Admin, Requests** with **Default film limit** and **Default season limit** (leave them empty for no limit; the number of days starts at 7). Override them for one person under **Users & Invites**.

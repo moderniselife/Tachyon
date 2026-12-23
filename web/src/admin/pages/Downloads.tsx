@@ -5,6 +5,7 @@ import { api } from '../../api/client';
 import { fmtBytes } from '../../lib/format';
 import { usePageTitle } from '../../lib/usePageTitle';
 import { useAct } from '../api';
+import TorrentVpn from './TorrentVpn';
 import { Async, Card, Empty, Field, Modal, PageHeader, PercentBar, Pill, Stat } from '../ui';
 
 interface Need { ratio: number | null; minutes: number | null; both: boolean }
@@ -87,6 +88,7 @@ export default function Downloads() {
   return (
     <>
       <PageHeader title="Downloads" subtitle="What SchroDrive downloads and seeds on its own disk: torrents debrid couldn’t get, and everything from private trackers." />
+      {(q.isError || q.data?.enabled) && <TorrentVpn />}
       <Async q={q}>
         {(d) => {
           if (!d.configured) return <Empty action={<Link to="/admin/requests" className="btn focusable">Set up requests</Link>}>Set SchroDrive as the download client under Requests to see its downloads here.</Empty>;

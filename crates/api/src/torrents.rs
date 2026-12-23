@@ -7,7 +7,7 @@ use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use reqwest::Method;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::admin::{AdminAuthed, DiagAuthed};
@@ -25,6 +25,8 @@ pub(crate) fn admin_router() -> Router<ApiState> {
         .route("/torrents/:hash/:action", post(act))
         .route("/torrent-limits", put(limits))
         .route("/torrent-trackers/:host", put(tracker))
+        .route("/torrent-vpn", get(vpn).put(set_vpn).delete(drop_vpn))
+        .route("/torrent-vpn/check", post(check_vpn))
 }
 
 /// SchroDrive's `snake_case` as this API's `camelCase`, all the way down. A choice's `options` are
@@ -266,6 +268,67 @@ async fn tracker(
     )
     .await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+/// Connecting can take a minute. Under the 100 seconds Cloudflare waits.
+async fn ask_vpn(
+    state: &ApiState,
+    m: Method,
+    path: &str,
+    body: Option<Value>,
+) -> Result<Value, ApiError> {
+    let path = format!("/api/local-torrents/vpn{path}");
+    schrodrive(&base(state).await?, m, &path, body, 95, "0.18").await
+}
+
+/// `GET /admin/torrent-vpn`: the VPN or proxy torrents go through. Never its keys.
+async fn vpn(State(state): State<ApiState>, _a: DiagAuthed) -> Result<Json<Value>, ApiError> {
+    let v = camel(ask_vpn(&state, Method::GET, "", None).await?);
+    Ok(Json(json!({ "enabled": v["enabled"], "vpn": v["vpn"] })))
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(default)]
+#[derive(Default)]
+struct Vpn {
+    /// The text of a WireGuard or OpenVPN file.
+    config: String,
+    username: String,
+    password: String,
+    dns: Vec<String>,
+    proxy: String,
+}
+
+/// `PUT /admin/torrent-vpn`: sets it. Torrents stop, and start again once it is connected.
+async fn set_vpn(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+    Json(b): Json<Vpn>,
+) -> Result<Json<Value>, ApiError> {
+    if b.config.trim().is_empty() && b.proxy.trim().is_empty() {
+        return Err(ApiError::bad_request(
+            "Choose your VPN's file, or fill in a proxy",
+        ));
+    }
+    let v = ask_vpn(&state, Method::PUT, "", Some(json!(b))).await?;
+    Ok(Json(camel(v["vpn"].clone())))
+}
+
+/// `DELETE /admin/torrent-vpn`: torrents use the normal connection again.
+async fn drop_vpn(State(state): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {
+    let v = ask_vpn(&state, Method::DELETE, "", None).await?;
+    Ok(Json(camel(v["vpn"].clone())))
+}
+
+/// `POST /admin/torrent-vpn/check`: the address torrents are seen with, and the normal one.
+async fn check_vpn(
+    State(state): State<ApiState>,
+    _a: AdminAuthed,
+) -> Result<Json<Value>, ApiError> {
+    let v = camel(ask_vpn(&state, Method::POST, "/check", Some(json!({}))).await?);
+    Ok(Json(
+        json!({ "hidden": v["hidden"], "inside": v["inside"], "outside": v["outside"] }),
+    ))
 }
 
 #[cfg(test)]

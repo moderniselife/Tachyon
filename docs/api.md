@@ -1291,6 +1291,9 @@ Passed through from SchroDrive (0.16 or newer) when it is the download client.
 | `DELETE /admin/torrents/{hash}?files=&keepOwing=` | `files=true` deletes its files too. With `keepOwing=true` one that still owes its tracker seeding goes after that (`{removed: false}`). |
 | `PUT /admin/torrent-limits` | `{downKbps, upKbps}`, 0 for none, until SchroDrive restarts. |
 | `PUT /admin/torrent-trackers/{host}` | `{name, ratio, minutes, both, keepRatio, siteUp?, siteDown?}`: a tracker's rules, and your totals on its site in bytes. |
+| `GET /admin/torrent-vpn` | The VPN or proxy torrents go through (needs SchroDrive 0.18): `{enabled, vpn: {state, from, kind, server, dns, error}}`. `state` is `off`, `connecting`, `connected` or `failing`; while it is `failing`, torrents are stopped. Never the keys. |
+| `PUT /admin/torrent-vpn`, `DELETE /admin/torrent-vpn` | `{config, username?, password?, dns?}` with the text of a WireGuard or OpenVPN file, or `{proxy}`. Answers with the new `vpn` once it is connected or has failed. |
+| `POST /admin/torrent-vpn/check` | `{hidden, inside: {address, dnsSeenAs}, outside: {address, dnsSeenAs}}`: how the world sees torrents, and this machine. |
 | `GET /admin/indexers` | The tracker sites SchroDrive searches itself (needs SchroDrive 0.17): `{configured, searched, localTorrents, indexers, problems, prowlarr}`. An indexer's `state` is `ok`, `untested`, `failing`, `resting` (left alone until `retryAt`), `off` or `gone`; a saved secret comes back as `••••••••`. |
 | `GET /admin/indexers/available` | `{available}`: every tracker that can be added, with its `links` and `settings`. |
 | `POST /admin/indexers`, `PUT /admin/indexers/{id}` | `{definition, url?, settings?}`, or `{url?, enabled?, settings?}`. Tried straight away; `error` says why it doesn't work. A secret sent as `••••••••` stays as it is. |

@@ -37,6 +37,23 @@ let jobs: SyncJob[] = [
 ];
 
 // ---- libraries -------------------------------------------------------------------------------
+const leftOut = new Set<string>();
+const MOCK_GROUPS = [
+  { source: 'webdav', pathPrefix: 'kdrama', excludePrefixes: [] as string[], files: 21000, bytes: 121 * TB, guess: 'shows' as const, counts: { episodes: 20800, movies: 120, music: 0, books: 0, courses: 0 } },
+  { source: 'webdav', pathPrefix: 'asiandrama', excludePrefixes: ['asiandrama/movies'], files: 5200, bytes: 26 * TB, guess: 'shows' as const, counts: { episodes: 5100, movies: 40, music: 0, books: 0, courses: 0 } },
+  { source: 'webdav', pathPrefix: 'asiandrama/movies', excludePrefixes: [] as string[], files: 600, bytes: 4 * TB, guess: 'movies' as const, counts: { episodes: 0, movies: 590, music: 0, books: 0, courses: 0 } },
+];
+function unassignedGroups() {
+  const groups = MOCK_GROUPS.map((g) => ({
+    ...g,
+    libraries: libraries.filter((l) => l.kind === g.guess).map((l) => ({ id: l.id, name: l.name, kind: l.kind })),
+    newLibraryName: g.guess === 'movies' ? 'Movies' : 'Shows',
+    leftOut: leftOut.has(`${g.source}/${g.pathPrefix}`),
+  }));
+  const sum = (list: typeof groups) => ({ files: list.reduce((n, g) => n + g.files, 0), bytes: list.reduce((n, g) => n + g.bytes, 0) });
+  return { groups, moreGroups: 0, totals: { ...sum(groups), needRule: sum(groups.filter((g) => !g.leftOut)), leftOut: sum(groups.filter((g) => g.leftOut)), waitingForRefresh: { files: 0, bytes: 0 } } };
+}
+
 let libraries: AdminLibrary[] = [
   { id: '1', name: 'Movies', kind: 'movies', rules: [{ sources: ['seedbox-a'], pathPrefixes: ['/Movies/'], excludePrefixes: ['/Movies/Trailers/'], all: false }], titles: 3_842, files: 4_120, bytes: 9.7 * TB, createdAt: ago(86400 * 40) },
   { id: '2', name: 'Shows', kind: 'shows', rules: [{ sources: ['seedbox-a', 'seedbox-b'], pathPrefixes: ['/TV/'], excludePrefixes: [], all: false }], titles: 1_204, files: 38_410, bytes: 11.2 * TB, createdAt: ago(86400 * 40) },
@@ -442,6 +459,18 @@ export function handleAdmin(method: string, path: string, q: URLSearchParams, bo
   if (method === 'GET' && p === '/libraries/suggestions') {
     const have = libraries.some((l) => l.kind === 'courses');
     return ok({ suggestions: have ? [] : [{ kind: 'courses', name: 'Courses', source: SOURCE_NAMES[0] ?? 'media', pathPrefix: 'misc/edu', files: 3120, bytes: 0.2 * TB, currentLibrary: libraries[0]?.name ?? null, rules: [{ sources: [SOURCE_NAMES[0] ?? 'media'], pathPrefixes: ['misc/edu'], excludePrefixes: [], all: false }] }] });
+  }
+  if (method === 'GET' && p === '/libraries/unassigned') return ok(unassignedGroups());
+  if (method === 'POST' && p === '/libraries/suggestions/add') {
+    const b2 = body as { source: string; pathPrefix: string };
+    leftOut.add(`${b2.source}/${b2.pathPrefix}`);
+    return ok({ reassigned: 1 });
+  }
+  if (p === '/libraries/left-out') {
+    const key = method === 'POST' ? `${(body as { source: string; pathPrefix: string }).source}/${(body as { source: string; pathPrefix: string }).pathPrefix}` : `${q.get('source')}/${q.get('pathPrefix')}`;
+    if (method === 'POST') leftOut.add(key);
+    else leftOut.delete(key);
+    return ok({ ok: true });
   }
   if (method === 'GET' && p === '/libraries') return ok({ libraries, unassigned: { titles: 37, files: 52, bytes: 0.04 * TB }, sources: SOURCE_NAMES });
   if (method === 'POST' && p === '/libraries/refresh') return ok({ reassigned: 0 });

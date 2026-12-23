@@ -804,53 +804,11 @@ impl AdminHooks for ServerAdmin {
     }
 
     async fn refresh_libraries(&self) -> Result<Value, String> {
-        self.ingester
-            .refresh_libraries()
-            .await
-            .map_err(|e| e.to_string())?;
-        let libs = self.catalog.libraries().await.map_err(|e| e.to_string())?;
-        let rules = LibraryRules::from_libraries(&libs);
-        // One file per top-level title decides its library: the first library whose rules match it.
-        let rows: Vec<(i64, Option<i64>, String, String)> = sqlx::query_as(
-            "SELECT DISTINCT ON (root) root, library_id, source, path FROM (
-                 SELECT coalesce(sh.id, se.id, t.id) AS root,
-                        (SELECT r.library_id FROM titles r WHERE r.id = coalesce(sh.id, se.id, t.id)) AS library_id,
-                        s.name AS source, f.path
-                 FROM files f JOIN sources s ON s.id = f.source_id JOIN titles t ON t.id = f.title_id
-                 LEFT JOIN titles se ON se.id = t.parent_id LEFT JOIN titles sh ON sh.id = se.parent_id
-                 WHERE f.state = 'available') x
-             ORDER BY root, path",
-        )
-        .fetch_all(self.catalog.pool())
-        .await
-        .map_err(|e| e.to_string())?;
-        let mut by_lib: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
-        for (root, current, source, path) in rows {
-            if let Some(lib) = rules.resolve(&source, &path) {
-                if current != Some(lib.0) {
-                    by_lib.entry(lib.0).or_default().push(root);
-                }
-            }
-        }
-        let mut moved = 0u64;
-        for (lib, roots) in by_lib {
-            for part in roots.chunks(5000) {
-                let r = sqlx::query(
-                    "UPDATE titles SET library_id = $2
-                     WHERE id = ANY($1) OR parent_id = ANY($1) OR parent_id IN (SELECT id FROM titles WHERE parent_id = ANY($1))",
-                )
-                .bind(part)
-                .bind(lib)
-                .execute(self.catalog.pool())
-                .await
-                .map_err(|e| e.to_string())?;
-                moved += r.rows_affected();
-            }
-        }
-        self.ingester.clear_cache().await;
-        self.convert_courses().await;
-        tracing::info!(rows = moved, "library assignment refreshed");
-        Ok(json!({ "reassigned": moved }))
+        self.assign_libraries(None).await
+    }
+
+    async fn refresh_libraries_in(&self, source: &str, prefix: &str) -> Result<Value, String> {
+        self.assign_libraries(Some((source, prefix))).await
     }
 
     fn tasks(&self) -> Vec<TaskInfo> {
@@ -912,7 +870,79 @@ impl AdminHooks for ServerAdmin {
     }
 }
 
+/// Gives the titles their library by the rules (the first library whose rules match one of the
+/// title's files); with `scope` only titles with files under that folder of that source. Returns
+/// how many title rows changed.
+async fn assign_titles(
+    pool: &sqlx::PgPool,
+    rules: &LibraryRules,
+    scope: Option<(&str, &str)>,
+) -> Result<u64, String> {
+    // One file per top-level title decides its library: the first library whose rules match it.
+    let rows: Vec<(i64, Option<i64>, String, String)> = sqlx::query_as(
+            "SELECT DISTINCT ON (root) root, library_id, source, path FROM (
+                 SELECT coalesce(sh.id, se.id, t.id) AS root,
+                        (SELECT r.library_id FROM titles r WHERE r.id = coalesce(sh.id, se.id, t.id)) AS library_id,
+                        s.name AS source, f.path
+                 FROM files f JOIN sources s ON s.id = f.source_id JOIN titles t ON t.id = f.title_id
+                 LEFT JOIN titles se ON se.id = t.parent_id LEFT JOIN titles sh ON sh.id = se.parent_id
+                 WHERE f.state = 'available'
+                   AND ($1::text IS NULL OR (s.name = $1 AND ($2 = '' OR starts_with(lower(f.path), lower($2) || '/')))))
+                 x
+             ORDER BY root, path",
+        )
+        .bind(scope.map(|s| s.0.to_owned()))
+        .bind(
+            scope
+                .map(|s| s.1.trim_matches('/').to_owned())
+                .unwrap_or_default(),
+        )
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut by_lib: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+    for (root, current, source, path) in rows {
+        if let Some(lib) = rules.resolve(&source, &path) {
+            if current != Some(lib.0) {
+                by_lib.entry(lib.0).or_default().push(root);
+            }
+        }
+    }
+    let mut moved = 0u64;
+    for (lib, roots) in by_lib {
+        for part in roots.chunks(5000) {
+            let r = sqlx::query(
+                    "UPDATE titles SET library_id = $2
+                     WHERE id = ANY($1) OR parent_id = ANY($1) OR parent_id IN (SELECT id FROM titles WHERE parent_id = ANY($1))",
+                )
+                .bind(part)
+                .bind(lib)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            moved += r.rows_affected();
+        }
+    }
+    Ok(moved)
+}
+
 impl ServerAdmin {
+    /// Gives every file its library by the rules; with `scope` only the files under that folder of
+    /// that source (what a rule just added for it changes), not every file of the catalog.
+    async fn assign_libraries(&self, scope: Option<(&str, &str)>) -> Result<Value, String> {
+        self.ingester
+            .refresh_libraries()
+            .await
+            .map_err(|e| e.to_string())?;
+        let libs = self.catalog.libraries().await.map_err(|e| e.to_string())?;
+        let rules = LibraryRules::from_libraries(&libs);
+        let moved = assign_titles(self.catalog.pool(), &rules, scope).await?;
+        self.ingester.clear_cache().await;
+        self.convert_courses().await;
+        tracing::info!(rows = moved, "library assignment refreshed");
+        Ok(json!({ "reassigned": moved }))
+    }
+
     fn indexer_workers_off(&self) -> bool {
         self.indexer.workers() == 0
     }
@@ -991,4 +1021,106 @@ pub fn config_entries(cfg: &crate::Config) -> Vec<ConfigEntry> {
         e("jellyfin_public_url", cfg.jellyfin_public_url.clone().map(Value::from).unwrap_or(Value::Null), "Address announced to Jellyfin apps."),
         e("trickplay_dir", json!(cfg.trickplay_dir().display().to_string()), "Where scrub-preview sheets are stored."),
     ]
+}
+
+#[cfg(test)]
+mod assign_tests {
+    use super::*;
+    use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+    use std::str::FromStr;
+    use tachyon_catalog::{LibraryKind, NewTitle, SourceKind};
+
+    /// Adding a rule for one folder files just that folder's titles, whole path segments only;
+    /// the other titles wait for the full refresh. Needs `TACHYON_TEST_DATABASE_URL`.
+    #[tokio::test]
+    async fn a_scoped_refresh_files_only_the_titles_under_that_folder() {
+        let Ok(url) = std::env::var("TACHYON_TEST_DATABASE_URL") else {
+            eprintln!("SKIP: TACHYON_TEST_DATABASE_URL not set");
+            return;
+        };
+        let opts = PgConnectOptions::from_str(&url).unwrap();
+        let admin = PgPoolOptions::new()
+            .max_connections(2)
+            .connect_with(opts.clone())
+            .await
+            .unwrap();
+        let name = format!("tachyon_assign_{}", std::process::id());
+        sqlx::query(&format!("CREATE DATABASE {name}"))
+            .execute(&admin)
+            .await
+            .unwrap();
+        let cat = Catalog::from_pool(
+            PgPoolOptions::new()
+                .max_connections(4)
+                .connect_with(opts.database(&name))
+                .await
+                .unwrap(),
+        );
+        cat.migrate().await.unwrap();
+        let src = cat
+            .upsert_source("dav", SourceKind::Http, &json!({}))
+            .await
+            .unwrap();
+        let other = cat
+            .upsert_source("other", SourceKind::Http, &json!({}))
+            .await
+            .unwrap();
+        let shows = cat
+            .upsert_library(
+                "Shows",
+                LibraryKind::Shows,
+                &json!({"rules": [{"sources": ["dav", "other"], "path_prefixes": ["kdrama", "rest"]}]}),
+            )
+            .await
+            .unwrap();
+        let mut ids = Vec::new();
+        for (s, path) in [
+            (src, "kdrama/A (2020)/a.mkv"),
+            (src, "Kdrama/B (2021)/b.mkv"),
+            (src, "kdrama2/C (2022)/c.mkv"),
+            (src, "rest/D (2023)/d.mkv"),
+            (other, "kdrama/E (2024)/e.mkv"),
+        ] {
+            let t = cat
+                .upsert_movie(&NewTitle {
+                    year: Some(2020),
+                    ..NewTitle::new(path.split('/').nth(1).unwrap())
+                })
+                .await
+                .unwrap();
+            let f = cat
+                .upsert_file(s, path, 10, None, None, &json!({}))
+                .await
+                .unwrap();
+            cat.attach_file_to_title(f, t).await.unwrap();
+            ids.push(t);
+        }
+        let rules = LibraryRules::from_libraries(&cat.libraries().await.unwrap());
+        let lib_of = |t: tachyon_catalog::TitleId| {
+            let pool = cat.pool().clone();
+            async move {
+                sqlx::query_scalar::<_, Option<i64>>("SELECT library_id FROM titles WHERE id = $1")
+                    .bind(t.0)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap()
+            }
+        };
+        let moved = assign_titles(cat.pool(), &rules, Some(("dav", "kdrama")))
+            .await
+            .unwrap();
+        assert_eq!(moved, 2, "A and B (any case), nothing else");
+        assert_eq!(lib_of(ids[0]).await, Some(shows.0));
+        assert_eq!(lib_of(ids[1]).await, Some(shows.0));
+        assert_eq!(lib_of(ids[2]).await, None, "kdrama2 is another folder");
+        assert_eq!(lib_of(ids[3]).await, None, "rest waits for a full refresh");
+        assert_eq!(lib_of(ids[4]).await, None, "another source");
+        let moved = assign_titles(cat.pool(), &rules, None).await.unwrap();
+        assert_eq!(moved, 2, "D and E; C matches no rule");
+        assert_eq!(lib_of(ids[2]).await, None);
+        cat.pool().close().await;
+        let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
+            .execute(&admin)
+            .await;
+    }
 }

@@ -178,6 +178,34 @@ export interface LibrariesResponse {
   sources: string[];
 }
 
+/** A folder of files that no library takes, with a guess of what it holds (GET /admin/libraries/unassigned). */
+export interface UnassignedGroup {
+  source: string;
+  pathPrefix: string;
+  excludePrefixes: string[];
+  files: number;
+  bytes: number;
+  guess: 'movies' | 'shows' | 'music' | 'books' | 'courses' | null;
+  counts: { episodes: number; movies: number; music: number; books: number; courses: number };
+  /** Libraries of a fitting kind, best first. */
+  libraries: { id: string; name: string; kind: string }[];
+  /** The name for a new library when none fits. */
+  newLibraryName: string | null;
+  leftOut: boolean;
+}
+
+export interface UnassignedResponse {
+  groups: UnassignedGroup[];
+  moreGroups: number;
+  totals: {
+    files: number;
+    bytes: number;
+    needRule: { files: number; bytes: number };
+    leftOut: { files: number; bytes: number };
+    waitingForRefresh: { files: number; bytes: number };
+  };
+}
+
 export interface LibraryInput {
   name: string;
   kind: AdminLibrary['kind'];

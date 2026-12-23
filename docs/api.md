@@ -952,6 +952,9 @@ Library access is stored per user in `users.permissions` (jsonb): `{"admin": boo
 | `PUT /admin/libraries/{id}` | Replace name, kind and rules. |
 | `DELETE /admin/libraries/{id}` | Delete. Titles are kept (unassigned) and the id is removed from users' access lists and invites. |
 | `POST /admin/libraries/refresh` | Re-evaluate library rules for every title; `{reassigned}`. |
+| `GET /admin/libraries/unassigned` | The files no library takes, grouped by source and top folder (a folder holding both films and shows gives the odd sub-folder a group of its own, and the main group lists it in `excludePrefixes`). Per group: `files`, `bytes`, `guess` (`shows`, `movies`, `music`, `books`, `courses` or null, from the release parser and file types), `counts`, the `libraries` of that kind, `newLibraryName`, `leftOut`. `totals` has `needRule`, `leftOut` and `waitingForRefresh` (a rule already takes them). Aggregated in SQL. |
+| `POST /admin/libraries/suggestions/add` | `{source, pathPrefix, excludePrefixes?, libraryId}` (or `{kind, name}` for a new library): adds the rule and files only those files; `{reassigned}`. |
+| `POST /admin/libraries/left-out`, `DELETE /admin/libraries/left-out?source=&pathPrefix=` | Keep a folder out of the suggestions (remembered), or suggest it again. |
 | `GET /admin/sources` | `{sources, jobs}`. Never includes credentials: only `hasAuth`, `baseUrl` (userinfo stripped), `root`, limits, health, latency p50/p95, live connection use. |
 | `POST /admin/sources/{name}/test` | Live probe (PROPFIND with HEAD fallback, or `read_dir`); `{ok, health, status, latencyMs, error, method, checkedAt}`. Also updates stored health. |
 | `POST /admin/sources/sync`, `POST /admin/sources/{name}/sync` | Start a re-sync (body `{sources?: string[]}` for the first); returns `{jobs}`. |

@@ -6,6 +6,7 @@ import { fmtCount, parseLines, ruleSummary } from '../format';
 import { useSortable, type SortValue } from '../sort';
 import { hasErrors, validateLibrary } from '../validate';
 import { IEdit, IRefresh, ITrash } from '../icons';
+import { UnassignedFiles } from '../UnassignedFiles';
 import { Async, Card, Check, DataTable, Empty, Field, Fieldset, Modal, PageHeader, Pill, useConfirm, type Column } from '../ui';
 import type { AdminLibrary, LibraryInput, LibraryRule } from '../types';
 
@@ -182,9 +183,7 @@ export default function Libraries() {
             <Card pad={false}>
               <DataTable columns={columns} rows={sorted} rowKey={(l) => l.id} sort={sort} onSort={toggle} caption="Libraries" empty={<Empty action={<button type="button" className="btn btn-primary focusable" onClick={() => setEditing('new')}>Add library</button>}>No libraries yet. Add one to start sorting files into Movies, Shows and the like.</Empty>} />
             </Card>
-            {d.unassigned && d.unassigned.files > 0 && (
-              <p className="ad-note">{fmtCount(d.unassigned.files)} files ({fmtBytes(d.unassigned.bytes, 1)}) are not in any library. Add a rule that matches them, then choose Refresh assignment.</p>
-            )}
+            <UnassignedFiles libraries={d.libraries} />
             <p className="ad-note">Changing rules affects new files straight away. Use Refresh assignment to move titles that are already in the catalog.</p>
             {editing && <LibraryForm initial={editing === 'new' ? null : editing} sources={d.sources} onClose={() => setEditing(null)} />}
           </>

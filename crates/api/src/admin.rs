@@ -186,6 +186,11 @@ pub trait AdminHooks: Send + Sync + 'static {
     async fn refresh_libraries(&self) -> Result<Value, String> {
         Ok(json!({ "reassigned": 0 }))
     }
+    /// Like `refresh_libraries`, for the files under one folder of one source only (the folder
+    /// a rule was just added for), so a suggestion takes effect without reading every file.
+    async fn refresh_libraries_in(&self, _source: &str, _prefix: &str) -> Result<Value, String> {
+        self.refresh_libraries().await
+    }
     fn tasks(&self) -> Vec<TaskInfo> {
         Vec::new()
     }
@@ -1068,6 +1073,7 @@ pub fn router() -> Router<ApiState> {
         .merge(crate::channels::admin_router())
         .merge(crate::ai::admin_router())
         .merge(crate::course_ai::admin_router())
+        .merge(crate::library_suggest::admin_router())
         .merge(crate::requests::admin_router())
         .merge(crate::playlist_import::admin_router())
         .merge(crate::notify::admin_router())
@@ -1350,19 +1356,29 @@ async fn stats(
 
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
-struct RuleIn {
-    sources: Vec<String>,
-    path_prefixes: Vec<String>,
-    exclude_prefixes: Vec<String>,
-    all: bool,
+pub(crate) struct RuleIn {
+    pub(crate) sources: Vec<String>,
+    pub(crate) path_prefixes: Vec<String>,
+    pub(crate) exclude_prefixes: Vec<String>,
+    pub(crate) all: bool,
+}
+
+/// A rule in the API's shape (`rules_out`) back as input.
+pub(crate) fn rule_in_of(v: Value) -> RuleIn {
+    serde_json::from_value(v).unwrap_or_default()
+}
+
+/// Forget the cached dashboard numbers (after libraries or their files changed).
+pub(crate) fn clear_cache(st: &ApiState) {
+    *st.admin.cache.lock().expect("admin cache") = None;
 }
 
 #[derive(Debug, Deserialize)]
-struct LibraryIn {
-    name: String,
-    kind: String,
+pub(crate) struct LibraryIn {
+    pub(crate) name: String,
+    pub(crate) kind: String,
     #[serde(default)]
-    rules: Vec<RuleIn>,
+    pub(crate) rules: Vec<RuleIn>,
 }
 
 const LIBRARY_KINDS: [&str; 8] = [
@@ -1381,7 +1397,7 @@ fn clean_list(v: &[String]) -> Vec<String> {
 }
 
 /// Validates a library body and returns (name, kind, stored rules json).
-async fn check_library(
+pub(crate) async fn check_library(
     pool: &sqlx::PgPool,
     b: LibraryIn,
 ) -> Result<(String, String, Value), ApiError> {
@@ -1438,7 +1454,7 @@ async fn check_library(
 }
 
 /// The rules of a stored library as the API shows them (camelCase), from either stored form.
-fn rules_out(stored: &Value) -> Vec<Value> {
+pub(crate) fn rules_out(stored: &Value) -> Vec<Value> {
     let list = |v: Option<&Value>| -> Vec<String> {
         match v {
             Some(Value::String(s)) => vec![s.clone()],

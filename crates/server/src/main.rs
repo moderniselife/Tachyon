@@ -62,7 +62,7 @@ struct Config {
     /// Segments fetched ahead of the one being read.
     #[serde(default = "default_window")]
     prefetch_segments: u64,
-    /// Connections one stream may use at once.
+    /// Connections one stream may use at once: one, and a second when a viewer runs dry on it (1 = never).
     #[serde(default = "default_parallel")]
     parallel_per_stream: usize,
     /// Media bytes after the header cached with each index (0 = index only).

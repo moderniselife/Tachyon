@@ -17,7 +17,8 @@ cache_dir = "/cache/index"
 segment_mb = 8
 # Segments fetched ahead of the one being read. Default 4.
 prefetch_segments = 4
-# Connections one stream may use at once. Default 3.
+# Connections one stream may use at once. A film is read over one; when that can't keep up with the
+# viewer, a second helps (never more than two). 1 = always one. Default 3.
 parallel_per_stream = 3
 
 # Media bytes after each file's header that are cached with its index (the "hot" start chunk).

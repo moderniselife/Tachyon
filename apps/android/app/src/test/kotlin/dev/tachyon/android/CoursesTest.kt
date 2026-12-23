@@ -104,6 +104,17 @@ class CoursesTest {
         assertEquals("Completed \u00B7 4 lessons", CourseLogic.cardProgress(c[0].copy(completed = true, percent = 100)))
     }
 
+    @Test fun filesAreNamesOnATvAndDownloadsOnAPhone() {
+        assertFalse(CourseLogic.canOpenFiles(tv = true))
+        assertTrue(CourseLogic.canOpenFiles(tv = false))
+        val r = detail.sections[0].lessons[0].resources.single()
+        assertEquals("slides.pdf \u00B7 470 KB", CourseLogic.resourceLine(r))
+        assertEquals("notes.txt", CourseLogic.resourceLine(CourseResource("1", "notes.txt")))
+        assertEquals("https://tachyon.example/api/v1/courses/812/resources/31/file", CourseLogic.resourceUrl("https://tachyon.example/", r))
+        assertEquals("1.4 MB", CourseLogic.size(1_500_000)); assertEquals("12 B", CourseLogic.size(12))
+        assertEquals("a_b_c.pdf", CourseLogic.safeFileName("a/b:c.pdf")); assertEquals("file", CourseLogic.safeFileName("  "))
+    }
+
     @Test fun pagerCanCarryOnFromASeededPage() {
         val p = Pager<Int> { Page(listOf(3, 4), null) }
         p.seed(listOf(1, 2), "next")

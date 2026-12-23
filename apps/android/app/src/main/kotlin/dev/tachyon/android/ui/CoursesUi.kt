@@ -1,5 +1,11 @@
 package dev.tachyon.android.ui
 
+import android.app.DownloadManager
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.widget.Toast
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -209,6 +216,10 @@ fun CourseScreen(vm: CourseVm, onPlay: (lessonId: String) -> Unit) {
         // The section with the next lesson is open when the page opens; the others fold up so a long course is short to move through.
         val opened = open ?: setOfNotNull(CourseLogic.sectionToOpen(d))
         var speedDialog by remember { mutableStateOf(false) }
+        val files = CourseLogic.canOpenFiles(tv)
+        val context = LocalContext.current
+        val media = LocalMedia.current
+        val saveFile: (CourseResource) -> Unit = { r -> if (files) CourseFiles.download(context, media.base, media.token, r) }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = pad, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item(key = "head") { CourseHeader(d) }
             item(key = "buttons") {
@@ -224,14 +235,19 @@ fun CourseScreen(vm: CourseVm, onPlay: (lessonId: String) -> Unit) {
                 }
             }
             if (!d.description.isNullOrBlank()) item(key = "about") { Text(d.description, color = TColors.Muted2, fontSize = 14.sp) }
+            if (d.resources.isNotEmpty()) item(key = "files") { ResourceList("Course files", d.resources, files, saveFile) }
             d.sections.forEach { s ->
                 val isOpen = s.id in opened
                 item(key = "s-${s.id}") {
                     SectionRow(s, isOpen, onToggleOpen = { open = if (isOpen) opened - s.id else opened + s.id }, onToggleDone = { vm.toggleSection(s) })
                 }
                 if (isOpen) {
-                    items(s.lessons, key = { "l-${it.id}" }) { l -> LessonRow(l, { onPlay(l.id) }, { vm.toggleLesson(l) }) }
+                    if (s.resources.isNotEmpty()) item(key = "sf-${s.id}") { Box(Modifier.padding(start = 12.dp)) { ResourceList("Section files", s.resources, files, saveFile, small = true) } }
+                    items(s.lessons, key = { "l-${it.id}" }) { l -> LessonRow(l, { onPlay(l.id) }, { vm.toggleLesson(l) }, files, saveFile) }
                 }
+            }
+            if (!files && (d.resources.isNotEmpty() || d.sections.any { s -> s.resources.isNotEmpty() || s.lessons.any { it.resources.isNotEmpty() } })) {
+                item(key = "tvnote") { Text("Files are listed by name here. To open one, use the Tachyon app on a phone or tablet, or the web app.", color = TColors.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
             }
         }
         if (speedDialog) SpeedDialog(CourseLogic.speedOf(d.speed), onPick = { speedDialog = false; vm.setSpeed(it) }, onDismiss = { speedDialog = false })
@@ -268,7 +284,7 @@ private fun SectionRow(s: CourseSection, open: Boolean, onToggleOpen: () -> Unit
 }
 
 @Composable
-private fun LessonRow(l: CourseLesson, onPlay: () -> Unit, onToggleDone: () -> Unit) {
+private fun LessonRow(l: CourseLesson, onPlay: () -> Unit, onToggleDone: () -> Unit, files: Boolean, onFile: (CourseResource) -> Unit) {
     val tv = LocalIsTv.current
     Column(Modifier.fillMaxWidth().padding(start = 12.dp)) {
         Row(Modifier.fillMaxWidth().holdSides(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -286,7 +302,27 @@ private fun LessonRow(l: CourseLesson, onPlay: () -> Unit, onToggleDone: () -> U
             }
             SmallPill(if (l.watched) "Not done" else "Mark done", l.watched, onToggleDone)
         }
+        if (l.resources.isNotEmpty()) Column(Modifier.padding(start = 48.dp, bottom = 4.dp)) {
+            l.resources.forEach { r -> ResourceLine(r, files, onFile) }
+        }
     }
+}
+
+/** A list of files. On a phone each one downloads; on a TV there is nothing to open them with, so only the names show. */
+@Composable
+private fun ResourceList(title: String, resources: List<CourseResource>, files: Boolean, onFile: (CourseResource) -> Unit, small: Boolean = false) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(title, fontWeight = FontWeight.SemiBold, fontSize = if (small) 14.sp else 16.sp)
+        resources.forEach { r -> ResourceLine(r, files, onFile) }
+    }
+}
+
+@Composable
+private fun ResourceLine(r: CourseResource, files: Boolean, onFile: (CourseResource) -> Unit) {
+    val tv = LocalIsTv.current
+    val label = CourseLogic.resourceLine(r)
+    if (files) Text(label + "  ↓", color = LocalAccent.current, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.tvClickable(8f, tv) { onFile(r) }.padding(vertical = 6.dp, horizontal = 4.dp))
+    else Text(label, color = TColors.Muted2, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(vertical = 2.dp))
 }
 
 @Composable
@@ -298,5 +334,24 @@ private fun SpeedDialog(current: Float, onPick: (Float) -> Unit, onDismiss: () -
         FlowRow(Modifier.focusGroup().padding(FocusRoom), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             CourseLogic.speeds.forEach { s -> Box(if (s == current) Modifier.focusRequester(focus) else Modifier) { Chip(CourseLogic.speedLabel(s), s == current) { onPick(s) } } }
         }
+    }
+}
+
+/** Saving a lesson's file on a phone or tablet: the system's download manager, shown in Downloads. */
+object CourseFiles {
+    fun download(context: Context, base: String, token: String?, r: CourseResource) {
+        val name = CourseLogic.safeFileName(r.name)
+        val ok = runCatching {
+            val req = DownloadManager.Request(Uri.parse(CourseLogic.resourceUrl(base, r)))
+                .setTitle(name)
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            token?.let { req.addRequestHeader("Authorization", "Bearer $it") }
+            r.mime.takeIf { it.isNotBlank() }?.let { req.setMimeType(it) }
+            // Android 10 and later let the download manager write to Downloads without asking; older ones keep it in the app's own folder.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
+            else req.setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, name)
+            (context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
+        }.isSuccess
+        Toast.makeText(context, if (ok) "Downloading $name. It will be in your Downloads." else "Couldn't download $name.", Toast.LENGTH_LONG).show()
     }
 }

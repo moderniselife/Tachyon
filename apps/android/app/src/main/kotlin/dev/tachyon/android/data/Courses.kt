@@ -200,4 +200,27 @@ object CourseLogic {
         if (c.completed) "Completed · ${c.lessonCount} lessons"
         else if (c.percent > 0) "${c.percent}% · ${c.lessonCount} lesson${if (c.lessonCount == 1) "" else "s"}"
         else "${c.lessonCount} lesson${if (c.lessonCount == 1) "" else "s"}"
+
+    /** "482 KB", "1.4 MB" */
+    fun size(bytes: Long): String = when {
+        bytes < 1024 -> "$bytes B"
+        bytes < 1024 * 1024 -> "${bytes / 1024} KB"
+        bytes < 1024L * 1024 * 1024 -> String.format(Locale.US, "%.1f MB", bytes / 1048576.0)
+        else -> String.format(Locale.US, "%.1f GB", bytes / 1073741824.0)
+    }
+
+    /** "slides.pdf · 482 KB" */
+    fun resourceLine(r: CourseResource): String = if (r.size > 0) "${r.name} · ${size(r.size)}" else r.name
+
+    /** The address of a resource's file on [base] (the server address). */
+    fun resourceUrl(base: String, r: CourseResource): String = base.trimEnd('/') + r.url
+
+    /** A name safe for the Downloads folder. */
+    fun safeFileName(name: String): String = name.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), "_").trim().ifEmpty { "file" }
+
+    /**
+     * A TV has no browser to open a PDF or a zip, so its resources are names only. Phones and tablets
+     * download them with the system's download manager.
+     */
+    fun canOpenFiles(tv: Boolean): Boolean = !tv
 }

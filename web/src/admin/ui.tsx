@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { IconClose } from '../components/Icons';
 import { Skel } from '../components/Skeleton';
 import { ApiError } from '../api/client';
@@ -114,9 +114,23 @@ export function DataTable<T>({ columns, rows, rowKey, sort, onSort, caption, emp
   caption: string;
   empty?: ReactNode;
 }) {
-  if (!rows.length && empty) return <>{empty}</>;
+  const ref = useRef<HTMLDivElement>(null);
+  const wrap = useAsList(columns.length, ref);
+  const bare = !rows.length && !!empty;
+  if (bare) return <div ref={ref}>{empty}</div>;
+  const sortable = onSort ? columns.filter((c) => c.sortable) : [];
   return (
-    <div className="ad-table-wrap">
+    <div className={wrap} ref={ref}>
+      {/* As a list the column headings are gone, so sorting has its own control. */}
+      {sortable.length > 0 && rows.length > 1 && (
+        <div className="ad-sort-phone">
+          <select className="ad-input" aria-label={`Sort ${caption}`} value={sort?.key ?? ''} onChange={(e) => onSort!(e.target.value)}>
+            {!sort && <option value="" disabled>Sort by</option>}
+            {sortable.map((c) => <option key={c.key} value={c.key}>Sort by {(c.label ?? String(c.header)).toLowerCase()}</option>)}
+          </select>
+          {sort && <button type="button" className="icon-btn focusable" aria-label={sort.dir === 'asc' ? 'Smallest or A first. Reverse' : 'Largest or newest first. Reverse'} onClick={() => onSort!(sort.key)}><span aria-hidden="true">{sort.dir === 'asc' ? '↑' : '↓'}</span></button>}
+        </div>
+      )}
       <table className="ad-table">
         <caption className="sr-only">{caption}</caption>
         <thead>
@@ -150,6 +164,35 @@ export function DataTable<T>({ columns, rows, rowKey, sort, onSort, caption, emp
       </table>
     </div>
   );
+}
+
+/** Whether a table is too narrow for its columns and should show as a list. It goes by the space it has, not the screen: a sidebar or a side column can leave less. */
+function useAsList(columns: number, ref: React.RefObject<HTMLDivElement>): string {
+  const [list, setList] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => setList(el.clientWidth > 0 && el.clientWidth < (columns > 6 ? 860 : 620));
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [columns, ref]);
+  return list ? 'ad-table-wrap is-list' : 'ad-table-wrap';
+}
+
+/** For tables written out by hand: gives every cell its column's name, which the list layout shows beside the value. */
+export function TableWrap({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const wrap = useAsList(5, ref);
+  useLayoutEffect(() => {
+    for (const table of ref.current?.querySelectorAll('table') ?? []) {
+      const names = [...table.querySelectorAll('thead th')].map((th) => (th.querySelector('.sr-only') ? '' : (th.textContent ?? '').trim()));
+      for (const row of table.querySelectorAll('tbody tr')) [...row.children].forEach((cell, i) => cell.setAttribute('data-label', names[i] ?? ''));
+    }
+  });
+  return <div className={wrap} ref={ref}>{children}</div>;
 }
 
 // ---- forms --------------------------------------------------------------------------------
@@ -200,7 +243,7 @@ export function Toggle({ checked, onChange, label, description, disabled }: { ch
 
 // ---- dialogs ------------------------------------------------------------------------------
 
-export function Modal({ title, onClose, children, footer, onSubmit, wide }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; onSubmit?: (e: FormEvent) => void; wide?: boolean }) {
+export function Modal({ title, onClose, children, footer, onSubmit, wide, side }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; onSubmit?: (e: FormEvent) => void; wide?: boolean; /** A panel down the right side, for editing one thing while its list stays in view. */ side?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   useEffect(() => {
@@ -219,7 +262,7 @@ export function Modal({ title, onClose, children, footer, onSubmit, wide }: { ti
   return (
     <dialog
       ref={ref}
-      className={`ad-modal ${wide ? 'is-wide' : ''}`}
+      className={`ad-modal ${side ? 'is-side' : wide ? 'is-wide' : ''}`}
       aria-labelledby={id}
       onCancel={(e) => {
         e.preventDefault();

@@ -103,10 +103,10 @@ export default function ChartsAdmin() {
               <Card title="Your own lists">
                 <p className="ad-muted">Add MDBList or Trakt lists, like the ones Kometa builds for Plex. Public lists only; Trakt lists need Trakt set up.</p>
                 {d.options.custom.length > 0 && (
-                  <ul>
+                  <ul className="ad-lines">
                     {d.options.custom.map((c, i) => (
                       <li key={`${c.url}-${i}`}>
-                        <strong>{c.name}</strong> <span className="ad-muted">{c.url}</span>{' '}
+                        <span><b>{c.name}</b> <span className="ad-muted">{c.url}</span></span>
                         <button type="button" className="btn btn-sm focusable" onClick={() => save.mutate({ custom: d.options.custom.filter((_, j) => j !== i) })}>Remove</button>
                       </li>
                     ))}
@@ -134,7 +134,7 @@ export default function ChartsAdmin() {
                 {d.building && <p><Pill tone="warn">Building…</Pill></p>}
                 {d.errors.map((e) => <p key={e}><Pill tone="warn">{e}</Pill></p>)}
                 {d.charts.length === 0 ? <p className="ad-muted">No charts yet.</p> : (
-                  <ul>{d.charts.map((c) => <li key={c.id}>{c.name}: {c.count} titles{c.week ? `, week of ${c.week}` : ''}</li>)}</ul>
+                  <ul className="ad-lines">{d.charts.map((c) => <li key={c.id}><span>{c.name}</span><strong>{c.count} titles{c.week ? `, week of ${c.week}` : ''}</strong></li>)}</ul>
                 )}
                 {d.updatedAt && <p className="ad-muted">Built {new Date(d.updatedAt).toLocaleString()}; rebuilt every 6 hours.</p>}
                 <div className="ad-form-actions">

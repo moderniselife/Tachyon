@@ -290,5 +290,5 @@ export const useUploadArtwork = (id: string) =>
 export const useMerge = (id: string) => useAct((into: string) => api.post<EditView>(`/admin/titles/${id}/merge`, { into }), touched, 'Merged.');
 export const useSplit = () => useAct((fileId: string) => api.post<{ titleId: string; title: string }>(`/admin/files/${fileId}/split`, {}), touched, (r) => `Split out as “${r.title}”.`);
 
-export const useReviewMatches = (offset = 0, limit = 50) =>
-  useQuery({ queryKey: [...reviewKey, offset, limit], queryFn: ({ signal }) => api.get<ReviewMatches>('/admin/review/matches', { offset, limit }, signal), staleTime: 5_000 });
+export const useReviewMatches = (offset = 0, limit = 50, refetchInterval?: number) =>
+  useQuery({ refetchInterval, queryKey: [...reviewKey, offset, limit], queryFn: ({ signal }) => api.get<ReviewMatches>('/admin/review/matches', { offset, limit }, signal), staleTime: 5_000 });

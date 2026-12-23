@@ -1,4 +1,5 @@
 // Realistic, mutable admin data for `npm run dev:mock`. Mirrors /api/v1/admin/*.
+import { adminPage } from './adminPages';
 import type {
   About, ActivityStats, CanaryProbe, CanaryProbeSummary, CanaryResponse, CanaryRunInfo, ProbeStatus, AdminLibrary, DuplicateCopy, DuplicateItem, DuplicateReport, AdminSession, AdminSource, AdminUser, Dashboard, HistoryItem, Invite, LibraryInput,
   LogLevel, LogLine, RemoteCheck, RemoteInfo, RemoteNonce, SetupStatus, SettingItem, SettingValue, SourceInput, SyncJob, TaskInfo, TranscodeWorker, UpdateInfo, WorkersResponse,
@@ -652,6 +653,8 @@ export function handleAdmin(method: string, path: string, q: URLSearchParams, bo
   if (method === 'GET' && p === '/torrents') return ok(torrents);
   if (p.startsWith('/torrents') || p.startsWith('/torrent-')) return ok({ ok: true, removed: true });
   if (method === 'GET' && p === '/about') return ok(about());
+  const page = adminPage(method, p, body);
+  if (page !== undefined) return ok(page);
   return err(404, 'not_found', `No mock admin route for ${method} ${path}`);
 }
 

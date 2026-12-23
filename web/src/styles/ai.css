@@ -37,7 +37,7 @@
 .ai-features > li { padding: 16px 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 12px; }
 .ai-features > li:first-child { border-top: 0; }
 .ai-budget { display: grid; grid-template-columns: minmax(180px, 240px) 1fr auto; gap: 14px; align-items: end; }
-.ai-save { display: flex; gap: 10px; position: sticky; bottom: 0; padding: 12px 0; background: linear-gradient(transparent, var(--bg) 40%); }
+.ai-save { display: flex; gap: 10px; position: sticky; bottom: 0; z-index: 2; padding: 12px 0 calc(12px + var(--safe-bottom)); background: var(--ground); border-top: 1px solid var(--hairline); }
 @media (max-width: 720px) { .ai-budget { grid-template-columns: 1fr; } }
 
 .cl-ai { padding: 12px 14px; border: 1px dashed var(--line-2); border-radius: 12px; margin-bottom: 14px; }

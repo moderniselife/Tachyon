@@ -16,17 +16,18 @@ let config = {
   url: '',
   hasKey: false,
   autoApprove: false,
-  indexer: { kind: 'schrodrive', url: 'http://192.168.1.124:8978', hasKey: false },
-  client: { kind: 'schrodrive', url: 'http://192.168.1.124:8978', username: '', hasPassword: false, category: '' },
   autoApproveAdmins: true,
   perAccount: false,
-  movieQuota: { limit: 0, days: 0 },
+  movieQuota: { limit: 5, days: 7 },
   seriesQuota: { limit: 0, days: 0 },
+  indexer: { kind: 'schrodrive', url: 'http://192.168.1.124:8978', hasKey: false },
+  client: { kind: 'schrodrive', url: 'http://192.168.1.124:8978', username: '', hasPassword: false, category: '' },
   quality: { resolution: 1080, maxMovieGb: 30, maxEpisodeGb: 6, minSeeders: 3, exclude: [] as string[] },
-  trackers: [] as unknown[],
+  trackers: [{ id: 'pt1', name: 'Example Tracker', kind: 'unit3d', url: 'https://tracker.example.org', hasKey: true, enabled: true, always: false, ratio: 1, hours: 72, both: false, keepRatio: 1 }] as unknown[],
 };
 type Req = Record<string, unknown> & { id: string; status: string; detail: string | null };
 const defaultRequests: Req[] = [
+  { id: 'r5', user: 'sam', mediaType: 'movie', tmdbId: 604, title: 'The Matrix Reloaded', year: 2003, poster: null, seasons: null, status: 'pending', createdAt: '2026-12-08T09:00:00Z', titleId: null, backend: 'native', detail: null },
   { id: 'r1', user: 'joe', mediaType: 'tv', tmdbId: 66732, title: 'Stranger Things', year: 2016, poster: null, seasons: null, status: 'sent', createdAt: '2026-12-07T09:00:00Z', titleId: null, backend: 'native', detail: 'Sent Stranger.Things.S01.1080p.WEB' },
   { id: 'r0', user: 'mia', mediaType: 'movie', tmdbId: 701, title: 'Twin', year: 2001, poster: null, seasons: null, status: 'failed', createdAt: '2026-12-06T09:00:00Z', titleId: null, backend: 'native', detail: '1 result found, none fit (1 cam, screener or sample)' },
 ];

@@ -4,7 +4,7 @@ import { api } from '../../api/client';
 import { requestParts, statusLabel, useMyRequests, type MediaRequest } from '../../api/requests';
 import { usePageTitle } from '../../lib/usePageTitle';
 import { errorMessage, useAct } from '../api';
-import { Async, Card, Field, PageHeader, Pill, Toggle } from '../ui';
+import { Async, Card, Field, PageHeader, Pill, Toggle, TableWrap } from '../ui';
 import SearchBanner from '../SearchBanner';
 import PrivateTrackers, { type PrivateTracker } from './PrivateTrackers';
 import ReleasePicker from './ReleasePicker';
@@ -69,8 +69,17 @@ function TestButton({ label, body, describe }: { label: string; body: () => Reco
 
 const tone = (s: MediaRequest['status']) => (s === 'available' ? 'ok' : s === 'declined' || s === 'failed' ? 'bad' : s === 'pending' ? 'warn' : 'muted');
 
+/** The queue's filters, by what an admin would do about them. */
+const FILTERS: { label: string; is: (r: MediaRequest) => boolean }[] = [
+  { label: 'All', is: () => true },
+  { label: 'Waiting', is: (r) => r.status === 'pending' },
+  { label: 'Failed', is: (r) => r.status === 'failed' },
+  { label: 'Available', is: (r) => r.status === 'available' },
+];
+
 export default function Requests() {
   usePageTitle('Requests');
+  const [filter, setFilter] = useState(FILTERS[0]);
   const cfg = useQuery({ queryKey: ['admin', 'requests'], queryFn: ({ signal }) => api.get<RequestsConfig>('/admin/requests/config', undefined, signal) });
   const all = useMyRequests('all');
   const [picking, setPicking] = useState<MediaRequest | null>(null);
@@ -133,7 +142,58 @@ export default function Requests() {
         title="Requests"
         subtitle="Let people request films and series that aren’t here yet. Tachyon can do it on its own (an indexer plus a download client such as SchroDrive), or hand requests to Seerr."
       />
-      <SearchBanner always />
+      <SearchBanner />
+      <Card title="Queue">
+        <Async q={all}>
+          {(d) =>
+            d.items.length === 0 ? (
+              <p className="ad-muted">No requests yet.</p>
+            ) : (
+              <>
+              <div className="ad-chips" role="group" aria-label="Show">
+                {FILTERS.map((f) => {
+                  const n = d.items.filter(f.is).length;
+                  return <button key={f.label} type="button" className={`chip focusable ${filter === f ? 'is-on' : ''}`} aria-pressed={filter === f} onClick={() => setFilter(f)}>{f.label} {n}</button>;
+                })}
+              </div>
+              {!d.items.some(filter.is) && <p className="ad-muted">None right now.</p>}
+              <TableWrap><table className="ad-table">
+                <thead><tr><th>Title</th><th>Who</th><th>When</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead>
+                <tbody>
+                  {d.items.filter(filter.is).map((r) => (
+                    <tr key={r.id}>
+                      <td>{r.title}{r.year ? ` (${r.year})` : ''} <span className="ad-muted">{r.mediaType === 'tv' ? 'Series' : 'Film'}</span>
+                        {r.mediaType === 'tv' && <div className="ad-muted ad-small">{requestParts(r)}{r.fulfilled && r.fulfilled.length > 0 ? ` (${r.fulfilled.length} in)` : ''}</div>}
+                      </td>
+                      <td>{r.user}</td>
+                      <td>{new Date(r.createdAt).toLocaleDateString()}</td>
+                      <td>
+                        <Pill tone={tone(r.status)} title={r.detail ?? undefined}>{statusLabel[r.status] ?? r.status}</Pill>
+                        {r.detail && <div className="ad-muted ad-small">{r.detail}</div>}
+                      </td>
+                      <td className="ad-actions">
+                        {r.backend === 'native' && r.status === 'pending' && (
+                          <>
+                            <button type="button" className="btn btn-sm btn-primary focusable" onClick={() => decide.mutate({ id: r.id, action: 'approve' })}>Approve</button>
+                            <button type="button" className="btn btn-sm focusable" onClick={() => decide.mutate({ id: r.id, action: 'decline' })}>Decline</button>
+                          </>
+                        )}
+                        {r.backend === 'native' && (r.status === 'failed' || r.status === 'sent' || r.status === 'declined') && (
+                          <button type="button" className="btn btn-sm focusable" onClick={() => decide.mutate({ id: r.id, action: 'retry' })}>{r.status === 'declined' ? 'Approve' : 'Try again'}</button>
+                        )}
+                        {r.backend === 'native' && (r.status === 'failed' || r.status === 'sent') && (
+                          <button type="button" className="btn btn-sm focusable" onClick={() => setPicking(r)}>Pick a release</button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table></TableWrap>
+              </>
+            )
+          }
+        </Async>
+      </Card>
       <Card title="How requests work">
         <form
           className="ad-form"
@@ -258,48 +318,6 @@ export default function Requests() {
             <button type="submit" className="btn btn-primary focusable" disabled={save.isPending}>Save</button>
           </div>
         </form>
-      </Card>
-      <Card title="All requests">
-        <Async q={all}>
-          {(d) =>
-            d.items.length === 0 ? (
-              <p className="ad-muted">No requests yet.</p>
-            ) : (
-              <div className="ad-table-wrap"><table className="ad-table">
-                <thead><tr><th>Title</th><th>Who</th><th>When</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead>
-                <tbody>
-                  {d.items.map((r) => (
-                    <tr key={r.id}>
-                      <td>{r.title}{r.year ? ` (${r.year})` : ''} <span className="ad-muted">{r.mediaType === 'tv' ? 'Series' : 'Film'}</span>
-                        {r.mediaType === 'tv' && <div className="ad-muted ad-small">{requestParts(r)}{r.fulfilled && r.fulfilled.length > 0 ? ` (${r.fulfilled.length} in)` : ''}</div>}
-                      </td>
-                      <td>{r.user}</td>
-                      <td>{new Date(r.createdAt).toLocaleDateString()}</td>
-                      <td>
-                        <Pill tone={tone(r.status)} title={r.detail ?? undefined}>{statusLabel[r.status] ?? r.status}</Pill>
-                        {r.detail && <div className="ad-muted ad-small">{r.detail}</div>}
-                      </td>
-                      <td className="ad-actions">
-                        {r.backend === 'native' && r.status === 'pending' && (
-                          <>
-                            <button type="button" className="btn btn-sm btn-primary focusable" onClick={() => decide.mutate({ id: r.id, action: 'approve' })}>Approve</button>
-                            <button type="button" className="btn btn-sm focusable" onClick={() => decide.mutate({ id: r.id, action: 'decline' })}>Decline</button>
-                          </>
-                        )}
-                        {r.backend === 'native' && (r.status === 'failed' || r.status === 'sent' || r.status === 'declined') && (
-                          <button type="button" className="btn btn-sm focusable" onClick={() => decide.mutate({ id: r.id, action: 'retry' })}>{r.status === 'declined' ? 'Approve' : 'Try again'}</button>
-                        )}
-                        {r.backend === 'native' && (r.status === 'failed' || r.status === 'sent') && (
-                          <button type="button" className="btn btn-sm focusable" onClick={() => setPicking(r)}>Pick a release</button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table></div>
-            )
-          }
-        </Async>
       </Card>
       {picking && <ReleasePicker request={picking} onClose={() => setPicking(null)} />}
     </>

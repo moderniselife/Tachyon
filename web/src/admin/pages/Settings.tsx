@@ -5,6 +5,7 @@ import { usePageTitle } from '../../lib/usePageTitle';
 import { useResetSetting, useSaveSettings, useSettings } from '../api';
 import { validateNumber, validatePublicUrl } from '../validate';
 import { Async, Card, DataTable, Field, PageHeader, Pill, Toggle, type Column } from '../ui';
+import { settingAnchor } from '../search';
 import { StorageCard } from '../StorageCard';
 import type { ConfigEntry, SettingItem, SettingsResponse, SettingValue } from '../types';
 
@@ -77,7 +78,7 @@ function SecretInput({ s, draft, setDraft, show, badge }: { s: SettingItem; draf
   const v = String(draft[s.key] ?? '');
   const err = show ? settingError(s, v) : null;
   return (
-    <div className="ad-setting">
+    <div className="ad-setting" id={settingAnchor(s.key)}>
       <Field label={s.label} hint={s.description} error={err}>
         <input
           className="field ad-input ad-mono"
@@ -109,7 +110,7 @@ function Input({ s, draft, setDraft, show }: { s: SettingItem; draft: Draft; set
   if (s.type === 'secret') return <SecretInput s={s} draft={draft} setDraft={setDraft} show={show} badge={badge} />;
   if (s.type === 'bool') {
     return (
-      <div className="ad-setting">
+      <div className="ad-setting" id={settingAnchor(s.key)}>
         <Toggle checked={Boolean(v)} onChange={set} label={s.label} description={s.description} />
         {badge}
         <Default s={s} />
@@ -118,7 +119,7 @@ function Input({ s, draft, setDraft, show }: { s: SettingItem; draft: Draft; set
   }
   const err = show ? settingError(s, v) : null;
   return (
-    <div className="ad-setting">
+    <div className="ad-setting" id={settingAnchor(s.key)}>
       <Field label={s.label} hint={s.description} error={err}>
         {s.type === 'select' ? (
           <select className="field ad-input" value={String(v)} onChange={(e) => set(e.target.value)}>

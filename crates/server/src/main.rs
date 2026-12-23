@@ -420,6 +420,8 @@ struct App {
     redirects: Vec<(String, String, String)>,
     /// How fast background reads (`?bg=1`) go: what the analysis pacing measures.
     bg_meter: Arc<pacing::BgMeter>,
+    /// Files the health canary's test plays are transcoding: their reads are not a viewer.
+    canary_files: Arc<canary::Files>,
 }
 
 /// Reads one file of a source, for the index builder.
@@ -1292,16 +1294,27 @@ async fn stream(
     Query(q): Query<StreamQuery>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
+    // The health canary's test plays read like a viewer but are not one (the pacing of
+    // background jobs counts people watching): its own requests say so, and so do the reads its
+    // transcoder makes of the file it is playing.
+    let quiet = headers
+        .get("x-tachyon-client")
+        .is_some_and(|c| c.as_bytes() == tachyon_api::canary::CANARY_CLIENT.as_bytes())
+        || {
+            let (s, p) = app.route(&source, path.trim_start_matches('/'));
+            app.canary_files.contains(s, p)
+        };
     if q.bg.as_deref() == Some("1") {
         let sparse = q.sparse.as_deref() == Some("1");
         return tachyon_source::background(stream_inner(
-            app, method, source, path, headers, true, sparse,
+            app, method, source, path, headers, true, sparse, quiet,
         ))
         .await;
     }
-    stream_inner(app, method, source, path, headers, false, false).await
+    stream_inner(app, method, source, path, headers, false, false, quiet).await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn stream_inner(
     app: Arc<App>,
     method: Method,
@@ -1310,6 +1323,7 @@ async fn stream_inner(
     headers: HeaderMap,
     bg: bool,
     sparse: bool,
+    quiet: bool,
 ) -> Result<Response, AppError> {
     let t0 = Instant::now();
     let mut tried = vec![(source.clone(), path.trim_start_matches('/').to_string())];
@@ -1357,7 +1371,7 @@ async fn stream_inner(
             let read = if sparse {
                 read_chunk_sparse(&file, start, end).await
             } else {
-                read_chunk(&file, start, end).await
+                readahead::unwatched(quiet, read_chunk(&file, start, end)).await
             };
             match read {
                 Ok(b) => {
@@ -1419,7 +1433,7 @@ async fn stream_inner(
                     }
                     r
                 }
-                None => read_chunk(&file, pos, end).await,
+                None => readahead::unwatched(quiet, read_chunk(&file, pos, end)).await,
             };
             match chunk {
                 Ok(b) => {
@@ -1737,6 +1751,7 @@ fn load_with(path: &std::path::Path, web: WebAdditions) -> anyhow::Result<Arc<Ap
         friends: std::sync::OnceLock::new(),
         redirects,
         bg_meter: Arc::default(),
+        canary_files: Arc::default(),
     }))
 }
 
@@ -2108,7 +2123,7 @@ async fn main() -> anyhow::Result<()> {
                     &cfg.livetv,
                     &catalog,
                     ingester.clone(),
-                    playback_service,
+                    playback_service.clone(),
                     &cfg.playback.ffmpeg_path,
                     &cfg.cache_dir,
                     app.clone(),
@@ -2168,6 +2183,8 @@ async fn main() -> anyhow::Result<()> {
                     ));
                 }
                 let canary = canary::Canary::new(
+                    app.canary_files.clone(),
+                    playback_service.clone(),
                     catalog.clone(),
                     tokens.clone(),
                     port,
@@ -2473,6 +2490,71 @@ fn spawn_watchdog(rt: tokio::runtime::Handle) {
 
 #[cfg(test)]
 mod tests {
+    /// The health canary's test plays (its own requests, and its transcoder's reads of the file
+    /// it plays) are not somebody watching; a person's read of the same kind is.
+    #[tokio::test]
+    async fn the_canarys_reads_are_not_a_viewer() {
+        let dir = std::env::temp_dir().join(format!("tachyon-canary-view-{}", std::process::id()));
+        let media = dir.join("media");
+        std::fs::create_dir_all(&media).unwrap();
+        std::fs::write(media.join("f.bin"), vec![1u8; 200_000]).unwrap();
+        let conf = dir.join("tachyon.toml");
+        std::fs::write(
+            &conf,
+            format!(
+                "cache_dir = {:?}\n[[sources]]\nname = \"l\"\nkind = \"local\"\nroot = {:?}\n",
+                dir.join("cache").to_string_lossy(),
+                media.to_string_lossy()
+            ),
+        )
+        .unwrap();
+        let app = load_with(&conf, WebAdditions::default()).unwrap();
+        let get = |client: Option<&'static str>| {
+            let app = app.clone();
+            async move {
+                let mut h = HeaderMap::new();
+                if let Some(c) = client {
+                    h.insert("x-tachyon-client", c.parse().unwrap());
+                }
+                let res = stream(
+                    State(app),
+                    Method::GET,
+                    Path(("l".to_string(), "f.bin".to_string())),
+                    Query(StreamQuery::default()),
+                    h,
+                )
+                .await
+                .ok()
+                .expect("stream answered");
+                axum::body::to_bytes(res.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+            }
+        };
+        let watching = || active_files_for_test(&app);
+        // the canary asking for itself
+        get(Some(tachyon_api::canary::CANARY_CLIENT)).await;
+        assert_eq!(watching(), 0, "a canary read counted as a viewer");
+        // the canary's transcoder reading the file of a canary session
+        app.canary_files.add("l", "f.bin");
+        get(None).await;
+        assert_eq!(watching(), 0, "a canary session's read counted as a viewer");
+        // once that session is over, and for someone else's client, it is a viewer
+        app.canary_files.remove("l", "f.bin");
+        get(Some("Tachyon web")).await;
+        assert_eq!(watching(), 1, "a person's read did not count");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn active_files_for_test(app: &App) -> usize {
+        app.open
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|f| f.viewed_within(Duration::from_secs(120)))
+            .count()
+    }
+
     #[tokio::test]
     async fn a_sparse_read_fetches_only_the_bytes_asked_for() {
         let dir = std::env::temp_dir().join(format!("tachyon-sparse-{}", std::process::id()));

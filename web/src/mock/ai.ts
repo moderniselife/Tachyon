@@ -27,6 +27,8 @@ interface Config {
   features: Record<string, boolean>;
   budgets: Record<string, number | null>;
   autoApply: { enabled: boolean; threshold: number };
+  spendCapUsd: number | null;
+  reviewer: { enabled: boolean; threshold: number };
 }
 
 let cfg: Config = {
@@ -40,6 +42,8 @@ let cfg: Config = {
   features: { subtitles: true, translation: true, organise: true, search: true, recap: true, posters: false },
   budgets: { subtitles: 1200, translation: 3_000_000, organise: 500_000, search: 500_000, recap: 500_000, posters: 400_000 },
   autoApply: { enabled: false, threshold: 0.95 },
+  spendCapUsd: 10,
+  reviewer: { enabled: true, threshold: 0.85 },
 };
 const USED: Record<string, number> = { subtitles: 212, translation: 640_000, organise: 120_500, search: 18_200, recap: 9_400, posters: 0 };
 
@@ -54,7 +58,7 @@ function view() {
   }
   return {
     config: { ...cfg, posterLlm: { ...cfg.posterLlm, configured: !!cfg.posterLlm.provider && !!cfg.posterLlm.model }, configured: llmOn, sttConfigured: sttOn, available },
-    usage: { month: new Date().toISOString().slice(0, 7), features: usage },
+    usage: { month: new Date().toISOString().slice(0, 7), features: usage, spend: { usd: 3.42, capUsd: cfg.spendCapUsd, capReached: cfg.spendCapUsd !== null && cfg.spendCapUsd <= 3.42, priced: true } },
     proposals: { pending: proposals.filter((p) => p.status === 'pending').length, accepted: proposals.filter((p) => p.status === 'accepted').length, rejected: proposals.filter((p) => p.status === 'rejected').length, undone: proposals.filter((p) => p.status === 'undone').length },
   };
 }
@@ -153,6 +157,8 @@ export function handleAi(method: string, path: string, q: URLSearchParams, body:
     Object.assign(next.features, b.features ?? {});
     Object.assign(next.budgets, b.budgets ?? {});
     Object.assign(next.autoApply, b.autoApply ?? {});
+    if ('spendCapUsd' in b) next.spendCapUsd = b.spendCapUsd;
+    Object.assign(next.reviewer, b.reviewer ?? {});
     cfg = next;
     return ok(view());
   }
@@ -184,6 +190,7 @@ export function handleAi(method: string, path: string, q: URLSearchParams, body:
     if (action !== 'reject') audit.unshift({ id: audit.length + 1, proposalId: row.id, fileId: row.fileId, path: row.path, action: action === 'accept' ? 'accept' : 'undo', before: { titleId: row.current?.id ?? null }, after: { titleId: 900 + row.id, created: [] }, at: row.decidedAt, actor: 'admin' });
     return action === 'reject' ? ok() : ok({ ok: true });
   }
+  if (method === 'GET' && p === '/reviewer') return ok({ enabled: cfg.reviewer.enabled, threshold: cfg.reviewer.threshold, checked: 1200, total: 4300, matched: 950, needYou: 250, toReview: proposals.filter((x) => x.status === 'pending').length, proposalsApplied: 41, lastRunAt: new Date(Date.now() - 90_000).toISOString(), lastResult: 'looked at 48, matched 31, merged 2, 15 left for you', spendUsd: 3.42, capUsd: cfg.spendCapUsd, capReached: false, pace: { parallel: 4, inFlight: 3, waitingSecs: 0, pushedBack: 0 } });
   if (method === 'POST' && p === '/organise/scan') return { status: 202, body: { started: true } };
   if (method === 'GET' && p === '/organise/status') return ok({ running: false, last: { reviewed: 14, queued: 3, autoApplied: 0, undecided: 9, failed: 0, stopped: null } });
   if (method === 'GET' && p === '/audit') return ok({ items: audit });

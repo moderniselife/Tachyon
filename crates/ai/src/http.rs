@@ -11,6 +11,44 @@ pub struct Retry {
     pub timeout: Duration,
     pub retries: u32,
     pub base: Duration,
+    /// Told about every push-back and every answer's rate-limit headers.
+    pub pace: Option<std::sync::Arc<crate::pacer::Pacer>>,
+}
+
+/// A header as a number.
+fn header_u64(r: &reqwest::Response, name: &str) -> Option<u64> {
+    r.headers().get(name)?.to_str().ok()?.trim().parse().ok()
+}
+
+/// How long until the time in an `anthropic-ratelimit-*-reset` header (RFC 3339).
+fn reset_in(r: &reqwest::Response, name: &str) -> Option<Duration> {
+    let t =
+        chrono::DateTime::parse_from_rfc3339(r.headers().get(name)?.to_str().ok()?.trim()).ok()?;
+    (t.with_timezone(&chrono::Utc) - chrono::Utc::now())
+        .to_std()
+        .ok()
+}
+
+/// What a provider's answer tells the pacer: the allowance used up, or a request to wait.
+fn tell_pacer(r: &Retry, res: &reqwest::Response) {
+    let Some(p) = &r.pace else { return };
+    let status = res.status().as_u16();
+    if status == 429 || status == 529 {
+        let asked = res
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .map(Duration::from_secs);
+        p.push_back(asked);
+    } else if let Some(w) = crate::pacer::wait_from_headers(
+        header_u64(res, "anthropic-ratelimit-requests-remaining"),
+        reset_in(res, "anthropic-ratelimit-requests-reset"),
+        header_u64(res, "anthropic-ratelimit-tokens-remaining"),
+        reset_in(res, "anthropic-ratelimit-tokens-reset"),
+    ) {
+        p.hold(w);
+    }
 }
 
 /// The `Retry-After` of a response in whole seconds, if it has one.
@@ -53,6 +91,7 @@ pub async fn send(
         match build().timeout(r.timeout).send().await {
             Ok(res) => {
                 let status = res.status();
+                tell_pacer(r, &res);
                 let wait = retry_after(&res).unwrap_or(delay);
                 let body = match res.text().await {
                     Ok(b) => b,

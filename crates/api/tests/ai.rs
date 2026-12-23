@@ -435,6 +435,119 @@ async fn budgets_count_usage_and_stop_the_feature() {
     t.finish().await;
 }
 
+#[tokio::test]
+async fn the_monthly_spending_cap_counts_dollars_and_stops_the_calls() {
+    let t = t!();
+    let (base, m) = mock(|_| {
+        r#"{"rules": {"kind": "movie"}, "name": "Films", "explanation": "movies"}"#.into()
+    })
+    .await;
+    t.configure(&base, json!({"search": true})).await;
+    // the default cap is $10, and nothing is spent yet
+    let v = t.ok("GET", "/admin/ai/config", None).await;
+    assert_eq!(v["config"]["spendCapUsd"], 10.0);
+    assert_eq!(v["usage"]["spend"]["usd"], 0.0);
+    // a priced model: 100 tokens in and 20 out on Haiku 5.5 cost $0.00002; a cap of that much
+    // lets one call through
+    t.ok(
+        "PUT",
+        "/admin/ai/config",
+        Some(json!({"llm": {"model": "claude-haiku-5-5"}, "spendCapUsd": 0.00002})),
+    )
+    .await;
+    t.ok("POST", "/ai/search", Some(json!({"query": "movies"})))
+        .await;
+    let v = t.ok("GET", "/admin/ai/config", None).await;
+    assert_eq!(v["usage"]["spend"]["usd"], 0.00002, "{v}");
+    assert_eq!(v["usage"]["spend"]["capReached"], true);
+    assert_eq!(v["usage"]["features"]["search"]["costUsd"], 0.00002);
+    let r = t
+        .ok("POST", "/ai/search", Some(json!({"query": "movies"})))
+        .await;
+    assert_eq!(r["mode"], "text");
+    assert!(r["reason"].as_str().unwrap().contains("cap"), "{r}");
+    assert_eq!(m.calls.load(Ordering::SeqCst), 1);
+    // no cap at all: calls go through again
+    t.ok(
+        "PUT",
+        "/admin/ai/config",
+        Some(json!({"spendCapUsd": null})),
+    )
+    .await;
+    assert_eq!(
+        t.ok("GET", "/admin/ai/config", None).await["config"]["spendCapUsd"],
+        Value::Null
+    );
+    t.ok("POST", "/ai/search", Some(json!({"query": "movies"})))
+        .await;
+    assert_eq!(m.calls.load(Ordering::SeqCst), 2);
+    // a model that is not priced (a local one) costs nothing here
+    t.ok(
+        "PUT",
+        "/admin/ai/config",
+        Some(json!({"llm": {"model": "qwen-local"}, "spendCapUsd": 1})),
+    )
+    .await;
+    t.ok("POST", "/ai/search", Some(json!({"query": "movies again"})))
+        .await;
+    let v = t.ok("GET", "/admin/ai/config", None).await;
+    assert_eq!(v["usage"]["spend"]["usd"], 0.00004, "{v}");
+    let bad = t
+        .call("PUT", "/admin/ai/config", Some(json!({"spendCapUsd": -5})))
+        .await;
+    assert_eq!(bad.0, StatusCode::BAD_REQUEST);
+    t.finish().await;
+}
+
+/// A provider that answers 429 with a Retry-After: the call is retried after the wait, and the
+/// pacing backs off (fewer calls side by side) and says so.
+#[tokio::test]
+async fn a_rate_limited_provider_makes_the_pacer_back_off() {
+    let t = t!();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let c2 = calls.clone();
+    let app = Router::new().route(
+        "/v1/chat/completions",
+        post(move || {
+            let n = c2.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if n == 0 {
+                    (
+                        StatusCode::TOO_MANY_REQUESTS,
+                        [("retry-after", "1")],
+                        r#"{"error": {"message": "slow down"}}"#.to_owned(),
+                    )
+                } else {
+                    (
+                        StatusCode::OK,
+                        [("retry-after", "0")],
+                        json!({"choices": [{"message": {"content": r#"{"rules": {"kind": "movie"}, "name": "Films", "explanation": "movies"}"#}}], "usage": {"prompt_tokens": 10, "completion_tokens": 5}}).to_string(),
+                    )
+                }
+            }
+        }),
+    );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    t.configure(&format!("http://{addr}"), json!({"search": true}))
+        .await;
+    t.ok("PUT", "/admin/ai/config", Some(json!({"retries": 2})))
+        .await;
+    let before = t.ai.pace();
+    assert_eq!((before.parallel, before.pushed_back), (2, 0));
+    let started = std::time::Instant::now();
+    let r = t
+        .ok("POST", "/ai/search", Some(json!({"query": "movies"})))
+        .await;
+    assert_eq!(r["mode"], "ai", "{r}");
+    assert!(started.elapsed() >= std::time::Duration::from_secs(1));
+    let after = t.ai.pace();
+    assert_eq!((after.parallel, after.pushed_back), (1, 1), "{after:?}");
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    t.finish().await;
+}
+
 // ---- the organisation review queue ------------------------------------------------------------------
 
 struct Lib {
@@ -888,6 +1001,150 @@ async fn files_outside_every_library_are_not_reviewed() {
         .await
         .unwrap();
     assert_eq!(paths, vec!["Movies/zzzz qqqq xxxx.mkv".to_string()]);
+    t.finish().await;
+}
+
+/// The match assistant applies the proposals in To review it is sure of, leaves the rest with
+/// their reasoning, and its progress counts what it matched, what waits for a person and what
+/// it has still to ask about (only titles in a library).
+#[tokio::test]
+async fn the_reviewer_applies_the_sure_proposals_and_reports_its_progress() {
+    let t = t!();
+    catalog_for_review(&t).await;
+    let (base, _m) = mock(organiser).await;
+    t.configure(&base, json!({"organise": true})).await;
+    t.ok("POST", "/admin/ai/organise/scan?wait=true", Some(json!({})))
+        .await;
+    let pending = |t: &T| {
+        let p = t.cat.pool().clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM ai_proposals WHERE status = 'pending'",
+            )
+            .fetch_one(&p)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(pending(&t).await, 3);
+    // nothing is as sure as 0.99
+    assert_eq!(t.ai.apply_sure_proposals(0.99, 10).await.unwrap(), 0);
+    // Heat (0.96) only
+    assert_eq!(t.ai.apply_sure_proposals(0.9, 10).await.unwrap(), 1);
+    assert_eq!(pending(&t).await, 2);
+    // the 0.8 and the 0.7 wait; the reason they were not applied is there to read
+    let list = t
+        .ok("GET", "/admin/ai/proposals?status=pending", None)
+        .await;
+    assert!(list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|p| !p["explanation"].as_str().unwrap().is_empty()));
+    assert_eq!(t.ai.apply_sure_proposals(0.75, 10).await.unwrap(), 1);
+    assert_eq!(pending(&t).await, 1);
+
+    // progress: one title waiting for a person, one not asked about yet, one matched earlier,
+    // and one outside every library that must not be counted
+    let c = &t.cat;
+    let lib: i64 = sqlx::query_scalar("SELECT id FROM libraries ORDER BY id LIMIT 1")
+        .fetch_one(c.pool())
+        .await
+        .unwrap();
+    let ins = |name: &'static str, library: Option<i64>, meta: Value| {
+        let p = c.pool().clone();
+        async move {
+            sqlx::query("INSERT INTO titles (kind, name, sort_name, library_id, playable, metadata) VALUES ('movie', $1, lower($1), $2, true, $3)")
+                .bind(name).bind(library).bind(meta).execute(&p).await.unwrap();
+        }
+    };
+    let recent = chrono::Utc::now().to_rfc3339();
+    ins("Waiting", Some(lib), json!({"enrichedAt": recent, "tmdbMatched": false, "aiMatchAt": recent, "aiMatch": {"reason": "two films fit", "confidence": 0.5}})).await;
+    ins(
+        "Fresh",
+        Some(lib),
+        json!({"enrichedAt": recent, "tmdbMatched": false}),
+    )
+    .await;
+    ins(
+        "Old note",
+        Some(lib),
+        json!({"enrichedAt": recent, "tmdbMatched": false, "aiMatchAt": "2020-01-01T00:00:00Z"}),
+    )
+    .await;
+    ins(
+        "Nowhere",
+        None,
+        json!({"enrichedAt": recent, "tmdbMatched": false}),
+    )
+    .await;
+    ins(
+        "Settled",
+        Some(lib),
+        json!({"enrichedAt": recent, "tmdbMatched": false, "matchReviewed": true}),
+    )
+    .await;
+    t.ai.note_matched(5, 2, 0).await;
+    let v = t.ok("GET", "/admin/ai/reviewer", None).await;
+    assert_eq!(
+        (
+            v["matched"].as_i64(),
+            v["needYou"].as_i64(),
+            v["checked"].as_i64(),
+            v["total"].as_i64(),
+            v["toReview"].as_i64(),
+            v["enabled"].as_bool(),
+        ),
+        (Some(7), Some(1), Some(8), Some(10), Some(1), Some(true)),
+        "{v}"
+    );
+    assert_eq!(v["capUsd"], 10.0);
+    // what it asks about next: library titles it has not asked about lately, most files first
+    let old: i64 = sqlx::query_scalar("SELECT id FROM titles WHERE name = 'Old note'")
+        .fetch_one(c.pool())
+        .await
+        .unwrap();
+    let src: i64 = sqlx::query_scalar("SELECT id FROM sources LIMIT 1")
+        .fetch_one(c.pool())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO files (source_id, path, size, title_id, state) VALUES ($1, 'misc/old note.mkv', 1, $2, 'available')")
+        .bind(src)
+        .bind(old)
+        .execute(c.pool())
+        .await
+        .unwrap();
+    let next = t.ai.next_titles(10).await.unwrap();
+    let names: Vec<&str> = next.iter().map(|n| n.name.as_str()).collect();
+    assert_eq!(names, ["Old note", "Fresh"]);
+    assert_eq!(next[0].paths, ["misc/old note.mkv"]);
+    assert_eq!(next[0].library.as_deref(), Some("Movies"));
+    // the Needs a match list carries the model's reasoning
+    let r = t.ok("GET", "/admin/review/matches", None).await;
+    let waiting = r["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["title"] == "Waiting")
+        .unwrap();
+    assert_eq!(waiting["ai"]["reason"], "two films fit");
+    assert!(!r["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|i| i["title"] == "Nowhere"));
+    // switched off in the settings
+    t.ok(
+        "PUT",
+        "/admin/ai/config",
+        Some(json!({"reviewer": {"enabled": false, "threshold": 0.9}})),
+    )
+    .await;
+    let v = t.ok("GET", "/admin/ai/reviewer", None).await;
+    assert_eq!(
+        (v["enabled"].as_bool(), v["threshold"].as_f64()),
+        (Some(false), Some(0.9))
+    );
     t.finish().await;
 }
 

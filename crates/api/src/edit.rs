@@ -782,12 +782,14 @@ async fn review_matches(
         Option<String>,
         i64,
         Option<String>,
+        Option<Value>,
     );
     let rows: Vec<ReviewRow> = sqlx::query_as(&format!(
         "SELECT t.id, t.kind, t.name, t.year, t.tmdb_id, (t.metadata->>'matchConfidence')::float8, t.metadata->>'poster',
                 (SELECT count(*) FROM files f WHERE f.state = 'available' AND f.title_id = ANY(ARRAY(
                     SELECT t.id UNION ALL SELECT e.id FROM titles se JOIN titles e ON e.parent_id = se.id WHERE se.parent_id = t.id))),
-                (SELECT f.path FROM files f WHERE f.title_id = t.id AND f.state = 'available' ORDER BY f.size DESC LIMIT 1)
+                (SELECT f.path FROM files f WHERE f.title_id = t.id AND f.state = 'available' ORDER BY f.size DESC LIMIT 1),
+                t.metadata->'aiMatch'
          FROM titles t WHERE {where_}
          ORDER BY (t.tmdb_id IS NOT NULL), (t.metadata->>'matchConfidence')::float8 NULLS LAST, t.added_at DESC, t.id DESC
          LIMIT $2 OFFSET $3"
@@ -799,11 +801,16 @@ async fn review_matches(
     .await?;
     let items: Vec<Value> = rows
         .into_iter()
-        .map(|(id, kind, name, year, tmdb, conf, poster, files, path)| {
+        .map(|(id, kind, name, year, tmdb, conf, poster, files, path, ai)| {
             json!({
                 "titleId": id.to_string(), "kind": kind, "title": name, "year": year,
                 "reason": if tmdb.is_none() { "unmatched" } else { "low-confidence" },
                 "confidence": conf, "tmdbId": tmdb, "poster": poster, "files": files, "path": path,
+                // what the AI match assistant made of it, with its reasoning, when it looked
+                "ai": ai.filter(|a| a.get("reason").is_some() || a.get("skipped").is_some()).map(|a| json!({
+                    "guess": a.get("guess"), "reason": a.get("reason").or_else(|| a.get("skipped")),
+                    "confidence": a.get("confidence"), "tmdbId": a.get("tmdbId"), "at": a.get("at"),
+                })),
             })
         })
         .collect();

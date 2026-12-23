@@ -6,6 +6,7 @@ import { useAudit, useDecide, useProposals, useScan, useScanStatus, type AuditIt
 import { fmtDateTime } from '../format';
 import { Async, Card, Empty, PageHeader, Pill } from '../ui';
 import { NeedsMatch } from '../edit/NeedsMatch';
+import { ReviewerProgress } from '../ReviewerProgress';
 import { useReviewMatches } from '../edit';
 
 type Tab = ProposalStatus | 'audit' | 'matches';
@@ -115,6 +116,7 @@ export default function Review() {
           Last scan: looked at {last.reviewed}, queued {last.queued}{last.autoApplied ? `, applied ${last.autoApplied} automatically` : ''}{last.failed ? `, ${last.failed} failed` : ''}.{last.stopped ? ` Stopped early: ${last.stopped}.` : ''}
         </p>
       )}
+      <ReviewerProgress />
       <Card pad={false}>
         <div className="rv-tabs" role="tablist" aria-label="Review queue">
           {TABS.map((t) => {

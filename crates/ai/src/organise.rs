@@ -454,12 +454,7 @@ impl AiService {
                     failed += 1;
                     continue;
                 }
-                Err(
-                    e @ (AiError::Budget(_)
-                    | AiError::Off
-                    | AiError::FeatureOff(_)
-                    | AiError::NotConfigured(_)),
-                ) => {
+                Err(e) if e.is_stop() => {
                     stopped = Some(e.to_string());
                     break;
                 }

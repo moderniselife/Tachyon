@@ -954,7 +954,7 @@ Editing a field locks it; fields set from a `.nfo` file are locked too. An episo
 | `POST /admin/titles/{id}/nfo` | read the `.nfo` next to the files again; the `EditView` plus `nfoFound`, `nfoFields` |
 | `POST /admin/titles/{id}/merge` | `{into}`: fold this title into another of the same kind (movie into movie, show into show). Files, watch state (furthest position, played if either, plays added), favourites, watchlist, ratings, preferred editions, collection and playlist entries move; for shows seasons and episodes merge by number. This title is deleted; `into` keeps its own metadata. Returns the `into` title's `EditView` |
 | `POST /admin/files/{fileId}/split` | `{name?, year?}`: move one version of a movie into a title of its own (named from the file's release name unless given). **409** when a title with that name and year exists. Returns `{titleId, from, title, year}` |
-| `GET /admin/review/matches?limit=&offset=&threshold=` | titles TMDB found nothing for and automatic matches below `threshold` (default 0.7), unmatched first then least sure: `{total, threshold, tmdbConfigured, items: [{titleId, kind, title, year, reason: "unmatched"|"low-confidence", confidence, tmdbId, poster, files, path}]}` |
+| `GET /admin/review/matches?limit=&offset=&threshold=` | titles TMDB found nothing for and automatic matches below `threshold` (default 0.7), unmatched first then least sure: `{total, threshold, tmdbConfigured, items: [{titleId, kind, title, year, reason: "unmatched"|"low-confidence", confidence, tmdbId, poster, files, path, ai}]}`; only titles in a library are listed; `ai` is what the AI match assistant made of it (`{guess, reason, confidence, tmdbId, at}`) or null |
 
 ```ts
 interface EditView {
@@ -1033,6 +1033,7 @@ unlimited, `0` blocks the feature. A feature over budget answers 429 `budget` an
 | `POST /admin/ai/proposals/{id}/undo` | restores the previous link, removes titles the accept created if unused; 409 unless accepted |
 | `POST /admin/ai/organise/scan` | → 202 `{started}` (`?wait=true` waits and returns the summary); 409 while one runs. Also runs every six hours |
 | `GET /admin/ai/organise/status` | `{running, last}` |
+| `GET /admin/ai/reviewer` | the match assistant's progress: `{enabled, threshold, checked, total, matched, needYou, toReview, proposalsApplied, lastRunAt, lastResult, spendUsd, capUsd, capReached, pace}` |
 | `GET /admin/ai/audit` | `{items: Audit[]}` newest first |
 | `POST /admin/ai/collection-rules` | `{sentence}` → `{rules, name, explanation, count}`; 422 if the model's answer is not valid rules |
 
@@ -1046,6 +1047,8 @@ interface AiConfig {
   budgets: Record<Feature, number | null>;
   available: Record<Feature, boolean>;                 // switched on AND usable right now
   autoApply: { enabled: boolean; threshold: number };  // off by default; threshold 0.5..1, default 0.95
+  spendCapUsd: number | null;  // what all model calls may cost a month (from token prices); default 10, null = no cap
+  reviewer: { enabled: boolean; threshold: number };  // the match assistant, on by default; threshold default 0.85
 }
 // PUT body: any of {killSwitch, llm: {provider, baseUrl, model, apiKey, clearKey}, stt: {...same, language},
 //   timeoutSecs, retries, features: {...}, budgets: {...}, autoApply: {enabled, threshold}}

@@ -228,7 +228,17 @@ pub struct Settings {
     pub poster_llm: LlmSettings,
     pub auto_apply: bool,
     pub auto_apply_threshold: f64,
+    /// What all language-model calls together may cost in a calendar month, in US dollars;
+    /// `None` = no cap. Default $10.
+    pub spend_cap_usd: Option<f64>,
+    /// The match assistant works through unmatched titles and "To review" all the time.
+    pub reviewer_enabled: bool,
+    /// It applies a match or a proposal it is at least this sure of; the rest wait for you.
+    pub reviewer_threshold: f64,
 }
+
+pub const DEFAULT_SPEND_CAP_USD: f64 = 10.0;
+pub const DEFAULT_REVIEWER_THRESHOLD: f64 = 0.85;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -249,6 +259,9 @@ impl Default for Settings {
             budgets,
             auto_apply: false,
             auto_apply_threshold: 0.95,
+            spend_cap_usd: Some(DEFAULT_SPEND_CAP_USD),
+            reviewer_enabled: true,
+            reviewer_threshold: DEFAULT_REVIEWER_THRESHOLD,
         }
     }
 }
@@ -343,6 +356,25 @@ impl Settings {
                     None => {}
                 }
             }
+        }
+        match st.get("spendCapUsd") {
+            Some(Value::Null) => me.spend_cap_usd = None,
+            Some(v) => {
+                if let Some(n) = v.as_f64() {
+                    me.spend_cap_usd = Some(n)
+                }
+            }
+            None => {}
+        }
+        if let Some(r) = st.get("reviewer") {
+            me.reviewer_enabled = r
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(me.reviewer_enabled);
+            me.reviewer_threshold = r
+                .get("threshold")
+                .and_then(Value::as_f64)
+                .unwrap_or(me.reviewer_threshold);
         }
         if let Some(a) = st.get("autoApply") {
             me.auto_apply = a.get("enabled").and_then(Value::as_bool).unwrap_or(false);
@@ -456,6 +488,8 @@ impl Settings {
             "budgets": budgets,
             "available": available,
             "autoApply": { "enabled": self.auto_apply, "threshold": self.auto_apply_threshold },
+            "spendCapUsd": self.spend_cap_usd,
+            "reviewer": { "enabled": self.reviewer_enabled, "threshold": self.reviewer_threshold },
         })
     }
 }
@@ -616,6 +650,41 @@ pub fn apply_update(stored: Option<&Value>, body: &Value) -> Result<Value, Strin
             };
         }
         out.insert("budgets".into(), Value::Object(cur));
+    }
+    if let Some(v) = b.get("spendCapUsd") {
+        match v {
+            Value::Null => out.insert("spendCapUsd".into(), Value::Null),
+            v => {
+                let n = v
+                    .as_f64()
+                    .filter(|n| n.is_finite() && (0.0..=1_000_000.0).contains(n))
+                    .ok_or("spendCapUsd must be an amount of dollars, or null for no cap")?;
+                out.insert(
+                    "spendCapUsd".into(),
+                    json!((n * 1_000_000.0).round() / 1_000_000.0),
+                )
+            }
+        };
+    }
+    if let Some(r) = b.get("reviewer") {
+        let r = r.as_object().ok_or("reviewer must be an object")?;
+        let mut cur = section(&mut out, "reviewer");
+        if let Some(v) = r.get("enabled") {
+            cur.insert(
+                "enabled".into(),
+                json!(v
+                    .as_bool()
+                    .ok_or("reviewer.enabled must be true or false")?),
+            );
+        }
+        if let Some(v) = r.get("threshold") {
+            let t = v.as_f64().ok_or("reviewer.threshold must be a number")?;
+            if !(0.5..=1.0).contains(&t) {
+                return Err("reviewer.threshold must be between 0.5 and 1".into());
+            }
+            cur.insert("threshold".into(), json!(t));
+        }
+        out.insert("reviewer".into(), Value::Object(cur));
     }
     if let Some(a) = b.get("autoApply") {
         let a = a.as_object().ok_or("autoApply must be an object")?;

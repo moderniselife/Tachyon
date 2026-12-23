@@ -32,6 +32,8 @@ pub struct AiService {
     pub(crate) stt_gate: Semaphore,
     pub(crate) translate_gate: Semaphore,
     pub(crate) scan: Mutex<crate::organise::ScanState>,
+    /// How fast the language model is asked: more at once while it keeps up, fewer when it pushes back.
+    pub(crate) pacer: Arc<crate::pacer::Pacer>,
 }
 
 pub fn month_key() -> String {
@@ -56,6 +58,7 @@ impl AiService {
             stt_gate: Semaphore::new(1),
             translate_gate: Semaphore::new(2),
             scan: Default::default(),
+            pacer: Default::default(),
         })
     }
 
@@ -161,7 +164,33 @@ impl AiService {
             .collect())
     }
 
+    /// What all language-model calls cost so far this month, in millionths of a dollar.
+    pub async fn spend_micro(&self, month: &str) -> Result<i64> {
+        Ok(sqlx::query_scalar(
+            "SELECT coalesce(sum(cost_micro), 0)::bigint FROM ai_usage WHERE month = $1",
+        )
+        .bind(month)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
+    pub fn pace(&self) -> crate::pacer::PaceState {
+        self.pacer.state()
+    }
+
     pub(crate) async fn check_budget(&self, s: &Settings, f: Feature) -> Result<()> {
+        // The dollar cap covers every call that has a price (not speech-to-text, which has none here).
+        if f != Feature::Subtitles {
+            if let Some(cap) = s.spend_cap_usd {
+                if self.spend_micro(&month_key()).await? as f64 >= cap * 1_000_000.0 {
+                    return Err(AiError::SpendCap(cap));
+                }
+            }
+        }
+        // The match assistant works continuously: its limit is the dollar cap, not a token count.
+        if f == Feature::Organise {
+            return Ok(());
+        }
         let Some(limit) = s.budget(f) else {
             return Ok(());
         };
@@ -177,18 +206,26 @@ impl AiService {
         Ok(())
     }
 
-    pub(crate) async fn record(&self, f: Feature, input: u64, output: u64, audio_secs: i64) {
+    pub(crate) async fn record(
+        &self,
+        f: Feature,
+        input: u64,
+        output: u64,
+        audio_secs: i64,
+        cost_micro: i64,
+    ) {
         let r = sqlx::query(
-            "INSERT INTO ai_usage (month, feature, input_tokens, output_tokens, audio_seconds, requests) VALUES ($1, $2, $3, $4, $5, 1)
+            "INSERT INTO ai_usage (month, feature, input_tokens, output_tokens, audio_seconds, requests, cost_micro) VALUES ($1, $2, $3, $4, $5, 1, $6)
              ON CONFLICT (month, feature) DO UPDATE SET input_tokens = ai_usage.input_tokens + EXCLUDED.input_tokens,
                  output_tokens = ai_usage.output_tokens + EXCLUDED.output_tokens, audio_seconds = ai_usage.audio_seconds + EXCLUDED.audio_seconds,
-                 requests = ai_usage.requests + 1",
+                 requests = ai_usage.requests + 1, cost_micro = ai_usage.cost_micro + EXCLUDED.cost_micro",
         )
         .bind(month_key())
         .bind(f.as_str())
         .bind(input as i64)
         .bind(output as i64)
         .bind(audio_secs)
+        .bind(cost_micro)
         .execute(&self.pool)
         .await;
         if let Err(e) = r {
@@ -201,16 +238,33 @@ impl AiService {
         let month = month_key();
         let usage = self.usage_month(&month).await?;
         let s = self.settings();
+        let costs: Vec<(String, i64)> =
+            sqlx::query_as("SELECT feature, cost_micro FROM ai_usage WHERE month = $1")
+                .bind(&month)
+                .fetch_all(&self.pool)
+                .await?;
+        let spent: i64 = costs.iter().map(|(_, c)| c).sum();
         let mut out = serde_json::Map::new();
         for f in FEATURES {
             let u = usage.get(f.as_str()).cloned().unwrap_or_default();
             out.insert(
                 f.as_str().into(),
                 json!({ "inputTokens": u.input_tokens, "outputTokens": u.output_tokens, "audioSeconds": u.audio_seconds, "requests": u.requests,
-                        "used": u.counted(f), "budget": s.budget(f), "unit": if f == Feature::Subtitles { "audio minutes" } else { "tokens" } }),
+                        "used": u.counted(f), "budget": s.budget(f), "unit": if f == Feature::Subtitles { "audio minutes" } else { "tokens" },
+                        "costUsd": costs.iter().find(|(n, _)| n == f.as_str()).map(|(_, c)| *c as f64 / 1_000_000.0).unwrap_or(0.0) }),
             );
         }
-        Ok(json!({ "month": month, "features": out }))
+        Ok(json!({
+            "month": month,
+            "features": out,
+            "spend": {
+                "usd": spent as f64 / 1_000_000.0,
+                "capUsd": s.spend_cap_usd,
+                "capReached": s.spend_cap_usd.is_some_and(|c| spent as f64 >= c * 1_000_000.0),
+                "priced": crate::pricing::price_per_mtok(&s.llm.model).is_some() || s.llm.model.is_empty(),
+            },
+            "pace": self.pace(),
+        }))
     }
 
     // ---- calling the model --------------------------------------------------------------
@@ -219,14 +273,20 @@ impl AiService {
     /// budget, and counted afterwards.
     pub async fn complete(&self, f: Feature, req: &LlmRequest<'_>) -> Result<Completion> {
         let s = self.gate(f)?;
-        self.check_budget(&s, f).await?;
         let client = if f == Feature::Posters {
             LlmClient::for_posters(self.http.clone(), &s)?
         } else {
             LlmClient::new(self.http.clone(), &s)?
-        };
+        }
+        .paced(self.pacer.clone());
+        // wait for a place, then check the budgets: a long queue must not run past a cap
+        let slot = self.pacer.acquire().await;
+        self.check_budget(&s, f).await?;
         let c = client.complete(req).await?;
-        self.record(f, c.input_tokens, c.output_tokens, 0).await;
+        slot.good();
+        let cost = crate::pricing::cost_micro(client.model(), c.input_tokens, c.output_tokens);
+        self.record(f, c.input_tokens, c.output_tokens, 0, cost)
+            .await;
         Ok(c)
     }
 

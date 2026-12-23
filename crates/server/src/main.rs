@@ -64,7 +64,7 @@ struct Config {
     /// Segments fetched ahead of the one being read.
     #[serde(default = "default_window")]
     prefetch_segments: u64,
-    /// Connections one stream may use at once.
+    /// Connections one stream may use at once: one, and a second when a viewer runs dry on it (1 = never).
     #[serde(default = "default_parallel")]
     parallel_per_stream: usize,
     /// Media bytes after the header cached with each index (0 = index only).
@@ -2193,6 +2193,14 @@ async fn main() -> anyhow::Result<()> {
                     app.sources.clone(),
                     cfg.cache_dir.clone(),
                     admin.tasks.clone(),
+                    {
+                        let app = app.clone();
+                        Arc::new(move |name: &str| {
+                            app.sources
+                                .get(name)
+                                .is_some_and(|s| analysis::watched_remote(&app, s))
+                        })
+                    },
                 );
                 canary.spawn();
                 admin.set_canary(canary);
@@ -2604,6 +2612,62 @@ mod tests {
         assert_eq!(file.segment_count(), 0);
         // background reads of a file nobody watches do not make a viewer
         assert!(!file.viewed_within(Duration::from_secs(120)));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Background analysis leaves a remote source to the person playing from it (over HTTP, or through
+    /// a folder it is mounted at), but may read another source, or a disk.
+    #[tokio::test]
+    async fn a_watched_remote_source_is_known_through_its_mount_too() {
+        let dir = std::env::temp_dir().join(format!("tachyon-watched-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("disk")).unwrap();
+        std::fs::create_dir_all(dir.join("drive")).unwrap();
+        std::fs::write(dir.join("disk/f.bin"), vec![1u8; 1000]).unwrap();
+        let conf = dir.join("tachyon.toml");
+        let d = dir.to_string_lossy();
+        std::fs::write(
+            &conf,
+            format!(
+                "cache_dir = \"{d}/cache\"\n\
+                 [[sources]]\nname = \"disk\"\nkind = \"local\"\nroot = \"{d}/disk\"\n\
+                 [[sources]]\nname = \"mounts\"\nkind = \"local\"\nroot = \"{d}/drive\"\n\
+                 [[sources]]\nname = \"dav\"\nkind = \"http\"\nbase_url = \"http://127.0.0.1:9\"\n\
+                 [[sources]]\nname = \"other\"\nkind = \"http\"\nbase_url = \"http://127.0.0.1:9\"\n\
+                 [[path_map]]\nprefix = \"{d}/drive/dav/\"\nsource = \"dav\"\n"
+            ),
+        )
+        .unwrap();
+        let app = load_with(&conf, WebAdditions::default()).unwrap();
+        let watched = |name: &str| analysis::watched_remote(&app, &app.sources[name]);
+        let play = |name: &'static str, background: bool| {
+            let app = app.clone();
+            async move {
+                let file = readahead::OpenFile::new(
+                    app.sources["disk"].clone(),
+                    "f.bin".into(),
+                    1000,
+                    None,
+                    app.readahead.clone(),
+                );
+                if background {
+                    tachyon_source::background(async { file.ensure_window(0) }).await;
+                } else {
+                    file.ensure_window(0);
+                }
+                app.open
+                    .lock()
+                    .unwrap()
+                    .insert((name.to_string(), "f.bin".to_string()), file);
+            }
+        };
+        play("dav", true).await;
+        assert!(!watched("dav"), "the analysis is not its own viewer");
+        play("disk", false).await;
+        assert!(!watched("disk"), "a disk has room for both");
+        play("dav", false).await;
+        assert!(watched("dav"));
+        assert!(watched("mounts"), "its folder is the same storage");
+        assert!(!watched("other"));
         std::fs::remove_dir_all(&dir).ok();
     }
 

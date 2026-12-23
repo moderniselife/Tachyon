@@ -128,8 +128,7 @@ export function onHostEvent(fn: (e: HostEvent) => void): () => void {
 export const XBOX_PROFILE: ClientProfile = {
   containers: ['mp4', 'mkv'],
   videoCodecs: ['h264', 'hevc', 'vp9', 'av1'],
-  // no FLAC: a film with it froze the picture on a console when sent as it is; the server converts the sound only
-  audioCodecs: ['aac', 'ac3', 'eac3', 'mp3', 'opus'],
+  audioCodecs: ['aac', 'ac3', 'eac3', 'mp3', 'flac', 'opus'],
   maxHeight: 2160,
   hdr: true,
   subtitles: ['vtt'],
@@ -141,7 +140,6 @@ export const XBOX_PROFILE: ClientProfile = {
 export const WINDOWS_PROFILE: ClientProfile = {
   ...XBOX_PROFILE,
   videoCodecs: ['h264', 'vp9'],
-  audioCodecs: [...XBOX_PROFILE.audioCodecs, 'flac'],
   maxHeight: 2160,
   hdr: false,
 };

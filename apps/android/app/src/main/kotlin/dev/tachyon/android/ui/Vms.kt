@@ -746,7 +746,7 @@ class PlayerVm(private val app: AppContainer, startId: String, private val queue
      * Download [hit] for the file being played, then restart the play session at [startMs] and mark the new
      * track (index >= 2000) to be selected. [onError] gets a message when the download or restart fails.
      */
-    fun downloadSubtitle(current: PlaySession, hit: SubtitleHit, startMs: Long, onError: (String) -> Unit) {
+    fun downloadSubtitle(current: PlaySession, hit: SubtitleHit, startMs: Long, onError: (String) -> Unit, onDone: () -> Unit = {}) {
         if (restarting) return
         restarting = true
         viewModelScope.launch {
@@ -756,6 +756,7 @@ class PlayerVm(private val app: AppContainer, startId: String, private val queue
                 subtitleIndex = null
                 pendingSubtitle = SubtitleLogic.pickDownloaded(current.subtitles.map { it.index }, next.subtitles)?.index
                 session = Load.Ok(next)
+                onDone()
             } catch (e: kotlin.coroutines.cancellation.CancellationException) {
                 throw e
             } catch (e: Throwable) {

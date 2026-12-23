@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -975,6 +976,25 @@ private fun versionOptions(session: PlaySession, vm: PlayerVm, position: Long): 
  *  (nothing leaks to the player controls underneath) until Back closes it. */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 internal fun Modifier.trapFocus(): Modifier = this.focusGroup().focusProperties { exit = { FocusRequester.Cancel } }
+
+/** [trapFocus] for a panel with groups inside it (a row of chips beside a list). There the group's `exit` also fires
+ *  when focus moves between the inner groups, so Up and Down went nowhere. This moves focus itself and keeps every
+ *  D-pad key inside the panel: at an edge, the key does nothing. */
+@Composable
+internal fun Modifier.trapFocusKeys(): Modifier {
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    return this.focusGroup().onPreviewKeyEvent { e ->
+        val dir = when (e.key) {
+            Key.DirectionUp -> FocusDirection.Up
+            Key.DirectionDown -> FocusDirection.Down
+            Key.DirectionLeft -> FocusDirection.Left
+            Key.DirectionRight -> FocusDirection.Right
+            else -> return@onPreviewKeyEvent false
+        }
+        if (e.type == KeyEventType.KeyDown) focus.moveFocus(dir)
+        true
+    }
+}
 
 /** Watch together: start a party, or see its code and who's here, invite, leave. */
 @Composable

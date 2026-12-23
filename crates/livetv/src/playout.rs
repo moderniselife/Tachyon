@@ -1096,6 +1096,48 @@ impl PlayoutManager {
         self.state.lock().unwrap().sessions.contains_key(session)
     }
 
+    /// Ends a viewer's session by an admin's order: the run (ffmpeg and the tuner slot) goes at
+    /// once when nobody else watches or holds it. Whether the session existed.
+    pub async fn stop_now(&self, session: &str) -> bool {
+        let empty_run = {
+            let mut st = self.state.lock().unwrap();
+            let Some(s) = st.sessions.remove(session) else {
+                return false;
+            };
+            let run = s.run;
+            let watched = run.holds.load(Ordering::SeqCst) > 0
+                || st.sessions.values().any(|o| Arc::ptr_eq(&o.run, &run));
+            (!watched).then_some(run)
+        };
+        if let Some(run) = empty_run {
+            tracing::info!(channel = run.ch.vchannel, "playout stopped by an admin");
+            self.remove_run(&run).await;
+        }
+        true
+    }
+
+    /// Everyone watching a built-in channel right now.
+    pub fn viewers_list(&self) -> Vec<crate::live::ViewerInfo> {
+        let st = self.state.lock().unwrap();
+        st.sessions
+            .iter()
+            .map(|(id, s)| {
+                let status = s.run.status.lock().unwrap();
+                crate::live::ViewerInfo {
+                    session: id.clone(),
+                    channel_id: s.run.ch.id,
+                    tuner_id: s.run.ch.tuner_id,
+                    method: if status.method.is_empty() {
+                        "starting".into()
+                    } else {
+                        format!("playout ({})", status.method)
+                    },
+                    idle_secs: s.last_seen.elapsed().as_secs(),
+                }
+            })
+            .collect()
+    }
+
     /// The playlist or a segment of a session's run.
     pub async fn file(
         &self,

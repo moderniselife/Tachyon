@@ -59,6 +59,7 @@ mod pairing;
 pub mod parental;
 mod parties;
 mod people;
+pub mod playback_errors;
 pub mod playlist_import;
 pub mod plexfriends;
 pub mod plexsync;
@@ -1281,8 +1282,9 @@ async fn play(
         .qa(&a)
         .await?
         .playable_target(id, a.profile)
-        .await?
-        .ok_or_else(|| ApiError::not_found("nothing playable"))?;
+        .await
+        .map_err(playback_errors::title_gone)?
+        .ok_or_else(|| ApiError::title_missing("nothing playable"))?;
     let mut session_id = hex::encode(rand::random::<[u8; 12]>());
     let mut play = match state
         .q()
@@ -1295,7 +1297,7 @@ async fn play(
             if let Some(f) = &state.friends {
                 f.release(&session_id).await;
             }
-            return Err(e);
+            return Err(playback_errors::title_gone(e));
         }
     };
     // "Always show subtitles": a file with none in the profile's language gets one from

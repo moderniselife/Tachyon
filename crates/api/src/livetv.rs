@@ -624,7 +624,11 @@ async fn play(
         }
         Err(_) => {}
     }
-    let p = started?;
+    let p = started.map_err(|e| match e {
+        LiveTvError::NotFound(_) => ApiError::channel_gone(),
+        LiveTvError::Failed(m) | LiveTvError::Unavailable(m) => ApiError::channel_unavailable(&m),
+        other => ApiError::from(other),
+    })?;
     let url = format!("/api/v1/livetv/hls/{}/index.m3u8", p.session.id);
     Ok(Json(json!({
         "id": p.session.id,

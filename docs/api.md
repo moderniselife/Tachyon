@@ -13,6 +13,30 @@ Findroid and Android TV) are separate and described in `jellyfin-api.md`.
   `{items, nextCursor}` (`nextCursor` is `null` on the last page).
 - Errors: `{error: {code, message}}` with 400/401/403/404/409/429/5xx (`429` carries `Retry-After`).
 
+## Playback errors
+
+When a title or a channel can't be played, the answer carries one of these `error.code` values.
+Apps show the words below (the server's `error.message`, which is exactly this text) instead of a
+spinner or a black screen, and use the same words as their own default when no message arrived.
+`error.data.reason` (when present) is the technical reason, for logs and the admin panel, never
+for viewers.
+
+| `code` | Status | Words for the viewer | When |
+|--------|--------|----------------------|------|
+| `channel_unavailable` | 424 (or 404 for a channel that no longer exists) | This channel isn't available right now | `POST /livetv/channels/{id}/play`: the channel's source refused (403, "channel not found"), sent nothing playable, broke the connection or didn't answer in time. Channels that keep failing are marked down and left out of the lists and the guide until a later check finds them working again. |
+| `title_missing` | 404 | This title isn't in the library any more | `POST /titles/{id}/play`: the title was merged, removed or has no playable file left. |
+| `stream_stopped` | 410 | The admin's message, or "This stream was stopped by the server" when it is blank | A session an admin stopped: answered on the next progress report and any later request on that session. |
+| `tuner_busy` | 409 | Every tuner is in use (the server's message) | Live TV with no free tuner. |
+
+Not an error code, a client-side text: when a title or channel has not started playing after
+**10 seconds**, apps show "The source is slow, still trying…" (with the spinner) and keep trying.
+It goes away when playback starts. Other errors keep their `code` and `message` as before
+(`bad_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `internal`, ...). Apps that
+don't know a code show `error.message`.
+
+The admin panel's Playback errors page (`GET /admin/playback-errors`, below) groups these failures
+and says whether each group is a Tachyon bug or a source problem.
+
 ## Shared shapes
 
 ```ts

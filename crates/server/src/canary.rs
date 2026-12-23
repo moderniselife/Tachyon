@@ -70,6 +70,22 @@ impl Files {
     pub fn contains(&self, source: &str, path: &str) -> bool {
         self.0.lock().unwrap().contains_key(&file_key(source, path))
     }
+
+    /// Marks a file as read by the canary until the returned guard is dropped, so the mark goes
+    /// away even when a check is cut short (a timeout or shutdown drops it mid-way).
+    pub fn mark<'a>(&'a self, source: &str, path: &str) -> Marked<'a> {
+        self.add(source, path);
+        Marked(self, source.to_owned(), path.to_owned())
+    }
+}
+
+/// See [`Files::mark`].
+pub struct Marked<'a>(&'a Files, String, String);
+
+impl Drop for Marked<'_> {
+    fn drop(&mut self) {
+        self.0.remove(&self.1, &self.2);
+    }
 }
 
 pub struct Canary {
@@ -621,9 +637,7 @@ impl Canary {
             .playback
             .as_ref()
             .and_then(|pb| pb.session_file(&session));
-        if let Some((s, p)) = &reading {
-            self.files.add(s, p);
-        }
+        let _marked = reading.as_ref().map(|(s, p)| self.files.mark(s, p));
         let out = if method == "direct" {
             self.direct_start_seek(&url, token, run, t0).await
         } else {
@@ -670,9 +684,6 @@ impl Canary {
                 json!({ "positionMs": 0 }),
             )
             .await;
-        if let Some((s, p)) = &reading {
-            self.files.remove(s, p);
-        }
         probes
     }
 

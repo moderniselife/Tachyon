@@ -546,14 +546,17 @@ use tachyon_api::copy_cache::{CacheState, Disk, DiskUsage};
 const G: u64 = 1_000_000_000;
 
 /// A disk that is whatever the test says: no real file system involved.
-struct FakeDisk(Mutex<DiskUsage>);
+struct FakeDisk(Mutex<DiskUsage>, Mutex<Vec<String>>);
 
 impl FakeDisk {
     fn new(total_gb: u64, free_gb: u64) -> Self {
-        Self(Mutex::new(DiskUsage {
-            total: total_gb * G,
-            free: free_gb * G,
-        }))
+        Self(
+            Mutex::new(DiskUsage {
+                total: total_gb * G,
+                free: free_gb * G,
+            }),
+            Mutex::default(),
+        )
     }
     fn set_free(&self, gb: u64) {
         self.0.lock().unwrap().free = gb * G;
@@ -567,6 +570,10 @@ impl FakeDisk {
 impl Disk for FakeDisk {
     fn usage(&self, _root: &std::path::Path) -> Option<DiskUsage> {
         Some(*self.0.lock().unwrap())
+    }
+    fn remove(&self, _root: &std::path::Path, rel: &str) -> std::io::Result<()> {
+        self.1.lock().unwrap().push(rel.to_owned());
+        Ok(())
     }
 }
 
@@ -812,5 +819,259 @@ async fn queued_copies_nobody_wants_any_more_are_dropped_and_manual_ones_go_firs
         .collect();
     assert_eq!(order[0], "kept");
     assert!(order[1..].iter().all(|k| k == "cached"));
+    t.finish().await;
+}
+
+// ---- cleaning up ------------------------------------------------------------------------------
+
+async fn cache(t: &T, disk: &FakeDisk, now: DateTime<Utc>) -> CacheState {
+    cache_using(t, disk, now, &|_, _| false).await
+}
+
+async fn cache_using(
+    t: &T,
+    disk: &FakeDisk,
+    now: DateTime<Utc>,
+    in_use: &(dyn Fn(&str, &str) -> bool + Sync),
+) -> CacheState {
+    let s = copy::load_settings(t.cat.pool()).await;
+    copy_cache::cache_pass(t.cat.pool(), &s, disk, &|_| 1.0, in_use, now)
+        .await
+        .unwrap()
+}
+
+/// The cache's copies as "label (reason)", best score first.
+async fn cached(t: &T) -> Vec<String> {
+    let (_, v) = t.call("GET", "/admin/copy/files?kind=cached", None).await;
+    v["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["label"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// Stamps every copy as last wanted at `when` (the simulated clock, not the database's).
+async fn stamp(t: &T, when: DateTime<Utc>) {
+    sqlx::query("UPDATE local_copies SET wanted_at = $1")
+        .bind(when)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+}
+
+/// Joe finished Lost 1 and 2; two cached episodes (3 and 4) are copied; a film is kept by hand.
+async fn cached_world(t: &T, disk: &FakeDisk) -> World {
+    let w = world(t).await;
+    watched(t, w.joe, w.lost[0], true, 0, day(8)).await;
+    watched(t, w.joe, w.lost[1], true, 0, day(9)).await;
+    configure(
+        t,
+        json!({"enabled": true, "limitGb": 50, "keepFreeGb": 100, "keepFreePercent": 0}),
+    )
+    .await;
+    let st = cache(t, disk, day(10)).await;
+    assert_eq!(st.queued, 2, "{st:?}");
+    // episode 5 is on the local disk already: two cached copies, and the cache's picks are copied
+    for _ in 0..queued(t).await.len() {
+        worker_finishes_next(t, disk).await;
+    }
+    // a film an admin copied by hand
+    let (_, q) = t
+        .call(
+            "POST",
+            "/admin/copy/jobs",
+            Some(json!({"titleIds": [w.alien.0.to_string()]})),
+        )
+        .await;
+    assert_eq!(q["created"], 1);
+    worker_finishes_next(t, disk).await;
+    stamp(t, day(10)).await;
+    w
+}
+
+#[tokio::test]
+async fn a_finished_episode_goes_after_an_hour_and_the_remote_copy_comes_back() {
+    let Some(t) = T::new().await else { return };
+    let disk = FakeDisk::new(1000, 900);
+    let w = cached_world(&t, &disk).await;
+    let before = cached(&t).await;
+    assert!(before.contains(&"Lost S01E03".to_owned()), "{before:?}");
+    // the local copy hides the remote one
+    let (_, d) = t
+        .call("GET", &format!("/titles/{}", w.lost[2].0), None)
+        .await;
+    assert_eq!(d["versions"][0]["storage"], "disk");
+    // Joe watches episode 3 to the end
+    watched(
+        &t,
+        w.joe,
+        w.lost[2],
+        true,
+        0,
+        day(10) + Duration::minutes(40),
+    )
+    .await;
+    // right away nothing is removed (a short wait, so a mistaken tap is not an eviction)
+    cache(&t, &disk, day(10) + Duration::minutes(45)).await;
+    assert!(cached(&t).await.contains(&"Lost S01E03".to_owned()));
+    // two hours on: gone, with the reason, the file deleted from disk and the remote copy back
+    stamp(&t, day(10)).await;
+    let st = cache(&t, &disk, day(10) + Duration::hours(3)).await;
+    assert_eq!(st.removed, 1, "{st:?}");
+    assert_eq!(st.removed_bytes, G);
+    assert!(!cached(&t).await.contains(&"Lost S01E03".to_owned()));
+    assert_eq!(
+        disk.1.lock().unwrap().as_slice(),
+        ["TV/Lost (2004)/Season 01/Lost (2004) - S01E03 - Chapter 3.mkv"]
+    );
+    let (_, d) = t
+        .call("GET", &format!("/titles/{}", w.lost[2].0), None)
+        .await;
+    assert_eq!(d["versions"][0]["storage"], "dav", "{d}");
+    assert!(d["versions"][0].get("hidden").is_none());
+    let (_, o) = t.call("GET", "/admin/copy", None).await;
+    assert_eq!(o["cleanedUp"][0]["label"], "Lost S01E03");
+    assert_eq!(
+        o["cleanedUp"][0]["why"],
+        "Watched, and nothing else needs it"
+    );
+    // the film copied by hand is still there, however long it has sat
+    let (_, k) = t.call("GET", "/admin/copy/files?kind=kept", None).await;
+    assert_eq!(k["files"].as_array().unwrap().len(), 1);
+    cache(&t, &disk, day(10) + Duration::days(400)).await;
+    let (_, k) = t.call("GET", "/admin/copy/files?kind=kept", None).await;
+    assert_eq!(
+        k["files"].as_array().unwrap().len(),
+        1,
+        "kept copies are never cleaned up"
+    );
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn a_show_nobody_touches_for_n_days_is_cleaned_up_with_its_reason() {
+    let Some(t) = T::new().await else { return };
+    let disk = FakeDisk::new(1000, 900);
+    let w = cached_world(&t, &disk).await;
+    let _ = w;
+    // 20 days on, still within 30: nothing changes
+    stamp(&t, day(10)).await;
+    cache(&t, &disk, day(30)).await;
+    assert_eq!(cached(&t).await.len(), 2);
+    // 45 days on, nobody has touched the show for over 30 days: both episodes go
+    let st = cache(&t, &disk, day(55)).await;
+    assert_eq!(st.removed, 2, "{st:?}");
+    assert!(cached(&t).await.is_empty());
+    let (_, o) = t.call("GET", "/admin/copy", None).await;
+    assert_eq!(
+        o["cleanedUp"][0]["why"],
+        "Nobody has watched the show for 30 days"
+    );
+    assert_eq!(disk.1.lock().unwrap().len(), 2);
+    // and the setting decides how long: a longer wait keeps them
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn nothing_being_played_is_removed_even_when_everything_says_remove_it() {
+    let Some(t) = T::new().await else { return };
+    let disk = FakeDisk::new(1000, 900);
+    let w = cached_world(&t, &disk).await;
+    // far in the future, over the limit, disk below the floor: every cached copy is due to go
+    configure(&t, json!({"limitGb": 0.5})).await;
+    disk.set_free(50);
+    stamp(&t, day(10)).await;
+    // episode 3 is open right now (a stream is reading it); episode 4 is being played: its
+    // position moved a minute ago
+    let now = day(80);
+    let live = "TV/Lost (2004)/Season 01/Lost (2004) - S01E03 - Chapter 3.mkv";
+    watched(
+        &t,
+        w.joe,
+        w.lost[3],
+        false,
+        600_000,
+        now - Duration::minutes(1),
+    )
+    .await;
+    let st = cache_using(&t, &disk, now, &|source, path| {
+        source == "disk" && path == live
+    })
+    .await;
+    assert_eq!(st.removed, 0, "{st:?}");
+    assert_eq!(cached(&t).await.len(), 2);
+    assert!(disk.1.lock().unwrap().is_empty());
+    // the playing stops; the next pass may clean up
+    let st = cache(&t, &disk, now + Duration::hours(2)).await;
+    assert_eq!(st.removed, 2, "{st:?}");
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn when_space_is_needed_the_lowest_score_goes_first_and_kept_copies_stay() {
+    let Some(t) = T::new().await else { return };
+    let disk = FakeDisk::new(1000, 900);
+    let w = cached_world(&t, &disk).await;
+    // both cached episodes are still wanted; episode 3 is next up before episode 4, so it scores more
+    let _ = &w;
+    let now = day(10) + Duration::minutes(10);
+    stamp(&t, now).await;
+    // the cache may only keep 1 GB: one of the two (1 GB each) has to go: the lower score (episode 4)
+    configure(&t, json!({"limitGb": 1})).await;
+    let st = cache(&t, &disk, now).await;
+    assert_eq!(st.removed, 1, "{st:?}");
+    assert_eq!(cached(&t).await, vec!["Lost S01E03".to_owned()]);
+    let (_, o) = t.call("GET", "/admin/copy", None).await;
+    assert_eq!(o["cleanedUp"][0]["label"], "Lost S01E04");
+    assert_eq!(
+        o["cleanedUp"][0]["why"],
+        "Removed to free space (lowest score first)"
+    );
+    // the disk is now short of the 100 GB to keep: the last cached copy goes too, the film stays
+    disk.set_free(60);
+    let st = cache(&t, &disk, now + Duration::minutes(5)).await;
+    assert_eq!(st.removed, 1, "{st:?}");
+    assert!(cached(&t).await.is_empty());
+    let (_, k) = t.call("GET", "/admin/copy/files?kind=kept", None).await;
+    assert_eq!(k["files"].as_array().unwrap().len(), 1);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn something_clearly_better_takes_the_room_of_a_weaker_copy() {
+    let Some(t) = T::new().await else { return };
+    let disk = FakeDisk::new(1000, 900);
+    let w = world(&t).await;
+    // Sam lists Dark; its first episode gets copied (a weak reason) with a 1 GB cache
+    sqlx::query("INSERT INTO user_watchlist (profile_id, title_id) VALUES ($1, (SELECT parent_id FROM titles WHERE id = (SELECT parent_id FROM titles WHERE id = $2)))")
+        .bind(w.sam)
+        .bind(w.dark[0].0)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    configure(
+        &t,
+        json!({"enabled": true, "limitGb": 1, "keepFreeGb": 100, "keepFreePercent": 0}),
+    )
+    .await;
+    let now = day(10);
+    cache(&t, &disk, now).await;
+    worker_finishes_next(&t, &disk).await;
+    stamp(&t, now).await;
+    assert_eq!(cached(&t).await, vec!["Dark S01E01".to_owned()]);
+    // an hour later Joe starts Lost: its next episodes score far higher, and the cache is full
+    watched(&t, w.joe, w.lost[0], true, 0, now + Duration::hours(1)).await;
+    let st = cache(&t, &disk, now + Duration::hours(1) + Duration::minutes(5)).await;
+    assert_eq!(st.removed, 1, "{st:?}");
+    let (_, o) = t.call("GET", "/admin/copy", None).await;
+    assert_eq!(
+        o["cleanedUp"][0]["why"],
+        "Replaced by something more likely to be watched soon"
+    );
+    assert_eq!(
+        queued(&t).await,
+        vec![("Lost S01E02".to_owned(), "Next up for Joe".to_owned())]
+    );
     t.finish().await;
 }

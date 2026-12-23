@@ -17,8 +17,9 @@
 //!   minutes). Copies asked for by hand go first, then the cache's by score.
 //!
 //! The same worker runs the automatic cache: every few minutes it asks
-//! [`tachyon_api::copy_cache::fill_pass`] what to queue (see that module), and it never starts a
-//! cached copy that would take the disk below the free space an admin said to keep.
+//! [`tachyon_api::copy_cache::cache_pass`] what to clean up and what to queue (see that module),
+//! and it never starts a cached copy that would take the disk below the free space an admin said
+//! to keep.
 //!
 //! A file is written to `<dest>.part`, checked against the size the source reported, renamed, and
 //! then recorded in the catalog as a version of the same title, which hides the remote copy
@@ -404,11 +405,21 @@ impl Copier {
                     copy_cache::source_weight(st.rpm.is_some(), st.unhealthy)
                 })
             };
-            match copy_cache::fill_pass(
+            // a file someone is reading right now is never cleaned up
+            let app = self.app.clone();
+            let in_use = move |source: &str, path: &str| {
+                app.open.lock().unwrap().iter().any(|((s, p), f)| {
+                    s == source
+                        && p == path
+                        && f.last_used.lock().unwrap().elapsed() < Duration::from_secs(300)
+                })
+            };
+            match copy_cache::cache_pass(
                 self.catalog.pool(),
                 &settings,
                 &copy_cache::FsDisk,
                 &weight,
+                &in_use,
                 chrono::Utc::now(),
             )
             .await

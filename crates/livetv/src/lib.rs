@@ -975,6 +975,34 @@ impl LiveTv {
         }
     }
 
+    /// Ends a live session by an admin's order: the ffmpeg run and the tuner slot it holds are
+    /// released now (when nobody else is on that channel), not after the usual grace period.
+    /// Whether a session by that id existed.
+    pub async fn stop_session_now(&self, session: &str) -> bool {
+        let mut found = false;
+        if let Some(p) = self.core.playout.get() {
+            found |= p.stop_now(session).await;
+        }
+        if let Some(l) = &self.core.live {
+            found |= l.stop_now(session).await;
+        }
+        found
+    }
+
+    /// Everyone watching a live channel right now (one entry per session).
+    pub fn viewer_sessions(&self) -> Vec<live::ViewerInfo> {
+        let mut v = self
+            .core
+            .live
+            .as_ref()
+            .map(|l| l.viewers_list())
+            .unwrap_or_default();
+        if let Some(p) = self.core.playout.get() {
+            v.extend(p.viewers_list());
+        }
+        v
+    }
+
     pub async fn stop_session(&self, session: &str) {
         if let Some(p) = self.core.playout.get() {
             p.stop(session).await;

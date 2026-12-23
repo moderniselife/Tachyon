@@ -121,6 +121,17 @@ pub struct RunInfo {
     pub started_secs_ago: u64,
 }
 
+/// One viewer of a live channel, for the admin's Now Playing.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewerInfo {
+    pub session: String,
+    pub channel_id: i64,
+    pub tuner_id: i64,
+    pub method: String,
+    pub idle_secs: u64,
+}
+
 struct Run {
     key: String,
     channel_id: i64,
@@ -766,6 +777,40 @@ impl LiveManager {
 
     pub fn has_session(&self, session: &str) -> bool {
         self.state.lock().unwrap().sessions.contains_key(session)
+    }
+
+    /// Ends a viewer's session by an admin's order: unlike [`Self::stop`], the run (ffmpeg and
+    /// the tuner slot it holds) goes at once when nobody else is watching it, instead of after
+    /// the grace period. Whether the session existed.
+    pub async fn stop_now(&self, session: &str) -> bool {
+        let empty_run = {
+            let mut st = self.state.lock().unwrap();
+            let Some(s) = st.sessions.remove(session) else {
+                return false;
+            };
+            let run = s.run;
+            (!st.sessions.values().any(|o| Arc::ptr_eq(&o.run, &run))).then_some(run)
+        };
+        if let Some(run) = empty_run {
+            tracing::info!(channel = run.channel_id, "live run stopped by an admin");
+            self.remove_run(&run).await;
+        }
+        true
+    }
+
+    /// Everyone watching a live channel through ffmpeg or a pass-through right now.
+    pub fn viewers_list(&self) -> Vec<ViewerInfo> {
+        let st = self.state.lock().unwrap();
+        st.sessions
+            .iter()
+            .map(|(id, s)| ViewerInfo {
+                session: id.clone(),
+                channel_id: s.run.channel_id,
+                tuner_id: s.run.tuner_id,
+                method: s.run.method().to_string(),
+                idle_secs: s.last_seen.elapsed().as_secs(),
+            })
+            .collect()
     }
 
     /// A playlist, init segment or media segment of a session's run.

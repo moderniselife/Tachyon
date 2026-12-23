@@ -2671,3 +2671,215 @@ async fn automation_event_stream_opens_with_a_snapshot_and_ends_when_revoked() {
     assert!(text.contains("\"playing\":false"), "{text}");
     t.finish().await;
 }
+
+#[tokio::test]
+async fn an_admin_stops_streams_and_the_viewer_is_told() {
+    let mut t = t!();
+    t.setup_admin().await;
+    let (_, _, show, movie) = t.seed().await;
+    let u = t
+        .post_ok(
+            "/admin/users",
+            json!({"name": "viewer", "password": "pw reweiv 2026"}),
+        )
+        .await;
+    let viewer = t.login("viewer", "pw reweiv 2026").await;
+    let hdr = [("x-tachyon-client", "Tachyon Web")];
+    let play = |title: i64| {
+        let t = &t;
+        let viewer = viewer.clone();
+        async move {
+            let (s, v) = t
+                .send(
+                    "POST",
+                    &format!("/titles/{title}/play"),
+                    Some(json!({})),
+                    Some(&viewer),
+                    &hdr,
+                )
+                .await;
+            assert_eq!(s, StatusCode::OK, "{v}");
+            v["id"].as_str().unwrap().to_owned()
+        }
+    };
+    let (a, b) = (play(show.0).await, play(movie.0).await);
+    let progress = |sid: String, pos: i64| {
+        let t = &t;
+        let viewer = viewer.clone();
+        async move {
+            t.send(
+                "POST",
+                &format!("/sessions/{sid}/progress"),
+                Some(json!({"positionMs": pos, "paused": false})),
+                Some(&viewer),
+                &[],
+            )
+            .await
+        }
+    };
+    assert_eq!(progress(a.clone(), 30_000).await.0, StatusCode::NO_CONTENT);
+
+    // only an admin may stop: the viewer and the look-only diagnostics account are refused
+    let (s, _) = t
+        .send(
+            "POST",
+            &format!("/admin/sessions/{a}/stop"),
+            Some(json!({})),
+            Some(&viewer),
+            &[],
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let d = t
+        .post_ok(
+            "/admin/users",
+            json!({"name": "helper", "password": "quiet harbour 7"}),
+        )
+        .await;
+    let (s, _) = t
+        .call(
+            "PATCH",
+            &format!("/admin/users/{}", d["id"].as_str().unwrap()),
+            Some(json!({"diagnostics": true})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let helper = t.login("helper", "quiet harbour 7").await;
+    for path in [
+        format!("/admin/sessions/{a}/stop"),
+        "/admin/sessions/stop-all".to_string(),
+    ] {
+        let (s, v) = t
+            .send("POST", &path, Some(json!({})), Some(&helper), &[])
+            .await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{path}: {v}");
+    }
+    assert_eq!(
+        t.get("/admin/sessions").await["sessions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2,
+        "nothing was stopped"
+    );
+
+    // the admin stops one stream with a message
+    let (s, v) = t
+        .call(
+            "POST",
+            &format!("/admin/sessions/{a}/stop"),
+            Some(json!({"message": "  Server maintenance, back in 10 minutes "})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["stopped"], 1);
+    assert_eq!(v["streams"][0]["user"], "viewer");
+    let left = t.get("/admin/sessions").await;
+    let ids: Vec<&str> = left["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, [b.as_str()]);
+    // the viewer's next progress report fails with the documented error and the admin's words
+    let (s, v) = progress(a.clone(), 40_000).await;
+    assert_eq!(s, StatusCode::GONE, "{v}");
+    assert_eq!(v["error"]["code"], "stream_stopped");
+    assert_eq!(
+        v["error"]["message"],
+        "Server maintenance, back in 10 minutes"
+    );
+    assert_eq!(v["error"]["data"]["custom"], true);
+    // so does a playlist, a segment and a subtitle request on that session (no token needed)
+    for path in [
+        format!("/hls/{a}/master.m3u8"),
+        format!("/hls/{a}/3.m4s"),
+        format!("/subtitles/{a}/0.vtt"),
+        format!("/livetv/hls/{a}/index.m3u8"),
+        format!("/youtube/hls/{a}/index.m3u8"),
+    ] {
+        let (s, v) = t.send("GET", &path, None, None, &[]).await;
+        assert_eq!(s, StatusCode::GONE, "{path}: {v}");
+        assert_eq!(v["error"]["code"], "stream_stopped", "{path}");
+    }
+    // the player closing is not an error, and the other stream carries on
+    let (s, _) = t
+        .send(
+            "POST",
+            &format!("/sessions/{a}/stop"),
+            Some(json!({"positionMs": 40_000})),
+            Some(&viewer),
+            &[],
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert_eq!(progress(b.clone(), 5_000).await.0, StatusCode::NO_CONTENT);
+    // stopping it again, or something that never ran: gone
+    let (s, _) = t
+        .call("POST", &format!("/admin/sessions/{a}/stop"), None)
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = t.call("POST", "/admin/sessions/nope/stop", None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    // the position the viewer reached is kept in the history
+    let h = t.get("/admin/activity/history").await;
+    let ep = h["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["group"] == "The Office")
+        .unwrap();
+    assert_eq!(ep["positionMs"], 30_000);
+
+    // playing the title again is a new stream, not the stopped one
+    let a2 = play(show.0).await;
+    assert_ne!(a2, a);
+    assert_eq!(progress(a2.clone(), 12_000).await.0, StatusCode::NO_CONTENT);
+
+    // "Stop all streams" for maintenance, with no message: the standard words
+    let (s, v) = t
+        .call("POST", "/admin/sessions/stop-all", Some(json!({})))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["stopped"], 2);
+    assert!(t.get("/admin/sessions").await["sessions"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    for sid in [&a2, &b] {
+        let (s, v) = progress(sid.clone(), 50_000).await;
+        assert_eq!(s, StatusCode::GONE);
+        assert_eq!(v["error"]["code"], "stream_stopped");
+        assert_eq!(
+            v["error"]["message"],
+            "This stream was stopped by the server"
+        );
+        assert_eq!(v["error"]["data"]["custom"], false);
+    }
+    let (s, v) = t.call("POST", "/admin/sessions/stop-all", None).await;
+    assert_eq!((s, v["stopped"].as_i64()), (StatusCode::OK, Some(0)));
+
+    // the activity log says who stopped what, with the message
+    let log = t.get("/admin/activity/stops").await;
+    let items = log["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3, "{log}");
+    let first = items.iter().find(|i| i["message"] != "").unwrap();
+    assert_eq!(first["admin"], "root");
+    assert_eq!(first["user"], "viewer");
+    assert_eq!(first["kind"], "episode");
+    assert_eq!(first["client"], "Tachyon Web");
+    assert_eq!(first["message"], "Server maintenance, back in 10 minutes");
+    assert_eq!(first["all"], false);
+    assert!(first["title"].as_str().unwrap().starts_with("The Office"));
+    assert_eq!(items.iter().filter(|i| i["all"] == true).count(), 2);
+    let movie_stop = items.iter().find(|i| i["kind"] == "movie").unwrap();
+    assert_eq!(movie_stop["title"], "The Matrix");
+    // the look-only account can read the log
+    let (s, _) = t
+        .send("GET", "/admin/activity/stops", None, Some(&helper), &[])
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let _ = u;
+    t.finish().await;
+}

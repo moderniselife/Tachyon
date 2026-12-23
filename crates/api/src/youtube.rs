@@ -775,6 +775,7 @@ struct PlayBody {
 async fn play(
     State(state): State<ApiState>,
     a: Authed,
+    ci: crate::admin::ClientInfo,
     Path(id): Path<String>,
     body: bytes::Bytes,
 ) -> Result<Json<Value>, ApiError> {
@@ -822,6 +823,23 @@ async fn play(
         }
     };
     let v = &played.video;
+    // starting it again is a new stream, not the one an admin stopped
+    state.stops.clear_video(acc.profile, &id);
+    let (user_name, profile_name) = crate::stopstream::names_of(pool, acc.profile).await;
+    state.register_other(
+        &played.session,
+        crate::stopstream::Other {
+            user: a.user,
+            profile: acc.profile,
+            user_name,
+            profile_name,
+            title: v.title.clone(),
+            video: Some(id.clone()),
+            client: ci.client.clone(),
+            ip: ci.ip.clone(),
+            started_at: chrono::Utc::now(),
+        },
+    );
     if !v.live {
         sqlx::query(
             "INSERT INTO youtube_progress (profile_id, video_id, title, channel, channel_id, thumbnail, duration_s, position_s)
@@ -872,6 +890,10 @@ async fn progress(
         || b.position_s < 0.0
     {
         return Err(ApiError::bad_request("bad progress"));
+    }
+    // an admin ended this stream: say so instead of quietly saving a position
+    if let Some(m) = state.stops.stopped_video(a.profile.0, &id) {
+        return Err(ApiError::stream_stopped(&m));
     }
     let pool = state.catalog.pool();
     let dur: Option<f64> = match b.duration_s.filter(|d| d.is_finite() && *d > 0.0) {

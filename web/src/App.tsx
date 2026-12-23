@@ -38,6 +38,7 @@ import { MusicAlbumToRequest, MusicArtistToRequest } from './pages/media/MusicTo
 import AudiobookPage from './pages/media/AudiobookPage';
 import BookPage from './pages/media/BookPage';
 import Reader from './pages/media/Reader';
+import CoursePage from './pages/Course';
 import YouTube from './pages/YouTube';
 import YouTubeChannel from './pages/YouTubeChannel';
 import YouTubeWatch from './pages/YouTubeWatch';
@@ -87,6 +88,7 @@ export default function App() {
           <Route path="artist/:id" element={<ArtistPage />} />
           <Route path="music/request/artist/:mbid" element={<MusicArtistToRequest />} />
           <Route path="music/request/album/:mbid" element={<MusicAlbumToRequest />} />
+          <Route path="course/:id" element={<CoursePage />} />
           <Route path="book/:id" element={<BookPage />} />
           <Route path="listen/:id" element={<AudiobookPage />} />
           <Route path="read/:id" element={<Reader />} />

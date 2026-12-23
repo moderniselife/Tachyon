@@ -57,7 +57,7 @@ describe('libraries', () => {
 
   it('offers every kind the server knows, all off', () => {
     const all = emptyLibraries('nas');
-    expect(all.map((d) => d.kind)).toEqual(['movies', 'shows', 'anime', 'music', 'photos', 'books']);
+    expect(all.map((d) => d.kind)).toEqual(['movies', 'shows', 'anime', 'music', 'photos', 'books', 'courses']);
     expect(all.every((d) => !d.enabled && d.source === 'nas')).toBe(true);
     expect(libraryBodies(all)).toEqual([]);
   });

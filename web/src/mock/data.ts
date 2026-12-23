@@ -289,6 +289,7 @@ export const LIBRARIES: Library[] = (() => {
     { id: 'music', name: 'Music', kind: 'music' as const, count: 2_100_000, countLabel: '2.1M' },
     { id: 'photos', name: 'Photos', kind: 'photos' as const, count: 88_000, countLabel: '88k' },
     { id: 'books', name: 'Books', kind: 'books' as const, count: 14_000, countLabel: '14k' },
+    { id: 'courses', name: 'Courses', kind: 'courses' as const, count: 4, countLabel: '4' },
     { id: 'live', name: 'Live TV', kind: 'live' as const, count: 312, countLabel: '312' },
   ];
 })();

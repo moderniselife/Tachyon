@@ -95,6 +95,7 @@ export const LIBRARY_PRESETS: LibraryPreset[] = [
   { kind: 'music', label: 'Music', name: 'Music', hint: 'Albums and artists, read from tags' },
   { kind: 'photos', label: 'Photos', name: 'Photos', hint: 'Pictures and short clips' },
   { kind: 'books', label: 'Books', name: 'Books', hint: 'E-books and audiobooks' },
+  { kind: 'courses', label: 'Courses', name: 'Courses', hint: 'Video courses: sections and lessons, with progress' },
 ];
 
 export interface LibraryDraft {

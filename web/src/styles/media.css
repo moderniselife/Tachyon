@@ -245,3 +245,45 @@
 /* Albums and artists are square in every mode; the mobile poster rule (fixed height) must not stretch them. */
 .card-poster.card-square .card-art,
 [data-mode] .card-poster.card-square .card-art { aspect-ratio: 1; height: auto; }
+
+/* ---- courses ---------------------------------------------------------------------------------- */
+.card-course .card-art { aspect-ratio: 16 / 10; }
+.chip-n { opacity: 0.6; font-size: 0.85em; margin-left: 4px; }
+.course { max-width: 1100px; margin: 0 auto; padding: 8px 4px 48px; display: flex; flex-direction: column; gap: 24px; }
+.crs-head { display: flex; gap: 28px; align-items: flex-start; flex-wrap: wrap; }
+.crs-cover { width: 300px; max-width: 100%; aspect-ratio: 16 / 10; border-radius: 16px; overflow: hidden; flex: none; }
+.crs-info { flex: 1; min-width: 260px; display: flex; flex-direction: column; gap: 10px; }
+.crs-info h1 { margin: 0; }
+.crs-kicker { margin: 0; color: var(--accent); font-weight: 700; font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase; }
+.crs-facts, .crs-next { margin: 0; color: var(--dim); }
+.crs-desc { margin: 0; max-width: 64ch; color: var(--text); }
+.crs-total { display: flex; flex-direction: column; gap: 6px; max-width: 420px; color: var(--dim); font-size: 14px; }
+.crs-bar { height: 6px; border-radius: 3px; background: var(--fill); overflow: hidden; }
+.crs-bar > i { display: block; height: 100%; background: var(--accent); }
+.crs-actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 6px; }
+.crs-skel { height: 260px; border-radius: 16px; }
+.crs-section { border-radius: 16px; background: var(--fill); padding: 8px 12px 12px; display: flex; flex-direction: column; gap: 8px; }
+.crs-section-head { display: flex; align-items: center; gap: 8px; }
+.crs-section-toggle { flex: 1; display: flex; align-items: center; gap: 10px; background: none; border: 0; color: var(--text); cursor: pointer; text-align: left; padding: 10px 6px; border-radius: 12px; font: 600 16px/1.3 var(--font-body); }
+.crs-section-title { flex: 1; }
+.crs-section-meta { color: var(--dim); font-weight: 500; font-size: 13px; }
+.crs-lessons { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.crs-lesson { border-radius: 12px; }
+.crs-lesson.is-next { box-shadow: inset 3px 0 0 var(--accent); }
+.crs-lesson-row { display: flex; align-items: center; gap: 6px; }
+.crs-lesson-main { position: relative; flex: 1; display: flex; align-items: center; gap: 14px; padding: 10px 12px; border-radius: 12px; color: var(--text); text-decoration: none; min-width: 0; }
+.crs-lesson-main:hover { background: var(--fill); }
+.crs-lesson-n { flex: none; width: 28px; height: 28px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; background: var(--fill); color: var(--dim); }
+.crs-lesson.is-done .crs-lesson-n { background: var(--accent); color: var(--bg, #000); }
+.crs-lesson-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crs-lesson.is-done .crs-lesson-title { color: var(--dim); }
+.crs-lesson-state { color: var(--dim); font-size: 13px; flex: none; }
+.crs-lesson-bar { position: absolute; left: 12px; right: 12px; bottom: 3px; height: 3px; border-radius: 2px; background: var(--fill); overflow: hidden; }
+.crs-lesson-bar > i { display: block; height: 100%; background: var(--accent); }
+.crs-res { list-style: none; margin: 0 0 0 54px; padding: 0 0 6px; display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.crs-res-link { display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 10px; color: var(--text); text-decoration: none; font-size: 13px; background: var(--fill); }
+.crs-res-name { overflow-wrap: anywhere; }
+.crs-res-meta { color: var(--dim); margin-left: 6px; font-size: 12px; }
+.crs-course-files h2 { margin: 0 0 8px; font-size: 18px; }
+.crs-course-files .crs-res { margin-left: 0; }
+.crs-pl { display: flex; flex-direction: column; gap: 8px; }

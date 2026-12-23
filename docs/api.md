@@ -34,8 +34,32 @@ It goes away when playback starts. Other errors keep their `code` and `message` 
 (`bad_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `internal`, ...). Apps that
 don't know a code show `error.message`.
 
-The admin panel's Playback errors page (`GET /admin/playback-errors`, below) groups these failures
-and says whether each group is a Tachyon bug or a source problem.
+### Admin: Playback errors
+
+`GET /admin/playback-errors?days=7` (1 to 30, admin or the diagnostics account) answers
+`{days, totals: {bug, source}, groups: [...]}`. Every failed `POST /titles/{id}/play` (a server
+error, `title_missing`) and `POST /livetv/channels/{id}/play`, and every health-check failure that
+isn't one of those, is kept for 30 days (web addresses taken out). The same error on different
+titles and channels is one **group**: same `code` and same text once names, addresses, numbers and
+paths are left out (`title_missing` is one group however it came about). A group is
+`{key, class: "bug" | "source", classLabel: "Tachyon bug" | "Source problem", code, message
+(the latest), kinds ("title", "channel", "health"), count, subjectCount, subjects: [{kind, id, name,
+count}] (the five most affected), clients, firstAt, lastAt}`. Tachyon bugs come first, then the
+most frequent.
+
+How a group is classified (the first rule that fits):
+
+1. code `internal` (an unexpected server fault): **Tachyon bug**;
+2. ffmpeg failed to open its **input** ("Error opening input"): **source problem**, even when it
+   also complains about its output;
+3. our own pipeline failing (a filter that would not start, "Output file does not contain any
+   stream", an empty channel schedule, a programme that never started, a database error) or
+   `title_missing`: **Tachyon bug**;
+4. codes that blame an outside service (`channel_unavailable`, `bad_gateway`, `timeout`,
+   `unavailable`), and text that reads like the source's fault (403 Forbidden, "channel not
+   found", I/O errors, timeouts, no answer, nothing playable, "provider pushing back"):
+   **source problem**;
+5. anything else: **Tachyon bug**, so an unknown failure stands out instead of being hidden.
 
 ## Shared shapes
 

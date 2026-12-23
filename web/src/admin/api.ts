@@ -4,6 +4,8 @@ import { useToast } from './toast';
 import { planSuggestion, type LibrarySuggestion } from './courseSetup';
 import type { TitleCard } from '../api/types';
 import type {
+  PlaybackErrorsResponse,
+  DownChannel,
   AdminCollection, BadgeConfig, CollectionInput, CollectionRules,
   AdminLibrary, About, ActivityStats, AdminSession, AdminSource, AdminUser, Dashboard, HistoryItem, Invite, LibrariesResponse, LibraryInput,
   DuplicateReport, NewInviteInput, NewUserInput, ProbeResult, SettingsResponse, SettingValue, SyncJob, TaskInfo,
@@ -181,6 +183,8 @@ export const useDuplicates = (offset: number, limit = 25) =>
 
 const canaryKey = (days: number) => ['admin', 'canary', days] as const;
 export const useCanary = (days: number) => useQuery({ queryKey: canaryKey(days), queryFn: ({ signal }) => api.get<CanaryResponse>('/admin/health/canary', { days }, signal), refetchInterval: 30_000, staleTime: 10_000 });
+export const usePlaybackErrors = (days: number) => useQuery({ queryKey: ['admin', 'playback-errors', days] as const, queryFn: ({ signal }) => api.get<PlaybackErrorsResponse>('/admin/playback-errors', { days }, signal), refetchInterval: 60_000, staleTime: 15_000 });
+export const useDownChannels = () => useQuery({ queryKey: ['admin', 'down-channels'] as const, queryFn: ({ signal }) => api.get<{ items: DownChannel[]; downAfter: number }>('/admin/livetv/down-channels', undefined, signal), refetchInterval: 60_000, staleTime: 15_000 });
 /** Run the checks now; waits for them (up to a minute). */
 export const useRunCanary = () => useAct(() => api.post<{ ok: boolean }>('/admin/health/canary/run'), [['admin', 'canary'], ak.tasks], (r) => (r.ok ? 'Health check done: all good.' : 'Health check done: something failed.'));
 

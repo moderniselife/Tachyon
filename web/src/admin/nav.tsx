@@ -97,6 +97,7 @@ export const NAV: NavGroup[] = [
     label: 'Server',
     pages: [
       { to: '/admin/health', label: 'Health', badge: 'health', words: 'checks slow failed', icon: 'M3 12h4l2.5-6 4 12 2.5-6h5' },
+      { to: '/admin/playback-errors', label: 'Playback errors', words: 'errors bugs source problem grouped channels down unavailable', icon: 'M12 3l9.5 17h-19zM12 10v4.5M12 17.2v.1' },
       { to: '/admin/tasks', label: 'Scheduled Tasks', words: 'jobs indexer run', icon: `${box(4, 5, 16, 15)}M8 3v4M16 3v4M4 10h16` },
       { to: '/admin/logs', label: 'Logs', words: 'errors warnings', icon: `${box(3, 4, 18, 16)}M7 9l3 3-3 3M13 15h4` },
       { to: '/admin/remote', label: 'Remote access', words: 'public address https proxy reachable', icon: `${ring(12, 12, 8.5)}M3.5 12h17M12 3.5c5 5 5 12 0 17M12 3.5c-5 5-5 12 0 17` },

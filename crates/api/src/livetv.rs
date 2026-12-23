@@ -581,6 +581,7 @@ async fn favourite_off(
 async fn play(
     State(state): State<ApiState>,
     a: Authed,
+    ci: crate::admin::ClientInfo,
     Path(cid): Path<String>,
     body: bytes::Bytes,
 ) -> Result<Json<Value>, ApiError> {
@@ -631,7 +632,26 @@ async fn play(
         LiveTvError::NotFound(_) => ApiError::channel_gone(),
         LiveTvError::Failed(m) | LiveTvError::Unavailable(m) => ApiError::channel_unavailable(&m),
         other => ApiError::from(other),
-    })?;
+    });
+    if let Err(e) = &p {
+        if e.code == "channel_unavailable" {
+            let reason = e
+                .data
+                .as_ref()
+                .and_then(|d| d.get("reason"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            crate::playback_errors::record_channel_failure(
+                state.catalog.pool(),
+                channel_id,
+                &ci.client,
+                e.code,
+                reason,
+            )
+            .await;
+        }
+    }
+    let p = p?;
     let url = format!("/api/v1/livetv/hls/{}/index.m3u8", p.session.id);
     Ok(Json(json!({
         "id": p.session.id,

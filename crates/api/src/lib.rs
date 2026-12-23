@@ -1255,8 +1255,25 @@ async fn warm(
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
-/// The body is optional: without one the file is played directly (the original behaviour).
+/// `POST /titles/:id/play`: a failure is also written down for the admin's Playback errors page.
 async fn play(
+    State(state): State<ApiState>,
+    a: Authed,
+    ci: admin::ClientInfo,
+    Path(id): Path<String>,
+    body: bytes::Bytes,
+) -> Result<Json<PlaySession>, ApiError> {
+    let title = parse_id(&id).ok();
+    let client = ci.client.clone();
+    let played = play_title(State(state.clone()), a, ci, Path(id), body).await;
+    if let (Err(e), Some(t)) = (&played, title) {
+        playback_errors::record_title_failure(&state, t.0, &client, e).await;
+    }
+    played
+}
+
+/// The body is optional: without one the file is played directly (the original behaviour).
+async fn play_title(
     State(state): State<ApiState>,
     a: Authed,
     ci: admin::ClientInfo,

@@ -46,6 +46,15 @@ The checks never hammer a source:
 
 **Run now** starts a check straight away.
 
+## Playback errors
+
+**Admin, Playback errors** lists everything that failed to play in the last day, 7 or 30 days: what viewers ran into when they started a title or a channel, and what the health check found. The same error on different titles or channels is one row, with how many times it happened, where, and when it was last seen. Each row says whose fault it looks like:
+
+- **Tachyon bug**: Tachyon itself got something wrong (a filter that would not start, a channel with nothing scheduled, a title that is gone from the library). These come first.
+- **Source problem**: the channel or provider refused, dropped the connection, did not answer or sent nothing playable (403 Forbidden, "channel not found", input/output errors, timeouts).
+
+Anything Tachyon cannot recognise is shown as a bug, so a new kind of failure stands out. The page also lists the channels that are down (see [Live TV](live-tv.html)).
+
 ## Settings
 
 At the bottom of the page, under **Health checks**:

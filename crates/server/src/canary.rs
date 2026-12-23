@@ -347,6 +347,28 @@ impl Canary {
             .iter()
             .filter(|p| p.status == Status::Skipped)
             .count();
+        // What failed goes on the admin's Playback errors page too (a play the server itself
+        // refused is already there from the play route).
+        for p in probes.iter().filter(|p| p.status == Status::Fail) {
+            let err = p.error.clone().unwrap_or_default();
+            if err.contains("could not start") || err.contains("could not tune") {
+                continue;
+            }
+            let (subject, text) = match err.split_once(": ") {
+                Some((a, b)) if a.len() <= 80 => (a.to_owned(), b.to_owned()),
+                _ => (p.name.clone(), err.clone()),
+            };
+            tachyon_api::playback_errors::record(
+                pool,
+                "health",
+                None,
+                &subject,
+                CANARY_CLIENT,
+                "health_check",
+                &text,
+            )
+            .await;
+        }
         let results = json!({ "probes": probes, "sources": self.source_stats(), "host": self.host_stats(), "titles": run.titles });
         canary::record(pool, started.elapsed().as_millis() as u64, ok, &results)
             .await

@@ -620,6 +620,18 @@ export function handleAdmin(method: string, path: string, q: URLSearchParams, bo
     return ok({ saved: true, appliedNow: true, restartRequired, canRestart: false });
   }
 
+  if (method === 'GET' && p === '/playback-errors') {
+    const days = Math.min(30, Math.max(1, Number(q.get('days')) || 7));
+    return ok({
+      days,
+      totals: { bug: 4, source: 31 },
+      groups: [
+        { key: 'a', class: 'bug', classLabel: 'Tachyon bug', code: 'channel_unavailable', message: 'ffmpeg exited (exit status: #) before the stream started: Output file does not contain any stream', kinds: ['channel'], count: 4, subjectCount: 2, subjects: [{ kind: 'channel', id: '1', name: 'Sky News Now', count: 3 }, { kind: 'channel', id: '2', name: 'Panico', count: 1 }], clients: ['Tachyon web'], firstAt: ago(600), lastAt: ago(35) },
+        { key: 'b', class: 'source', classLabel: 'Source problem', code: 'channel_unavailable', message: 'Error opening input: Server returned # Forbidden', kinds: ['channel'], count: 31, subjectCount: 6, subjects: [{ kind: 'channel', id: '3', name: 'Lucky Dog', count: 9 }, { kind: 'channel', id: '4', name: 'Sports Grid', count: 8 }], clients: ['Tachyon web'], firstAt: ago(3000), lastAt: ago(5) },
+      ],
+    });
+  }
+  if (method === 'GET' && p === '/livetv/down-channels') return ok({ downAfter: 3, items: [{ id: '3', name: 'Lucky Dog', number: '22386', tuner: 'Samsung TV Plus', downUntil: ahead(40), failures: 5, timesDown: 2, lastError: 'Error opening input: Server returned 403 Forbidden', lastFailAt: ago(20) }] });
   if (method === 'GET' && p === '/health/canary') return ok(canaryResponse(Math.min(30, Math.max(1, Number(q.get('days')) || 7))));
   if (method === 'POST' && p === '/health/canary/run') {
     const probes: CanaryProbe[] = CANARY_PROBES.map(([id, name, base]) => ({ id, name, status: 'ok', ms: Math.round(base * (0.7 + Math.random() * 0.6)) }));

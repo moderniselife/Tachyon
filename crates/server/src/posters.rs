@@ -110,7 +110,7 @@ pub fn spawn(
     });
 }
 
-fn busy(app: &App) -> bool {
+pub(crate) fn busy(app: &App) -> bool {
     app.open
         .lock()
         .unwrap()
@@ -127,6 +127,8 @@ async fn next(catalog: &Catalog, redo: bool) -> Result<Option<Candidate>, sqlx::
         "WITH wanted AS (
              SELECT t.id, t.name, t.year, t.kind, t.added_at, t.overview, t.metadata->>'tagline' AS tagline, coalesce(t.metadata->>'poster', '') <> '' AS has_poster FROM titles t
              WHERE t.kind IN ('movie', 'show') AND t.playable AND NOT t.lang_hidden
+               -- a course's picture is made by course_covers (from its first proper lesson)
+               AND coalesce(t.metadata->>'course', 'false') <> 'true'
                AND (coalesce(t.metadata->>'poster', '') = ''
                     OR ($1 AND t.metadata->>'posterGenerated' = 'true' AND coalesce(t.metadata->>'posterDirected', 'false') <> 'true'))
                AND coalesce((t.metadata->>'posterTriedAt')::timestamptz, 'epoch') < now() - interval '14 days'
@@ -273,9 +275,27 @@ async fn make_one(
 
 /// Frames from 8 % to 88 % of the running time, each one seek. Frames that fail are skipped.
 async fn grab_frames(ffmpeg: &str, url: &str, duration_ms: u64) -> Vec<RgbImage> {
+    grab_frames_between(ffmpeg, url, duration_ms, FRAMES, 0.08, 0.88).await
+}
+
+/// `count` frames spread from `from` to `to` (shares of the running time), each one seek.
+/// Frames that fail are skipped.
+pub(crate) async fn grab_frames_between(
+    ffmpeg: &str,
+    url: &str,
+    duration_ms: u64,
+    count: usize,
+    from: f64,
+    to: f64,
+) -> Vec<RgbImage> {
     let mut out = Vec::new();
-    for i in 0..FRAMES {
-        let at = duration_ms as f64 / 1000.0 * (0.08 + 0.8 * i as f64 / (FRAMES - 1) as f64);
+    for i in 0..count {
+        let share = if count > 1 {
+            from + (to - from) * i as f64 / (count - 1) as f64
+        } else {
+            from
+        };
+        let at = duration_ms as f64 / 1000.0 * share;
         let args: Vec<String> = [
             "-v",
             "error",

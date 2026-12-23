@@ -2191,6 +2191,14 @@ async fn main() -> anyhow::Result<()> {
                     app.sources.clone(),
                     cfg.cache_dir.clone(),
                     admin.tasks.clone(),
+                    {
+                        let app = app.clone();
+                        Arc::new(move |name: &str| {
+                            app.sources
+                                .get(name)
+                                .is_some_and(|s| analysis::watched_remote(&app, s))
+                        })
+                    },
                 );
                 canary.spawn();
                 admin.set_canary(canary);

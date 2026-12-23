@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tachyon_analysis::fingerprint::{self, Fingerprint, MatchParams, Method};
@@ -511,7 +511,20 @@ async fn season_episodes(
 /// Episodes already read for a season that was then cut short: reading them again would cost a
 /// gigabyte or more each on a Blu-ray remux, and a season watched over an evening is cut short often.
 #[derive(Default)]
-struct Kept(HashMap<i64, (Instant, Probed)>);
+struct Kept {
+    whole: HashMap<i64, (Instant, Probed)>,
+    /// What is done of an episode being read, so that one cut short goes on from there: a remux takes
+    /// a quarter of an hour, longer than it often stays undisturbed.
+    parts: Mutex<Vec<Part>>,
+}
+
+struct Part {
+    title: i64,
+    url: String,
+    intro: Fingerprint,
+    /// None: not read yet. Some(None): read, and nothing usable in it.
+    tail: Option<Option<Fingerprint>>,
+}
 
 impl Kept {
     const FOR: Duration = Duration::from_secs(86_400);
@@ -519,23 +532,23 @@ impl Kept {
 
     /// What was read of this same file, if it is still kept.
     fn take(&mut self, ep: &Ep) -> Option<Probed> {
-        let (at, p) = self.0.remove(&ep.title)?;
+        let (at, p) = self.whole.remove(&ep.title)?;
         (at.elapsed() < Self::FOR && p.ep.url == ep.url && p.ep.duration_ms == ep.duration_ms)
             .then_some(p)
     }
 
     fn keep(&mut self, probed: Vec<Probed>) {
-        self.0.retain(|_, (at, _)| at.elapsed() < Self::FOR);
+        self.whole.retain(|_, (at, _)| at.elapsed() < Self::FOR);
         for p in probed {
-            if self.0.len() >= Self::MOST {
+            if self.whole.len() >= Self::MOST {
                 let oldest = self
-                    .0
+                    .whole
                     .iter()
                     .min_by_key(|(_, (at, _))| *at)
                     .map(|(t, _)| *t);
-                oldest.and_then(|t| self.0.remove(&t));
+                oldest.and_then(|t| self.whole.remove(&t));
             }
-            self.0.insert(p.ep.title, (Instant::now(), p));
+            self.whole.insert(p.ep.title, (Instant::now(), p));
         }
     }
 }
@@ -569,7 +582,10 @@ async fn markers_loop(
         thin.retain(|_, t| t.elapsed() < Duration::from_secs(86_400));
         let skip: Vec<i64> = failed.keys().copied().collect();
         let skip_seasons: Vec<i64> = thin.keys().copied().collect();
-        lane.wait_turn(None, false).await;
+        // Only whether anything may run at all: how much of the line is free is asked for each
+        // episode or film, when it is known whether someone is about to watch it. Asked here, a
+        // copy that ran all night kept the show watched last from ever being looked at.
+        lane.wait_turn(None, true).await;
         if since_film >= FILMS_AFTER_SEASONS
             && film_markers(
                 &mut lane,
@@ -638,7 +654,10 @@ async fn markers_loop(
             }
             lane.wait_turn(Some(&ep.source), watched).await;
             match lane
-                .run(Some(&ep.source), probe_episode(&s.ffmpeg, &ep, method))
+                .run(
+                    Some(&ep.source),
+                    probe_episode(&s.ffmpeg, &ep, method, &kept.parts),
+                )
                 .await
             {
                 Some(Ok(p)) => {
@@ -795,23 +814,62 @@ async fn film_markers(
     true
 }
 
-async fn probe_episode(ffmpeg: &str, ep: &Ep, method: Method) -> anyhow::Result<Probed> {
+async fn probe_episode(
+    ffmpeg: &str,
+    ep: &Ep,
+    method: Method,
+    parts: &Mutex<Vec<Part>>,
+) -> anyhow::Result<Probed> {
     let dur = ep.duration_ms as u64;
-    let intro = fingerprint::fingerprint(
-        ffmpeg,
-        &ep.url,
-        0,
-        markers::INTRO_WINDOW_MS.min(dur / 2),
-        method,
-    )
-    .await?;
-    let tail_start = dur.saturating_sub(markers::TAIL_WINDOW_MS);
-    let tail = fingerprint::fingerprint(ffmpeg, &ep.url, tail_start, dur - tail_start, method)
-        .await
-        .ok();
+    let same = |p: &Part| p.title == ep.title && p.url == ep.url;
+    let done = |p: &Mutex<Vec<Part>>| {
+        let p = p.lock().unwrap();
+        p.iter()
+            .find(|p| same(p))
+            .map(|p| (p.intro.clone(), p.tail.clone()))
+    };
+    let (intro, tail) = match done(parts) {
+        Some(d) => d,
+        None => {
+            let intro = fingerprint::fingerprint(
+                ffmpeg,
+                &ep.url,
+                0,
+                markers::INTRO_WINDOW_MS.min(dur / 2),
+                method,
+            )
+            .await?;
+            let mut p = parts.lock().unwrap();
+            p.retain(|p| p.title != ep.title);
+            if p.len() >= 20 {
+                p.remove(0);
+            }
+            p.push(Part {
+                title: ep.title,
+                url: ep.url.clone(),
+                intro: intro.clone(),
+                tail: None,
+            });
+            (intro, None)
+        }
+    };
+    let tail = match tail {
+        Some(t) => t,
+        None => {
+            let tail_start = dur.saturating_sub(markers::TAIL_WINDOW_MS);
+            let t = fingerprint::fingerprint(ffmpeg, &ep.url, tail_start, dur - tail_start, method)
+                .await
+                .ok();
+            if let Some(p) = parts.lock().unwrap().iter_mut().find(|p| same(p)) {
+                p.tail = Some(t.clone());
+            }
+            t
+        }
+    };
     let scan = markers::scan_tail(ffmpeg, &ep.url, dur, markers::TAIL_WINDOW_MS)
         .await
         .unwrap_or_default();
+    parts.lock().unwrap().retain(|p| !same(p));
     Ok(Probed {
         ep: ep.clone(),
         intro,
@@ -1018,7 +1076,48 @@ mod kept_tests {
     fn only_so_many_are_kept() {
         let mut k = Kept::default();
         k.keep((0..200).map(|i| read(i, "x")).collect());
-        assert_eq!(k.0.len(), Kept::MOST);
+        assert_eq!(k.whole.len(), Kept::MOST);
         assert!(k.take(&read(199, "x").ep).is_some(), "the newest stay");
+    }
+
+    /// ffmpeg that counts its runs and gives a second of sound, or stops for good on the run named.
+    #[tokio::test]
+    async fn an_episode_cut_short_goes_on_where_it_was() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("tachyon-parts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("ffmpeg");
+        let d = dir.display();
+        std::fs::write(
+            &bin,
+            format!("#!/bin/sh\necho x >> {d}/runs\n[ -e {d}/hang ] && [ $(wc -l < {d}/runs) = 2 ] && exec sleep 60\nhead -c 2000000 /dev/urandom\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(dir.join("hang"), "").unwrap();
+        let runs = || {
+            std::fs::read_to_string(dir.join("runs"))
+                .unwrap()
+                .lines()
+                .count()
+        };
+        let ep = read(1, "a.mkv").ep;
+        let k = Kept::default();
+        let ff = bin.to_string_lossy();
+        // the intro is read; the end is cut short
+        let cut = tokio::time::timeout(
+            Duration::from_secs(3),
+            probe_episode(&ff, &ep, Method::Spectral, &k.parts),
+        )
+        .await;
+        assert!(cut.is_err());
+        assert_eq!((runs(), k.parts.lock().unwrap().len()), (2, 1));
+        std::fs::remove_file(dir.join("hang")).unwrap();
+        // the intro is not read again: the end, and the black and silent stretches in it
+        assert!(probe_episode(&ff, &ep, Method::Spectral, &k.parts)
+            .await
+            .is_ok());
+        assert_eq!((runs(), k.parts.lock().unwrap().len()), (4, 0));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

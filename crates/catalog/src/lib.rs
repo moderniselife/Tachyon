@@ -4,6 +4,7 @@
 //! All queries use the runtime `sqlx::query` API, so building needs no database.
 
 mod catalog;
+mod courses;
 mod error;
 mod ingest;
 mod media;
@@ -12,6 +13,7 @@ mod model;
 mod quality;
 
 pub use catalog::{sort_name_of, Catalog};
+pub use courses::{CourseApplied, CourseSpec, LessonSpec, ResourceSpec, SectionSpec};
 pub use error::{is_contention, Error, Result};
 pub use ingest::TopLevelRow;
 pub use media::*;

@@ -893,6 +893,10 @@ Example (shortened):
 }
 ```
 
+### How a course folder is read
+
+Everything in a courses library is read by folder, never by file name as a film or show, so none of it goes to TMDB or Review. A folder is a course when it holds videos, has `Section 01`, `Chapter 3`, `Day 12`, `01 - Introduction` style folders in it, or is named like a course ("Udemy - ...", "... Bootcamp"); a category folder around courses (`Programming/`) is looked through, and videos straight in the library's folder make one more course. Sections are the folders with videos, lessons are the videos, both in natural order (2 before 10). Names are tidied: `[FreeCourseSite.com]`, `Udemy -`, site names, quality tags, numbering (`001`, `10.`, `Lecture 12 -`) and dots used as spaces are dropped. PDFs, zips, code, documents, pictures and `.srt`/`.vtt` files are attached to the lesson with the same name (or number), else to the section, else to the course; a picture named `cover`/`poster`/`folder` (or the only one) is the cover, otherwise the first lesson's video gives one. Lessons are identified by their file, so a rescan that adds or renumbers sections keeps every lesson's progress. The downloads are only read while a courses library exists.
+
 Admin: a `courses` library is created like any other (`POST /admin/libraries` with `kind: "courses"`); files in it are never sent to TMDB and never listed for review. `GET /admin/libraries/suggestions` lists folders that look like a good home for a library (today: course folders such as `misc/edu`, as `{kind: "courses", name, source, pathPrefix, files, bytes, currentLibrary, rules}`; `rules` is ready to post as the new library's rules, and `currentLibrary` names the library the files are in now, which is tried first when it also matches: exclude the folder there), which the setup screen offers as one-click libraries.
 
 ## Admin

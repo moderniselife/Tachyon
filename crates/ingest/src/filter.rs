@@ -72,11 +72,27 @@ pub fn clean_path(p: &str) -> String {
         .join("/")
 }
 
-/// A file the walkers report when libraries of any kind may exist: video, audio, photos or books.
+static COURSE_FILES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the walkers also report what goes with a course (PDFs, zips, code, subtitles). The
+/// ingester turns it on while a courses library exists: those files are of no use anywhere else,
+/// and every source has plenty of them.
+pub fn set_course_files(on: bool) {
+    COURSE_FILES.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn course_files() -> bool {
+    COURSE_FILES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// A file the walkers report when libraries of any kind may exist: video, audio, photos or books
+/// (and, while a courses library exists, the files that go with a course).
 /// The ingester then keeps only what the file's library takes (see `rules::LibraryRules`).
 pub fn skip_file_any(name: &str) -> bool {
     is_hidden_name(name)
-        || !(is_video_name(name) || tachyon_media::kinds::is_any_media(name))
+        || !(is_video_name(name)
+            || tachyon_media::kinds::is_any_media(name)
+            || (course_files() && crate::courses::is_resource_name(name)))
         || is_sample_file(name) && is_video_name(name)
 }
 

@@ -1,5 +1,6 @@
 import { API_BASE } from '../api/client';
 import { search } from './data';
+import { handleCoursesReview } from './coursesReview';
 
 /** Mock of the AI endpoints: a server with every feature switched on. */
 
@@ -139,6 +140,8 @@ export function handleAi(method: string, path: string, q: URLSearchParams, body:
     return ok({ index, language: LANGS[Math.max(0, slot)].iso3, title: `${name} (AI translation)`, codec: 'webvtt', url: `${API_BASE}/ai/subtitles/${b.session}/${file}`, external: true, forced: false, default: false, generated: 'ai-translation', state: 'pending' });
   }
 
+  const coursesReply = handleCoursesReview(method, path, q);
+  if (coursesReply) return coursesReply;
   if (!path.startsWith('/admin/ai')) return null;
   const p = path.slice('/admin/ai'.length);
   if (method === 'GET' && p === '/config') return ok(view());

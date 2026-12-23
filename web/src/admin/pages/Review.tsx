@@ -7,8 +7,9 @@ import { fmtDateTime } from '../format';
 import { Async, Card, Empty, PageHeader, Pill } from '../ui';
 import { NeedsMatch } from '../edit/NeedsMatch';
 import { useReviewMatches } from '../edit';
+import { CoursesReview, useCourseSuggestions } from '../CoursesReview';
 
-type Tab = ProposalStatus | 'audit' | 'matches';
+type Tab = ProposalStatus | 'audit' | 'matches' | 'courses';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'matches', label: 'Needs a match' },
@@ -16,6 +17,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'accepted', label: 'Applied' },
   { id: 'rejected', label: 'Dismissed' },
   { id: 'undone', label: 'Undone' },
+  { id: 'courses', label: 'Courses' },
   { id: 'audit', label: 'History' },
 ];
 
@@ -99,6 +101,7 @@ export default function Review() {
   const [tab, setTab] = useState<Tab>('matches');
   const matches = useReviewMatches();
   const counts = useProposals('pending');
+  const courses = useCourseSuggestions('pending');
   const scan = useScan();
   const status = useScanStatus();
   const running = !!status.data?.running;
@@ -118,7 +121,7 @@ export default function Review() {
       <Card pad={false}>
         <div className="rv-tabs" role="tablist" aria-label="Review queue">
           {TABS.map((t) => {
-            const n = t.id === 'audit' ? null : t.id === 'matches' ? matches.data?.total : counts.data?.counts[t.id];
+            const n = t.id === 'audit' ? null : t.id === 'matches' ? matches.data?.total : t.id === 'courses' ? courses.data?.counts.pending : counts.data?.counts[t.id];
             return (
               <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={`rv-tab focusable ${tab === t.id ? 'is-on' : ''}`} onClick={() => setTab(t.id)}>
                 {t.label}{n ? <span className="rv-count">{n}</span> : null}
@@ -126,7 +129,7 @@ export default function Review() {
             );
           })}
         </div>
-        <div role="tabpanel">{tab === 'matches' ? <NeedsMatch /> : tab === 'audit' ? <History /> : <Queue status={tab} />}</div>
+        <div role="tabpanel">{tab === 'matches' ? <NeedsMatch /> : tab === 'courses' ? <CoursesReview /> : tab === 'audit' ? <History /> : <Queue status={tab} />}</div>
       </Card>
       <p className="ad-hint"><Link to="/admin/ai" className="ai-link">AI settings</Link></p>
     </>

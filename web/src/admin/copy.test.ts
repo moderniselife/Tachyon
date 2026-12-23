@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { actionsFor, queuedMessage } from './copy';
+import { actionsFor, cacheStateLabel, cacheTone, comingNext, gbFromInput, keepAction, limitParts, queuedMessage, type CopyJob } from './copy';
 import { copyChoices } from './CopyToLocal';
 
 const gb = (n: number) => `${(n / 1e9).toFixed(1)} GB`;
@@ -28,5 +28,57 @@ describe('copy to local storage', () => {
     expect(show.map((c) => [c.key, c.ids])).toEqual([['season', ['9']], ['show', []]]);
     expect(copyChoices('show', 'Lost').map((c) => c.key)).toEqual(['show']);
     expect(copyChoices('person', 'x')).toEqual([]);
+  });
+});
+
+describe('the automatic cache settings', () => {
+  it('reads a size limit as typed, in GB for the server', () => {
+    expect(gbFromInput('10', 'TB')).toBe(10_000);
+    expect(gbFromInput(' 250 ', 'GB')).toBe(250);
+    expect(gbFromInput('1.5', 'TB')).toBe(1500);
+    expect(gbFromInput('', 'TB')).toBeNull();
+    expect(gbFromInput('0', 'GB')).toBeNull();
+    expect(gbFromInput('lots', 'GB')).toBe('bad');
+    expect(gbFromInput('-3', 'GB')).toBe('bad');
+  });
+
+  it('shows a saved limit in the unit it reads best in', () => {
+    expect(limitParts(10_000)).toEqual({ value: '10', unit: 'TB' });
+    expect(limitParts(1500)).toEqual({ value: '1.5', unit: 'TB' });
+    expect(limitParts(250)).toEqual({ value: '250', unit: 'GB' });
+    expect(limitParts(1234)).toEqual({ value: '1234', unit: 'GB' });
+    expect(limitParts(null)).toEqual({ value: '', unit: 'TB' });
+  });
+
+  it('tells a disk that is running low from a cache that is just full', () => {
+    expect(cacheTone('diskLow')).toBe('bad');
+    expect(cacheTone('full')).toBe('warn');
+    expect(cacheTone('filling')).toBe('accent');
+    expect(cacheTone('off')).toBe('muted');
+    expect(cacheStateLabel('diskLow')).toBe('Disk low, paused');
+    expect(cacheStateLabel(undefined)).toBe('Off');
+  });
+
+  it('offers Keep on a cached copy and Don\'t keep on a kept one', () => {
+    expect(keepAction('cached')).toEqual({ label: 'Keep', kept: true });
+    expect(keepAction('kept')).toEqual({ label: "Don't keep", kept: false });
+  });
+
+  it('lists what the cache copies next, running first and then by score', () => {
+    const job = (id: string, over: Partial<CopyJob>): CopyJob => ({
+      id, batchId: null, titleId: id, label: id, source: 'dav', sourcePath: '', destination: 'disk', destPath: '', status: 'queued',
+      bytesTotal: 1, bytesDone: 0, progress: 0, attempts: 0, error: null, note: null, kind: 'cached', reason: '', score: 0,
+      createdAt: '', startedAt: null, finishedAt: null, ...over,
+    });
+    const jobs = [
+      job('rec', { score: 40, reason: 'Recommended for Joe' }),
+      job('next', { score: 90, reason: 'Next up for Joe' }),
+      job('now', { score: 10, status: 'running' }),
+      job('hand', { kind: 'kept', score: 0 }),
+      job('done', { status: 'done', score: 99 }),
+    ];
+    expect(comingNext(jobs).map((j) => j.id)).toEqual(['now', 'next', 'rec']);
+    expect(comingNext(jobs, 2).map((j) => j.id)).toEqual(['now', 'next']);
+    expect(comingNext([job('old', { kind: undefined })])).toEqual([]);
   });
 });

@@ -22,7 +22,7 @@ namespace Tachyon.XboxNative.Player.Engine
         public static async Task ForAsync(TvWant want)
         {
             if (!PcInput.IsXbox || PlaySafe.Step > PlaySafety.Normal) return;
-            if (!want.Anything) { Reset(); return; }
+            if (!want.Anything || !DeviceProfileProvider.FourKAllowed) { Reset(); return; }
             turn++;
             try
             {

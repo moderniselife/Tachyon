@@ -21,6 +21,10 @@ on:
       display_name:
         description: "The app name reserved in Partner Center"
         required: true
+      four_k:
+        description: "Ask for the 4K and HDR permission (hevcPlayback). Microsoft refused it on 23 Dec 2026; without it films play in 1080p"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -42,6 +46,7 @@ jobs:
           PUBLISHER: ${{ inputs.publisher }}
           PUBLISHER_DISPLAY_NAME: ${{ inputs.publisher_display_name }}
           DISPLAY_NAME: ${{ inputs.display_name }}
+          FOUR_K: ${{ inputs.four_k }}
         run: |
           if ($env:PUBLISHER -notmatch '^CN=') { throw "The publisher starts with CN= (Partner Center, Product identity)." }
           $path = (Resolve-Path Package.appxmanifest).Path
@@ -53,8 +58,13 @@ jobs:
           $m.Package.Properties.DisplayName = $env:DISPLAY_NAME.Trim()
           $m.Package.Properties.PublisherDisplayName = $env:PUBLISHER_DISPLAY_NAME.Trim()
           $m.Package.Applications.Application.VisualElements.SetAttribute('DisplayName', $env:DISPLAY_NAME.Trim())
+          if ($env:FOUR_K -ne 'true') {
+            $cap = $m.Package.Capabilities.ChildNodes | Where-Object { $_.LocalName -eq 'Capability' -and $_.GetAttribute('Name') -eq 'hevcPlayback' }
+            if (-not $cap) { throw "hevcPlayback is not in the manifest any more: drop this step." }
+            [void]$cap.ParentNode.RemoveChild($cap)
+          }
           $m.Save($path)
-          Select-String -Path $path -Pattern '<Identity ', 'DisplayName'
+          Select-String -Path $path -Pattern '<Identity ', 'DisplayName', 'Capability '
       - name: Restore
         run: msbuild Tachyon.XboxNative.csproj /t:Restore /p:Configuration=Release /p:Platform=x64
       - name: Build the upload file

@@ -21,8 +21,10 @@ namespace Tachyon.Core.Playback
         /// <param name="audioCodecs">Names from CodecMap (aac, ac3, eac3, ...).</param>
         /// <param name="maxHeight">The tallest picture the display takes (2160, 1080...).</param>
         /// <param name="hdr">HDR10 or Dolby Vision on the connected display.</param>
-        public static DeviceProfile Build(IEnumerable<string> videoCodecs, IEnumerable<string> audioCodecs, int maxHeight, bool hdr)
+        /// <param name="fourK">The app may play 4K and HDR (see FourKPermission).</param>
+        public static DeviceProfile Build(IEnumerable<string> videoCodecs, IEnumerable<string> audioCodecs, int maxHeight, bool hdr, bool fourK = true)
         {
+            if (!fourK) { maxHeight = Math.Min(maxHeight, 1080); hdr = false; }
             var v = new List<string>();
             foreach (var c in (videoCodecs ?? new string[0]).Select(x => (x ?? "").ToLowerInvariant()))
                 if (c.Length > 0 && !v.Contains(c)) v.Add(c);

@@ -3,11 +3,13 @@
 // this file only reads the hardware. UNVERIFIED locally: UWP builds only in CI, and it needs a device to run.
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading.Tasks;
 using Tachyon.Core.Diagnostics;
 using Tachyon.Core.Playback;
 using Tachyon.XboxNative.Services;
 using Tachyon.XboxNative.Shell;
+using Windows.ApplicationModel;
 using Windows.Graphics.Display;
 using Windows.Graphics.Display.Core;
 using Windows.Media.Core;
@@ -54,9 +56,20 @@ namespace Tachyon.XboxNative.Player.Engine
             var careful = PlaySafe.Step > PlaySafety.Normal;
             RunMarker.Step(careful ? "not asking the display" : "asking the display");
             var caps = careful ? new DisplayCaps() : ReadDisplay();
-            _cached = DeviceProfileBuilder.Build(video, audio, caps.MaxHeight, caps.Hdr);
+            if (!FourKAllowed) RunMarker.Step("no permission for 4K and HDR: 1080p");
+            _cached = DeviceProfileBuilder.Build(video, audio, caps.MaxHeight, caps.Hdr, FourKAllowed);
             return _cached;
         }
+
+        static readonly Lazy<bool> fourK = new Lazy<bool>(() =>
+        {
+            if (!PcInput.IsXbox) return true;   // only consoles ask for it
+            try { return FourKPermission.In(File.ReadAllText(Path.Combine(Package.Current.InstalledLocation.Path, "AppxManifest.xml"))); }
+            catch (Exception e) { RunMarker.Step("the package's permissions can't be read: " + e.Message); return false; }
+        });
+
+        /// <summary>Whether this package may play 4K and HDR here. The Store's build may not (see FourKPermission).</summary>
+        public static bool FourKAllowed { get { return fourK.Value; } }
 
         static string Model()
         {

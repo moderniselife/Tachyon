@@ -1,0 +1,6 @@
+{ "items": [
+  { "id": "812", "libraryId": "7", "title": "Rust for Beginners", "instructor": "Ada Lovelace", "category": "Programming",
+    "art": { "poster": null, "bg": "#1b2a41", "ink": "#e8eef7" }, "sectionCount": 2, "lessonCount": 4, "completedLessons": 2, "percent": 50,
+    "durationMs": 2400000, "continueLessonId": "820", "completed": false, "lastPlayedAt": null, "addedAt": "2026-02-11T08:00:00Z", "speed": 1.0 },
+  { "id": "900", "title": "Bare minimum" }
+], "nextCursor": "c2" }

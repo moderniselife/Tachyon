@@ -351,6 +351,7 @@ fun MyStuffScreen(
         f.music.forEach { add(it.name to routes.music(it.id)) }
         f.books.forEach { add(it.name to routes.books(it.id)) }
         f.photos.forEach { add(it.name to routes.photos(it.id)) }
+        f.courses.forEach { add(it.name to routes.courses(it.id)) }
         if (f.youtubeEnabled) add("YouTube" to routes.youtube)
         add("Playlists" to routes.playlists)
         if (f.liveEnabled) add("Recordings" to routes.recordings)
@@ -454,7 +455,7 @@ fun MyStuffScreen(
 data class MyStuffRoutes(
     val collections: String, val playlists: String, val youtube: String, val recordings: String, val watchlist: String,
     val downloads: String, val settings: String, val profiles: String,
-    val library: (String) -> String, val music: (String) -> String, val books: (String) -> String, val photos: (String) -> String,
+    val library: (String) -> String, val music: (String) -> String, val books: (String) -> String, val photos: (String) -> String, val courses: (String) -> String,
 )
 
 /** Type the code a friend sent or read out, see whose party it is, Join (opens the player). */

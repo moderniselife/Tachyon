@@ -400,7 +400,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                 val cs = vm.castSession(pos, CastLogic.deviceSupportsUhd(cast.deviceModel))
                 val tracks = CastLogic.tracks(cs.subtitles, origin)
                 val poster = Urls.media(media.base, session.title.art.poster, media.token)
-                val ok = cast.load(CastLogic.source(cs, origin, media.token), tracks, emptyList(), titleHeading(session), titleSubheading(session), poster, pos)
+                val ok = cast.load(CastLogic.source(cs, origin, media.token), tracks, emptyList(), titleHeading(session), titleSubheading(session, vm.courseId != null), poster, pos)
                 if (ok) { player.pause(); lastCastPos = pos; castActive = null; castTracks = tracks; castSession = cs } else cast.disconnect()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -502,7 +502,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     }
 
     val heading = titleHeading(session)
-    val subheading = titleSubheading(session)
+    val subheading = titleSubheading(session, vm.courseId != null)
 
     Box(
         Modifier.fillMaxSize().background(Color.Black).focusRequester(rootFocus).focusable()
@@ -608,11 +608,11 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                     .glass(RoundedCornerShape(24.dp), GlassWeight.Thick).padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(if (countdown > 0) "Next in $countdown" else if (vm.inQueue) "Up next in queue" else "Next episode", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Text(listOfNotNull(next.code, next.title).joinToString("  "), fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(if (countdown > 0) "Next in $countdown" else if (vm.inQueue) "Up next in queue" else if (vm.courseId != null) "Next lesson" else "Next episode", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(listOfNotNull(next.code.takeIf { vm.courseId == null }, next.title).joinToString("  "), fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 next.note?.takeIf { it.isNotBlank() }?.let { Text(it, color = TColors.Text, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TButton(if (vm.inQueue) "Play next" else "Next episode", { playNext() }, primary = true, modifier = if (skip == Skip.None) Modifier.focusRequester(skipFocus) else Modifier)
+                    TButton(if (vm.inQueue) "Play next" else if (vm.courseId != null) "Next lesson" else "Next episode", { playNext() }, primary = true, modifier = if (skip == Skip.None) Modifier.focusRequester(skipFocus) else Modifier)
                     TButton("Dismiss", { nextDismissed = true; countdown = -1 })
                 }
             }
@@ -904,8 +904,9 @@ private fun subtitleOptions(
 
 private fun titleHeading(session: PlaySession): String = session.title.let { if (it.isEpisode) (it.showTitle ?: it.title) else it.title }
 
-private fun titleSubheading(session: PlaySession): String? = session.title.let { t ->
-    if (t.isEpisode) listOfNotNull(t.code, t.title.takeIf { it != titleHeading(session) }).joinToString("  ") else null
+/** A lesson's section and number ("S02 E05") mean little in a course: its own name is enough. */
+private fun titleSubheading(session: PlaySession, course: Boolean = false): String? = session.title.let { t ->
+    if (t.isEpisode) listOfNotNull(t.code.takeIf { !course }, t.title.takeIf { it != titleHeading(session) }).joinToString("  ") else null
 }
 
 /** Chapters, each with its start time; the one playing is marked. Choosing one seeks there. */
@@ -929,10 +930,11 @@ private fun castSubtitleOptions(tracks: List<CastLogic.TextTrack>, active: Int?,
 /** Audio: the file's tracks from the server (switching needs a new play call with audioIndex), else ExoPlayer's own. */
 /** The audio tracks, then playback speeds. */
 private fun audioOptions(player: ExoPlayer, tracks: Tracks, session: PlaySession, vm: PlayerVm, position: Long, tv: Boolean): List<MenuOption> =
-    audioTrackOptions(player, tracks, session, vm, position) + SPEEDS.map { r ->
+    audioTrackOptions(player, tracks, session, vm, position) + (if (vm.courseId != null) CourseLogic.speeds else SPEEDS).map { r ->
         MenuOption("Speed: " + if (r == 1f) "Normal" else "${if (r % 1f == 0f) r.toInt().toString() else r.toString()}\u00D7", vm.speed == r) {
             val wasNormal = vm.speed == 1f
             vm.speed = r
+            vm.rememberCourseSpeed(r)
             // On a TV, going to or from normal speed swaps passthrough for decoding: restart the stream here.
             if (tv && wasNormal != (r == 1f)) vm.reload(audioIndex = vm.audioIndex, subtitleIndex = vm.subtitleIndex, startMs = player.currentPosition)
             else player.setPlaybackSpeed(r)

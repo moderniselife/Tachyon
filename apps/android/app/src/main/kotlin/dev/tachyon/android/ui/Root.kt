@@ -136,7 +136,9 @@ private object Routes {
     const val CATEGORY = "category/{id}"
     const val MUSIC_ARTIST_REQ = "music-request/artist/{id}"
     const val MUSIC_ALBUM_REQ = "music-request/album/{id}"
-    const val PLAYER = "player/{id}?queue={queue}&file={file}"
+    const val PLAYER = "player/{id}?queue={queue}&file={file}&course={course}&speed={speed}"
+    const val COURSES = "courses/{id}"
+    const val COURSE = "course/{id}"
     fun library(id: String) = "library/$id"
     fun title(id: String) = "title/$id"
     fun category(id: String) = "category/" + android.net.Uri.encode(id)
@@ -144,8 +146,12 @@ private object Routes {
     fun musicAlbumReq(mbid: String) = "music-request/album/$mbid"
     /** The full page for a title the library doesn't have; [media] is `movie` or `tv`. */
     fun tmdb(media: String, id: Long) = "tmdb/$media/$id"
-    fun player(id: String, queue: String? = null, file: String? = null): String {
-        val q = listOfNotNull(queue?.let { "queue=" + android.net.Uri.encode(it) }, file?.let { "file=" + android.net.Uri.encode(it) })
+    fun courses(id: String) = "courses/$id"
+    fun course(id: String) = "course/$id"
+    /** A lesson of [course]: the player keeps that course's playback speed, starting at [speed]. */
+    fun lesson(id: String, course: String, speed: Float) = player(id, course = course, speed = speed)
+    fun player(id: String, queue: String? = null, file: String? = null, course: String? = null, speed: Float? = null): String {
+        val q = listOfNotNull(queue?.let { "queue=" + android.net.Uri.encode(it) }, file?.let { "file=" + android.net.Uri.encode(it) }, course?.let { "course=" + android.net.Uri.encode(it) }, speed?.let { "speed=$it" })
         return "player/$id" + if (q.isEmpty()) "" else "?" + q.joinToString("&")
     }
     fun offlinePlay(id: String) = "offlineplay/$id"
@@ -164,6 +170,7 @@ private object Routes {
         "music" -> music(l.id)
         "photos" -> photos(l.id)
         "books" -> books(l.id)
+        "courses" -> courses(l.id)
         "live" -> LIVE
         else -> library(l.id)
     }
@@ -366,7 +373,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                             vm, features, settings.profile?.name ?: settings.user?.name ?: "You", profile = settings.profile, onGo = { nav.navigate(it) }, onOpenTitle = { nav.navigate(Routes.title(it)) }, onPlay = { nav.navigate(Routes.player(it)) },
                             routes = MyStuffRoutes(
                                 Routes.COLLECTIONS, Routes.PLAYLISTS, Routes.YOUTUBE, Routes.RECORDINGS, Routes.WATCHLIST, Routes.DOWNLOADS, Routes.SETTINGS, Routes.PROFILES,
-                                Routes::library, Routes::music, Routes::books, Routes::photos,
+                                Routes::library, Routes::music, Routes::books, Routes::photos, Routes::courses,
                             ),
                             onOpenTmdb = { media, id -> nav.navigate(Routes.tmdb(media, id)) },
                         )
@@ -507,6 +514,23 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                 val id = e.arg("id")
                 shell(Routes.books(id)) { _ -> BooksScreen(app, id) { nav.navigate(Routes.BOOK.replace("{id}", it.id)) } }
             }
+            composable(Routes.COURSES, idArg) { e ->
+                val id = e.arg("id")
+                val vm: CoursesVm = viewModel(key = "courses-$id", factory = VmFactory { CoursesVm(app, id) })
+                shell(Routes.courses(id)) { _ ->
+                    CoursesScreen(vm, features.courses, id, onSwitch = { nav.navigate(Routes.courses(it)) { popUpTo(Routes.HOME) } }, onOpen = { nav.navigate(Routes.course(it.id)) })
+                }
+            }
+            composable(Routes.COURSE, idArg) { e ->
+                val id = e.arg("id")
+                val vm: CourseVm = viewModel(key = "course-$id", factory = VmFactory { CourseVm(app, id) })
+                shell(Routes.course(id)) { _ ->
+                    CourseScreen(vm, onPlay = { lesson ->
+                        val speed = (vm.state as? Load.Ok)?.value?.speed
+                        nav.navigate(Routes.lesson(lesson, id, dev.tachyon.android.data.CourseLogic.speedOf(speed)))
+                    })
+                }
+            }
             composable(Routes.BOOK, idArg) { e ->
                 val id = e.arg("id")
                 val vm: BookVm = viewModel(key = "book-$id", factory = VmFactory { BookVm(app, id) })
@@ -552,12 +576,16 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                     navArgument("id") { type = NavType.StringType },
                     navArgument("queue") { type = NavType.StringType; nullable = true; defaultValue = null },
                     navArgument("file") { type = NavType.StringType; nullable = true; defaultValue = null },
+                    navArgument("course") { type = NavType.StringType; nullable = true; defaultValue = null },
+                    navArgument("speed") { type = NavType.StringType; nullable = true; defaultValue = null },
                 ),
             ) { e ->
                 val id = e.arg("id")
                 val queue = e.arguments?.getString("queue")
                 val file = e.arguments?.getString("file")
-                val vm: PlayerVm = viewModel(key = "play-$id-$queue-$file", factory = VmFactory { PlayerVm(app, id, queue, file) })
+                val course = e.arguments?.getString("course")
+                val courseSpeed = dev.tachyon.android.data.CourseLogic.speedOf(e.arguments?.getString("speed")?.toDoubleOrNull())
+                val vm: PlayerVm = viewModel(key = "play-$id-$queue-$file", factory = VmFactory { PlayerVm(app, id, queue, file, course, courseSpeed) })
                 PlayerScreen(vm, onExit = { nav.popBackStack() })
             }
         }
@@ -592,6 +620,7 @@ data class Features(val libraries: List<Library>, val liveEnabled: Boolean, val 
     val music get() = libraries.filter { it.kind == "music" }
     val photos get() = libraries.filter { it.kind == "photos" }
     val books get() = libraries.filter { it.kind == "books" }
+    val courses get() = libraries.filter { it.kind == "courses" }
 }
 
 private data class NavItem(val label: String, val route: String, val match: (String) -> Boolean)
@@ -671,7 +700,7 @@ private fun Shell(
             add(TabItem("Home", Routes.HOME, TIcons.Home, current == Routes.HOME))
             if (features.liveEnabled) add(TabItem("Live TV", Routes.LIVE, TIcons.Live, current == Routes.LIVE))
             add(TabItem("New & Hot", Routes.NEWHOT, TIcons.Hot, current == Routes.NEWHOT))
-            add(TabItem("My Stuff", Routes.MORE, TIcons.Mine, current in mineRoutes || current.startsWith("photos/") || current.startsWith("books/") || current.startsWith("library/") || current.startsWith("music/")))
+            add(TabItem("My Stuff", Routes.MORE, TIcons.Mine, current in mineRoutes || current.startsWith("photos/") || current.startsWith("books/") || current.startsWith("courses/") || current.startsWith("course/") || current.startsWith("library/") || current.startsWith("music/")))
         }
         Box(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
@@ -732,6 +761,7 @@ private fun MoreScreen(f: Features, header: @Composable () -> Unit, tv: Boolean,
             if (f.liveEnabled) add("Recordings" to Routes.RECORDINGS)
             f.photos.forEach { add(it.name to Routes.photos(it.id)) }
             f.books.forEach { add(it.name to Routes.books(it.id)) }
+            f.courses.forEach { add(it.name to Routes.courses(it.id)) }
             if (f.requestsEnabled) add("Requests" to Routes.REQUESTS)
             add("Downloads" to Routes.DOWNLOADS)
             add("Settings" to Routes.SETTINGS)
@@ -744,6 +774,7 @@ private fun MoreScreen(f: Features, header: @Composable () -> Unit, tv: Boolean,
         f.music.drop(1).forEach { add(it.name to Routes.music(it.id)) }
         f.photos.forEach { add(it.name to Routes.photos(it.id)) }
         f.books.forEach { add(it.name to Routes.books(it.id)) }
+        f.courses.forEach { add(it.name to Routes.courses(it.id)) }
         if (f.requestsEnabled) add("Requests" to Routes.REQUESTS)
         add("Settings" to Routes.SETTINGS)
     }

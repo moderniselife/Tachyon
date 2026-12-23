@@ -42,6 +42,9 @@ class Pager<T>(private val fetch: suspend (cursor: String?) -> Page<T>) {
 
     fun reset() { items = emptyList(); cursor = null; done = false; loading = false }
 
+    /** Starts from a page already read: the next load carries on from [nextCursor]. */
+    fun seed(first: List<T>, nextCursor: String?) { items = first; cursor = nextCursor; done = nextCursor == null }
+
     /** Returns true if it loaded a page. */
     suspend fun loadMore(): Boolean {
         if (loading || done) return false

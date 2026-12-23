@@ -651,9 +651,21 @@ class ProfilesVm(private val app: AppContainer) : ViewModel() {
 
 // ---- player ----
 
-class PlayerVm(private val app: AppContainer, startId: String, private val queueId: String? = null, startFileId: String? = null) : ViewModel() {
+class PlayerVm(
+    private val app: AppContainer, startId: String, private val queueId: String? = null, startFileId: String? = null,
+    /** The course this lesson belongs to, when the player was opened from a course: speed is remembered for it. */
+    val courseId: String? = null,
+    /** That course's saved speed ([CourseCard.speed]). */
+    courseSpeed: Float = 1f,
+) : ViewModel() {
     /** Playback speed (voices keep their pitch); kept when the stream restarts. */
-    var speed by mutableFloatStateOf(1f)
+    var speed by mutableFloatStateOf(if (courseId != null) courseSpeed else 1f)
+
+    /** A speed picked in a course is kept for that course: the next lesson, and the next visit, start at it. */
+    fun rememberCourseSpeed(s: Float) {
+        val id = courseId ?: return
+        app.scope.launch { runCatching { if (s == 1f) app.api.clearCourseSpeed(id) else app.api.setCourseSpeed(id, s) } }
+    }
 
     var session by mutableStateOf<Load<PlaySession>>(Load.Loading)
     var currentId = startId

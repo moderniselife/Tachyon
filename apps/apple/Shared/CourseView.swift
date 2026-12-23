@@ -57,6 +57,13 @@ struct CourseView: View {
             if let text = d.description, !text.isEmpty {
                 Text(text).bodyText(Metrics.pick(15, tv: 24)).foregroundStyle(Palette.soft)
             }
+            #if os(tvOS)
+            if d.totalResources > 0 {
+                Text("This course has files (\(d.totalResources)). Apple TV can't open them: use your iPhone, iPad or computer.")
+                    .bodyText(22).foregroundStyle(Palette.muted)
+            }
+            #endif
+            ResourceList(title: "Course files", resources: d.resources)
             ForEach(d.sections) { s in section(s, in: d) }
         }
         .padding(.horizontal, Metrics.gutter)
@@ -164,7 +171,11 @@ struct CourseView: View {
             .accessibilityLabel("More for \(s.title)")
             }
             if isOpen {
-                ForEach(s.lessons) { l in lessonRow(l, in: d) }
+                ResourceList(title: "Section files", resources: s.resources, indent: Metrics.pick(28, tv: 48))
+                ForEach(s.lessons) { l in
+                    lessonRow(l, in: d)
+                    ResourceList(title: "Lesson files", resources: l.resources, indent: Metrics.pick(52, tv: 90))
+                }
             }
         }
     }

@@ -430,6 +430,14 @@ struct RequestedList: View {
             }
         }
         .task(id: app.refreshToken) { await reload() }
+        // While something is downloading, look again so its bar moves.
+        .task(id: (list.value ?? []).contains { RequestProgressLogic.isMoving($0.progress) }) {
+            while (list.value ?? []).contains(where: { RequestProgressLogic.isMoving($0.progress) }), !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                if Task.isCancelled { return }
+                await reload()
+            }
+        }
     }
 
     private func reload() async {
@@ -477,6 +485,7 @@ struct RequestLine: View {
                     .foregroundStyle(Palette.ink)
                     .lineLimit(1)
                 StatusDot(color: s.dot, label: s.label)
+                RequestProgressView(progress: request.progress)
             }
             Spacer(minLength: 0)
         }

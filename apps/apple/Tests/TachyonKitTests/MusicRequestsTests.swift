@@ -73,3 +73,43 @@ final class PicksTests: XCTestCase {
         XCTAssertTrue(p.rows.isEmpty)
     }
 }
+
+final class RequestProgressTests: XCTestCase {
+    func testReadsAFilmDownloading() throws {
+        let r = try JSONDecoder().decode(MediaRequest.self, from: Data("""
+        {"id":"1","title":"Film","mediaType":"movie","status":"sent","progress":
+          {"state":"downloading","label":"Downloading","percent":40,"speedBps":20000000,"etaSecs":120,"episodes":null,"parts":[]}}
+        """.utf8))
+        let p = try XCTUnwrap(r.progress)
+        XCTAssertEqual(RequestProgressLogic.line(p), "Downloading \u{00B7} 40% \u{00B7} 20 MB/s \u{00B7} 2 min left")
+        XCTAssertEqual(RequestProgressLogic.fraction(p), 0.4)
+        XCTAssertTrue(RequestProgressLogic.isMoving(p))
+        XCTAssertNil(RequestProgressLogic.episodes(p))
+    }
+
+    func testASeasonPackIsOneBarWithItsEpisodes() throws {
+        let r = try JSONDecoder().decode(MediaRequest.self, from: Data("""
+        {"id":"2","title":"Show","mediaType":"tv","status":"sent","progress":
+          {"state":"queued","label":"Queued at Real-Debrid","percent":0,"episodes":{"done":3,"total":10},"parts":[{"name":"x"}]}}
+        """.utf8))
+        let p = try XCTUnwrap(r.progress)
+        XCTAssertEqual(RequestProgressLogic.line(p), "Queued at Real-Debrid")
+        XCTAssertEqual(RequestProgressLogic.episodes(p), "3 of 10 episodes in")
+    }
+
+    func testOlderServersAndMissingNumbersStillWork() throws {
+        let old = try JSONDecoder().decode(MediaRequest.self, from: Data(#"{"id":"3","title":"Old","status":"sent"}"#.utf8))
+        XCTAssertNil(old.progress)
+        XCTAssertFalse(RequestProgressLogic.isMoving(old.progress))
+        let sent = try JSONDecoder().decode(MusicRequestList.self, from: Data("""
+        {"canManage":false,"requests":[{"id":"4","kind":"album","mbid":"b","title":"T","watch":false,"status":"sent",
+          "progress":{"state":"sent","label":"Sent to the download client","percent":null}}]}
+        """.utf8))
+        let p = try XCTUnwrap(sent.requests.first?.progress)
+        XCTAssertNil(RequestProgressLogic.fraction(p), "no percentage, so no bar")
+        XCTAssertEqual(RequestProgressLogic.line(p), "Sent to the download client")
+        XCTAssertEqual(RequestProgressLogic.eta(20), "under a minute left")
+        XCTAssertEqual(RequestProgressLogic.eta(4500), "1 h 15 min left")
+        XCTAssertEqual(RequestProgressLogic.speed(800_000), "800 KB/s")
+    }
+}

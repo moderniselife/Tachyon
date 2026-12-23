@@ -309,8 +309,10 @@ public struct MediaRequest: Decodable, Hashable, Identifiable, Sendable {
     public let status: String
     public let createdAt: String
     public let titleId: String?
+    /// Where its download is (older servers send none).
+    public let progress: RequestProgress?
 
-    private enum Keys: String, CodingKey { case id, user, mediaType, tmdbId, title, year, poster, seasons, status, createdAt, titleId }
+    private enum Keys: String, CodingKey { case id, user, mediaType, tmdbId, title, year, poster, seasons, status, createdAt, titleId, progress }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -325,6 +327,96 @@ public struct MediaRequest: Decodable, Hashable, Identifiable, Sendable {
         status = try c.decodeIfPresent(String.self, forKey: .status) ?? "pending"
         createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
         titleId = try c.decodeIfPresent(String.self, forKey: .titleId)
+        progress = try? c.decodeIfPresent(RequestProgress.self, forKey: .progress)
+    }
+}
+
+/// How far a request's download is: the server's `progress` on films and shows, music and books.
+/// Every field but `state` and `label` may be missing (no SchroDrive progress feed, older server).
+public struct RequestProgress: Decodable, Hashable, Sendable {
+    /// waiting, searching, failed, sent, queued, downloading, copying, available.
+    public let state: String
+    /// Ready to show: "Queued at Real-Debrid", "Downloading", "Copying to the drive".
+    public let label: String
+    /// 0 to 100.
+    public let percent: Double?
+    public let speedBps: Double?
+    public let etaSecs: Double?
+    /// A series: episodes the request covers that the library has.
+    public let episodesDone: Int?
+    public let episodesTotal: Int?
+
+    private enum Keys: String, CodingKey { case state, label, percent, speedBps, etaSecs, episodes }
+    private enum EpisodeKeys: String, CodingKey { case done, total }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        state = try c.decodeIfPresent(String.self, forKey: .state) ?? "sent"
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+        percent = try c.decodeIfPresent(Double.self, forKey: .percent)
+        speedBps = try c.decodeIfPresent(Double.self, forKey: .speedBps)
+        etaSecs = try c.decodeIfPresent(Double.self, forKey: .etaSecs)
+        if let e = try? c.nestedContainer(keyedBy: EpisodeKeys.self, forKey: .episodes) {
+            episodesDone = try e.decodeIfPresent(Int.self, forKey: .done)
+            episodesTotal = try e.decodeIfPresent(Int.self, forKey: .total)
+        } else {
+            episodesDone = nil
+            episodesTotal = nil
+        }
+    }
+
+    public init(state: String, label: String, percent: Double? = nil, speedBps: Double? = nil, etaSecs: Double? = nil, episodesDone: Int? = nil, episodesTotal: Int? = nil) {
+        self.state = state
+        self.label = label
+        self.percent = percent
+        self.speedBps = speedBps
+        self.etaSecs = etaSecs
+        self.episodesDone = episodesDone
+        self.episodesTotal = episodesTotal
+    }
+}
+
+public enum RequestProgressLogic {
+    /// States that are on their way to the drive: a list showing one keeps refreshing.
+    public static func isMoving(_ p: RequestProgress?) -> Bool {
+        guard let p else { return false }
+        return ["sent", "queued", "downloading", "copying"].contains(p.state)
+    }
+
+    /// "2 min left", "1 h 15 min left".
+    public static func eta(_ secs: Double) -> String {
+        if secs < 60 { return "under a minute left" }
+        let min = Int((secs / 60).rounded())
+        if min < 60 { return "\(min) min left" }
+        return min % 60 == 0 ? "\(min / 60) h left" : "\(min / 60) h \(min % 60) min left"
+    }
+
+    public static func speed(_ bps: Double) -> String {
+        let mb = bps / 1_000_000
+        if mb >= 1 { return String(format: mb >= 10 ? "%.0f MB/s" : "%.1f MB/s", mb) }
+        return "\(max(1, Int((bps / 1000).rounded()))) KB/s"
+    }
+
+    /// "Downloading \u{00B7} 40% \u{00B7} 20 MB/s \u{00B7} 2 min left".
+    public static func line(_ p: RequestProgress) -> String {
+        var bits = [p.label]
+        if p.state == "downloading" || p.state == "queued" {
+            if p.state == "downloading", let pc = p.percent { bits.append("\(Int(pc.rounded()))%") }
+            if let s = p.speedBps, s > 0 { bits.append(speed(s)) }
+            if let e = p.etaSecs { bits.append(eta(e)) }
+        }
+        return bits.joined(separator: " \u{00B7} ")
+    }
+
+    /// "3 of 10 episodes in", for a series whose total is known.
+    public static func episodes(_ p: RequestProgress) -> String? {
+        guard let d = p.episodesDone, let t = p.episodesTotal, t > 0 else { return nil }
+        return "\(d) of \(t) episodes in"
+    }
+
+    /// 0...1 for a bar, or nil when no percentage is known.
+    public static func fraction(_ p: RequestProgress) -> Double? {
+        p.percent.map { min(1, max(0, $0 / 100)) }
     }
 }
 

@@ -60,6 +60,14 @@ struct BookRequestsSection: View {
         }
         .task { await loadMine() }
         .task(id: kind + "|" + query) { await search() }
+        // While something is downloading, look again so its bar moves.
+        .task(id: mine.contains { RequestProgressLogic.isMoving($0.progress) }) {
+            while mine.contains(where: { RequestProgressLogic.isMoving($0.progress) }), !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                if Task.isCancelled { return }
+                await loadMine()
+            }
+        }
     }
 
     private func cover(_ url: String?, width: CGFloat) -> some View {
@@ -107,7 +115,8 @@ struct BookRequestsSection: View {
                     .bodyText(Metrics.pick(12, tv: 18), style: .caption1).foregroundStyle(Palette.muted)
                 Text(MusicLogic.statusLabel(r.status))
                     .bodyText(Metrics.pick(12, tv: 18), weight: 600, style: .caption1).foregroundStyle(accent)
-                if let d = r.detail {
+                RequestProgressView(progress: r.progress)
+                if let d = r.detail, (r.progress?.percent ?? 0) == 0 {
                     Text(d).bodyText(Metrics.pick(11, tv: 16), style: .caption2).foregroundStyle(Palette.muted).lineLimit(2)
                 }
             }

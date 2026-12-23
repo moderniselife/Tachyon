@@ -1654,3 +1654,142 @@ async fn a_season_is_built_from_episodes_when_nobody_seeds_the_pack() {
     assert!(h["state"].is_string(), "{h}");
     t.finish().await;
 }
+
+/// Each request in the lists says how far along it is, and a SchroDrive that offers its torrents
+/// puts a percentage, speed and time left on the ones sent to it.
+#[tokio::test]
+async fn requests_show_their_download_progress() {
+    let t = t!();
+    let schro = serve(Router::new().route(
+        "/api/progress",
+        get(|| async {
+            Json(json!({"ok": true, "torrents": [
+                {"name": "Movie.603.2010.1080p", "where": "debrid", "state": "downloading", "providerName": "Real-Debrid", "percent": 40, "size": 4_000_000_000u64, "speedBps": 20_000_000, "etaSecs": 120},
+                {"name": "Kid.A.2000.FLAC", "where": "debrid", "state": "queued", "providerName": "Real-Debrid", "percent": 0, "size": 300_000_000u64, "speedBps": 0, "etaSecs": null},
+            ]}))
+        }),
+    ))
+    .await;
+    t.native(json!({"indexer": {"kind": "schrodrive", "url": schro}, "client": {"kind": "schrodrive", "url": schro}}))
+        .await;
+    let (ann_id, tok) = t.user("ann").await;
+    let ids: Vec<String> = {
+        let mut v = Vec::new();
+        for m in [603, 604] {
+            v.push(
+                t.ok_as(
+                    &tok,
+                    "POST",
+                    "/requests",
+                    Some(json!({"mediaType": "movie", "tmdbId": m})),
+                )
+                .await["id"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            );
+        }
+        v
+    };
+    let pool = t.cat.pool();
+    // 603 was sent and is downloading; 604 is still waiting for approval
+    sqlx::query("UPDATE media_requests SET status = 'sent', tried = '[\"Movie.603.2010.1080p\"]', detail = 'Sent Movie.603.2010.1080p' WHERE id = $1")
+        .bind(ids[0].parse::<i64>().unwrap())
+        .execute(pool)
+        .await
+        .unwrap();
+    let l = t.ok_as(&tok, "GET", "/requests", None).await;
+    let of = |id: &str| {
+        l["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == id)
+            .unwrap()["progress"]
+            .clone()
+    };
+    let p = of(&ids[0]);
+    assert_eq!(
+        (p["state"].as_str(), p["label"].as_str()),
+        (Some("downloading"), Some("Downloading")),
+        "{p}"
+    );
+    assert_eq!(
+        (
+            p["percent"].as_f64(),
+            p["speedBps"].as_i64(),
+            p["etaSecs"].as_i64()
+        ),
+        (Some(40.0), Some(20_000_000), Some(120))
+    );
+    assert_eq!(of(&ids[1])["state"], "waiting");
+
+    // a series: the bar is one, with how many of its episodes the library has (none here)
+    let tv = t
+        .ok_as(
+            &tok,
+            "POST",
+            "/requests",
+            Some(json!({"mediaType": "tv", "tmdbId": 900, "seasons": [1]})),
+        )
+        .await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    sqlx::query("UPDATE media_requests SET status = 'searching' WHERE id = $1")
+        .bind(tv.parse::<i64>().unwrap())
+        .execute(pool)
+        .await
+        .unwrap();
+    let l = t.ok_as(&tok, "GET", "/requests", None).await;
+    let p = l["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == tv.as_str())
+        .unwrap()["progress"]
+        .clone();
+    assert_eq!(p["state"], "searching", "{p}");
+
+    // an album that is queued at the provider
+    sqlx::query(
+        "INSERT INTO extra_requests (kind, ext_id, title, creator, user_id, status, tried, detail) VALUES ('album', 'k1', 'Kid A', 'Radiohead', $1, 'sent', '[\"Kid.A.2000.FLAC\"]', 'Sent Kid.A.2000.FLAC'),
+            ('artist', 'a1', 'Radiohead', NULL, $1, 'approved', '[]', NULL),
+            ('audiobook', 'b1', 'A Book', 'Someone', $1, 'pending', '[]', NULL)",
+    )
+    .bind(ann_id.parse::<i64>().unwrap())
+    .execute(pool)
+    .await
+    .unwrap();
+    let m = t.ok_as(&tok, "GET", "/music/requests", None).await;
+    let by = |title: &str| {
+        m["requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["title"] == title)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(by("Kid A")["progress"]["label"], "Queued at Real-Debrid");
+    assert!(by("Radiohead")["progress"].is_null());
+    let b = t.ok_as(&tok, "GET", "/books/requests", None).await;
+    assert_eq!(b["requests"][0]["progress"]["state"], "waiting");
+
+    // a SchroDrive without the feed (or none): the state stays and there is no bar
+    t.native(json!({})).await;
+    let l = t.ok_as(&tok, "GET", "/requests", None).await;
+    let p = l["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == ids[0].as_str())
+        .unwrap()["progress"]
+        .clone();
+    assert_eq!(
+        (p["state"].as_str(), p["percent"].is_null()),
+        (Some("sent"), true),
+        "{p}"
+    );
+    t.finish().await;
+}

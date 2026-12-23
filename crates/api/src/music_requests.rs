@@ -965,6 +965,7 @@ struct ListRow {
     parent_id: Option<i64>,
     status: String,
     detail: Option<String>,
+    tried: serde_json::Value,
     username: String,
     created_at: chrono::DateTime<chrono::Utc>,
 }
@@ -984,7 +985,7 @@ async fn list(
     let all = lq.scope.as_deref() == Some("all") && p.manage_requests;
     let rows: Vec<ListRow> =
         sqlx::query_as(
-            "SELECT r.id, r.kind, r.ext_id, r.title, r.creator, r.year, r.cover, r.watch, r.parent_id, r.status, r.detail, u.name AS username, r.created_at
+            "SELECT r.id, r.kind, r.ext_id, r.title, r.creator, r.year, r.cover, r.watch, r.parent_id, r.status, r.detail, r.tried, u.name AS username, r.created_at
                FROM extra_requests r JOIN users u ON u.id = r.user_id
               WHERE r.kind IN ('album', 'artist', 'track') AND ($1 OR (r.user_id = $2 AND (r.profile_id IS NULL OR r.profile_id = $3)))
               ORDER BY r.created_at DESC, r.id DESC LIMIT 500",
@@ -994,8 +995,19 @@ async fn list(
         .bind(a.profile.0)
         .fetch_all(pool)
         .await?;
+    let torrents = if rows.iter().any(|r| r.status == "sent") {
+        crate::progress::feed(pool).await
+    } else {
+        None
+    };
     Ok(Json(json!({
         "requests": rows.into_iter().map(|r| json!({
+            "progress": if r.kind == "artist" { None } else {
+                crate::progress::describe(
+                    &crate::progress::Input { kind: &r.kind, status: &r.status, detail: r.detail.as_deref(), tried: &r.tried, episodes: None },
+                    torrents.as_deref().map(|v| v.as_slice()),
+                )
+            },
             "id": r.id.to_string(), "kind": r.kind, "mbid": r.ext_id, "title": r.title, "artist": r.creator,
             "year": r.year, "cover": r.cover, "watch": r.watch, "parentId": r.parent_id.map(|p| p.to_string()),
             "status": r.status, "detail": r.detail, "userName": r.username, "createdAt": r.created_at,

@@ -18,6 +18,24 @@ use tachyon_index_cache::Entry;
 use tachyon_source::{RangeStream, Source};
 use tokio::sync::watch;
 
+tokio::task_local! {
+    static UNWATCHED: bool;
+}
+
+/// Runs `f` (when `on`) as reads that are not somebody watching: the health canary's test plays.
+/// They are real reads (foreground, at full speed) but must not hold the background jobs back.
+pub async fn unwatched<F: std::future::Future>(on: bool, f: F) -> F::Output {
+    if on {
+        UNWATCHED.scope(true, f).await
+    } else {
+        f.await
+    }
+}
+
+fn is_unwatched() -> bool {
+    UNWATCHED.try_with(|b| *b).unwrap_or(false)
+}
+
 /// How long a response may go without sending a byte before it is asked for again.
 const STALL: std::time::Duration = std::time::Duration::from_secs(12);
 
@@ -327,7 +345,7 @@ impl OpenFile {
     pub fn ensure_window(self: &Arc<Self>, n: u64) {
         let now = Instant::now();
         *self.last_used.lock().unwrap() = now;
-        if !tachyon_source::is_background() {
+        if !tachyon_source::is_background() && !is_unwatched() {
             *self.last_viewed.lock().unwrap() = Some(now);
         }
         self.note_reader(n);
@@ -612,8 +630,11 @@ mod tests {
             f.last_used.lock().unwrap().elapsed() < d,
             "still counts as used"
         );
+        // the health canary's test play is not a person either
+        unwatched(true, async { f.ensure_window(0) }).await;
+        assert!(!f.viewed_within(d));
         // a person reading it is
-        f.ensure_window(1);
+        unwatched(false, async { f.ensure_window(1) }).await;
         assert!(f.viewed_within(d));
         std::fs::remove_dir_all(&dir).ok();
     }

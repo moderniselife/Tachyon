@@ -604,6 +604,14 @@ impl Canary {
             ];
         }
         run.titles.push(title);
+        // Pressing Play may read the file too (a first look at what is in it): not a viewer either.
+        let path: Option<String> = sqlx::query_scalar("SELECT path FROM files WHERE id = $1")
+            .bind(file)
+            .fetch_optional(self.catalog.pool())
+            .await
+            .ok()
+            .flatten();
+        let _opening = path.as_ref().map(|p| self.files.mark(&source, p));
         let t0 = Instant::now();
         let play = match self
             .post(

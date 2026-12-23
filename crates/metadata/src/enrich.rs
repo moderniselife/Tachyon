@@ -494,6 +494,82 @@ impl Enricher {
         .await
     }
 
+    /// Films and shows filed under a name with a release site's address in front ("www 1TamilMV cz -
+    /// Heart Beat", from file names the parser didn't clean before): the address comes off. When
+    /// another title of the kind already has the clean name and year, this one is merged into it
+    /// (the same site under another domain ending made six "Heart Beat"s); an unmatched one is
+    /// looked up on TMDB again under the clean name. A locked name is left alone.
+    pub async fn repair_site_prefixed_names(&self, limit: i64) -> Result<usize, EnrichError> {
+        // id, kind, name, year, tmdb id
+        type Row = (i64, String, String, Option<i32>, Option<i64>);
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT id, kind, name, year, tmdb_id FROM titles
+             WHERE kind IN ('movie', 'show') AND name ~* '^www[. ]' AND NOT ('title' = ANY(locked_fields))
+             ORDER BY id LIMIT $1",
+        )
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut n = 0;
+        for (id, kind, name, year, tmdb_id) in rows {
+            let Some(clean) = tachyon_release_parser::strip_site_prefix(&name) else {
+                continue;
+            };
+            let clean = clean.to_owned();
+            // Another title already filed under the clean name and year: one title, not two. Not
+            // when both are matched to different TMDB titles (then only the name is fixed, if free).
+            let other: Option<(i64, Option<i64>)> = sqlx::query_as(
+                "SELECT id, tmdb_id FROM titles WHERE id <> $1 AND kind = $2 AND lower(name) = lower($3)
+                   AND coalesce(year, 0) = coalesce($4, 0) ORDER BY tmdb_id IS NULL, id LIMIT 1",
+            )
+            .bind(id)
+            .bind(&kind)
+            .bind(&clean)
+            .bind(year)
+            .fetch_optional(&self.pool)
+            .await?;
+            let mut tx = self.pool.begin().await?;
+            match other {
+                Some((into, other_tmdb))
+                    if tmdb_id.is_none() || other_tmdb.is_none() || tmdb_id == other_tmdb =>
+                {
+                    // Keep the matched one: merge the unmatched into it.
+                    let (from, into) = if tmdb_id.is_some() && other_tmdb.is_none() {
+                        (into, id)
+                    } else {
+                        (id, into)
+                    };
+                    tachyon_catalog::merge_titles(&mut tx, from, into).await?;
+                    sqlx::query("UPDATE titles SET name = $2, sort_name = $3, updated_at = now() WHERE id = $1 AND name ~* '^www[. ]'")
+                        .bind(into)
+                        .bind(&clean)
+                        .bind(tachyon_catalog::sort_name_of(&clean))
+                        .execute(&mut *tx)
+                        .await?;
+                }
+                Some(_) => {}
+                None => {
+                    sqlx::query(
+                        "UPDATE titles SET name = $2, sort_name = $3, updated_at = now(),
+                             metadata = CASE WHEN tmdb_id IS NULL THEN metadata - 'enrichedAt' - 'tmdbMatched' ELSE metadata END
+                         WHERE id = $1",
+                    )
+                    .bind(id)
+                    .bind(&clean)
+                    .bind(tachyon_catalog::sort_name_of(&clean))
+                    .execute(&mut *tx)
+                    .await?;
+                }
+            }
+            tx.commit().await?;
+            n += 1;
+        }
+        if n > 0 {
+            tracing::info!("took a release site's address off {n} title names");
+        }
+        Ok(n)
+    }
+
     /// Titles an earlier pass matched to a TMDB id another title already had (it only flagged
     /// them, as `tmdbDuplicateOf`): merge them now, under the same rules as a fresh match.
     pub async fn merge_flagged_duplicates(&self, limit: i64) -> Result<usize, EnrichError> {
@@ -1151,7 +1227,8 @@ impl Enricher {
         // 00000.m2ts), all one case ("1 happy family usa" from 1.happy.family.usa), or the same
         // words with worse punctuation ("1 Happy Family USA" for "#1 Happy Family USA"). A name
         // that reads like a name of its own keeps the one it was filed under. A collection's
-        // index in front ("039 Raiders of the Lost Ark") counts as worse punctuation.
+        // index in front ("039 Raiders of the Lost Ark") counts as worse punctuation, and so does a
+        // release site's address ("www 1TamilMV de - A Deadly Affair...") ending in TMDB's title.
         let mut fixed_name = local
             .title
             .clone()
@@ -1186,12 +1263,14 @@ impl Enricher {
                      name !~ '[[:alpha:]]'
                      OR name = lower(name) OR name = upper(name)
                      OR lower(regexp_replace(name, '[^[:alnum:]]', '', 'g')) = lower(regexp_replace($9, '[^[:alnum:]]', '', 'g'))
+                     OR (name ~* '^www[. ]' AND right(lower(regexp_replace(name, '[^[:alnum:]]', '', 'g')), length(lower(regexp_replace($9, '[^[:alnum:]]', '', 'g')))) = lower(regexp_replace($9, '[^[:alnum:]]', '', 'g')))
                      OR (name ~ '^[0-9]{2,4}([[:space:]]+-[[:space:]]+|[[:space:]]*[.-][[:space:]]*|[[:space:]]+)[[:alpha:]]'
                          AND lower(regexp_replace(regexp_replace(name, '^[0-9]{2,4}[^[:alnum:]]*', ''), '[^[:alnum:]]', '', 'g')) = lower(regexp_replace($9, '[^[:alnum:]]', '', 'g')))) THEN $9 ELSE name END,
                  sort_name = CASE WHEN $9::text IS NOT NULL AND NOT ('title' = ANY(locked_fields)) AND (
                      name !~ '[[:alpha:]]'
                      OR name = lower(name) OR name = upper(name)
                      OR lower(regexp_replace(name, '[^[:alnum:]]', '', 'g')) = lower(regexp_replace($9, '[^[:alnum:]]', '', 'g'))
+                     OR (name ~* '^www[. ]' AND right(lower(regexp_replace(name, '[^[:alnum:]]', '', 'g')), length(lower(regexp_replace($9, '[^[:alnum:]]', '', 'g')))) = lower(regexp_replace($9, '[^[:alnum:]]', '', 'g')))
                      OR (name ~ '^[0-9]{2,4}([[:space:]]+-[[:space:]]+|[[:space:]]*[.-][[:space:]]*|[[:space:]]+)[[:alpha:]]'
                          AND lower(regexp_replace(regexp_replace(name, '^[0-9]{2,4}[^[:alnum:]]*', ''), '[^[:alnum:]]', '', 'g')) = lower(regexp_replace($9, '[^[:alnum:]]', '', 'g')))) AND NOT ('sortTitle' = ANY(locked_fields)) THEN $10 ELSE sort_name END,
                  updated_at = now()

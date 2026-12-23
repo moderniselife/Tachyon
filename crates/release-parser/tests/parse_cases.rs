@@ -785,3 +785,52 @@ fn files_named_by_tools_take_the_folder_title() {
     let r = tachyon_release_parser::parse("movies/Films 2020/Tenet (2020).mkv");
     assert_eq!(r.title, "Tenet");
 }
+
+/// A release site's address in front of the name ("www.1TamilMV.de - Title") is not part of the
+/// title, whatever the site's domain ending this week. Real file names from a library.
+#[test]
+fn a_leading_release_site_address_is_not_part_of_the_title() {
+    let cases = [
+        (
+            "movies/A Deadly Affair The Pamela Smart Story (2026) HQ HDRip - 720p - x264 - [Tam + Tel + Hin + Eng] - (DD+5.1 - 192Kbps) - 950MB - ESub/www.1TamilMV.de - A Deadly Affair The Pamela Smart Story (2026) HQ HDRip - 720p - x264 - [Tam + Tel + Hin + Eng] - (DD+5.1 - 192Kbps) - 950MB - ESub.mkv",
+            "A Deadly Affair The Pamela Smart Story",
+            Some(2026),
+        ),
+        (
+            "www.1TamilMV.cz - Heart Beat (2024) S01 EP01 - 720p - HQ HDRip.mkv",
+            "Heart Beat",
+            Some(2024),
+        ),
+        (
+            "www.1TamilMV.tax - Heart Beat (2024) S01 EP02 - 720p.mkv",
+            "Heart Beat",
+            Some(2024),
+        ),
+        (
+            "www 1TamilMV cards - Sshhh (2023) S01 EP01 - 1080p.mkv",
+            "Sshhh",
+            Some(2023),
+        ),
+        (
+            "www.TamilBlasters.durban - Sshhh (2023) S01E02 1080p.mkv",
+            "Sshhh",
+            Some(2023),
+        ),
+    ];
+    for (path, title, year) in cases {
+        let r = parse(path);
+        assert_eq!(r.title, title, "{path}");
+        assert_eq!(r.year, year, "{path}");
+    }
+    // Two episodes from differently-ended addresses of the same site are the same show.
+    assert_eq!(
+        normalize_title(&parse("www.1TamilMV.cz - Heart Beat (2024) S01 EP01.mkv").title),
+        normalize_title(&parse("www.1TamilMV.yt - Heart Beat (2024) S01 EP03.mkv").title),
+    );
+    // Titles that only look a little like it are left alone.
+    assert_eq!(parse("Wwe Raw 2024 01 08 720p.mkv").title, "Wwe Raw");
+    assert_eq!(
+        parse("Ewww That's Growth (2020).mkv").title,
+        "Ewww That's Growth"
+    );
+}

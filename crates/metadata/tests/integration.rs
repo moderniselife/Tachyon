@@ -1973,3 +1973,113 @@ async fn titles_unmatched_by_an_older_matcher_are_retried_once() {
     );
     db.finish().await;
 }
+
+/// Names filed with a release site's address in front lose it: a film is renamed, the same show
+/// filed under several domain endings becomes one show (the matched one kept), and an unmatched one
+/// is looked up again under its clean name. A locked name is left alone.
+#[tokio::test]
+async fn release_site_addresses_come_off_title_names() {
+    let db = db!();
+    let c = &db.cat;
+    let art_dir = tempfile::tempdir().unwrap();
+    let art = ArtStore::new(art_dir.path()).unwrap();
+    let tmdb = TmdbClient::new(
+        "key",
+        Some("http://127.0.0.1:9/3"),
+        Some("http://127.0.0.1:9/t/p"),
+    )
+    .unwrap();
+    let e = Enricher::new(c.pool().clone(), tmdb, art);
+    let p = c.pool();
+    let ins = |kind: &'static str, name: &'static str, year: i32, tmdb: Option<i64>| async move {
+        sqlx::query_scalar::<_, i64>(
+            "INSERT INTO titles (kind, name, sort_name, year, tmdb_id, metadata)
+             VALUES ($1, $2, lower($2), $3, $4, '{\"enrichedAt\": \"2026-01-01T00:00:00Z\"}') RETURNING id",
+        )
+        .bind(kind)
+        .bind(name)
+        .bind(year)
+        .bind(tmdb)
+        .fetch_one(p)
+        .await
+        .unwrap()
+    };
+    let film = ins(
+        "movie",
+        "www 1TamilMV de - A Deadly Affair The Pamela Smart Story",
+        2026,
+        Some(1_831_555),
+    )
+    .await;
+    let matched = ins("show", "www 1TamilMV cz - Heart Beat", 2024, Some(248_064)).await;
+    let dup1 = ins("show", "www 1TamilMV eu - Heart Beat", 2024, None).await;
+    let dup2 = ins("show", "www.1TamilMV.tax - Heart Beat", 2024, None).await;
+    let lonely = ins("show", "www 1TamilMV cards - Sshhh", 2023, None).await;
+    let locked = ins("show", "www Locked de - Kept As Is", 2020, None).await;
+    sqlx::query("UPDATE titles SET locked_fields = '{title}' WHERE id = $1")
+        .bind(locked)
+        .execute(p)
+        .await
+        .unwrap();
+    let normal = ins("show", "Ewww That's Growth", 2020, None).await;
+    // a file on one of the duplicates, so the merge has something to move
+    let src = c
+        .upsert_source("s", SourceKind::Local, &json!({"root": "/tmp"}))
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO files (source_id, path, size, title_id, state) VALUES ($1, 'x/ep1.mkv', 1, $2, 'available')")
+        .bind(src.0).bind(dup1).execute(p).await.unwrap();
+
+    let n = e.repair_site_prefixed_names(100).await.unwrap();
+    assert!(n >= 4, "repaired {n}");
+
+    let name = |id: i64| async move {
+        sqlx::query_scalar::<_, Option<String>>("SELECT name FROM titles WHERE id = $1")
+            .bind(id)
+            .fetch_one(p)
+            .await
+            .ok()
+            .flatten()
+    };
+    assert_eq!(
+        name(film).await.as_deref(),
+        Some("A Deadly Affair The Pamela Smart Story")
+    );
+    assert_eq!(
+        name(matched).await.as_deref(),
+        Some("Heart Beat"),
+        "the matched show is the one kept"
+    );
+    assert_eq!(name(dup1).await, None, "merged into the matched show");
+    assert_eq!(name(dup2).await, None, "merged into the matched show");
+    let moved: i64 = sqlx::query_scalar("SELECT title_id FROM files WHERE path = 'x/ep1.mkv'")
+        .fetch_one(p)
+        .await
+        .unwrap();
+    assert_eq!(
+        moved, matched,
+        "the duplicate's file now belongs to the kept show"
+    );
+    assert_eq!(name(lonely).await.as_deref(), Some("Sshhh"));
+    let again: bool =
+        sqlx::query_scalar("SELECT NOT (metadata ? 'enrichedAt') FROM titles WHERE id = $1")
+            .bind(lonely)
+            .fetch_one(p)
+            .await
+            .unwrap();
+    assert!(
+        again,
+        "an unmatched one is looked up again under its clean name"
+    );
+    assert_eq!(
+        name(locked).await.as_deref(),
+        Some("www Locked de - Kept As Is")
+    );
+    assert_eq!(name(normal).await.as_deref(), Some("Ewww That's Growth"));
+    assert_eq!(
+        e.repair_site_prefixed_names(100).await.unwrap(),
+        0,
+        "nothing left to do"
+    );
+    db.finish().await;
+}

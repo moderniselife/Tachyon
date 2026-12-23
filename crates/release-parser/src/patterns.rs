@@ -89,6 +89,14 @@ re!(RE_AIR_DMY, r"(\d{2})[ ._\-](\d{2})[ ._\-]((?:19|20)\d{2})");
 // ----- structure -----
 
 re!(RE_LEAD_GROUP, r"^\[([^\]]{1,60})\]\s*");
+// A release site's address in front of the name, not in brackets: "www.1TamilMV.de - Title (2026)"
+// or, with the dots already spaces, "www 1TamilMV de - Title". Only when it starts with "www" and a
+// dash or similar follows, so a title that merely begins with a word like "www" is left alone. The
+// sites rotate their domain endings (.de, .cz, .tax, .cards...), so any ending of 2 to 12 letters.
+re!(
+    RE_LEAD_SITE,
+    r"(?i)^www[. ][a-z0-9-]{2,40}(?:[. ][a-z]{2,12}){1,2}\s*[-–—|:]+\s*"
+);
 re!(RE_CRC, r"[\[(]([0-9A-Fa-f]{8})[\])]");
 re!(RE_TRAIL_BRACKET, r"\s*[\[(]([^\[\]()]*)[\])]\s*$");
 re!(RE_BRACKET_BLOCK, r"\[[^\]]*\]|\{[^}]*\}");

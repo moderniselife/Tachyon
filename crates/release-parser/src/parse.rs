@@ -551,6 +551,11 @@ fn analyze(seg: &str, kind: Seg) -> Info {
     }
     let generic = kind == Seg::Folder && GENERIC_FOLDERS.contains(&s.to_lowercase().as_str());
 
+    // A release site's address in front ("www.1TamilMV.de - "): not part of the name.
+    if let Some(m) = RE_LEAD_SITE.find(s) {
+        s = &s[m.end()..];
+    }
+
     // Leading [Group].
     let mut group: Option<String> = None;
     if let Some(c) = RE_LEAD_GROUP.captures(s) {
@@ -1678,4 +1683,13 @@ fn decode_percent_name(seg: &str) -> String {
         i += 1;
     }
     String::from_utf8(out).unwrap_or_else(|_| seg.to_string())
+}
+
+/// A name with a release site's address in front ("www.1TamilMV.de - Title", "www 1TamilMV cz -
+/// Heart Beat"): the name without it. `None` when the name doesn't start with one.
+pub fn strip_site_prefix(name: &str) -> Option<&str> {
+    let s = name.trim_start();
+    let m = RE_LEAD_SITE.find(s)?;
+    let rest = s[m.end()..].trim();
+    rest.chars().any(char::is_alphabetic).then_some(rest)
 }

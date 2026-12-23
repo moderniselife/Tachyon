@@ -5,7 +5,7 @@ import { planSuggestion, type LibrarySuggestion } from './courseSetup';
 import type { TitleCard } from '../api/types';
 import type {
   AdminCollection, BadgeConfig, CollectionInput, CollectionRules,
-  AdminLibrary, About, ActivityStats, AdminSession, AdminSource, AdminUser, Dashboard, HistoryItem, Invite, LibrariesResponse, LibraryInput,
+  AdminLibrary, About, ActivityStats, AdminSession, StopResult, StreamStop, AdminSource, AdminUser, Dashboard, HistoryItem, Invite, LibrariesResponse, LibraryInput,
   DuplicateReport, NewInviteInput, NewUserInput, ProbeResult, SettingsResponse, SettingValue, SyncJob, TaskInfo,
   CanaryResponse, RemoteCheck, RemoteInfo, RemoteNonce, SetupStatus, SourceInput, UpdateInfo, WorkersResponse,
 } from './types';
@@ -39,6 +39,21 @@ function live<T>(key: QueryKey, path: string, every = POLL_MS) {
 
 export const useDashboard = () => useQuery(live<Dashboard>(ak.dashboard, '/dashboard'));
 export const useSessions = () => useQuery({ ...live<{ sessions: AdminSession[] }>(ak.sessions, '/sessions'), select: (d: { sessions: AdminSession[] }) => d.sessions });
+/** Stop one stream; the viewer's app shows `message` (blank: the standard wording). */
+export const useStopStream = () =>
+  useAct(
+    ({ id, message }: { id: string; message: string }) => api.post<StopResult>(`/admin/sessions/${encodeURIComponent(id)}/stop`, { message }),
+    [ak.sessions, dash, ['admin', 'stops']],
+    'Stream stopped.',
+  );
+/** Stop every stream running now, for maintenance. */
+export const useStopAllStreams = () =>
+  useAct(
+    ({ message }: { message: string }) => api.post<StopResult>('/admin/sessions/stop-all', { message }),
+    [ak.sessions, dash, ['admin', 'stops']],
+    (r) => (r.stopped === 1 ? 'Stopped 1 stream.' : `Stopped ${r.stopped} streams.`),
+  );
+export const useStreamStops = () => useQuery({ queryKey: ['admin', 'stops'], queryFn: ({ signal }) => api.get<{ items: StreamStop[] }>('/admin/activity/stops', { limit: 25 }, signal), select: (d) => d.items, staleTime: 10_000 });
 export const useWorkers = () => useQuery(live<WorkersResponse>(ak.workers, '/workers'));
 export const useTasks = () => useQuery({ ...live<{ tasks: TaskInfo[] }>(ak.tasks, '/tasks'), select: (d: { tasks: TaskInfo[] }) => d.tasks });
 export const useStats = (days: number) =>

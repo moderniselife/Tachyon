@@ -260,6 +260,7 @@ select.ad-input { appearance: none; background-image: linear-gradient(45deg, tra
 .ad-np-title:hover { color: var(--accent); }
 .ad-np-who { font-size: 14px; color: var(--muted); }
 .ad-np-pills { display: flex; gap: 6px; flex-wrap: wrap; }
+.ad-np-actions { display: flex; justify-content: flex-end; }
 .ad-np-progress { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .ad-np-progress > span { white-space: nowrap; }
 .ad-np-mini { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }

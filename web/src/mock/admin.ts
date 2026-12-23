@@ -428,6 +428,15 @@ export function handleAdmin(method: string, path: string, q: URLSearchParams, bo
 
   if (method === 'GET' && p === '/dashboard') return ok(dashboard());
   if (method === 'GET' && p === '/sessions') return ok({ sessions: sessions() });
+  if (method === 'POST' && p === '/sessions/stop-all') {
+    const n = sessionBase.length;
+    return ok({ stopped: n, streams: sessionBase.map((s) => ({ id: s.id, kind: s.kind, title: s.title, user: s.user })) });
+  }
+  if (method === 'POST' && (m = /^\/sessions\/([^/]+)\/stop$/.exec(p))) {
+    const s = sessionBase.find((x) => x.id === m![1]);
+    return s ? ok({ stopped: 1, streams: [{ id: s.id, kind: s.kind, title: s.title, user: s.user }] }) : err(404, 'not_found', 'that stream has already ended');
+  }
+  if (method === 'GET' && p === '/activity/stops') return ok({ items: [] });
   if (method === 'GET' && p === '/workers') return ok(workers());
   if (method === 'GET' && p === '/activity/stats') return ok(stats(Number(q.get('days')) || 30));
   if (method === 'GET' && p === '/activity/history') {

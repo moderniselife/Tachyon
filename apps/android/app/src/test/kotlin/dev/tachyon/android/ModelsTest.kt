@@ -78,6 +78,6 @@ class ModelsTest {
         val txt = json.encodeToString(PlayRequest.serializer(), PlayRequest(p))
         val root = kotlinx.serialization.json.Json.parseToJsonElement(txt).let { it as kotlinx.serialization.json.JsonObject }
         val prof = root["profile"] as kotlinx.serialization.json.JsonObject
-        assertEquals(setOf("containers", "videoCodecs", "audioCodecs", "maxHeight", "hdr", "subtitles", "hls"), prof.keys)
+        assertEquals(setOf("containers", "videoCodecs", "audioCodecs", "maxHeight", "hdr", "subtitles", "hls", "hardwareH264Only"), prof.keys)
     }
 }

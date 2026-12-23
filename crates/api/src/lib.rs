@@ -22,6 +22,7 @@ pub mod charts;
 pub mod collections;
 pub mod copy;
 pub mod copy_cache;
+pub mod course_ai;
 pub mod courses;
 mod crashes;
 pub mod datamove;

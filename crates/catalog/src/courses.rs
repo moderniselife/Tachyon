@@ -115,6 +115,22 @@ impl Catalog {
         .await?)
     }
 
+    /// The available course files (path, size) with exactly these paths.
+    pub async fn course_files_at(
+        &self,
+        source: SourceId,
+        paths: &[String],
+    ) -> Result<Vec<(String, i64)>> {
+        Ok(sqlx::query_as(
+            "SELECT path, size FROM files WHERE source_id = $1 AND state = 'available' AND NOT suppressed
+               AND release ? 'course' AND path = ANY($2) ORDER BY path",
+        )
+        .bind(source)
+        .bind(paths)
+        .fetch_all(self.pool())
+        .await?)
+    }
+
     /// The available files under `folder` that are not part of a course yet: no title, or one
     /// that is not a lesson of a course. With their size, for turning an existing library's
     /// movies and shows into courses.
@@ -183,13 +199,27 @@ impl Catalog {
             Some(id) => Some(id),
             None => {
                 let current: Vec<i64> = rows.iter().filter_map(|r| r.2).collect();
+                // every file this course is made of: a course whose folder still holds anything
+                // else is another course that merely lent some lessons, not this one moved
+                let mut mine: Vec<String> = lesson_paths.iter().map(|p| (*p).to_owned()).collect();
+                let res = |r: &ResourceSpec| r.path.clone();
+                mine.extend(spec.resources.iter().map(res));
+                for s in &spec.sections {
+                    mine.extend(s.resources.iter().map(res));
+                    for l in &s.lessons {
+                        mine.extend(l.resources.iter().map(res));
+                    }
+                }
                 sqlx::query_scalar(
                     "SELECT sh.id FROM titles e JOIN titles se ON se.id = e.parent_id JOIN titles sh ON sh.id = se.parent_id
                      JOIN course_info ci ON ci.title_id = sh.id
                      WHERE e.id = ANY($1) AND e.kind = 'episode'
+                       AND NOT EXISTS (SELECT 1 FROM files f2 WHERE f2.source_id = ci.source_id AND f2.state = 'available'
+                                       AND f2.release ? 'course' AND f2.path LIKE ci.folder || '/%' AND NOT (f2.path = ANY($2)))
                      GROUP BY sh.id ORDER BY count(*) DESC, sh.id LIMIT 1",
                 )
                 .bind(&current)
+                .bind(&mine)
                 .fetch_optional(&mut *tx)
                 .await?
             }

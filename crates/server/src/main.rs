@@ -14,6 +14,7 @@ mod api;
 mod canary;
 mod catalog_cli;
 mod copy;
+mod course_ai;
 mod course_covers;
 mod events;
 mod hdhr_http;
@@ -2368,6 +2369,12 @@ async fn main() -> anyhow::Result<()> {
                 tachyon_api::languages::spawn_worker(catalog.pool().clone());
                 tachyon_api::chanhealth::spawn_worker(catalog.pool().clone());
                 tachyon_api::langhide::spawn_worker(catalog.pool().clone());
+                course_ai::spawn(
+                    ai.clone(),
+                    catalog.clone(),
+                    admin.clone(),
+                    admin_tasks.clone(),
+                );
                 if let Some(e) = api_enricher.clone() {
                     ai_match::spawn(ai.clone(), e, catalog.pool().clone(), admin_tasks.clone());
                 }

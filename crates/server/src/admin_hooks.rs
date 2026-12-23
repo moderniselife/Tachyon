@@ -787,6 +787,22 @@ impl AdminHooks for ServerAdmin {
         self.convert_courses().await;
     }
 
+    async fn rebuild_courses(&self, folders: &[(tachyon_catalog::SourceId, String)]) {
+        let mut by: BTreeMap<i64, Vec<String>> = BTreeMap::new();
+        for (s, f) in folders {
+            by.entry(s.0).or_default().push(f.clone());
+        }
+        for (source, list) in by {
+            if let Err(e) = self
+                .ingester
+                .rebuild_course_folders(tachyon_catalog::SourceId(source), &list)
+                .await
+            {
+                tracing::warn!("reading course folders again failed: {e}");
+            }
+        }
+    }
+
     async fn refresh_libraries(&self) -> Result<Value, String> {
         self.ingester
             .refresh_libraries()

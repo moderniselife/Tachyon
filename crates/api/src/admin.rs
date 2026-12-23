@@ -180,6 +180,8 @@ pub trait AdminHooks: Send + Sync + 'static {
     }
     /// Reload library rules after an edit.
     async fn reload_libraries(&self) {}
+    /// Read these course folders again (the AI or an admin changed how they are read).
+    async fn rebuild_courses(&self, _folders: &[(tachyon_catalog::SourceId, String)]) {}
     /// Reload rules and re-assign existing titles to libraries by them. Returns a summary.
     async fn refresh_libraries(&self) -> Result<Value, String> {
         Ok(json!({ "reassigned": 0 }))
@@ -1065,6 +1067,7 @@ pub fn router() -> Router<ApiState> {
         .merge(crate::livetv::admin_router())
         .merge(crate::channels::admin_router())
         .merge(crate::ai::admin_router())
+        .merge(crate::course_ai::admin_router())
         .merge(crate::requests::admin_router())
         .merge(crate::playlist_import::admin_router())
         .merge(crate::notify::admin_router())

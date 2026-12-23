@@ -7,6 +7,8 @@ pub enum Error {
     Migrate(#[from] sqlx::migrate::MigrateError),
     #[error("not found: {0}")]
     NotFound(&'static str),
+    #[error("{0}")]
+    Conflict(&'static str),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

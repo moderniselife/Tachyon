@@ -739,6 +739,16 @@ fn segs(p: &str) -> Vec<&str> {
 /// below it. Folders that are neither (a category such as `Programming`) are looked through.
 /// Videos straight in the library root make one more course, named after that folder.
 pub fn group_courses(library_root: &str, paths: &[String]) -> Vec<CourseGroup> {
+    group_courses_with(library_root, paths, &[])
+}
+
+/// [`group_courses`] where the folders in `forced` are courses whatever they look like (an admin
+/// or the AI said so): their sub-folders are sections, not courses of their own.
+pub fn group_courses_with(
+    library_root: &str,
+    paths: &[String],
+    forced: &[String],
+) -> Vec<CourseGroup> {
     let root = segs(library_root);
     let mut dirs: BTreeMap<String, Dir> = BTreeMap::new();
     for p in paths {
@@ -779,6 +789,9 @@ pub fn group_courses(library_root: &str, paths: &[String]) -> Vec<CourseGroup> {
             .is_some_and(|x| x.children.iter().any(|c| is_section_like(c)))
     };
     let is_course = |d: &str, name: &str, dirs: &BTreeMap<String, Dir>| -> bool {
+        if forced.iter().any(|f| f.eq_ignore_ascii_case(d)) {
+            return true;
+        }
         let info = dirs.get(d);
         if info.is_some_and(|i| i.videos > 0) || has_section_child(d, dirs) {
             return true;
@@ -888,6 +901,33 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// Lessons that live elsewhere but belong to this course (put here by an admin or the AI):
+    /// a last section of their own, in natural order.
+    pub fn add_strays(&mut self, files: &[(String, i64)]) {
+        let mut vids: Vec<&(String, i64)> = files
+            .iter()
+            .filter(|(p, _)| is_video_name(p.rsplit('/').next().unwrap_or("")))
+            .collect();
+        vids.sort_by(|a, b| natural_cmp(&a.0, &b.0));
+        if vids.is_empty() {
+            return;
+        }
+        let lessons = vids
+            .iter()
+            .map(|(p, _)| Lesson {
+                path: p.clone(),
+                title: tidy_lesson_title(p.rsplit('/').next().unwrap_or(""), true),
+                resources: Vec::new(),
+            })
+            .collect();
+        self.sections.push(Section {
+            key: "~more".to_owned(),
+            title: "More lessons".to_owned(),
+            lessons,
+            resources: Vec::new(),
+        });
+    }
+
     /// The catalog's form of this layout, for `Catalog::apply_course`.
     pub fn into_spec(
         self,
@@ -979,6 +1019,74 @@ fn is_cover_name(name: &str) -> bool {
 /// The lessons, sections and downloads of one course. `files` are full paths with sizes; only
 /// those under `root` count.
 pub fn layout(root: &str, files: &[(String, i64)]) -> Layout {
+    layout_with(root, files, &[])
+}
+
+/// A section the AI (or an admin) set for a course whose folders do not say: it starts at the
+/// lesson with this file and runs to the next section's start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionHint {
+    pub title: String,
+    /// Full path of the section's first lesson.
+    pub start: String,
+}
+
+/// [`layout`] with sections chosen from outside. They only apply to a course that has a single
+/// folder of lessons; lessons that sort before the first start join the first section.
+pub fn layout_with(root: &str, files: &[(String, i64)], hints: &[SectionHint]) -> Layout {
+    let mut l = layout_plain(root, files);
+    if l.sections.len() == 1 && !hints.is_empty() {
+        let lessons = std::mem::take(&mut l.sections[0].lessons);
+        let key = l.sections[0].key.clone();
+        let resources = std::mem::take(&mut l.sections[0].resources);
+        let mut starts: Vec<(usize, &SectionHint)> = hints
+            .iter()
+            .filter_map(|h| {
+                lessons
+                    .iter()
+                    .position(|x| x.path == h.start)
+                    .map(|i| (i, h))
+            })
+            .collect();
+        starts.sort_by_key(|(i, _)| *i);
+        starts.dedup_by_key(|(i, _)| *i);
+        if starts.is_empty() {
+            l.sections[0].lessons = lessons;
+            l.sections[0].resources = resources;
+            return l;
+        }
+        // lessons before the first start belong to it
+        starts[0].0 = 0;
+        let ends: Vec<usize> = starts
+            .iter()
+            .skip(1)
+            .map(|(i, _)| *i)
+            .chain(std::iter::once(lessons.len()))
+            .collect();
+        let mut sections: Vec<Section> = Vec::new();
+        for (n, ((from, h), to)) in starts.iter().zip(ends).enumerate() {
+            sections.push(Section {
+                // the folder is kept in the first so the course keeps its section across rescans
+                key: if n == 0 {
+                    key.clone()
+                } else {
+                    format!("{key}#{}", lessons[*from].path)
+                },
+                title: h.title.clone(),
+                lessons: lessons[*from..to].to_vec(),
+                resources: if n == 0 {
+                    resources.clone()
+                } else {
+                    Vec::new()
+                },
+            });
+        }
+        l.sections = sections;
+    }
+    l
+}
+
+fn layout_plain(root: &str, files: &[(String, i64)]) -> Layout {
     let root_segs = segs(root).len();
     let title = tidy_course_title(segs(root).last().copied().unwrap_or("Course"));
     struct F<'a> {

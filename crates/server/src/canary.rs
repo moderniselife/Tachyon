@@ -11,7 +11,7 @@
 //!
 //! Sources are never hammered: a run makes at most [`BUDGET`] requests to them, and a file on a
 //! source that pushed back lately (`Source::recently_busy`), or that someone is watching
-//! something from, is skipped. The run is stored with
+//! something from, is skipped; a test play stops the moment someone starts. The run is stored with
 //! `tachyon_api::canary::record`; the Health page reads it back.
 
 use std::collections::HashMap;
@@ -29,8 +29,14 @@ use tachyon_source::Source;
 
 use crate::admin_hooks::Tasks;
 
-/// Whether someone is playing from this (remote) source: a test play would take its speed from them.
-pub type Watched = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+/// Whether someone is watching: a test play would take a remote source's speed from them.
+pub struct Watched {
+    /// Someone plays from this (remote) source, by its name.
+    pub source: Box<dyn Fn(&str) -> bool + Send + Sync>,
+    /// Someone has a film or episode from any remote source playing. Goes by people's sessions
+    /// only, so the canary's own built-in channel isn't taken for one.
+    pub playing: Box<dyn Fn() -> bool + Send + Sync>,
+}
 
 /// Requests a run may send to sources (one per media read it issues).
 const BUDGET: u32 = 12;
@@ -115,8 +121,8 @@ pub struct Canary {
 struct Run {
     budget: u32,
     titles: Vec<i64>,
-    /// A direct-play stream seen in this run: (url, size), for the read-pattern probe.
-    direct: Option<(String, u64)>,
+    /// A direct-play stream seen in this run: (source, url, size), for the read-pattern probe.
+    direct: Option<(String, String, u64)>,
     skip_titles: Vec<i64>,
 }
 
@@ -186,6 +192,24 @@ fn snippet(b: &[u8]) -> String {
         })
         .unwrap_or_else(|| s.trim().to_owned());
     msg.chars().take(200).collect()
+}
+
+/// Does `work`, unless `someone` is or starts watching: then it is dropped where it is, and the
+/// answer is None.
+async fn unless<T>(
+    someone: impl Fn() -> bool,
+    work: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    let someone = async {
+        while !someone() {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    };
+    tokio::select! {
+        biased;
+        _ = someone => None,
+        r = work => Some(r),
+    }
 }
 
 impl Canary {
@@ -564,7 +588,7 @@ impl Canary {
             fresh.retain(|r| {
                 let why = if self.sources.get(&r.2).is_some_and(|s| s.recently_busy()) {
                     "provider pushing back"
-                } else if (self.watched)(&r.2) {
+                } else if (self.watched.source)(&r.2) {
                     "someone is watching from it"
                 } else {
                     return true;
@@ -581,6 +605,14 @@ impl Canary {
             Some(why) => Err(format!("skipped: {why}")),
             None => Err(format!("no available {kind}s to play")),
         }
+    }
+
+    async fn unless_watched<T>(
+        &self,
+        source: &str,
+        work: impl std::future::Future<Output = T>,
+    ) -> Option<T> {
+        unless(|| (self.watched.source)(source), work).await
     }
 
     /// Start and seek of one title. Always stops the session it opened.
@@ -612,15 +644,24 @@ impl Canary {
             .ok()
             .flatten();
         let _opening = path.as_ref().map(|p| self.files.mark(&source, p));
+        let gave_way = || {
+            let why = format!("stopped: someone started watching from it ({source})");
+            vec![
+                Probe::skipped(&sid, &sname, &why),
+                Probe::skipped(&kid, &kname, &why),
+            ]
+        };
         let t0 = Instant::now();
-        let play = match self
-            .post(
-                &format!("/api/v1/titles/{title}/play"),
-                token,
-                json!({ "profile": chrome_profile(), "fileId": file }),
-            )
-            .await
-        {
+        let at = format!("/api/v1/titles/{title}/play");
+        let start = self.post(
+            &at,
+            token,
+            json!({ "profile": chrome_profile(), "fileId": file }),
+        );
+        let Some(started) = self.unless_watched(&source, start).await else {
+            return gave_way();
+        };
+        let play = match started {
             Ok(p) => p,
             Err(e) => {
                 return vec![
@@ -657,11 +698,15 @@ impl Canary {
             .as_ref()
             .and_then(|pb| pb.session_file(&session));
         let _marked = reading.as_ref().map(|(s, p)| self.files.mark(s, p));
-        let out = if method == "direct" {
-            self.direct_start_seek(&url, token, run, t0).await
-        } else {
-            self.hls_start_seek(&url, token, run, t0).await
-        };
+        let out = self
+            .unless_watched(&source, async {
+                if method == "direct" {
+                    self.direct_start_seek(&source, &url, token, run, t0).await
+                } else {
+                    self.hls_start_seek(&url, token, run, t0).await
+                }
+            })
+            .await;
         // A slow provider sets the floor for a cold start: say how slow, so a red row is read right.
         let floor = self
             .sources
@@ -677,16 +722,17 @@ impl Canary {
             .unwrap_or_default();
         let how = format!("{tname} on {source} ({method}){floor}");
         let probes = match out {
-            Ok((start_ms, seek_ms)) => vec![
+            None => gave_way(),
+            Some(Ok((start_ms, seek_ms))) => vec![
                 Probe::timed(&sid, &sname, start_ms, Some(how.clone())),
                 Probe::timed(&kid, &kname, seek_ms, Some(how)),
             ],
             // The start worked (`Some`), the seek did not.
-            Err((Some(start_ms), e)) => vec![
+            Some(Err((Some(start_ms), e))) => vec![
                 Probe::timed(&sid, &sname, start_ms, Some(how)),
                 Probe::failed(&kid, &kname, None, format!("{tname}: {e}")),
             ],
-            Err((None, e)) => vec![
+            Some(Err((None, e))) => vec![
                 Probe::failed(
                     &sid,
                     &sname,
@@ -710,6 +756,7 @@ impl Canary {
     /// bytes, seek ms). The error carries the start time when the start worked.
     async fn direct_start_seek(
         &self,
+        source: &str,
         url: &str,
         token: &str,
         run: &mut Run,
@@ -729,7 +776,8 @@ impl Canary {
         let start = t0.elapsed().as_millis() as u64;
         let size = head.total.unwrap_or(head.bytes);
         if size > HEAD_BYTES {
-            run.direct.get_or_insert((url.to_owned(), size));
+            run.direct
+                .get_or_insert((source.to_owned(), url.to_owned(), size));
         }
         run.budget = run.budget.saturating_sub(1);
         let at = (size as f64 * 0.4) as u64 / 4096 * 4096;
@@ -806,9 +854,18 @@ impl Canary {
     /// 3 MB, then on from the head. Records the tail's latency.
     async fn direct_pattern(&self, run: &mut Run) -> Probe {
         let (id, name) = ("direct_pattern", "Direct play: tail read");
-        let Some((url, size)) = run.direct.clone() else {
+        let Some((source, url, size)) = run.direct.clone() else {
             return Probe::skipped(id, name, "no direct-playable file in this run");
         };
+        let work = self.tail_then_on(run, &url, size);
+        self.unless_watched(&source, work).await.unwrap_or_else(|| {
+            let why = format!("stopped: someone is watching from it ({source})");
+            Probe::skipped(id, name, &why)
+        })
+    }
+
+    async fn tail_then_on(&self, run: &mut Run, url: &str, size: u64) -> Probe {
+        let (id, name) = ("direct_pattern", "Direct play: tail read");
         if run.budget < 2 {
             return Probe::skipped(
                 id,
@@ -822,7 +879,7 @@ impl Canary {
         run.budget -= 1;
         let tail = match self
             .fetch(
-                &url,
+                url,
                 token,
                 Some((tail_from, size - 1)),
                 Some(TAIL_BYTES),
@@ -836,7 +893,7 @@ impl Canary {
         run.budget -= 1;
         if let Err(e) = self
             .fetch(
-                &url,
+                url,
                 token,
                 Some((HEAD_BYTES, HEAD_BYTES + 1024 * 1024 - 1)),
                 Some(1024 * 1024),
@@ -960,6 +1017,15 @@ impl Canary {
             }
             let ch = mine[step % mine.len()];
             let built_in = virtual_ids.iter().any(|v| v == tid);
+            // these play the library's own files, for up to two minutes
+            if built_in && self.sources.keys().any(|s| (self.watched.source)(s)) {
+                out.push(Probe::skipped(
+                    &id,
+                    &name,
+                    "skipped: someone is watching from the library",
+                ));
+                continue;
+            }
             out.push(
                 self.live_one(&id, &name, ch, token, admin.filter(|_| built_in))
                     .await,
@@ -969,7 +1035,8 @@ impl Canary {
     }
 
     /// Seconds until a built-in channel's run plays its programme rather than the slate that
-    /// covers the start; None when it hasn't within `PROGRAMME_WAIT`.
+    /// covers the start; None when it hasn't within `PROGRAMME_WAIT`. Err: someone started
+    /// watching from the library, and the test makes room.
     async fn programme_after(
         &self,
         cid: &str,
@@ -977,8 +1044,11 @@ impl Canary {
         t0: Instant,
         url: &str,
         token: &str,
-    ) -> Option<u64> {
+    ) -> Result<Option<u64>, ()> {
         while t0.elapsed() < PROGRAMME_WAIT {
+            if (self.watched.playing)() {
+                return Err(());
+            }
             // keep watching, as a player would: a run nobody reads is stopped
             let _ = self.hls_segments(url, token).await;
             if let Ok(f) = self
@@ -1001,12 +1071,12 @@ impl Canary {
                     && !method.contains("slate")
                     && !method.contains("starting")
                 {
-                    return Some(t0.elapsed().as_millis() as u64);
+                    return Ok(Some(t0.elapsed().as_millis() as u64));
                 }
             }
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
-        None
+        Ok(None)
     }
 
     /// `follow` (an admin token): a built-in channel whose programme is waited for after the slate.
@@ -1087,7 +1157,12 @@ impl Canary {
             )
             .await;
         match (result, programme) {
-            (Ok(_), Some(None)) => Probe::failed(
+            (Ok(_), Some(Err(()))) => Probe::skipped(
+                id,
+                name,
+                "stopped: someone started watching from the library",
+            ),
+            (Ok(_), Some(Ok(None))) => Probe::failed(
                 id,
                 name,
                 Some(t0.elapsed().as_millis() as u64),
@@ -1096,7 +1171,7 @@ impl Canary {
                     PROGRAMME_WAIT.as_secs()
                 ),
             ),
-            (Ok(ms), Some(Some(p))) => Probe::timed(
+            (Ok(ms), Some(Ok(Some(p)))) => Probe::timed(
                 id,
                 name,
                 ms,
@@ -1186,6 +1261,21 @@ mod tests {
         f.remove("s", "a/b.mkv");
         assert!(!f.contains("s", "a/b.mkv"));
         f.remove("s", "a/b.mkv");
+    }
+
+    #[tokio::test]
+    async fn a_test_play_stops_when_someone_starts_watching() {
+        let someone = AtomicBool::new(false);
+        let watching = || someone.load(Ordering::SeqCst);
+        assert_eq!(unless(watching, async { 1 }).await, Some(1));
+        let slow = async {
+            someone.store(true, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        };
+        let t0 = Instant::now();
+        assert_eq!(unless(watching, slow).await, None);
+        assert!(t0.elapsed() < Duration::from_secs(5));
+        assert_eq!(unless(watching, async { 1 }).await, None, "not even begun");
     }
 
     #[test]

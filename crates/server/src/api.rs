@@ -318,12 +318,14 @@ pub fn routes<S: Clone + Send + Sync + 'static>(
     ai: Arc<tachyon_ai::AiService>,
     remote: tachyon_api::remote::RemoteConfig,
     enricher: Option<tachyon_metadata::Enricher>,
+    viewers: Arc<tachyon_api::viewers::Viewers>,
 ) -> Router<S> {
     let mut state = ApiState::new(catalog.clone(), tokens.clone(), hooks.clone())
         .with_art(art.clone())
         .with_admin(admin)
         .with_ai(ai)
-        .with_remote(remote);
+        .with_remote(remote)
+        .with_viewers(viewers);
     if let Some(tv) = livetv {
         state = state.with_livetv(tv);
     }

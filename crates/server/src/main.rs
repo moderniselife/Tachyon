@@ -424,6 +424,8 @@ struct App {
     bg_meter: Arc<pacing::BgMeter>,
     /// Files the health canary's test plays are transcoding: their reads are not a viewer.
     canary_files: Arc<canary::Files>,
+    /// The files people are playing (their sessions, not their reads).
+    viewers: Arc<tachyon_api::viewers::Viewers>,
 }
 
 /// Reads one file of a source, for the index builder.
@@ -1755,6 +1757,7 @@ fn load_with(path: &std::path::Path, web: WebAdditions) -> anyhow::Result<Arc<Ap
         redirects,
         bg_meter: Arc::default(),
         canary_files: Arc::default(),
+        viewers: Arc::default(),
     }))
 }
 
@@ -2195,12 +2198,18 @@ async fn main() -> anyhow::Result<()> {
                     cfg.cache_dir.clone(),
                     admin.tasks.clone(),
                     {
-                        let app = app.clone();
-                        Arc::new(move |name: &str| {
-                            app.sources
-                                .get(name)
-                                .is_some_and(|s| analysis::watched_remote(&app, s))
-                        })
+                        let (a, b) = (app.clone(), app.clone());
+                        canary::Watched {
+                            source: Box::new(move |name| {
+                                a.sources.get(name).is_some_and(|s| {
+                                    analysis::watched_remote(&a, s)
+                                        || analysis::playing_remote(&a, s)
+                                })
+                            }),
+                            playing: Box::new(move || {
+                                b.sources.values().any(|s| analysis::playing_remote(&b, s))
+                            }),
+                        }
                     },
                 );
                 canary.spawn();
@@ -2401,6 +2410,7 @@ async fn main() -> anyhow::Result<()> {
                     ai,
                     remote,
                     api_enricher,
+                    app.viewers.clone(),
                 ));
                 tracing::info!(
                     "client API and Jellyfin-compatible API enabled{}",
@@ -2670,6 +2680,19 @@ mod tests {
         assert!(watched("dav"));
         assert!(watched("mounts"), "its folder is the same storage");
         assert!(!watched("other"));
+
+        // somebody who has only just pressed Play, or whose player is minutes ahead, reads nothing
+        let playing = |name: &str| analysis::playing_remote(&app, &app.sources[name]);
+        assert!(!playing("dav"), "nobody has a film open");
+        app.viewers.started("one", "disk".into(), "f.mkv".into());
+        assert!(!playing("disk") && !playing("dav"));
+        app.viewers
+            .started("two", "mounts".into(), "dav/f.mkv".into());
+        assert!(playing("mounts"));
+        assert!(playing("dav"), "the mount's file is read from there");
+        assert!(!playing("other"));
+        app.viewers.ended("two");
+        assert!(!playing("dav"));
         std::fs::remove_dir_all(&dir).ok();
     }
 

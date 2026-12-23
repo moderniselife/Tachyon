@@ -115,7 +115,7 @@ function SetUp({ onClose }: { onClose: () => void }) {
       <div className="ad-form">
         <p className="ad-muted">Get a WireGuard (.conf) or OpenVPN (.ovpn) file from your provider’s site. Only torrents go through it.</p>
         <Field label="VPN file">
-          <textarea className="ad-input" rows={7} spellCheck={false} placeholder="[Interface]…" value={f.config} onChange={(e) => setF({ ...f, config: e.target.value })} />
+          <textarea className="ad-input ad-textarea focusable" rows={7} spellCheck={false} placeholder="[Interface]…" value={f.config} onChange={(e) => setF({ ...f, config: e.target.value })} />
         </Field>
         <button type="button" className="btn btn-sm focusable" onClick={() => file.current?.click()}>Choose a file</button>
         <input ref={file} type="file" accept=".conf,.ovpn" hidden onChange={(e) => {

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { fmtBytes } from '../../lib/format';
 import { usePageTitle } from '../../lib/usePageTitle';
 import { actionsFor, copyErrorText, useClearFinishedCopies, useCopyAction, useCopyJobs, useCopyOverview, useSaveCopySettings, type CopyJob, type CopyOverview, type CopyStatus } from '../copy';
+import { AutoCacheCard, CleanedUpCard, ComingNextCard, LocalCopiesCard } from '../AutoCache';
 import { useToast } from '../toast';
 import { Async, Card, Field, PageHeader, PercentBar, Pill, Stat, TableWrap } from '../ui';
 import type { Tone } from '../format';
@@ -93,6 +94,7 @@ function JobRow({ j }: { j: CopyJob }) {
       <td>
         <Link to={`/title/${j.titleId}`} className="focusable"><strong>{j.label}</strong></Link>
         <div className="ad-muted ad-mono" title={j.destPath}>{j.destPath}</div>
+        {j.kind === 'cached' && <div className="ad-hint">Cache: {j.reason || 'picked automatically'}</div>}
         {j.error && <div className="ad-err" role="alert">{j.error}</div>}
         {j.note && j.status === 'queued' && <div className="ad-hint">{j.note}</div>}
       </td>
@@ -125,8 +127,12 @@ export default function Copies() {
   const n = (s: string) => counts[s]?.jobs ?? 0;
   return (
     <>
-      <PageHeader title="Copies" subtitle="Pull movies and shows from a remote source (WebDAV, debrid) onto local disk. Each file is one long download that resumes where it stopped, one file at a time per source, and it steps aside while anyone is watching from that source." />
+      <PageHeader title="Copies" subtitle="Pull movies and shows from a remote source (WebDAV, debrid) onto local disk, by hand or with the automatic cache. Each file is one long download that resumes where it stopped, one file at a time per source, and it steps aside while anyone is watching from that source, or the source says slow down." />
       <Async q={o}>{(d) => <Destination o={d} />}</Async>
+      <Async q={o}>{(d) => <AutoCacheCard o={d} />}</Async>
+      <LocalCopiesCard />
+      <ComingNextCard />
+      <Async q={o}>{(d) => <CleanedUpCard o={d} />}</Async>
       <div className="ad-stats">
         <Stat label="Running" value={n('running')} />
         <Stat label="Queued" value={n('queued') + n('paused')} />

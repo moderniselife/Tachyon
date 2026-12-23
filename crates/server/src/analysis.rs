@@ -186,7 +186,7 @@ pub fn spawn(app: Arc<App>, catalog: Catalog, port: u16, s: Settings, tasks: Arc
 
 /// Files read by somebody in the last two minutes (about one per person watching). The
 /// analysis's own reads (`?bg=1`) are not counted: a job must not mistake itself for a viewer.
-fn active_files(app: &App) -> usize {
+pub(crate) fn active_files(app: &App) -> usize {
     app.open
         .lock()
         .unwrap()
@@ -196,7 +196,7 @@ fn active_files(app: &App) -> usize {
 }
 
 /// A source's request budget and health, for the pacing.
-fn source_state(s: &tachyon_source::Source) -> SourceState {
+pub(crate) fn source_state(s: &tachyon_source::Source) -> SourceState {
     let h = s.health();
     SourceState {
         rpm: s.requests_per_minute(),

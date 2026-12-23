@@ -588,6 +588,7 @@ impl Pacing {
             last_finish: None,
             last_limit: None,
             starts: VecDeque::new(),
+            io_only: false,
         }
     }
 
@@ -612,6 +613,8 @@ pub struct Lane {
     last_limit: Option<Limit>,
     /// When jobs started in the last hour (capped), for the pace shown in the admin panel.
     starts: VecDeque<Duration>,
+    /// Jobs that wait on a source's reads, not on the CPU (copies): the CPU limit does not apply.
+    io_only: bool,
 }
 
 /// Most start times kept for the pace shown.
@@ -623,9 +626,42 @@ const WATCHED_GAP: Duration = Duration::from_secs(30);
 const WATCH_EVERY: Duration = Duration::from_secs(2);
 
 impl Lane {
+    /// A lane for jobs that only move bytes (copies to local disk): the CPU is not what limits
+    /// them, so a busy CPU does not hold them back. Everything else still applies.
+    pub fn io_only(mut self) -> Self {
+        self.io_only = true;
+        self
+    }
+
+    /// Whether a job may start now, without waiting: for a worker that has its own loop. When
+    /// not, says what holds it (and the lane shows it as waiting).
+    pub fn check(&mut self, source: Option<&str>, boost: bool) -> Decision {
+        let d = decide(&self.inputs(source, boost));
+        match d {
+            Decision::Go => self.note(None, source),
+            Decision::Wait { limit, .. } => self.note(Some(limit), source),
+        }
+        d
+    }
+
+    /// A job started (after `check` said go): counts the start, for the pace and the gap.
+    pub fn started(&mut self) {
+        let now = self.p.meter.now();
+        self.last_start = Some(now);
+        self.starts.push_back(now);
+        if self.starts.len() > STARTS_KEPT {
+            self.starts.pop_front();
+        }
+    }
+
     fn inputs(&self, source: Option<&str>, boost: bool) -> Inputs {
         let now = self.p.meter.now();
         let (cores, other_busy) = self.p.cpu.lock().unwrap().read();
+        let (cores, other_busy, running) = if self.io_only {
+            (MAX_PARALLEL * 2, None, 0)
+        } else {
+            (cores, other_busy, self.p.running.load(Ordering::Relaxed))
+        };
         let mut ceiling = self.ceiling;
         if let (true, Ceiling::PerHour(n)) = (boost, ceiling) {
             if 3600.0 / f64::from(n) > WATCHED_GAP.as_secs_f64() {
@@ -644,7 +680,7 @@ impl Lane {
             cpu: Cpu {
                 cores,
                 other_busy,
-                running: self.p.running.load(Ordering::Relaxed),
+                running,
             },
             errors: self.p.error_state(source),
         }
@@ -1274,6 +1310,50 @@ mod tests {
             }),
             Arc::new(Tasks::default()),
         )
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_io_lane_checks_without_waiting_and_ignores_the_cpu() {
+        let busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let p = pacing(Arc::default(), busy.clone());
+        let mut lane = p.lane("copy", Ceiling::Auto, usize::MAX / 2).io_only();
+        // other lanes fill the CPU: an analysis job would wait, a copy does not
+        p.running.store(MAX_PARALLEL, Ordering::Relaxed);
+        assert_eq!(lane.check(Some("dav"), false), Decision::Go);
+        lane.started();
+        lane.done(Some("dav"), Outcome::Ok);
+        // a breath between two starts
+        assert!(matches!(
+            lane.check(Some("dav"), false),
+            Decision::Wait { .. }
+        ));
+        tokio::time::sleep(S(2)).await;
+        assert_eq!(lane.check(Some("dav"), false), Decision::Go);
+        // the provider says "too many requests": it waits
+        busy.store(true, Ordering::Relaxed);
+        assert!(matches!(
+            lane.check(Some("dav"), false),
+            Decision::Wait {
+                limit: Limit::Requests,
+                ..
+            }
+        ));
+        busy.store(false, Ordering::Relaxed);
+        // errors from the source back it off, and a good job later speeds it up again
+        lane.done(Some("dav"), Outcome::SourceError);
+        assert!(matches!(
+            lane.check(Some("dav"), false),
+            Decision::Wait {
+                limit: Limit::Errors,
+                ..
+            }
+        ));
+        tokio::time::sleep(S(61)).await;
+        assert_eq!(lane.check(Some("dav"), false), Decision::Go);
+        // and other sources are not held back by it
+        lane.done(Some("dav"), Outcome::SourceError);
+        tokio::time::sleep(S(2)).await;
+        assert_eq!(lane.check(Some("other"), false), Decision::Go);
     }
 
     #[tokio::test(start_paused = true)]

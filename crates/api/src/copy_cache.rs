@@ -587,6 +587,423 @@ pub async fn refresh_copies(
     Ok(r.rows_affected())
 }
 
+// ---- space ----------------------------------------------------------------------------------
+
+/// The disk the copies land on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiskUsage {
+    pub total: u64,
+    pub free: u64,
+}
+
+/// Where free space comes from: the real file system on a server, a number in the tests.
+pub trait Disk: Send + Sync {
+    /// Total and free bytes of the file system holding `root`; `None` when it cannot be read.
+    fn usage(&self, root: &std::path::Path) -> Option<DiskUsage>;
+}
+
+/// The real disk (`statvfs`).
+pub struct FsDisk;
+
+impl Disk for FsDisk {
+    fn usage(&self, root: &std::path::Path) -> Option<DiskUsage> {
+        crate::sysinfo::disk(root).map(|d| DiskUsage {
+            total: d.total,
+            free: d.free,
+        })
+    }
+}
+
+/// How much room there is for new cached copies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Space {
+    /// Bytes the cached copies may use in all (`None`: no limit).
+    pub limit: Option<u64>,
+    /// What cached copies use now, queued ones counted at their full size.
+    pub cached: u64,
+    /// Free bytes on the disk, less what copies already queued still have to write.
+    pub free: u64,
+    /// Bytes to keep free on the disk.
+    pub reserve: u64,
+}
+
+impl Space {
+    /// Bytes still available to the cache: under the limit and above the free-space floor.
+    pub fn room(&self) -> u64 {
+        let by_disk = self.free.saturating_sub(self.reserve);
+        match self.limit {
+            Some(l) => by_disk.min(l.saturating_sub(self.cached)),
+            None => by_disk,
+        }
+    }
+
+    pub fn disk_low(&self) -> bool {
+        self.free <= self.reserve
+    }
+
+    pub fn full(&self) -> bool {
+        self.limit.is_some_and(|l| self.cached >= l)
+    }
+
+    /// Whether `bytes` more fit under both limits.
+    pub fn fits(&self, bytes: u64) -> bool {
+        bytes <= self.room()
+    }
+}
+
+/// A candidate with what it takes to copy it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sized {
+    pub title_id: i64,
+    pub score: f32,
+    pub reason: String,
+    pub size: u64,
+}
+
+/// Why nothing more is being added.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Block {
+    /// The disk is down to the space to keep free.
+    DiskLow,
+    /// The cache is at the size an admin allowed.
+    Full,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FillPlan {
+    /// Indexes into the candidates, in the order to queue them.
+    pub take: Vec<usize>,
+    pub blocked: Option<Block>,
+}
+
+/// Picks the best candidates (already sorted best first) that fit: never past the limit, never
+/// below the free space to keep. A candidate that does not fit is skipped and smaller ones behind
+/// it may still go in. At most `room` are taken.
+pub fn plan_fill(c: &[Sized], space: &Space, room: usize) -> FillPlan {
+    if space.disk_low() {
+        return FillPlan {
+            take: vec![],
+            blocked: Some(Block::DiskLow),
+        };
+    }
+    if space.full() {
+        return FillPlan {
+            take: vec![],
+            blocked: Some(Block::Full),
+        };
+    }
+    let mut left = space.room();
+    let mut take = Vec::new();
+    let (mut skipped_disk, mut skipped_full) = (false, false);
+    for (i, x) in c.iter().enumerate() {
+        if take.len() >= room {
+            break;
+        }
+        if x.size <= left {
+            left -= x.size;
+            take.push(i);
+        } else if x.size > space.free.saturating_sub(space.reserve) {
+            skipped_disk = true;
+        } else {
+            skipped_full = true;
+        }
+    }
+    let blocked = if !take.is_empty() {
+        None
+    } else if skipped_disk {
+        Some(Block::DiskLow)
+    } else if skipped_full {
+        Some(Block::Full)
+    } else {
+        None
+    };
+    FillPlan { take, blocked }
+}
+
+// ---- the pass -------------------------------------------------------------------------------
+
+/// Setting key of the cache's own status (what the Copies page shows).
+pub const STATE: &str = "copy_cache_state";
+/// Most cached copies queued or running at once.
+pub const MAX_ACTIVE: usize = 24;
+
+/// What the cache is doing, in words for the Copies page.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CacheState {
+    /// `off`, `noDestination`, `noDisk`, `idle`, `filling`, `full` or `diskLow`.
+    pub state: String,
+    pub message: String,
+    pub checked_at: Option<DateTime<Utc>>,
+    pub cached_bytes: u64,
+    pub kept_bytes: u64,
+    pub free_bytes: Option<u64>,
+    pub total_bytes: Option<u64>,
+    pub limit_bytes: Option<u64>,
+    pub reserve_bytes: Option<u64>,
+    /// Cached copies queued or running.
+    pub active: u64,
+    /// Queued by the latest pass.
+    pub queued: u64,
+}
+
+/// The saved status as JSON (`null` before the first pass).
+pub async fn state_json(pool: &PgPool) -> serde_json::Value {
+    sqlx::query_scalar("SELECT value FROM settings WHERE key = $1")
+        .bind(STATE)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(serde_json::Value::Null)
+}
+
+async fn save_state(pool: &PgPool, st: &CacheState) -> Result<(), ApiError> {
+    crate::admin_queries::set_setting(
+        pool,
+        STATE,
+        &serde_json::to_value(st).map_err(|e| ApiError::internal(&e.to_string()))?,
+    )
+    .await
+}
+
+fn gb(bytes: u64) -> String {
+    let g = bytes as f64 / 1_000_000_000.0;
+    if g >= 1000.0 {
+        format!("{:.1} TB", g / 1000.0)
+    } else {
+        format!("{g:.0} GB")
+    }
+}
+
+/// Bytes cached copies use (files on disk) and bytes kept copies use.
+pub async fn usage_by_kind(pool: &PgPool) -> Result<(u64, u64), ApiError> {
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT lc.kind, coalesce(sum(lc.bytes), 0)::bigint FROM local_copies lc
+         WHERE EXISTS (SELECT 1 FROM files f WHERE f.id = lc.dest_file_id AND f.state = 'available') GROUP BY lc.kind",
+    )
+    .fetch_all(pool)
+    .await?;
+    let get = |k: &str| {
+        rows.iter()
+            .find(|r| r.0 == k)
+            .map_or(0, |r| r.1.max(0) as u64)
+    };
+    Ok((get("cached"), get("kept")))
+}
+
+/// The remote file each title would be copied from: its biggest available one on a remote source.
+async fn remote_files(
+    pool: &PgPool,
+    titles: &[i64],
+) -> Result<HashMap<i64, (u64, String)>, ApiError> {
+    let rows: Vec<(i64, i64, String)> = sqlx::query_as(
+        "SELECT DISTINCT ON (f.title_id) f.title_id, f.size, s.name
+         FROM files f JOIN sources s ON s.id = f.source_id
+         WHERE f.title_id = ANY($1) AND f.state = 'available' AND s.kind NOT IN ('local', 'plex_remote')
+         ORDER BY f.title_id, f.size DESC",
+    )
+    .bind(titles)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(t, size, source)| (t, (size.max(0) as u64, source)))
+        .collect())
+}
+
+/// One round of the cache: read the signals, tell cached copies why they are wanted, drop queued
+/// copies nobody wants any more, and queue the best ones that fit. `weight` says how much a
+/// source's titles gain from a local copy (see [`source_weight`]). Saves and returns the status.
+pub async fn fill_pass(
+    pool: &PgPool,
+    settings: &crate::copy::CopySettings,
+    disk: &dyn Disk,
+    weight: &(dyn Fn(&str) -> f32 + Sync),
+    now: DateTime<Utc>,
+) -> Result<CacheState, ApiError> {
+    let auto = &settings.auto_cache;
+    let mut st = CacheState {
+        checked_at: Some(now),
+        limit_bytes: auto.limit_bytes(),
+        ..Default::default()
+    };
+    let say = |st: &mut CacheState, state: &str, message: String| {
+        st.state = state.into();
+        st.message = message;
+    };
+    let (cached, kept) = usage_by_kind(pool).await?;
+    st.cached_bytes = cached;
+    st.kept_bytes = kept;
+    if !auto.enabled {
+        say(&mut st, "off", "The automatic cache is off.".into());
+        save_state(pool, &st).await?;
+        return Ok(st);
+    }
+    let Some(dest) = settings.destination.as_deref() else {
+        say(
+            &mut st,
+            "noDestination",
+            "Choose where copies go first, then the cache can fill.".into(),
+        );
+        save_state(pool, &st).await?;
+        return Ok(st);
+    };
+    let root: Option<String> = sqlx::query_scalar(
+        "SELECT config->>'root' FROM sources WHERE name = $1 AND kind = 'local'",
+    )
+    .bind(dest)
+    .fetch_optional(pool)
+    .await?
+    .flatten();
+    let usage = root
+        .as_deref()
+        .and_then(|r| disk.usage(std::path::Path::new(r)));
+    let Some(usage) = usage else {
+        say(
+            &mut st,
+            "noDisk",
+            "Cannot read the free space on the destination disk, so nothing is cached.".into(),
+        );
+        save_state(pool, &st).await?;
+        return Ok(st);
+    };
+
+    let opts = Options {
+        stale_days: i64::from(auto.stale_days),
+        ..Options::default()
+    };
+    let mut list = candidates(pool, now, &opts).await?;
+
+    // sources: weight the scores, then keep the cached copies' reasons current
+    let titles: Vec<i64> = list.iter().map(|c| c.title_id).collect();
+    let remote = remote_files(pool, &titles).await?;
+    for c in &mut list {
+        if let Some((_, source)) = remote.get(&c.title_id) {
+            c.score *= weight(source);
+        }
+    }
+    list.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then(a.title_id.cmp(&b.title_id))
+    });
+    refresh_copies(pool, &list, now).await?;
+
+    // Copies queued earlier that nobody wants now are dropped; the rest follow the new order.
+    sqlx::query(
+        "UPDATE copy_jobs SET status = 'cancelled', note = 'not wanted any more', finished_at = now(), updated_at = now()
+         WHERE kind = 'cached' AND status = 'queued' AND bytes_done = 0 AND NOT (title_id = ANY($1))",
+    )
+    .bind(&titles)
+    .execute(pool)
+    .await?;
+    let scores: Vec<f32> = list.iter().map(|c| c.score).collect();
+    let reasons: Vec<String> = list.iter().map(|c| c.reason.clone()).collect();
+    sqlx::query(
+        "UPDATE copy_jobs j SET score = c.score, reason = c.reason
+         FROM unnest($1::bigint[], $2::real[], $3::text[]) AS c(title_id, score, reason)
+         WHERE j.title_id = c.title_id AND j.kind = 'cached' AND j.status IN ('queued', 'paused')",
+    )
+    .bind(&titles)
+    .bind(&scores)
+    .bind(&reasons)
+    .execute(pool)
+    .await?;
+
+    // What is already copied or on its way is not queued again.
+    let have: HashSet<i64> = sqlx::query_scalar(
+        "SELECT lc.title_id FROM local_copies lc JOIN files f ON f.id = lc.dest_file_id AND f.state = 'available'
+         UNION SELECT title_id FROM copy_jobs WHERE status IN ('queued', 'running', 'paused')",
+    )
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .collect();
+    let (active, active_total, active_left): (i64, i64, i64) = sqlx::query_as(
+        "SELECT count(*), coalesce(sum(bytes_total), 0)::bigint, coalesce(sum(greatest(bytes_total - bytes_done, 0)), 0)::bigint
+         FROM copy_jobs WHERE kind = 'cached' AND status IN ('queued', 'running', 'paused')",
+    )
+    .fetch_one(pool)
+    .await?;
+    let any_active: i64 = sqlx::query_scalar(
+        "SELECT coalesce(sum(greatest(bytes_total - bytes_done, 0)), 0)::bigint FROM copy_jobs WHERE kind = 'kept' AND status IN ('queued', 'running', 'paused')",
+    )
+    .fetch_one(pool)
+    .await?;
+    let space = Space {
+        limit: auto.limit_bytes(),
+        cached: cached + active_total.max(0) as u64,
+        free: usage
+            .free
+            .saturating_sub((active_left.max(0) + any_active.max(0)) as u64),
+        reserve: auto.reserve_bytes(usage.total),
+    };
+    st.free_bytes = Some(usage.free);
+    st.total_bytes = Some(usage.total);
+    st.reserve_bytes = Some(space.reserve);
+    st.active = active.max(0) as u64;
+
+    let sized: Vec<Sized> = list
+        .iter()
+        .filter(|c| !c.already_local && !have.contains(&c.title_id))
+        .filter_map(|c| {
+            remote.get(&c.title_id).map(|(size, _)| Sized {
+                title_id: c.title_id,
+                score: c.score,
+                reason: c.reason.clone(),
+                size: *size,
+            })
+        })
+        .collect();
+    let room = MAX_ACTIVE.saturating_sub(active.max(0) as usize);
+    let plan = plan_fill(&sized, &space, room);
+    let mut queued = 0u64;
+    for i in &plan.take {
+        let x = &sized[*i];
+        let q = crate::copy::queue_titles_as(
+            pool,
+            settings,
+            &[x.title_id],
+            None,
+            &crate::copy::Origin::Cached {
+                reason: x.reason.clone(),
+                score: x.score,
+            },
+        )
+        .await;
+        match q {
+            Ok(q) => queued += q.created as u64,
+            Err(e) => tracing::debug!("auto cache: {}", e.message),
+        }
+    }
+    st.queued = queued;
+    st.active += queued;
+    let (state, message) = match plan.blocked {
+        Some(Block::DiskLow) => (
+            "diskLow",
+            format!(
+                "Caching is paused: the disk is down to {} free and {} is kept free.",
+                gb(usage.free),
+                gb(space.reserve)
+            ),
+        ),
+        Some(Block::Full) => (
+            "full",
+            format!(
+                "The cache is full: {} of the {} it may use.",
+                gb(st.cached_bytes),
+                gb(space.limit.unwrap_or(0))
+            ),
+        ),
+        None if st.active > 0 => ("filling", format!("Copying {} to the cache.", st.active)),
+        None => ("idle", "Everything worth caching is local.".into()),
+    };
+    say(&mut st, state, message);
+    save_state(pool, &st).await?;
+    Ok(st)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -778,5 +1195,91 @@ mod tests {
         assert_eq!(source_weight(false, false), 1.0);
         assert!(source_weight(true, false) > 1.0);
         assert!(source_weight(true, true) > source_weight(true, false));
+    }
+
+    fn cand(id: i64, size: u64) -> Sized {
+        Sized {
+            title_id: id,
+            score: 100.0 - id as f32,
+            reason: String::new(),
+            size,
+        }
+    }
+
+    const G: u64 = 1_000_000_000;
+
+    fn space(limit: Option<u64>, cached: u64, free: u64, reserve: u64) -> Space {
+        Space {
+            limit,
+            cached,
+            free,
+            reserve,
+        }
+    }
+
+    #[test]
+    fn filling_goes_in_score_order_and_never_past_the_limit() {
+        let c = vec![cand(1, 4 * G), cand(2, 4 * G), cand(3, 4 * G)];
+        let p = plan_fill(&c, &space(Some(10 * G), 0, 1000 * G, 0), 10);
+        assert_eq!(p.take, vec![0, 1], "two fit under 10 GB, in order");
+        assert_eq!(p.blocked, None);
+        // what is cached already counts
+        let p = plan_fill(&c, &space(Some(10 * G), 7 * G, 1000 * G, 0), 10);
+        assert!(p.take.is_empty());
+        assert_eq!(p.blocked, Some(Block::Full));
+        // a big one that does not fit does not stop smaller ones behind it
+        let c = vec![cand(1, 9 * G), cand(2, G), cand(3, G)];
+        let p = plan_fill(&c, &space(Some(5 * G), 0, 1000 * G, 0), 10);
+        assert_eq!(p.take, vec![1, 2]);
+        // no limit at all: only the disk counts
+        let p = plan_fill(&c, &space(None, 500 * G, 1000 * G, 0), 10);
+        assert_eq!(p.take, vec![0, 1, 2]);
+        // and at most `room` at a time
+        assert_eq!(
+            plan_fill(&c, &space(None, 0, 1000 * G, 0), 2).take,
+            vec![0, 1]
+        );
+    }
+
+    #[test]
+    fn filling_never_goes_below_the_free_space_to_keep() {
+        let c = vec![cand(1, 4 * G), cand(2, G), cand(3, G)];
+        // 6 GB free, 3 GB to keep: 3 GB of room
+        let s = space(None, 0, 6 * G, 3 * G);
+        let p = plan_fill(&c, &s, 10);
+        assert_eq!(
+            p.take,
+            vec![1, 2],
+            "the 4 GB one would cut into the reserve"
+        );
+        let used: u64 = p.take.iter().map(|i| c[*i].size).sum();
+        assert!(s.free - used >= s.reserve);
+        // at the floor: stop, and say it is the disk
+        let p = plan_fill(&c, &space(None, 0, 3 * G, 3 * G), 10);
+        assert!(p.take.is_empty());
+        assert_eq!(p.blocked, Some(Block::DiskLow));
+        // nothing fits because of the disk, not the limit
+        let p = plan_fill(
+            &[cand(1, 4 * G)],
+            &space(Some(100 * G), 0, 6 * G, 3 * G),
+            10,
+        );
+        assert_eq!(p.blocked, Some(Block::DiskLow));
+    }
+
+    #[test]
+    fn the_free_space_to_keep_is_the_bigger_of_the_two_settings() {
+        let a = crate::copy::AutoCache::default();
+        // 5 % of a 20 TB disk is 1 TB, more than 500 GB
+        assert_eq!(a.reserve_bytes(20_000 * G), 1_000 * G);
+        // 5 % of a 4 TB disk is 200 GB: the 500 GB wins
+        assert_eq!(a.reserve_bytes(4_000 * G), 500 * G);
+        assert_eq!(a.limit_bytes(), None);
+        let a = crate::copy::AutoCache {
+            limit_gb: Some(10_000.0),
+            ..a
+        };
+        assert_eq!(a.limit_bytes(), Some(10_000 * G));
+        assert!(!crate::copy::AutoCache::default().enabled, "off by default");
     }
 }

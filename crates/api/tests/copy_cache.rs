@@ -538,3 +538,279 @@ async fn discover_picks_are_read_for_profiles_that_watch() {
     assert!(off.iter().all(|c| c.signal != Signal::Recommended));
     t.finish().await;
 }
+
+use std::sync::Mutex;
+use tachyon_api::copy;
+use tachyon_api::copy_cache::{CacheState, Disk, DiskUsage};
+
+const G: u64 = 1_000_000_000;
+
+/// A disk that is whatever the test says: no real file system involved.
+struct FakeDisk(Mutex<DiskUsage>);
+
+impl FakeDisk {
+    fn new(total_gb: u64, free_gb: u64) -> Self {
+        Self(Mutex::new(DiskUsage {
+            total: total_gb * G,
+            free: free_gb * G,
+        }))
+    }
+    fn set_free(&self, gb: u64) {
+        self.0.lock().unwrap().free = gb * G;
+    }
+    fn take(&self, bytes: u64) {
+        let mut u = self.0.lock().unwrap();
+        u.free = u.free.saturating_sub(bytes);
+    }
+}
+
+impl Disk for FakeDisk {
+    fn usage(&self, _root: &std::path::Path) -> Option<DiskUsage> {
+        Some(*self.0.lock().unwrap())
+    }
+}
+
+async fn configure(t: &T, auto: Value) {
+    let (st, v) = t
+        .call(
+            "PUT",
+            "/admin/copy/settings",
+            Some(json!({"destination": "disk", "autoCache": auto})),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+}
+
+async fn pass(t: &T, disk: &FakeDisk, now: DateTime<Utc>) -> CacheState {
+    let s = copy::load_settings(t.cat.pool()).await;
+    copy_cache::fill_pass(t.cat.pool(), &s, disk, &|_| 1.0, now)
+        .await
+        .unwrap()
+}
+
+/// What the worker does with the first queued job: the file lands, and the disk has less room.
+async fn worker_finishes_next(t: &T, disk: &FakeDisk) -> copy::CopyJob {
+    let job = copy::queued_jobs(t.cat.pool()).await.unwrap().remove(0);
+    assert!(copy::start_job(t.cat.pool(), job.id).await.unwrap());
+    let size = job.bytes_total as u64;
+    copy::finish_copy(t.cat.pool(), &job, size).await.unwrap();
+    disk.take(size);
+    job
+}
+
+async fn queued(t: &T) -> Vec<(String, String)> {
+    copy::queued_jobs(t.cat.pool())
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|j| (j.label, j.reason))
+        .collect()
+}
+
+#[tokio::test]
+async fn the_cache_is_off_until_an_admin_turns_it_on_and_needs_a_destination() {
+    let Some(t) = T::new().await else { return };
+    let w = world(&t).await;
+    watched(&t, w.joe, w.lost[0], true, 0, day(9)).await;
+    let (_, o) = t.call("GET", "/admin/copy", None).await;
+    assert_eq!(o["settings"]["autoCache"]["enabled"], false);
+    assert_eq!(o["settings"]["autoCache"]["staleDays"], 30);
+    assert_eq!(o["settings"]["autoCache"]["keepFreeGb"], 500.0);
+    assert_eq!(o["settings"]["autoCache"]["keepFreePercent"], 5.0);
+    // no destination yet: turning it on is refused, with a pointer to the setting
+    let (st, e) = t
+        .call(
+            "PUT",
+            "/admin/copy/settings",
+            Some(json!({"autoCache": {"enabled": true}})),
+        )
+        .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{e}");
+    for bad in [
+        json!({"keepFreePercent": 90}),
+        json!({"keepFreeGb": -1}),
+        json!({"staleDays": 0}),
+        json!({"limitGb": -5}),
+    ] {
+        let (st, _) = t
+            .call(
+                "PUT",
+                "/admin/copy/settings",
+                Some(json!({"autoCache": bad})),
+            )
+            .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+    }
+    // off: a pass does nothing, and says so
+    let disk = FakeDisk::new(1000, 900);
+    configure(&t, json!({"enabled": false})).await;
+    let st = pass(&t, &disk, day(10)).await;
+    assert_eq!(st.state, "off");
+    assert!(queued(&t).await.is_empty());
+    // on, with a 10 TB limit as the admin typed it, and the 5 % / 500 GB floor
+    configure(
+        &t,
+        json!({"enabled": true, "limitGb": 10000, "staleDays": 14}),
+    )
+    .await;
+    let (_, o) = t.call("GET", "/admin/copy", None).await;
+    assert_eq!(o["settings"]["autoCache"]["limitGb"], 10000.0);
+    assert_eq!(o["settings"]["autoCache"]["staleDays"], 14);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn the_cache_fills_by_score_within_its_limit_and_the_free_space_to_keep() {
+    let Some(t) = T::new().await else { return };
+    let w = world(&t).await;
+    // Joe finished Lost 1 and 2 yesterday; Heat (4 GB) is on Joe's watchlist; Dark is on Sam's
+    watched(&t, w.joe, w.lost[0], true, 0, day(8)).await;
+    watched(&t, w.joe, w.lost[1], true, 0, day(9)).await;
+    sqlx::query("INSERT INTO user_watchlist (profile_id, title_id) VALUES ($1, $2)")
+        .bind(w.joe)
+        .bind(w.heat.0)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    // a 1000 GB disk with 900 free; keep 100 GB free; the cache may use 2.5 GB
+    let disk = FakeDisk::new(1000, 900);
+    configure(
+        &t,
+        json!({"enabled": true, "limitGb": 2.5, "keepFreeGb": 100, "keepFreePercent": 0}),
+    )
+    .await;
+    let now = day(10);
+    let st = pass(&t, &disk, now).await;
+    // next up goes first: episodes 3 and 4 (episode 5 is already on the local disk, Heat does not fit)
+    assert_eq!(
+        queued(&t).await,
+        vec![
+            ("Lost S01E03".to_owned(), "Next up for Joe".to_owned()),
+            ("Lost S01E04".to_owned(), "Next up for Joe".to_owned()),
+        ]
+    );
+    assert_eq!(st.state, "filling", "{st:?}");
+    assert_eq!(st.queued, 2);
+    // a second pass queues nothing more, and says the cache is full
+    let st = pass(&t, &disk, now + Duration::minutes(2)).await;
+    assert_eq!(queued(&t).await.len(), 2);
+    assert_eq!(st.state, "full", "{st:?}");
+    // the worker copies both; the cache holds 2 GB of its 2.5 and still queues nothing
+    worker_finishes_next(&t, &disk).await;
+    worker_finishes_next(&t, &disk).await;
+    let st = pass(&t, &disk, now + Duration::minutes(4)).await;
+    assert_eq!(st.cached_bytes, 2 * G);
+    assert_eq!(st.state, "full");
+    assert!(queued(&t).await.is_empty());
+    let (_, files) = t.call("GET", "/admin/copy/files?kind=cached", None).await;
+    assert_eq!(files["files"].as_array().unwrap().len(), 2);
+    assert_eq!(files["files"][0]["reason"], "Next up for Joe");
+
+    // the limit goes up to 100 GB: Heat (on both watchlists) and the first Dark episode now go in, by score
+    configure(&t, json!({"limitGb": 100})).await;
+    sqlx::query("INSERT INTO user_watchlist (profile_id, title_id) VALUES ($1, (SELECT parent_id FROM titles WHERE id = (SELECT parent_id FROM titles WHERE id = $2)))")
+        .bind(w.sam)
+        .bind(w.dark[0].0)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO user_watchlist (profile_id, title_id) VALUES ($1, $2)")
+        .bind(w.sam)
+        .bind(w.heat.0)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    pass(&t, &disk, now + Duration::minutes(6)).await;
+    let q = queued(&t).await;
+    assert_eq!(
+        q[0],
+        ("Heat (1995)".to_owned(), "On 2 watchlists".to_owned())
+    );
+    assert_eq!(q[1].1, "On Sam's watchlist");
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn the_cache_stops_when_the_disk_is_low_and_says_so() {
+    let Some(t) = T::new().await else { return };
+    let w = world(&t).await;
+    watched(&t, w.joe, w.lost[0], true, 0, day(9)).await;
+    configure(
+        &t,
+        json!({"enabled": true, "keepFreeGb": 100, "keepFreePercent": 0}),
+    )
+    .await;
+    // 101 GB free, 100 to keep: only 1 GB of room, so one episode fits and the next must wait
+    let disk = FakeDisk::new(1000, 101);
+    let st = pass(&t, &disk, day(10)).await;
+    assert_eq!(queued(&t).await.len(), 1, "{st:?}");
+    assert!(
+        st.free_bytes.unwrap() - queued(&t).await.len() as u64 * G >= st.reserve_bytes.unwrap()
+    );
+    worker_finishes_next(&t, &disk).await;
+    // the disk is now at the floor: stop, with a sentence for the Copies page
+    let st = pass(&t, &disk, day(10) + Duration::minutes(5)).await;
+    assert!(queued(&t).await.is_empty());
+    assert_eq!(st.state, "diskLow");
+    assert!(st.message.contains("100 GB is kept free"), "{}", st.message);
+    let (_, o) = t.call("GET", "/admin/copy", None).await;
+    assert_eq!(o["autoCache"]["state"], "diskLow");
+    // someone else fills the disk further: still stopped
+    disk.set_free(40);
+    assert_eq!(
+        pass(&t, &disk, day(10) + Duration::minutes(10)).await.state,
+        "diskLow"
+    );
+    assert!(queued(&t).await.is_empty());
+    // space comes back: caching goes on
+    disk.set_free(500);
+    pass(&t, &disk, day(10) + Duration::minutes(15)).await;
+    assert!(!queued(&t).await.is_empty());
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn queued_copies_nobody_wants_any_more_are_dropped_and_manual_ones_go_first() {
+    let Some(t) = T::new().await else { return };
+    let w = world(&t).await;
+    watched(&t, w.joe, w.lost[0], true, 0, day(9)).await;
+    configure(
+        &t,
+        json!({"enabled": true, "keepFreeGb": 1, "keepFreePercent": 0}),
+    )
+    .await;
+    let disk = FakeDisk::new(1000, 900);
+    pass(&t, &disk, day(10)).await;
+    let before = queued(&t).await.len();
+    assert!(before >= 2);
+    // an admin copies a film by hand: it is ahead of the cache's copies, whatever their score
+    let (_, q) = t
+        .call(
+            "POST",
+            "/admin/copy/jobs",
+            Some(json!({"titleIds": [w.alien.0.to_string()]})),
+        )
+        .await;
+    assert_eq!(q["created"], 1);
+    let first = copy::queued_jobs(t.cat.pool()).await.unwrap().remove(0);
+    assert_eq!(first.kind, "kept");
+    // Joe watches episode 2 right through: it is no longer next up, so its queued copy is dropped
+    watched(&t, w.joe, w.lost[1], true, 0, day(10)).await;
+    pass(&t, &disk, day(10) + Duration::minutes(5)).await;
+    let labels: Vec<String> = queued(&t).await.into_iter().map(|q| q.0).collect();
+    assert!(!labels.contains(&"Lost S01E02".to_owned()), "{labels:?}");
+    let (_, j) = t
+        .call("GET", "/admin/copy/jobs?status=cancelled", None)
+        .await;
+    assert_eq!(j["jobs"][0]["note"], "not wanted any more");
+    // the scores only ever order cached copies behind kept ones
+    let order: Vec<String> = copy::queued_jobs(t.cat.pool())
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|j| j.kind)
+        .collect();
+    assert_eq!(order[0], "kept");
+    assert!(order[1..].iter().all(|k| k == "cached"));
+    t.finish().await;
+}

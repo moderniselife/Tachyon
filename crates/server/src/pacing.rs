@@ -16,7 +16,8 @@
 //! - **CPU**: ffmpeg already runs at nice 15; on top of that jobs only run while the cores that
 //!   are busy with other work (not low-priority work) leave room: `cores * 0.8 - busy`.
 //! - **Reads slow down**: background reads that run at less than half the best speed seen lately.
-//! - **Bandwidth**: background traffic stays under half of the measured capacity.
+//! - **Bandwidth**: background traffic stays under half of the measured capacity, except for what
+//!   someone is about to watch while nobody is watching: copies can fill that half all night.
 //! - **A ceiling** from the settings (`*_per_hour`): blank = none, 0 = off, a number = at most
 //!   that many starts an hour.
 //!
@@ -158,6 +159,9 @@ pub struct Inputs {
     pub viewers: usize,
     /// The lane waits while more than this many people are watching.
     pub max_viewers: usize,
+    /// Something someone is about to watch: while nobody is watching, it does not wait for other
+    /// background work (copies, previews) to leave it a share of the line.
+    pub wanted_next: bool,
     pub source: Option<SourceState>,
     pub bandwidth: Bandwidth,
     pub cpu: Cpu,
@@ -248,7 +252,7 @@ pub fn decide(i: &Inputs) -> Decision {
         return wait(Limit::Cpu, Duration::from_secs(20));
     }
     if let (Some(cap), recent) = (i.bandwidth.capacity, i.bandwidth.recent) {
-        if cap > 0.0 {
+        if cap > 0.0 && !(i.wanted_next && i.viewers == 0) {
             let allowed = cap * BANDWIDTH_SHARE;
             if i.bandwidth.bg_rate > allowed {
                 // idle for as long as it takes the last minute's average to fall to the share
@@ -678,6 +682,7 @@ impl Lane {
             last_finish: self.last_finish,
             viewers: (self.p.viewers)(),
             max_viewers: self.max_viewers,
+            wanted_next: boost,
             source: source.and_then(|s| (self.p.sources)(s)),
             bandwidth: self.p.meter.snapshot(),
             cpu: Cpu {
@@ -848,6 +853,7 @@ mod tests {
             last_finish: None,
             viewers: 0,
             max_viewers: 0,
+            wanted_next: false,
             source: None,
             bandwidth: Bandwidth::default(),
             cpu: Cpu {
@@ -958,6 +964,31 @@ mod tests {
         let r = lane.run(Some("dav"), tokio::time::sleep(S(600))).await;
         assert!(r.is_none());
         assert!(t.elapsed() <= S(10), "took {:?} to give way", t.elapsed());
+    }
+
+    #[test]
+    fn what_someone_watches_next_does_not_wait_behind_copies_at_night() {
+        let mut i = idle(10);
+        // copies and previews fill the background's share
+        i.bandwidth = Bandwidth {
+            bg_rate: 6.8e6,
+            capacity: Some(9e6),
+            recent: Some(3.4e6),
+        };
+        assert_eq!(limit(&i), Some(Limit::Bandwidth));
+        i.wanted_next = true;
+        assert_eq!(limit(&i), None);
+        // someone watching from elsewhere on the same line: back to the share
+        i.viewers = 1;
+        i.max_viewers = 2;
+        assert_eq!(limit(&i), Some(Limit::Bandwidth));
+        // and a provider that pushes back is still obeyed
+        i.viewers = 0;
+        i.source = Some(SourceState {
+            recently_busy: true,
+            ..Default::default()
+        });
+        assert_eq!(limit(&i), Some(Limit::Requests));
     }
 
     #[test]
@@ -1137,6 +1168,7 @@ mod tests {
                 last_finish: self.last_finish,
                 viewers: self.viewers,
                 max_viewers: 0,
+                wanted_next: false,
                 source: Some(self.source),
                 bandwidth: self.meter.snapshot(S(self.now)),
                 cpu: Cpu {

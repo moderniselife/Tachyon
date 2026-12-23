@@ -39,6 +39,17 @@ fn is_unwatched() -> bool {
 /// How long a response may go without sending a byte before it is asked for again.
 const STALL: std::time::Duration = std::time::Duration::from_secs(12);
 
+/// How long a viewer reads at the very edge of what has arrived before a second connection helps.
+#[cfg(not(test))]
+const DRY: std::time::Duration = std::time::Duration::from_secs(10);
+#[cfg(test)]
+const DRY: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// What each of two connections fetches at a time. Long, because a source that needs one may take
+/// five seconds to answer each request.
+const STRIDE_BYTES: u64 = 64 << 20;
+const MAX_STRIDE: u64 = 8;
+
 #[derive(Debug, Clone, PartialEq)]
 enum Status {
     Loading,
@@ -121,8 +132,8 @@ impl Segment {
 pub struct ReadaheadConfig {
     pub segment_bytes: u64,
     pub window: u64,
-    /// Kept for older configs: reading ahead is now one running read per file.
-    #[allow(dead_code)]
+    /// Connections one stream may use at once. Reading ahead is one running read per file; with 2
+    /// or more here, a viewer who runs dry on it gets a second one (see `OpenFile::boost`).
     pub parallel: usize,
     pub keep: usize,
 }
@@ -149,6 +160,10 @@ pub struct OpenFile {
     /// The end of the file (an mp4's moov, a mkv's cues), fetched with the first read in
     /// parallel, so a player seeking to the end and back never costs another request.
     tail: RwLock<Option<(u64, Bytes)>>,
+    /// Since when a viewer has been waiting for bytes as they arrive (None: there are some to spare).
+    dry_since: Mutex<Option<Instant>>,
+    /// Two connections are reading ahead (see `boost`).
+    boosted: AtomicBool,
 }
 
 impl OpenFile {
@@ -172,6 +187,8 @@ impl OpenFile {
             readers: Mutex::new(Vec::new()),
             filling: Mutex::new(std::collections::BTreeSet::new()),
             tail: RwLock::new(None),
+            dry_since: Mutex::new(None),
+            boosted: AtomicBool::new(false),
         })
     }
 
@@ -199,6 +216,19 @@ impl OpenFile {
         }
         let rel = (pos - at) as usize;
         Some(data.slice(rel..(rel + max as usize).min(data.len())))
+    }
+
+    fn stride(&self) -> u64 {
+        (STRIDE_BYTES / self.cfg.segment_bytes).clamp(1, MAX_STRIDE)
+    }
+
+    /// Segments fetched ahead of a reader: more while two connections take turns.
+    fn window(&self) -> u64 {
+        if self.boosted.load(Ordering::Acquire) {
+            self.cfg.window + 2 * self.stride()
+        } else {
+            self.cfg.window
+        }
     }
 
     /// Where the kept tail starts (the file's size when there is none).
@@ -240,7 +270,7 @@ impl OpenFile {
         // Forget segments far behind or far ahead of where reading is now
         if segs.len() > self.cfg.keep {
             let lo = n.saturating_sub(2);
-            let hi = n + self.cfg.window + 2;
+            let hi = n + self.window() + 2;
             // Stale: not near this segment, nor in any recent reader's window.
             let stale: Vec<u64> = segs
                 .keys()
@@ -324,7 +354,7 @@ impl OpenFile {
         self.readers.lock().unwrap().iter().any(|(at, t)| {
             now.duration_since(*t) < std::time::Duration::from_secs(60)
                 && n + 2 >= *at
-                && n <= at + self.cfg.window
+                && n <= at + self.window()
         })
     }
 
@@ -347,9 +377,20 @@ impl OpenFile {
         *self.last_used.lock().unwrap() = now;
         if !tachyon_source::is_background() && !is_unwatched() {
             *self.last_viewed.lock().unwrap() = Some(now);
+            self.watch_supply(n, now);
         }
         self.note_reader(n);
         let last = (self.size.saturating_sub(1)) / self.cfg.segment_bytes;
+        if self.boosted.load(Ordering::Acquire) {
+            // the two connections read ahead; only what the reader needs right now is asked for
+            let start = n * self.cfg.segment_bytes;
+            if n <= last
+                && !self.fully_cached(start, (start + self.cfg.segment_bytes).min(self.size))
+            {
+                self.segment(n);
+            }
+            return;
+        }
         let mut started = self
             .filling
             .lock()
@@ -380,6 +421,176 @@ impl OpenFile {
                 break;
             }
         }
+    }
+
+    /// Notices a viewer who has been reading bytes as they arrive for a while: the one connection gives
+    /// less than the film needs.
+    fn watch_supply(self: &Arc<Self>, n: u64, now: Instant) {
+        let arrived = self
+            .segments
+            .lock()
+            .unwrap()
+            .get(&n)
+            .is_some_and(|s| s.progress.borrow().1 == Status::Done);
+        let mut dry = self.dry_since.lock().unwrap();
+        if arrived {
+            *dry = None;
+            return;
+        }
+        let since = *dry.get_or_insert(now);
+        if now.duration_since(since) < DRY
+            || self.cfg.parallel < 2
+            || self.source.kind() == tachyon_source::SourceKind::Local
+            || self.source.recently_busy()
+            || self.source.free_connections() < 3
+        {
+            return;
+        }
+        *dry = None;
+        drop(dry);
+        self.boost(n);
+    }
+
+    /// Two connections that take turns: each fetches a stretch of the file (`stride`) while the other
+    /// fetches the one after it. For sources that limit the speed of each connection, like many WebDAV
+    /// servers, to less than a Blu-ray remux needs. It ends when the reader pauses or goes elsewhere.
+    fn boost(self: &Arc<Self>, n: u64) {
+        if self.boosted.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        // The running read carries on up to the first stretch, and stops there.
+        let at = self
+            .filling
+            .lock()
+            .unwrap()
+            .range(n..=n + self.window())
+            .next_back()
+            .copied()
+            .unwrap_or(n);
+        tracing::info!(path = %self.path, "one connection is too slow for this; reading ahead over two");
+        let next = Arc::new(Mutex::new(at + (self.stride() / 2).max(1)));
+        let this = self.clone();
+        tokio::spawn(async move {
+            tokio::join!(this.clone().lane(next.clone()), this.clone().lane(next));
+            this.boosted.store(false, Ordering::Release);
+        });
+    }
+
+    async fn lane(self: Arc<Self>, next: Arc<Mutex<u64>>) {
+        let last = (self.size.saturating_sub(1)) / self.cfg.segment_bytes;
+        loop {
+            let from = {
+                let mut n = next.lock().unwrap();
+                let from = *n;
+                *n += self.stride();
+                from
+            };
+            if from > last {
+                return;
+            }
+            let waited = Instant::now();
+            while !self.wanted(from) {
+                if waited.elapsed() > std::time::Duration::from_secs(20) {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            }
+            // what nobody has yet, in runs that one request can fetch
+            let mut runs: Vec<Vec<Arc<Segment>>> = vec![vec![]];
+            for i in from..=(from + self.stride() - 1).min(last) {
+                let start = i * self.cfg.segment_bytes;
+                let end = (start + self.cfg.segment_bytes).min(self.size);
+                let seg = (!self.fully_cached(start, end)).then(|| self.entry(i).0);
+                match seg.filter(|s| s.claim()) {
+                    Some(s) => runs.last_mut().expect("never empty").push(s),
+                    None => runs.push(vec![]),
+                }
+            }
+            let mut ok = true;
+            for run in runs.into_iter().filter(|r| !r.is_empty()) {
+                if ok {
+                    ok = self.fetch_run(run).await;
+                } else {
+                    run.into_iter().for_each(|s| self.give_back(s));
+                }
+            }
+            if !ok {
+                return;
+            }
+        }
+    }
+
+    /// Fills claimed segments that follow each other, with one request for all of them. False when
+    /// it stopped early (the reader went elsewhere, or the source failed).
+    async fn fetch_run(self: &Arc<Self>, run: Vec<Arc<Segment>>) -> bool {
+        let end = run.last().map_or(0, |s| s.start + s.len - 1);
+        let mut body: Option<RangeStream> = None;
+        let mut rest = Bytes::new();
+        let mut run = run.into_iter();
+        while let Some(seg) = run.next() {
+            let n = seg.start / self.cfg.segment_bytes;
+            let mut failed = !self.wanted(n);
+            let me = self.clone();
+            self.filling.lock().unwrap().insert(n);
+            let _filling = scopeguard(move || {
+                me.filling.lock().unwrap().remove(&n);
+            });
+            let mut attempts = 0;
+            while !failed && seg.filled() < seg.len {
+                if !rest.is_empty() {
+                    let take = rest.split_to(rest.len().min((seg.len - seg.filled()) as usize));
+                    seg.append(&take);
+                    continue;
+                }
+                let got = match body.as_mut() {
+                    Some(b) => match tokio::time::timeout(STALL, b.next()).await {
+                        Ok(Some(Ok(c))) => Some(c),
+                        _ => None, // quiet, broken or ended early: ask again from here
+                    },
+                    None => {
+                        let from = seg.start + seg.filled();
+                        body = self.source.stream(&self.path, from, Some(end)).await.ok();
+                        if body.is_some() {
+                            continue;
+                        }
+                        None
+                    }
+                };
+                match got {
+                    Some(c) => rest = c,
+                    None => {
+                        body = None;
+                        attempts += 1;
+                        failed = attempts >= 3;
+                    }
+                }
+            }
+            if failed {
+                self.give_back(seg);
+                run.for_each(|s| self.give_back(s));
+                return false;
+            }
+            seg.finish(Status::Done);
+        }
+        true
+    }
+
+    /// A claimed segment that will not be filled after all: forgotten, so the next reader asks for it
+    /// anew, or fetched the ordinary way when somebody is already waiting for it.
+    fn give_back(self: &Arc<Self>, seg: Arc<Segment>) {
+        let mut segs = self.segments.lock().unwrap();
+        let n = seg.start / self.cfg.segment_bytes;
+        let ours = segs.get(&n).is_some_and(|s| Arc::ptr_eq(s, &seg));
+        // the map's and this one: nobody else holds it (they get it from the map, under this lock)
+        if Arc::strong_count(&seg) <= 1 + usize::from(ours) {
+            if ours {
+                segs.remove(&n);
+            }
+            return;
+        }
+        drop(segs);
+        let this = self.clone();
+        tokio::spawn(async move { this.fetch(seg, None).await });
     }
 
     /// Starts reading at `offset` before anyone asks (opening a file whose start is cached).
@@ -733,5 +944,153 @@ mod tests {
         assert_eq!(&got[..], &data[..1_000_000]);
         let n = hits.load(Ordering::SeqCst);
         assert!(n <= 3, "ten segments read in a row took {n} requests");
+    }
+
+    /// Serves each connection slowly, after a pause, and counts how many run at once.
+    async fn slow_source(data: Arc<Vec<u8>>) -> (Arc<Source>, Arc<std::sync::atomic::AtomicUsize>) {
+        use axum::{extract::State, http::HeaderMap, routing::get, Router};
+        use std::sync::atomic::AtomicUsize;
+        type S = (Arc<Vec<u8>>, Arc<AtomicUsize>, Arc<AtomicUsize>);
+        async fn serve(
+            State((data, now, most)): State<S>,
+            h: HeaderMap,
+        ) -> axum::response::Response {
+            let r = h.get("range").unwrap().to_str().unwrap().to_owned();
+            let (a, b) = r.trim_start_matches("bytes=").split_once('-').unwrap();
+            let a: usize = a.parse().unwrap();
+            let b = b.parse::<usize>().unwrap_or(usize::MAX).min(data.len() - 1);
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            struct Open(Arc<AtomicUsize>);
+            impl Drop for Open {
+                fn drop(&mut self) {
+                    self.0.fetch_sub(1, Ordering::SeqCst);
+                }
+            }
+            most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            let open = Open(now);
+            let (total, whole) = (data.len(), data.clone());
+            let body = futures::stream::unfold((a, open), move |(at, open)| {
+                let data = whole.clone();
+                async move {
+                    if at > b {
+                        return None;
+                    }
+                    // 10 KB every 10 ms: about 1 MB/s for each connection
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    let to = (at + 10_000).min(b + 1);
+                    let c = Bytes::copy_from_slice(&data[at..to]);
+                    Some((Ok::<_, std::io::Error>(c), (to, open)))
+                }
+            });
+            axum::response::Response::builder()
+                .status(206)
+                .header("content-range", format!("bytes {a}-{b}/{total}"))
+                .body(axum::body::Body::from_stream(body))
+                .unwrap()
+        }
+        let most = Arc::new(AtomicUsize::new(0));
+        let app = Router::new().route("/f.bin", get(serve)).with_state((
+            data,
+            Arc::new(AtomicUsize::new(0)),
+            most.clone(),
+        ));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let src = Source::new(SourceConfig {
+            name: "h".into(),
+            kind: SourceKind::Http,
+            base_url: format!("http://127.0.0.1:{port}"),
+            root: None,
+            user: None,
+            password: None,
+            max_connections: 8,
+            start_chunk_seconds: None,
+            slow_ms: None,
+            link_cache_secs: None,
+            requests_per_minute: None,
+        });
+        (Arc::new(src.unwrap()), most)
+    }
+
+    async fn read_through(f: &Arc<OpenFile>, mut pos: u64, end: u64) -> Vec<u8> {
+        let mut got = Vec::new();
+        while pos < end {
+            let n = pos / f.segment_bytes();
+            f.ensure_window(n);
+            let seg = f.segment(n);
+            let b = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                seg.read(pos - seg.start, end - pos),
+            )
+            .await
+            .expect("a read never hangs")
+            .unwrap();
+            assert!(!b.is_empty());
+            pos += b.len() as u64;
+            got.extend_from_slice(&b);
+        }
+        got
+    }
+
+    fn open(src: Arc<Source>, size: usize, parallel: usize) -> Arc<OpenFile> {
+        let cfg = Arc::new(ReadaheadConfig {
+            segment_bytes: 100_000,
+            window: 4,
+            parallel,
+            keep: 8,
+        });
+        OpenFile::new(src, "f.bin".into(), size as u64, None, cfg)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_viewer_who_runs_dry_gets_a_second_connection_and_the_same_bytes() {
+        let data: Arc<Vec<u8>> = Arc::new((0..5_000_000u32).map(|i| (i % 251) as u8).collect());
+        let (src, most) = slow_source(data.clone()).await;
+        let f = open(src.clone(), data.len(), 1);
+        let t = Instant::now();
+        assert!(read_through(&f, 0, 5_000_000).await == data[..]);
+        let one = t.elapsed();
+        assert_eq!(
+            most.load(Ordering::SeqCst),
+            1,
+            "parallel_per_stream = 1 stays at one"
+        );
+
+        let f = open(src, data.len(), 2);
+        let t = Instant::now();
+        assert!(read_through(&f, 0, 5_000_000).await == data[..]);
+        let two = t.elapsed();
+        // the read that was running finishes its stretch while the two start
+        assert!((2..=3).contains(&most.load(Ordering::SeqCst)));
+        assert!(
+            two.as_secs_f64() < one.as_secs_f64() * 0.75,
+            "{one:?} with one, {two:?} with two"
+        );
+        // it ends by itself at the end of the file
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        assert!(!f.boosted.load(Ordering::Relaxed));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn seeking_away_and_back_while_two_connections_read_never_hangs() {
+        let data: Arc<Vec<u8>> = Arc::new((0..9_000_000u32).map(|i| (i % 241) as u8).collect());
+        let (src, _) = slow_source(data.clone()).await;
+        let f = open(src, data.len(), 2);
+        assert!(read_through(&f, 0, 1_500_000).await == data[..1_500_000]);
+        assert!(f.boosted.load(Ordering::Relaxed));
+        for at in [7_000_000u64, 2_300_000, 8_800_000, 3_100_000, 1_400_000] {
+            let end = at + 200_000;
+            assert!(read_through(&f, at, end).await == data[at as usize..end as usize]);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn background_reads_never_get_a_second_connection() {
+        let data: Arc<Vec<u8>> = Arc::new(vec![3u8; 2_000_000]);
+        let (src, most) = slow_source(data.clone()).await;
+        let f = open(src, data.len(), 2);
+        tachyon_source::background(read_through(&f, 0, 2_000_000)).await;
+        assert_eq!(most.load(Ordering::SeqCst), 1);
     }
 }

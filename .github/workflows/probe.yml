@@ -1,0 +1,24 @@
+name: MKV probe (throw-away)
+on: { push: { branches: [xbox-mkv-probe] } }
+permissions: { contents: read }
+jobs:
+  media:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg && bash probe/make.sh 60
+      - uses: actions/upload-artifact@v4
+        with: { name: media, path: media, retention-days: 1, compression-level: 0 }
+  play:
+    needs: media
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: media, path: media }
+      - shell: pwsh
+        run: |
+          try { Install-WindowsFeature Server-Media-Foundation | Format-List } catch { "feature: $_" }
+          Start-Service Audiosrv -ErrorAction SilentlyContinue
+          dotnet run --project probe -- "$pwd\media"

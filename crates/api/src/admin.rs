@@ -1029,6 +1029,7 @@ pub fn router() -> Router<ApiState> {
         .route("/activity/stats", get(stats))
         .route("/libraries", get(libraries).post(create_library))
         .route("/libraries/refresh", post(refresh_libraries))
+        .route("/libraries/suggestions", get(library_suggestions))
         .route(
             "/libraries/:id",
             axum::routing::put(update_library).delete(delete_library),
@@ -1361,8 +1362,8 @@ struct LibraryIn {
     rules: Vec<RuleIn>,
 }
 
-const LIBRARY_KINDS: [&str; 7] = [
-    "movies", "shows", "anime", "mixed", "music", "photos", "books",
+const LIBRARY_KINDS: [&str; 8] = [
+    "movies", "shows", "anime", "mixed", "music", "photos", "books", "courses",
 ];
 
 fn clean_list(v: &[String]) -> Vec<String> {
@@ -1389,7 +1390,7 @@ async fn check_library(
     }
     if !LIBRARY_KINDS.contains(&b.kind.as_str()) {
         return Err(ApiError::bad_request(
-            "kind must be movies, shows, anime or mixed",
+            "kind must be movies, shows, anime, mixed, music, photos, books or courses",
         ));
     }
     if b.rules.is_empty() {
@@ -1457,6 +1458,91 @@ fn rules_out(stored: &Value) -> Vec<Value> {
         Some(a) => a.iter().map(one).collect(),
         None => vec![one(stored)],
     }
+}
+
+/// Folder names that mean "courses" (matched in the first two path segments, any case).
+const COURSE_FOLDERS: [&str; 10] = [
+    "edu",
+    "education",
+    "course",
+    "courses",
+    "tutorial",
+    "tutorials",
+    "training",
+    "learning",
+    "elearning",
+    "udemy",
+];
+
+/// Libraries worth adding, from what is on the sources: today the folders that hold courses
+/// (`misc/edu`), unless a courses library already covers them. `currentLibrary` is where those
+/// files are filed now (libraries are tried in order, so a broader library listed first keeps
+/// them: the setup screen says to exclude the folder there).
+async fn library_suggestions(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+) -> Result<Json<Value>, ApiError> {
+    let pool = st.catalog.pool();
+    let names: Vec<&str> = COURSE_FOLDERS.to_vec();
+    let rows: Vec<(String, String, i64, i64, Option<String>)> = sqlx::query_as(
+        "WITH f AS (
+             SELECT s.name AS source, f.size, f.title_id,
+                    CASE WHEN lower(split_part(f.path, '/', 1)) = ANY($1) AND strpos(f.path, '/') > 0 THEN split_part(f.path, '/', 1)
+                         WHEN lower(split_part(f.path, '/', 2)) = ANY($1) AND split_part(f.path, '/', 3) <> '' THEN split_part(f.path, '/', 1) || '/' || split_part(f.path, '/', 2)
+                    END AS prefix
+             FROM files f JOIN sources s ON s.id = f.source_id WHERE f.state = 'available'
+         )
+         SELECT f.source, f.prefix, count(*), coalesce(sum(f.size), 0)::bigint,
+                (SELECT l.name FROM libraries l WHERE l.id = mode() WITHIN GROUP (ORDER BY coalesce(t.library_id, se.library_id, sh.library_id)))
+         FROM f
+         LEFT JOIN titles t ON t.id = f.title_id
+         LEFT JOIN titles se ON se.id = t.parent_id
+         LEFT JOIN titles sh ON sh.id = se.parent_id
+         WHERE f.prefix IS NOT NULL
+         GROUP BY f.source, f.prefix ORDER BY count(*) DESC",
+    )
+    .bind(&names)
+    .fetch_all(pool)
+    .await?;
+    let libs = aq::libraries(pool).await?;
+    let covered = |source: &str, prefix: &str| -> bool {
+        libs.iter().filter(|l| l.kind == "courses").any(|l| {
+            rules_out(&l.rules).iter().any(|r| {
+                let list = |k: &str| -> Vec<String> {
+                    r[k].as_array()
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|x| {
+                                    x.as_str().map(|s| s.trim_matches('/').to_lowercase())
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                };
+                let (sources, prefixes) = (list("sources"), list("pathPrefixes"));
+                let p = prefix.to_lowercase();
+                (sources.is_empty() || sources.iter().any(|s| s.eq_ignore_ascii_case(source)))
+                    && (r["all"].as_bool() == Some(true)
+                        || (!sources.is_empty() || !prefixes.is_empty())
+                            && (prefixes.is_empty()
+                                || prefixes
+                                    .iter()
+                                    .any(|x| p == *x || p.starts_with(&format!("{x}/")))))
+            })
+        })
+    };
+    let out: Vec<Value> = rows
+        .into_iter()
+        .filter(|(source, prefix, ..)| !covered(source, prefix))
+        .map(|(source, prefix, files, bytes, current)| {
+            json!({
+                "kind": "courses", "name": "Courses", "source": source, "pathPrefix": prefix,
+                "files": files, "bytes": bytes, "currentLibrary": current,
+                "rules": [{ "sources": [source], "pathPrefixes": [prefix], "excludePrefixes": [], "all": false }],
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "suggestions": out })))
 }
 
 async fn libraries(State(st): State<ApiState>, _a: AdminAuthed) -> Result<Json<Value>, ApiError> {

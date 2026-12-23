@@ -282,7 +282,7 @@ fn parse_range(h: Option<&HeaderValue>, size: u64) -> Result<Option<(u64, u64)>,
 }
 
 /// Serves a file of a source with Range support, straight from the source client.
-async fn serve_source(
+pub(crate) async fn serve_source(
     state: &ApiState,
     source: &str,
     path: &str,

@@ -294,7 +294,7 @@ pub(crate) fn badge_for(
     crate::badges::BadgeConfig::default().badge(kind, added, latest, status, now)
 }
 
-fn art_for(name: &str, meta: &Value) -> Art {
+pub(crate) fn art_for(name: &str, meta: &Value) -> Art {
     // Colours picked from the artwork win over the stand-in hashed from the title.
     let picked = |k: &str| {
         meta.get(k)

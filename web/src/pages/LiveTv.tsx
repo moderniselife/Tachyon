@@ -5,6 +5,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { channelSource, fmtDay, fmtTime, GEO_BLOCKED, useChannelPages, useGuide, useLiveStatus, useNetworks, useToggleFavourite, type Channel, type Programme } from '../api/livetv';
 import { useInfiniteSentinel } from './media/useInfiniteSentinel';
 import { Skel } from '../components/Skeleton';
+import { StopNotice } from '../components/StopNotice';
 import { GuideGrid } from '../livetv/GuideGrid';
 import { NetworksView } from '../livetv/NetworksView';
 import { ProgrammeSheet } from '../livetv/ProgrammeSheet';
@@ -103,6 +104,7 @@ export default function LiveTv() {
   const count = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'channel' : 'channels'}`;
   return (
     <div className="livetv">
+      <StopNotice />
       <div className="lib-head">
         <div className="lib-title">
           <h1>Live TV</h1>

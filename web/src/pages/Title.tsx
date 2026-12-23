@@ -23,6 +23,7 @@ import { RichText } from '../components/RichText';
 import { CastRow, CrewLine, FactsBlock, KeywordChips, MoreLikeThis, RatingsBar } from '../components/TitleExtras';
 import { TrailerModal } from '../components/TrailerModal';
 import { Skel } from '../components/Skeleton';
+import { StopNotice } from '../components/StopNotice';
 import { useAuth } from '../lib/auth';
 import { fmtDuration, fmtLeft, fmtSeconds, plural, seasonNumberOf, yearRange } from '../lib/format';
 import { browserRegion, pickCertification } from '../lib/titleFacts';
@@ -362,6 +363,7 @@ export default function Title() {
       </aside>
 
       <div className="tp-main">
+        <StopNotice />
         {t.logo ? (
           <h1 className="tp-h1 tp-h1-logo"><img src={mediaUrl(t.logo) ?? ''} alt={t.title} /></h1>
         ) : (

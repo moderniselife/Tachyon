@@ -20,6 +20,7 @@ import { hasHostPlayer, onHostEvent, sendToHost } from '../lib/hostBridge';
 import { useCast } from '../lib/useCast';
 import { progressAt } from '../lib/guide';
 import { usePageTitle } from '../lib/usePageTitle';
+import { CHANNEL_UNAVAILABLE, SLOW_SOURCE_MS, SOURCE_SLOW, playbackErrorText, probeStopped, stoppedFromResponse, stoppedMessage } from '../lib/playbackErrors';
 
 const HIDE_MS = 3500;
 
@@ -48,6 +49,8 @@ function LivePlayerInner({ id }: { id: string }) {
   const [casting, setCasting] = useState(false);
   const [castError, setCastError] = useState<string | null>(null);
   const castingRef = useRef(false);
+  const stoppedRef = useRef<(message: string) => void>(() => undefined);
+  const stoppedHandled = useRef(false);
   const noMedia = !!session && session.url.startsWith('mock:');
 
   // Leaving the player: drop the stream now. A <video> taken out of the page keeps its connection
@@ -76,7 +79,7 @@ function LivePlayerInner({ id }: { id: string }) {
     if (!session || noMedia || casting || mediaError) return;
     const t = setTimeout(() => {
       if (!started.current) {
-        setMediaError(`${channel ? channel.name : 'This channel'} isn't sending a picture. Its tuner may be having trouble with it: try another channel, or try this one again in a minute.`);
+        setMediaError(CHANNEL_UNAVAILABLE);
       }
     }, 25_000);
     return () => clearTimeout(t);
@@ -96,6 +99,13 @@ function LivePlayerInner({ id }: { id: string }) {
   // Tuners can take a while to hand over a first picture: say so rather than leave a bare spinner.
   const [slowStart, setSlowStart] = useState(false);
   const restartIn = useRestartNotice(!!session);
+  // Waiting for a picture for 10 s: the source is slow.
+  const [slowBuffer, setSlowBuffer] = useState(false);
+  useEffect(() => {
+    if (!waiting || paused) { setSlowBuffer(false); return; }
+    const t = setTimeout(() => setSlowBuffer(true), SLOW_SOURCE_MS);
+    return () => clearTimeout(t);
+  }, [waiting, paused]);
   const party = useLiveParty(id);
   // a server restart: "Tachyon is restarting", then the channel starts again by itself
   const [attempt, setAttempt] = useState(0);
@@ -116,14 +126,14 @@ function LivePlayerInner({ id }: { id: string }) {
   useEffect(() => {
     setSlowStart(false);
     if (session) return;
-    const t = setTimeout(() => setSlowStart(true), 10_000);
+    const t = setTimeout(() => setSlowStart(true), SLOW_SOURCE_MS);
     return () => clearTimeout(t);
   }, [id, session]);
 
   // A start that never answers: give up after 75 s (the server allows 45 s and one retry).
   useEffect(() => {
     if (session || error || restarting) return;
-    const t = setTimeout(() => setError(`${channel ? channel.name : 'This channel'} didn't start. It may be off air or not working right now: try another channel.`), 75_000);
+    const t = setTimeout(() => setError(CHANNEL_UNAVAILABLE), 75_000);
     return () => clearTimeout(t);
   }, [id, session, error, channel, restarting]);
 
@@ -140,7 +150,11 @@ function LivePlayerInner({ id }: { id: string }) {
         setSession(s);
         if (s.url.startsWith('mock:')) setWaiting(false);
       },
-      (e: Error) => !cancelled && check(() => setError(e.message || 'Could not start the channel')),
+      (e: Error) => !cancelled && check(() => {
+        const gone = stoppedMessage(e);
+        if (gone !== null) stoppedRef.current(gone);
+        else setError(playbackErrorText(e, 'Could not start the channel'));
+      }),
     );
     const leave = () => stop();
     window.addEventListener('pagehide', leave);
@@ -225,12 +239,16 @@ function LivePlayerInner({ id }: { id: string }) {
       let recovered = false;
       h.on(Hls.Events.ERROR, (_e, d) => {
         if (!d.fatal) return;
+        const gone = stoppedFromResponse(d.response);
+        if (gone !== null) {
+          stoppedRef.current(gone);
+          return;
+        }
         if (d.type === Hls.ErrorTypes.MEDIA_ERROR && !recovered) {
           recovered = true;
           h.recoverMediaError();
         } else {
-          const why = `The stream stopped (${d.details}). The channel may have gone off air or the tuner is busy.`;
-          check(() => setMediaError(why));
+          check(() => setMediaError(CHANNEL_UNAVAILABLE));
         }
       });
       h.loadSource(url);
@@ -285,6 +303,13 @@ function LivePlayerInner({ id }: { id: string }) {
     return () => document.removeEventListener('fullscreenchange', on);
   }, []);
   const goBack = useCallback(() => navigate('/live'), [navigate]);
+  // An admin stopped this stream: leave the channel and show their message on the guide.
+  stoppedRef.current = (message: string) => {
+    if (stoppedHandled.current) return;
+    stoppedHandled.current = true;
+    videoRef.current?.pause();
+    navigate('/live', { replace: true, state: { stopMessage: message } });
+  };
 
   const toggleMute = useCallback(() => {
     if (castingRef.current) castToggleMute();
@@ -352,7 +377,12 @@ function LivePlayerInner({ id }: { id: string }) {
           onPause={() => !castingRef.current && setPaused(true)}
           onWaiting={() => setWaiting(true)}
           onCanPlay={() => setWaiting(false)}
-          onError={() => check(() => setMediaError("This browser couldn't play the stream."))}
+          onError={() => {
+            const url = session ? mediaUrl(session.hlsUrl) : null;
+            const fail = () => check(() => setMediaError(CHANNEL_UNAVAILABLE));
+            if (!url) fail();
+            else void probeStopped(url).then((gone) => (gone !== null ? stoppedRef.current(gone) : fail()));
+          }}
         />
       )}
       {casting && <div className="pl-casting" role="status"><strong>Casting to {cast.device ?? 'your device'}</strong><span>{channel ? `${channel.number} ${channel.name}` : 'Live TV'}</span></div>}
@@ -369,10 +399,11 @@ function LivePlayerInner({ id }: { id: string }) {
         </div>
       )}
       {session && !noMedia && waiting && !casting && !mediaError && <div className="pl-spinner" role="status" aria-label="Buffering" />}
+      {session && !noMedia && waiting && slowBuffer && !casting && !mediaError && <div className="pl-slow" role="status" aria-live="polite">{SOURCE_SLOW}</div>}
       {!session && !error && <div className="pl-spinner" role="status" aria-label="Starting channel" />}
       {!session && !error && (
         <div className="pl-tuning" aria-live="polite">
-          <p>{slowStart ? `Still tuning${channel ? ` ${channel.name}` : ''}. Some channels take up to 45 seconds to start.` : `Tuning${channel ? ` ${channel.name}` : ''}…`}</p>
+          <p>{slowStart ? SOURCE_SLOW : `Tuning${channel ? ` ${channel.name}` : ''}…`}</p>
           {slowStart && <button type="button" className="btn focusable" onClick={goBack}>Cancel</button>}
         </div>
       )}

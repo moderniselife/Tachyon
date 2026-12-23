@@ -1,0 +1,26 @@
+{
+  "id": "812", "libraryId": "7", "title": "Rust for Beginners", "instructor": "Ada Lovelace", "category": "Programming",
+  "art": { "poster": "/api/v1/art/9f2c", "backdrop": null, "thumb": null, "bg": "#1b2a41", "ink": "#e8eef7" },
+  "sectionCount": 2, "lessonCount": 4, "completedLessons": 2, "percent": 50, "durationMs": 2400000,
+  "continueLessonId": "820", "completed": false, "lastPlayedAt": "2026-03-02T19:40:11Z", "addedAt": "2026-02-11T08:00:00Z", "speed": 1.25,
+  "description": "A first course in Rust.",
+  "continue": { "lessonId": "820", "sectionId": "817", "sectionTitle": "Ownership", "title": "Borrowing", "index": 3, "positionMs": null, "resuming": false },
+  "sections": [{
+    "id": "813", "number": 1, "title": "Getting started", "lessonCount": 2, "completedLessons": 2, "percent": 100, "completed": true, "durationMs": 1200000,
+    "resources": [],
+    "lessons": [{
+      "id": "814", "number": 1, "index": 1, "title": "Welcome", "durationMs": 600000, "positionMs": null, "watched": true, "progress": null,
+      "resources": [{ "id": "31", "name": "slides.pdf", "kind": "pdf", "mime": "application/pdf", "size": 482113, "url": "/api/v1/courses/812/resources/31/file" }]
+    }, {
+      "id": "815", "number": 2, "index": 2, "title": "Install", "durationMs": 600000, "watched": true, "futureField": 1, "resources": []
+    }]
+  }, {
+    "id": "817", "number": 2, "title": "Ownership", "lessonCount": 2, "completedLessons": 0, "percent": 0, "completed": false, "durationMs": 1200000,
+    "lessons": [{
+      "id": "820", "number": 1, "index": 3, "title": "Borrowing", "durationMs": 600000, "positionMs": 150000, "watched": false, "progress": 0.25, "resources": []
+    }, {
+      "id": "821", "number": 2, "index": 4, "title": "Lifetimes", "durationMs": null, "watched": false, "resources": []
+    }]
+  }],
+  "resources": [{ "id": "32", "name": "code.zip", "kind": "archive", "mime": "application/zip", "size": 90211, "url": "/api/v1/courses/812/resources/32/file" }]
+}

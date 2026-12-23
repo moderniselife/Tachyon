@@ -234,6 +234,20 @@ class ApiClient(
     suspend fun libraryTitles(id: String, filter: String, sort: String, cursor: String?, limit: Int = 60, categories: List<String> = emptyList(), matchAny: Boolean = false) =
         get("/libraries/$id/titles", Page.serializer(TitleCard.serializer()), mapOf("filter" to filter, "sort" to sort, "limit" to limit.toString(), "cursor" to cursor, "categories" to categories.takeIf { it.isNotEmpty() }?.joinToString(","), "match" to "any".takeIf { matchAny && categories.size > 1 }))
     suspend fun title(id: String) = get("/titles/$id", TitleDetail.serializer())
+
+    // ---- courses (docs/api.md, "Courses") ----
+    suspend fun courses(library: String, status: String, sort: String, category: String?, cursor: String?, limit: Int = 60) =
+        get("/courses", Page.serializer(CourseCard.serializer()), mapOf("library" to library, "status" to status.takeIf { it.isNotEmpty() }, "sort" to sort, "category" to category, "limit" to limit.toString(), "cursor" to cursor))
+    suspend fun courseCategories(library: String) = get("/courses/categories", CourseCategories.serializer(), mapOf("library" to library)).categories
+    suspend fun course(id: String) = get("/courses/$id", CourseDetail.serializer())
+    suspend fun setCourseSpeed(id: String, speed: Float) = putUnit("/courses/$id/speed", "{\"speed\":$speed}")
+    suspend fun clearCourseSpeed(id: String) = call("DELETE", "/courses/$id/speed") { }
+    /** Marks every lesson done, or forgets all progress. */
+    suspend fun setCourseDone(id: String, done: Boolean) = if (done) postUnit("/courses/$id/done") else call("DELETE", "/courses/$id/done") { }
+    suspend fun setSectionDone(id: String, sectionId: String, done: Boolean) =
+        if (done) postUnit("/courses/$id/sections/$sectionId/done") else call("DELETE", "/courses/$id/sections/$sectionId/done") { }
+    suspend fun setLessonDone(id: String, lessonId: String, done: Boolean) =
+        if (done) postUnit("/courses/$id/lessons/$lessonId/done") else call("DELETE", "/courses/$id/lessons/$lessonId/done") { }
     suspend fun children(id: String) = get("/titles/$id/children", ListSerializer(TitleCard.serializer()))
     suspend fun next(id: String): TitleCard? = call("GET", "/titles/$id/next") { t ->
         if (t.isBlank() || t.trim() == "null") null else json.decodeFromString(TitleCard.serializer(), t)

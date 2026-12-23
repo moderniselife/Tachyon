@@ -292,7 +292,7 @@ impl AiService {
             (
                 "unmatched",
                 "SELECT f.id, f.source_id, s.name AS source, f.path, f.release, f.title_id, NULL::text AS library FROM files f JOIN sources s ON s.id = f.source_id
-                 WHERE f.title_id IS NULL AND f.state = 'available' AND coalesce(f.release->>'kind', '') <> 'Extra'
+                 WHERE f.title_id IS NULL AND f.state = 'available' AND coalesce(f.release->>'kind', '') <> 'Extra' AND NOT f.release ? 'course'
                    AND NOT EXISTS (SELECT 1 FROM ai_proposals p WHERE p.file_id = f.id)
                  ORDER BY f.added_at DESC LIMIT $1",
             ),

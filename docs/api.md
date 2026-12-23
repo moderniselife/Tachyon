@@ -899,7 +899,41 @@ Example (shortened):
 
 Everything in a courses library is read by folder, never by file name as a film or show, so none of it goes to TMDB or Review. A folder is a course when it holds videos, has `Section 01`, `Chapter 3`, `Day 12`, `01 - Introduction` style folders in it, or is named like a course ("Udemy - ...", "... Bootcamp"); a category folder around courses (`Programming/`) is looked through, and videos straight in the library's folder make one more course. Sections are the folders with videos, lessons are the videos, both in natural order (2 before 10). Names are tidied: `[FreeCourseSite.com]`, `Udemy -`, site names, quality tags, numbering (`001`, `10.`, `Lecture 12 -`) and dots used as spaces are dropped. PDFs, zips, code, documents, pictures and `.srt`/`.vtt` files are attached to the lesson with the same name (or number), else to the section, else to the course; a picture named `cover`/`poster`/`folder` (or the only one) is the cover, otherwise the first lesson's video gives one. Lessons are identified by their file, so a rescan that adds or renumbers sections keeps every lesson's progress. The downloads are only read while a courses library exists.
 
-Admin: a `courses` library is created like any other (`POST /admin/libraries` with `kind: "courses"`); files in it are never sent to TMDB and never listed for review. `GET /admin/libraries/suggestions` lists folders that look like a good home for a library (today: course folders such as `misc/edu`, as `{kind: "courses", name, source, pathPrefix, files, bytes, currentLibrary, rules}`; `rules` is ready to post as the new library's rules, and `currentLibrary` names the library the files are in now, which is tried first when it also matches: exclude the folder there), which the setup screen offers as one-click libraries.
+Admin: a `courses` library is created like any other (`POST /admin/libraries` with `kind: "courses"`); files in it are never sent to TMDB and never listed for review. `GET /admin/libraries/suggestions` lists folders that look like a good home for a library (today: course folders such as `misc/edu`, as `{kind: "courses", name, source, pathPrefix, files, bytes, currentLibrary, rules}`; `rules` is ready to post as the new library's rules, and `currentLibrary` names the library the files are in now; a courses library with a folder rule wins over an earlier library, so nothing has to be excluded there), which the setup screen offers as one-click libraries.
+
+### AI help with courses (admin, optional)
+
+With an AI model set up in Settings (the same AI settings, "organise" on), the server looks at each course the scan made: it suggests a clean title, the instructor (only if the names say it), a short description and a category (one of Programming, Web Development, Data Science, IT & Software, Design, Photography & Video, Business, Marketing, Finance, Music, Personal Development, Health & Fitness, Language, Science & Maths, Other); it offers sections for a course whose lessons sit in one flat folder (12 or more lessons); and it looks at courses that share a folder for parts of one course and for a few loose lessons that belong to another course. Suggestions at or above 0.85 confidence (the match assistant's threshold) are applied at once; the rest wait in the Courses tab of Review. A change of title, description, instructor or category by the AI or by hand is kept when the folder is scanned again; sections and groupings are kept as hints. Every applied suggestion can be undone.
+
+```ts
+interface CourseSuggestion {
+  id: number;
+  kind: 'details' | 'sections' | 'merge' | 'stray';
+  status: 'pending' | 'accepted' | 'rejected' | 'undone';
+  auto: boolean;                 // applied by itself
+  courseId: string | null;
+  course: { title: string | null; instructor: string | null; category: string | null; description: string | null; lessons: number | null };
+  source: string; folder: string;
+  confidence: number;            // 0..1
+  explanation: string; model: string | null;
+  proposal: unknown;             // by kind, below
+  createdAt: string; decidedAt: string | null;
+}
+// details: { title, instructor|null, description, category }
+// sections: { sections: [{ title, start /* path of the first lesson */ }], preview: [{ title, firstLesson }] }
+// merge:   { root /* the folder that becomes the course */, courses: [{ id, title }] }
+// stray:   { from: { id, title }, into: { id, title }, lessons: string[], assignments: [{ path, course /* folder */ }] }
+```
+
+| Route | |
+|---|---|
+| `GET /admin/courses/review?status=&limit=&offset=` | `{items: CourseSuggestion[], counts: {pending, accepted, rejected, undone}}`; status is `pending` (default list for the tab), `accepted`, `rejected`, `undone` or `all`; pending first, most confident first |
+| `POST /admin/courses/review/{id}/accept` | applies it (courses are rebuilt from their folders, so lessons keep their progress) → `{id, status, note}` |
+| `POST /admin/courses/review/{id}/reject` | → 204 |
+| `POST /admin/courses/review/{id}/undo` | puts back what was there (accepted only); 409 otherwise |
+| `POST /admin/courses/review/scan?limit=` | runs the assistant now and waits: `{queued, autoApplied, failed, stopped}`; 503 when AI is not set up; the server also runs it every 30 minutes as the "AI course assistant" task |
+
+Lessons moved into another course by a `stray` suggestion start as new lessons there (their old progress stays with the lesson that was removed). Courses never appear in `GET /admin/review/matches`.
 
 ## Admin
 

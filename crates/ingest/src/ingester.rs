@@ -543,9 +543,18 @@ impl Ingester {
                     .is_some_and(|(l, _)| l == lib)
             })
             .collect();
+        let hints = self.catalog.course_hints(source).await?;
+        // files an admin or the AI put in another course leave their own folder's reading
+        let mut files = files;
+        let moved: HashMap<&str, &str> = hints
+            .strays
+            .iter()
+            .map(|(p, c)| (p.as_str(), c.as_str()))
+            .collect();
+        files.retain(|(p, _)| !moved.contains_key(p.as_str()));
         let paths: Vec<String> = files.iter().map(|f| f.0.clone()).collect();
         let mut built = 0;
-        for g in crate::courses::group_courses(root, &paths) {
+        for g in crate::courses::group_courses_with(root, &paths, &hints.roots) {
             if let Some(changed) = changed {
                 let prefix = format!("{}/", g.root);
                 let hit = changed.iter().any(|c| c.starts_with(&prefix))
@@ -558,7 +567,26 @@ impl Ingester {
                 }
             }
             let own: Vec<(String, i64)> = g.files.iter().map(|i| files[*i].clone()).collect();
-            let layout = crate::courses::layout(&g.root, &own);
+            let sections: Vec<crate::courses::SectionHint> = hints
+                .sections
+                .iter()
+                .filter(|(f, _)| f.eq_ignore_ascii_case(&g.root))
+                .flat_map(|(_, l)| l.iter())
+                .map(|(title, start)| crate::courses::SectionHint {
+                    title: title.clone(),
+                    start: start.clone(),
+                })
+                .collect();
+            let mut layout = crate::courses::layout_with(&g.root, &own, &sections);
+            let mine: Vec<String> = moved
+                .iter()
+                .filter(|(_, c)| c.eq_ignore_ascii_case(&g.root))
+                .map(|(p, _)| (*p).to_owned())
+                .collect();
+            if !mine.is_empty() {
+                let strays = self.catalog.course_files_at(source, &mine).await?;
+                layout.add_strays(&strays);
+            }
             if layout.sections.is_empty() {
                 continue;
             }
@@ -566,6 +594,44 @@ impl Ingester {
                 .apply_course(&layout.into_spec(source, lib, &g.root))
                 .await?;
             built += 1;
+        }
+        Ok(built)
+    }
+
+    /// Reads these folders of a source again (after an admin or the AI changed how they are read).
+    /// Each is a course folder, or a folder that holds courses.
+    pub async fn rebuild_course_folders(
+        &self,
+        source: SourceId,
+        folders: &[String],
+    ) -> Result<usize> {
+        let rules = {
+            let mut st = self.state.lock().await;
+            if st.rules.is_none() {
+                let libs = self.catalog.libraries().await?;
+                st.rules = Some(Arc::new(LibraryRules::from_libraries(&libs)));
+            }
+            st.rules.clone().expect("loaded above")
+        };
+        let Some(src) = self
+            .catalog
+            .all_sources()
+            .await?
+            .into_iter()
+            .find(|s| s.id == source)
+        else {
+            return Ok(0);
+        };
+        let mut built = 0;
+        for f in folders {
+            // the library is found from a made-up file inside the folder
+            let probe = format!("{}/x.mp4", f.trim_end_matches('/'));
+            let Some((lib, root)) = rules.resolve_course(&src.name, &probe) else {
+                continue;
+            };
+            built += self
+                .rebuild_courses(source, &src.name, &rules, lib, &root, f, None)
+                .await?;
         }
         Ok(built)
     }

@@ -23,7 +23,12 @@ namespace Tachyon.Core.Playback
             return v;
         }
 
-        /// <summary>The same on every console. E-AC-3 is not in Microsoft's list, so the server converts it rather than risk silence.</summary>
-        public static List<string> Audio() => new List<string> { "aac", "mp3", "pcm", "ac3", "flac" };
+        /// <summary>
+        /// The same on every console. E-AC-3 is not in Microsoft's list, so the server converts it rather than risk silence.
+        /// FLAC is in the list, but the one film file with it that a console played as it is froze the picture for up to a
+        /// minute at a time while the sound's clock ran on (Frasier S01E02, ordinary 8-bit H.264). Left out, the server copies
+        /// the picture untouched, converts only the sound and sends HLS, the way that is known to play. Music is not affected.
+        /// </summary>
+        public static List<string> Audio() => new List<string> { "aac", "mp3", "pcm", "ac3" };
     }
 }

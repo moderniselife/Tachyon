@@ -280,7 +280,10 @@ namespace Tachyon.XboxNative.Player.Engine
                 meta.VideoProperties.Subtitle = session.Title.ShowTitle ?? (_externalKind != null ? session.Title.Code : null) ?? "";
                 _item.ApplyDisplayProperties(meta);
                 // The app draws subtitles itself (so they can be moved in time and styled); keep the system from drawing any.
+                // The tracks can be there before the event is listened to (Microsoft's own sample looks both ways), so look now too, and
+                // again when the media opens.
                 _item.TimedMetadataTracksChanged += (it, a) => DisableSystemSubtitles(it);
+                DisableSystemSubtitles(_item);
             }
             else _item = null;
 
@@ -475,6 +478,7 @@ namespace Tachyon.XboxNative.Player.Engine
         {
             if (mp != _mp) return;
             if (_bookList != null) { ApplyPendingOffset(); return; }
+            if (_item != null) DisableSystemSubtitles(_item);
             if (_startAtOpen > 0) { mp.PlaybackSession.Position = TimeSpan.FromMilliseconds(_startAtOpen); _startAtOpen = 0; }
             SelectAudioOnItem();
         }

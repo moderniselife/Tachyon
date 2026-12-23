@@ -22,5 +22,14 @@ namespace Tachyon.Core.Tests.Playback
             Assert.DoesNotContain("av1", v);
             Assert.DoesNotContain("eac3", ConsoleCodecs.Audio());
         }
+
+        [Fact]
+        public void A_film_with_flac_is_not_sent_as_it_is()
+        {
+            var p = DeviceProfileBuilder.Build(ConsoleCodecs.Video("Xbox Series X"), ConsoleCodecs.Audio(), 2160, true);
+            Assert.DoesNotContain("flac", p.AudioCodecs);
+            Assert.True(p.HardwareH264Only);
+            Assert.True(Tachyon.Core.Diagnostics.PlaySafety.Profile(p, Tachyon.Core.Diagnostics.PlaySafety.LightVideo).HardwareH264Only);
+        }
     }
 }

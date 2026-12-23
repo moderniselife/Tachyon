@@ -17,6 +17,8 @@ enum Route: Hashable {
     case musicPlaylist(String)
     case artist(String)
     case book(String)
+    /// A course's page: sections, lessons and progress.
+    case course(String)
     /// Requests (Seerr) with a search already typed, from "Request it" on an empty library search.
     case requests(String)
     /// A whole section pushed from the phone's More page (Watchlist, Collections, ...).
@@ -37,6 +39,10 @@ struct PlayTarget: Identifiable, Hashable {
     var queue: QueueCursor?
     /// Play this version (file) of the title instead of the server's default.
     var fileId: String?
+    /// Set when the title is a lesson of this course: the player keeps the course's speed and its autoplay stays inside the course.
+    var courseId: String?
+    /// The course's saved playback speed.
+    var courseSpeed: Double?
 }
 
 struct YouTubeTarget: Identifiable, Hashable {
@@ -615,6 +621,7 @@ final class AppModel {
             case .music: return !libraries(of: .music).isEmpty
             case .photos: return !libraries(of: .photos).isEmpty
             case .books: return !libraries(of: .books).isEmpty
+            case .courses: return !libraries(of: .courses).isEmpty
             default: return true
             }
         }
@@ -726,6 +733,11 @@ final class AppModel {
 
     func play(_ titleId: String, fileId: String? = nil) {
         playing = PlayTarget(titleId: titleId, fileId: fileId)
+    }
+
+    /// Plays a lesson of a course (the player applies and remembers the course's speed).
+    func playLesson(_ lessonId: String, course: CourseCard) {
+        playing = PlayTarget(titleId: lessonId, courseId: course.id, courseSpeed: course.speed)
     }
 
     func playYouTube(_ videoId: String, restart: Bool = false) {

@@ -16,7 +16,7 @@ struct NextUpView: View {
                     ArtView(art: n.art, title: n.title, shape: .landscape, titleSize: Metrics.pick(18, tv: 30), pixelWidth: 720)
                         .frame(width: Metrics.pick(260, tv: 520), height: Metrics.pick(146, tv: 292))
                         .clipShape(RoundedRectangle(cornerRadius: 14))
-                    Text("\(n.code) \u{00B7} \(n.title)")
+                    Text(controller.courseId == nil ? "\(n.code) \u{00B7} \(n.title)" : n.title)
                         .display(Metrics.pick(20, tv: 36), weight: 600)
                         .foregroundStyle(Palette.text)
                         .multilineTextAlignment(.center)
@@ -32,7 +32,7 @@ struct NextUpView: View {
                     Text("Starting in \(c) s")
                         .bodyText(Metrics.pick(15, tv: 26))
                         .foregroundStyle(Palette.soft)
-                        .accessibilityLabel("Next episode starts in \(c) seconds")
+                        .accessibilityLabel("Next \(controller.courseId == nil ? "episode" : "lesson") starts in \(c) seconds")
                 }
                 HStack(spacing: 16) {
                     Button {

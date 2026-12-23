@@ -64,6 +64,10 @@ final class PlaybackController {
     var speed: Float = 1
     @ObservationIgnored private var diagnosticsHDR = "?"
     static let speeds: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 2]
+    /// The course whose lesson is playing (kept for the next lessons the player moves on to by itself).
+    private(set) var courseId: String?
+    /// What the speed menu offers: more steps for a course, where people play lectures faster.
+    var speedOptions: [Float] { courseId == nil ? Self.speeds : CourseLogic.speeds }
 
     let player = AVPlayer()
     /// Watch together.
@@ -113,6 +117,7 @@ final class PlaybackController {
     /// `fileId` plays one specific version; `startMs` resumes there (switching version mid-playback).
     func start(titleId: String, app: AppModel, queue: QueueCursor? = nil, fileId: String? = nil, startMs: Int? = nil) async {
         self.app = app
+        applyCourseContext(app.playing)
         PlaybackDiagnostics.shared.event("player-start")
         if currentTitleId != titleId { stallReloads = 0 }
         currentTitleId = titleId
@@ -323,8 +328,22 @@ final class PlaybackController {
         }
     }
 
+    /// A lesson starts at its course's saved speed once per course; a title outside a course goes back to normal speed.
+    private func applyCourseContext(_ target: PlayTarget?) {
+        let course = target?.courseId
+        if course != courseId {
+            speed = course == nil ? 1 : CourseLogic.startSpeed(target?.courseSpeed)
+            player.defaultRate = speed
+        }
+        courseId = course
+    }
+
     func setSpeed(_ r: Float) {
         speed = r
+        if let course = courseId, let client {
+            // remembered for the course: the next lesson, and the next visit, start at it
+            Task { try? await r == 1 ? client.resetCourseSpeed(id: course) : client.setCourseSpeed(id: course, speed: Double(r)) }
+        }
         player.defaultRate = r
         if player.timeControlStatus != .paused { player.rate = r }
     }
@@ -479,6 +498,7 @@ final class PlaybackController {
     /// Button text: "Next: S02 E05" when the next episode is known.
     var skipLabel: String {
         guard let a = skipAction else { return "" }
+        if a == .nextEpisode, courseId != nil { return "Next lesson" }
         if a == .nextEpisode, let n = next { return "Next: \(n.code)" }
         return a.label
     }

@@ -31,6 +31,7 @@ struct PlayerScreen: View {
                         canFindSubtitles: controller.subtitlesEnabled,
                         subtitleOffset: controller.subtitleOffsetMs,
                         speed: controller.speed,
+                        speedOptions: controller.speedOptions,
                         onSpeed: { controller.setSpeed($0) },
                         onNudge: { controller.nudgeSubtitles(by: $0) },
                         onVersion: { id in Task { await controller.switchVersion(id) } },
@@ -82,6 +83,7 @@ private struct NativePlayer: UIViewControllerRepresentable {
     let canFindSubtitles: Bool
     let subtitleOffset: Int
     let speed: Float
+    let speedOptions: [Float]
     let onSpeed: (Float) -> Void
     let onNudge: (Int) -> Void
     let onVersion: (String) -> Void
@@ -168,7 +170,7 @@ private struct NativePlayer: UIViewControllerRepresentable {
             }
             menus.append(UIMenu(title: "Subtitles", image: UIImage(systemName: "captions.bubble"), children: actions))
         }
-        let speeds: [UIMenuElement] = PlaybackController.speeds.map { r in
+        let speeds: [UIMenuElement] = speedOptions.map { r in
             UIAction(title: PlayerSpeed.label(r), state: r == speed ? .on : .off) { _ in onSpeed(r) }
         }
         // Watch together: friends type the code (Tachyon on their phone, TV or the web's /party page).

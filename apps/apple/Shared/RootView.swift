@@ -101,7 +101,7 @@ struct RootView: View {
 }
 
 enum AppSection: String, CaseIterable, Identifiable, Hashable {
-    case home, liveTV, newHot, mine, shows, movies, watchlist, anime, youtube, music, photos, books, collections, playlists, search, requests, downloads, settings
+    case home, liveTV, newHot, mine, shows, movies, watchlist, anime, youtube, music, photos, books, courses, collections, playlists, search, requests, downloads, settings
     /// The phone tab bar's fifth tab: every section that doesn't fit.
     case more
 
@@ -120,6 +120,7 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .music: return "Music"
         case .photos: return "Photos"
         case .books: return "Books"
+        case .courses: return "Courses"
         case .watchlist: return "My List"
         case .collections: return "Collections"
         case .playlists: return "Playlists"
@@ -144,6 +145,7 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .music: return "music.note"
         case .photos: return "photo.on.rectangle"
         case .books: return "books.vertical"
+        case .courses: return "graduationcap"
         case .watchlist: return "bookmark"
         case .collections: return "square.stack"
         case .playlists: return "list.bullet"
@@ -181,6 +183,7 @@ struct SectionContent: View {
         case .music: MusicView()
         case .photos: PhotosView()
         case .books: BooksView()
+        case .courses: CoursesView()
         case .watchlist: WatchlistView()
         case .collections: CollectionsView()
         case .playlists: PlaylistsView()
@@ -213,6 +216,7 @@ struct RouteDestination: View {
         case .musicPlaylist(let id): MusicPlaylistView(id: id)
         case .artist(let id): ArtistView(id: id)
         case .book(let id): BookView(id: id)
+        case .course(let id): CourseView(id: id)
         case .requests(let q): RequestsView(initialQuery: q)
         case .youtubeChannel(let id): YouTubeChannelView(id: id)
         case .category(let id): CategoryView(id: id)

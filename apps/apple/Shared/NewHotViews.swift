@@ -496,7 +496,7 @@ struct MyStuffView: View {
 
     private var browse: [AppSection] {
         let visible = Set(app.visibleSections)
-        return [.collections, .anime, .shows, .movies, .music, .books, .youtube, .playlists, .photos, .requests].filter { visible.contains($0) }
+        return [.collections, .anime, .shows, .movies, .music, .books, .courses, .youtube, .playlists, .photos, .requests].filter { visible.contains($0) }
     }
 
     var body: some View {

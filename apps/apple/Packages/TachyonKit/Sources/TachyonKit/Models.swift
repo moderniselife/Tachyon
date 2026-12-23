@@ -42,7 +42,7 @@ public enum Badge: String, Decodable, Hashable, Sendable {
 }
 
 public enum LibraryKind: String, Decodable, Hashable, Sendable {
-    case movies, shows, anime, music, photos, books, live
+    case movies, shows, anime, music, photos, books, live, courses
     case other
 
     public init(from decoder: Decoder) throws {

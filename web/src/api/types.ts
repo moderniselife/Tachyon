@@ -80,7 +80,7 @@ export interface HomeData {
   band?: import('./categories').Band;
 }
 
-export type LibraryKind = 'movies' | 'shows' | 'anime' | 'music' | 'photos' | 'books' | 'live';
+export type LibraryKind = 'movies' | 'shows' | 'anime' | 'music' | 'photos' | 'books' | 'courses' | 'live';
 
 export interface Library {
   id: string;

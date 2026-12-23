@@ -16,6 +16,7 @@ import { handleChannelsAdmin } from './channels';
 import { handleLiveTv, handleLiveTvAdmin } from './livetv';
 import { extrasFor, handlePeople } from './people';
 import { handleMedia, installMediaOverride } from './media';
+import { handleCourses } from './courses';
 import { handleRequests } from './requests';
 import { handleTmdb } from './tmdb';
 import { handleSubtitles } from './subtitles';
@@ -129,6 +130,8 @@ export async function handle(method: string, url: URL, body: unknown): Promise<R
   if (adminReply) return adminReply.body === undefined ? new Response(null, { status: adminReply.status }) : json(adminReply.body, adminReply.status);
   const peopleReply = handlePeople(method, path);
   if (peopleReply) return json(peopleReply.body, peopleReply.status);
+  const coursesReply = handleCourses(method, path, q, body);
+  if (coursesReply) return coursesReply.body === undefined ? new Response(null, { status: coursesReply.status }) : json(coursesReply.body, coursesReply.status);
   const media = handleMedia(method, path, q, body);
   if (media) {
     if (media instanceof Response) return media;

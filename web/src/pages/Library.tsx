@@ -9,6 +9,7 @@ import { IconChevronDown } from '../components/Icons';
 import { Menu } from '../components/Menu';
 import { useTopbarSlot } from '../components/Shell';
 import { usePageTitle } from '../lib/usePageTitle';
+import CoursesLibrary from './media/CoursesLibrary';
 import BooksLibrary from './media/BooksLibrary';
 import MusicLibrary from './media/MusicLibrary';
 import PhotosLibrary from './media/PhotosLibrary';
@@ -30,7 +31,7 @@ const SORTS: { value: LibrarySort; label: string }[] = [
   { value: 'watched', label: 'Most watched' },
 ];
 
-const NOUN: Record<LibraryT['kind'], string> = { movies: 'movies', shows: 'shows', anime: 'series', music: 'items', photos: 'photos', books: 'books', live: 'channels' };
+const NOUN: Record<LibraryT['kind'], string> = { movies: 'movies', shows: 'shows', anime: 'series', music: 'items', photos: 'photos', books: 'books', courses: 'courses', live: 'channels' };
 
 function SortMenu({ value, onChange }: { value: LibrarySort; onChange: (v: LibrarySort) => void }) {
   const current = SORTS.find((s) => s.value === value) ?? SORTS[0];
@@ -134,5 +135,6 @@ export default function Library() {
   if (lib?.kind === 'music') return <MusicLibrary lib={lib} />;
   if (lib?.kind === 'photos') return <PhotosLibrary lib={lib} />;
   if (lib?.kind === 'books') return <BooksLibrary lib={lib} />;
+  if (lib?.kind === 'courses') return <CoursesLibrary lib={lib} />;
   return <VideoLibrary />;
 }

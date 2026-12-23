@@ -6,7 +6,8 @@
 //! in tests: a slow source, a burst of 429s, a viewer starting, a busy CPU.
 //!
 //! What says wait, in the order it is checked:
-//! - **Viewers**: anyone watching (a lane may tolerate a couple of players). Viewers always win.
+//! - **Viewers**: anyone watching (a lane may tolerate a couple of players, but never one playing
+//!   from the remote source its own reads would come from). Viewers always win.
 //! - **Errors**: after errors or timeouts from a source, back off sharply (1, 4, 16, 60 minutes),
 //!   then speed up slowly (one step less per good job).
 //! - **Requests**: the source's request budget (the one set by hand or learned from 429s):
@@ -115,6 +116,8 @@ pub struct SourceState {
     pub recently_busy: bool,
     /// The source is failing or very slow (its circuit is open or health is not "healthy").
     pub unhealthy: bool,
+    /// Someone is playing from it and it is remote: what a job read from it would be taken from them.
+    pub watched: bool,
 }
 
 /// Background read speeds, bytes a second.
@@ -222,7 +225,7 @@ pub fn decide(i: &Inputs) -> Decision {
     if i.ceiling == Ceiling::Off {
         return wait(Limit::Off, Duration::from_secs(3600));
     }
-    if i.viewers > i.max_viewers {
+    if i.viewers > i.max_viewers || i.source.is_some_and(|s| s.watched) {
         return wait(Limit::Viewers, VIEWER_POLL);
     }
     if let Some(last) = i.errors.last_error {
@@ -782,10 +785,11 @@ impl Lane {
                 if (self.p.viewers)() > self.max_viewers {
                     return Limit::Viewers;
                 }
-                if source
-                    .and_then(|s| (self.p.sources)(s))
-                    .is_some_and(|s| s.recently_busy)
-                {
+                let state = source.and_then(|s| (self.p.sources)(s));
+                if state.is_some_and(|s| s.watched) {
+                    return Limit::Viewers;
+                }
+                if state.is_some_and(|s| s.recently_busy) {
                     return Limit::Requests;
                 }
             }
@@ -913,6 +917,47 @@ mod tests {
             last_error: Some(S(5)),
         };
         assert_eq!(limit(&i), Some(Limit::Viewers));
+    }
+
+    #[test]
+    fn no_lane_reads_from_a_remote_source_someone_is_playing_from() {
+        let mut i = idle(10);
+        i.viewers = 1;
+        i.max_viewers = 2;
+        i.source = Some(SourceState::default());
+        assert_eq!(limit(&i), None, "they play from somewhere else");
+        i.source = Some(SourceState {
+            watched: true,
+            ..Default::default()
+        });
+        assert_eq!(limit(&i), Some(Limit::Viewers));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_job_a_viewer_is_tolerated_by_still_leaves_their_source() {
+        let watched = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let w = watched.clone();
+        let p = Pacing::new(
+            Arc::new(BgMeter::default()),
+            Arc::new(|| 1),
+            Arc::new(move |_| {
+                Some(SourceState {
+                    watched: w.load(Ordering::Relaxed),
+                    ..Default::default()
+                })
+            }),
+            Arc::new(Tasks::default()),
+        );
+        let mut lane = p.lane("markers", Ceiling::Auto, 2);
+        assert_eq!(lane.run(Some("dav"), async { 5 }).await, Some(5));
+        tokio::spawn(async move {
+            tokio::time::sleep(S(7)).await;
+            watched.store(true, Ordering::Relaxed);
+        });
+        let t = tokio::time::Instant::now();
+        let r = lane.run(Some("dav"), tokio::time::sleep(S(600))).await;
+        assert!(r.is_none());
+        assert!(t.elapsed() <= S(10), "took {:?} to give way", t.elapsed());
     }
 
     #[test]

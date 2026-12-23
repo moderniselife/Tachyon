@@ -129,7 +129,12 @@ pub fn spawn(app: Arc<App>, catalog: Catalog, port: u16, s: Settings, tasks: Arc
         Pacing::new(
             app.bg_meter.clone(),
             Arc::new(move || active_files(&a)),
-            Arc::new(move |name| b.sources.get(name).map(|s| source_state(s))),
+            Arc::new(move |name| {
+                b.sources.get(name).map(|s| SourceState {
+                    watched: watched_remote(&b, s),
+                    ..source_state(s)
+                })
+            }),
             tasks.clone(),
         )
     };
@@ -203,11 +208,32 @@ pub(crate) fn source_state(s: &tachyon_source::Source) -> SourceState {
         used_last_minute: s.requests_last_minute(),
         recently_busy: s.recently_busy(),
         unhealthy: h.circuit_open || h.state.as_str() != "healthy",
+        watched: false,
     }
 }
 
-/// Intro detection reads only a few minutes of audio per episode, and Skip intro is wanted by
-/// whoever is watching now: it waits only while more than this many files are being played.
+/// Whether someone is playing from this source and it is a remote one: over HTTP, or a folder that is remote storage
+/// mounted here (whose reads go to the source behind it). "Only the sound" of ten minutes is still every byte of them
+/// (2 GB of a Blu-ray remux), and a WebDAV source may give less than one such film needs. Disks have room for both.
+pub(crate) fn watched_remote(app: &App, s: &tachyon_source::Source) -> bool {
+    let behind: Vec<&str> = app
+        .redirects
+        .iter()
+        .filter(|(folder, _, _)| folder == s.name())
+        .map(|(_, _, remote)| remote.as_str())
+        .collect();
+    if s.kind() == tachyon_source::SourceKind::Local && behind.is_empty() {
+        return false;
+    }
+    app.open.lock().unwrap().iter().any(|((source, _), f)| {
+        (source == s.name() || behind.contains(&source.as_str()))
+            && f.viewed_within(Duration::from_secs(120))
+    })
+}
+
+/// Skip intro is wanted by whoever is watching now, so intro detection waits only while more
+/// than this many files are being played, or while one of them comes from the remote source it
+/// would read (see [`watched_remote`]).
 /// (Waiting for no one at all meant it almost never ran on a server people use all day.)
 const MARKERS_MAX_ACTIVE: usize = 2;
 

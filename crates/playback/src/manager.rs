@@ -734,10 +734,9 @@ impl PlaybackService {
             }
             _ => None,
         };
-        let bandwidth_kbps = match &decision.video {
-            crate::decision::VideoPlan::Encode { bitrate_kbps, .. } => *bitrate_kbps + 200,
-            _ => req.media.total_bitrate_kbps().unwrap_or(8000),
-        };
+        // The file's bitrate when it is known (the API measures it from size and duration when the
+        // probe has none); 8 Mbit/s only when nothing is known at all.
+        let bandwidth_kbps = req.media.total_bitrate_kbps().unwrap_or(8000);
         let start_s = req.start_ms.max(0) as f64 / 1000.0;
         let session = Arc::new(Session {
             id: req.id.clone(),
@@ -757,11 +756,7 @@ impl PlaybackService {
             fail: Mutex::new(FailState::default()),
             orig: OrigFacts::from_media(&req.media, decision.audio_index),
             plan: plan.clone(),
-            rendition: Rendition {
-                bandwidth_bps: bandwidth_kbps.max(0) as u64 * 1000,
-                resolution: out_w.zip(out_h),
-                codecs: None,
-            },
+            rendition: hls::rendition_for(&decision, &req.media, out_w.zip(out_h), bandwidth_kbps),
             dir,
             subs: subs.clone(),
             start_segment: if decision.method == Method::Direct {

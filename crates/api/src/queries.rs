@@ -1700,6 +1700,17 @@ impl Q<'_> {
             duration,
             &streams,
         );
+        // MKV rarely records bitrates: the file's size over its length is the real figure, and it
+        // is what the HLS master playlist states (8 Mbit/s was made up before, for a 70 Mbit/s film).
+        let mut info = info;
+        if info.bitrate_kbps.is_none() && info.video.as_ref().and_then(|v| v.bitrate_kbps).is_none()
+        {
+            if let (Some(ms), size) = (chosen.duration_ms.filter(|d| *d > 0), chosen.size) {
+                if size > 0 {
+                    info.bitrate_kbps = Some(size * 8 / ms);
+                }
+            }
+        }
         let mut request = req.unwrap_or_default();
         // No track asked for: the server's audio language when the default isn't in it and another
         // track is (a German-default release with an English track).
@@ -1962,9 +1973,14 @@ impl Q<'_> {
                 }
             }
         }
-        let picked = tachyon_catalog::pick(versions, |v| {
-            direct.get(&v.file_id).copied().unwrap_or(true)
-        })
+        // A limit the app sent (older apps send none, and nothing changes for them).
+        let (cap_kbps, cap_height) =
+            profile.map_or((None, None), |p| (p.max_bitrate_kbps, p.max_height));
+        let picked = tachyon_catalog::pick_within(
+            versions,
+            |v| direct.get(&v.file_id).copied().unwrap_or(true),
+            |v| tachyon_catalog::within_limits(v, cap_kbps, cap_height),
+        )
         .expect("not empty");
         Ok(all
             .iter()

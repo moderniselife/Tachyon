@@ -246,6 +246,17 @@ pub async fn multi_version(pool: &sqlx::PgPool) -> sqlx::Result<Vec<Version>> {
 /// direct-plays, then score, then size. `direct` says whether the client direct-plays a version;
 /// pass `|_| true` when no capability profile was given.
 pub fn pick(versions: &[Version], direct: impl Fn(&Version) -> bool) -> Option<&Version> {
+    pick_within(versions, direct, |_| true)
+}
+
+/// [`pick`] for a client that gave a limit (`maxBitrateKbps`, `maxHeight`): `fits` says whether a
+/// version is within it. A version that fits beats any that does not, whatever its score; when
+/// none fits the best of them all is picked as before.
+pub fn pick_within(
+    versions: &[Version],
+    direct: impl Fn(&Version) -> bool,
+    fits: impl Fn(&Version) -> bool,
+) -> Option<&Version> {
     let best = |hidden: bool| {
         versions
             .iter()
@@ -255,6 +266,7 @@ pub fn pick(versions: &[Version], direct: impl Fn(&Version) -> bool) -> Option<&
                     v.source_down,
                     v.lang_foreign,
                     v.on_friend,
+                    !fits(v),
                     !direct(v),
                     std::cmp::Reverse(v.score),
                     std::cmp::Reverse(v.size),
@@ -264,6 +276,13 @@ pub fn pick(versions: &[Version], direct: impl Fn(&Version) -> bool) -> Option<&
     };
     // A hidden (copied-locally) remote version is never the default while a visible one exists.
     best(false).or_else(|| best(true))
+}
+
+/// Whether `v` is within what a client said it can take. A size the probe never measured counts
+/// as fitting: nothing is known against it.
+pub fn within_limits(v: &Version, max_kbps: Option<i64>, max_height: Option<i32>) -> bool {
+    max_kbps.is_none_or(|m| v.kbps.is_none_or(|k| k <= m))
+        && max_height.is_none_or(|m| v.tier.is_none_or(|t| t <= m))
 }
 
 /// Versions grouped by edition (`None` is the unlabelled cut), each group best first.
@@ -446,6 +465,24 @@ mod tests {
         let c = v(5, 1080, "webdl", 500, 20);
         assert_eq!(pick(&[c, b], |_| true).unwrap().file_id, 4);
         assert!(pick(&[], |_: &Version| true).is_none());
+    }
+
+    #[test]
+    fn a_limit_passes_over_a_heavier_best_copy_only_when_a_lighter_one_fits() {
+        // size 25 000 000 -> 25 000 kbit/s (see `v`)
+        let heavy = v(1, 2160, "webdl", 640, 25_000_000);
+        let light = v(2, 2160, "webdl", 300, 4_000_000);
+        let both = [heavy.clone(), light.clone()];
+        assert_eq!(pick(&both, |_| true).unwrap().file_id, 1);
+        let by_rate = |v: &Version| within_limits(v, Some(10_000), None);
+        assert_eq!(pick_within(&both, |_| true, by_rate).unwrap().file_id, 2);
+        let by_height = |v: &Version| within_limits(v, None, Some(1080));
+        // both are 4K: nothing fits, the best as before
+        assert_eq!(pick_within(&both, |_| true, by_height).unwrap().file_id, 1);
+        // an unmeasured copy counts as fitting
+        let mut unknown = heavy.clone();
+        unknown.kbps = None;
+        assert!(within_limits(&unknown, Some(10), None));
     }
 
     #[test]

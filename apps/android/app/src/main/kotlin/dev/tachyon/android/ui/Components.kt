@@ -337,7 +337,7 @@ fun Chip(label: String, selected: Boolean, icon: androidx.compose.ui.graphics.ve
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         if (icon != null) androidx.compose.material3.Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.padding(end = 8.dp).size(16.dp))
-        Text(label, color = tint, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Text(label, color = tint, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 

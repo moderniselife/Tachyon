@@ -249,6 +249,92 @@ class ChannelsVm(private val app: AppContainer) : ViewModel() {
     }
 }
 
+/** Live TV's Networks tab: the networks with a shelf of channels each, and whether recording is on. */
+class NetworksVm(private val app: AppContainer) : ViewModel() {
+    var state by mutableStateOf<Load<List<LiveNetwork>>>(Load.Loading); private set
+    var canRecord by mutableStateOf(true); private set
+    /** What the last Record press did. */
+    var message by mutableStateOf<String?>(null)
+    var recorded by mutableStateOf<Set<String>>(emptySet()); private set
+
+    init { refresh() }
+
+    /** Fresh now/next; a failed refresh keeps what is on screen. */
+    fun refresh() {
+        viewModelScope.launch {
+            val r = loading { app.api.liveNetworks(preview = 12) }
+            if (r is Load.Ok || state !is Load.Ok) state = r
+        }
+        viewModelScope.launch { runCatching { app.api.liveStatus() }.onSuccess { canRecord = it.canRecord } }
+    }
+
+    fun record(p: Programme) {
+        viewModelScope.launch {
+            message = runCatching { app.api.record(p.id) }.fold({ recorded = recorded + p.id; "Scheduled \"${p.title}\"" }, { friendly(it) })
+        }
+    }
+}
+
+/** One network's own page: its channels a page at a time, narrowed to a category or a search. */
+class NetworkVm(private val app: AppContainer, val id: String) : ViewModel() {
+    var head by mutableStateOf<Load<LiveNetwork>>(Load.Loading); private set
+    var channels by mutableStateOf<List<Channel>>(emptyList()); private set
+    var total by mutableStateOf(0); private set
+    var query by mutableStateOf(""); private set
+    var category by mutableStateOf<String?>(null); private set
+    var categories by mutableStateOf<List<LiveCategory>>(emptyList()); private set
+    var loadingMore by mutableStateOf(false); private set
+    var canRecord by mutableStateOf(true); private set
+    var message by mutableStateOf<String?>(null)
+    private var job: Job? = null
+
+    init {
+        viewModelScope.launch { runCatching { app.api.liveStatus() }.onSuccess { canRecord = it.canRecord } }
+        reload(0)
+    }
+
+    val hasMore get() = channels.size < total
+    fun onQuery(q: String) { query = q; reload(300) }
+    fun chooseCategory(c: String?) { category = c; reload(0) }
+    fun refresh() = reload(0, keep = true)
+
+    private fun reload(delayMs: Long, keep: Boolean = false) {
+        job?.cancel()
+        val limit = if (keep) channels.size.coerceIn(CHANNEL_PAGE, 500) else CHANNEL_PAGE
+        job = viewModelScope.launch {
+            if (delayMs > 0) kotlinx.coroutines.delay(delayMs)
+            val r = loading { app.api.liveNetwork(id, 0, limit, category, query) }
+            if (r is Load.Ok) {
+                channels = r.value.channels
+                total = r.value.total ?: r.value.channels.size
+                // the categories are the network's, whatever is picked
+                if (category == null && query.isBlank()) categories = r.value.categories
+            }
+            if (r is Load.Ok || !keep || head !is Load.Ok) head = r
+        }
+    }
+
+    fun loadMore() {
+        if (loadingMore || !hasMore || job?.isActive == true) return
+        loadingMore = true
+        viewModelScope.launch {
+            runCatching { app.api.liveNetwork(id, channels.size, CHANNEL_PAGE, category, query) }.onSuccess { p ->
+                val seen = channels.map { it.id }.toHashSet()
+                channels = channels + p.channels.filter { it.id !in seen }
+                total = if (p.channels.isEmpty()) channels.size else p.total ?: total
+            }
+            loadingMore = false
+        }
+    }
+
+    fun record(p: Programme) {
+        viewModelScope.launch {
+            message = runCatching { app.api.record(p.id) }.fold({ "Scheduled \"${p.title}\"" }, { friendly(it) })
+            refresh()
+        }
+    }
+}
+
 class GuideVm(private val app: AppContainer) : ViewModel() {
     var channels by mutableStateOf<Load<List<Channel>>>(Load.Loading); private set
     var guide by mutableStateOf<Load<Guide>>(Load.Loading); private set

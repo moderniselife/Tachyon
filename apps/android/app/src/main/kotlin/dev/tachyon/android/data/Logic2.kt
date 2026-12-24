@@ -222,3 +222,60 @@ object PhotoLogic {
     /** Screen-sized upright JPEG for the viewer. */
     fun largeUrl(id: String) = "/api/v1/photos/$id/image?w=1920"
 }
+
+/** Live TV's Networks tab: what is airing, and which airing leads the page. Pure, so it can be tested. */
+object LiveNetworksLogic {
+    /** A channel and the programme it is airing right now. */
+    data class Featured(val channel: Channel, val programme: Programme)
+
+    /** What a channel is airing at [nowMs] (the guide's "now" can lag a refresh behind). */
+    fun airing(c: Channel, nowMs: Long): Programme? {
+        val p = c.now ?: return null
+        val s = Iso.ms(p.start) ?: return null
+        val e = Iso.ms(p.stop) ?: return null
+        return if (s <= nowMs && e > nowMs) p else null
+    }
+
+    private fun isSport(p: Programme) = p.categories.any { it.contains("sport", ignoreCase = true) }
+    private fun isMovie(p: Programme) = p.categories.any { it.contains("movie", ignoreCase = true) || it.contains("film", ignoreCase = true) }
+
+    /**
+     * The airing for the big card at the top: live sport or a film that has a picture (one that is well
+     * under way but not nearly over first), else what a favourite channel is showing, else anything with
+     * a picture, else anything on. Same choice as the web app.
+     */
+    fun pickFeatured(channels: List<Channel>, nowMs: Long, favouriteNetworks: Set<String> = emptySet()): Featured? {
+        val live = channels.mapNotNull { c -> airing(c, nowMs)?.let { Featured(c, it) } }
+        fun art(f: Featured) = !f.programme.icon.isNullOrBlank()
+        fun sweet(f: Featured): Int { val x = GuideLayout.progress(f.programme, nowMs); return if (x in 0.1f..0.85f) 0 else 1 }
+        fun best(list: List<Featured>, key: (Featured) -> Int) = list.sortedBy(key).firstOrNull()
+        val headline = live.filter { art(it) && (isSport(it.programme) || isMovie(it.programme)) }
+        best(headline) { sweet(it) * 2 + if (isSport(it.programme)) 0 else 1 }?.let { return it }
+        val fav = live.filter { it.channel.favourite || (it.channel.network?.id?.let { id -> id in favouriteNetworks } == true) }
+        return best(fav) { if (art(it)) 0 else 1 } ?: best(live) { if (art(it)) 0 else 1 }
+    }
+
+    /** "5 channels · 4 on now" */
+    fun counts(n: LiveNetwork): String = "${n.channelCount} ${if (n.channelCount == 1) "channel" else "channels"} · ${n.onNowCount} on now"
+
+    /** "15 networks · 10,174 channels · on now across free-to-air and your own channels" */
+    fun subtitle(networks: List<LiveNetwork>): String {
+        val ch = networks.sumOf { it.channelCount }
+        fun n(x: Int) = java.text.NumberFormat.getIntegerInstance(java.util.Locale.US).format(x)
+        return "${networks.size} ${if (networks.size == 1) "network" else "networks"} · ${n(ch)} ${if (ch == 1) "channel" else "channels"} · on now across free-to-air and your own channels"
+    }
+
+    /** `#rrggbb` as an ARGB int, or null when it is not one (the viewer's accent is used then). */
+    fun colour(hex: String?): Long? {
+        val h = hex?.trim()?.removePrefix("#") ?: return null
+        if (h.length != 6) return null
+        return h.toLongOrNull(16)?.let { 0xFF000000L or it }
+    }
+
+    /** The server's address for a channel's logo: tuner addresses are often LAN-only, so http(s) logos go through it. */
+    fun logoPath(channelId: String, logo: String?): String? = when {
+        logo.isNullOrBlank() || channelId.isBlank() -> null
+        logo.startsWith("http://") || logo.startsWith("https://") -> "/api/v1/livetv/channels/$channelId/logo"
+        else -> logo
+    }
+}

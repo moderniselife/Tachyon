@@ -16,6 +16,9 @@ pub struct Release {
     /// A .torrent URL, for download clients that can fetch one.
     pub link: Option<String>,
     pub indexer: Option<String>,
+    /// `seeders` was checked with public trackers just now (or can't be): not the indexer's claim.
+    #[serde(skip)]
+    pub checked: bool,
     /// The private tracker it is from (`trackers::Tracker::id`), which has to be asked for the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tracker: Option<String>,
@@ -604,6 +607,27 @@ pub fn says_language(r: &Release, want: &Want, l: &LangPref) -> bool {
         lang_fit(&w[title_len(&w, want).min(w.len())..], l),
         LangFit::Preferred | LangFit::Multi
     )
+}
+
+/// Where the best fitting releases are in the list, best first, `n` at most.
+pub fn top(
+    rs: &[Release],
+    want: &Want,
+    q: &Quality,
+    skip: &[String],
+    lang: Option<&LangPref>,
+    n: usize,
+) -> Vec<usize> {
+    let mut skip = skip.to_vec();
+    let mut out = Vec::new();
+    while out.len() < n {
+        let Some(best) = pick_with(rs, want, q, &skip, lang).0 else {
+            break;
+        };
+        out.extend(rs.iter().position(|r| std::ptr::eq(r, best)));
+        skip.push(best.title.clone());
+    }
+    out
 }
 
 /// The best fitting release with enough seeders to rely on.

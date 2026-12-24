@@ -1968,6 +1968,89 @@ async fn sent_requests_are_followed_up() {
     t.finish().await;
 }
 
+/// What a site claims doesn't decide when SchroDrive can ask the trackers: a release nobody seeds
+/// isn't sent when there is one that somebody does, and the list shows both numbers.
+#[tokio::test]
+async fn the_seeders_that_count_are_the_real_ones() {
+    let t = t!();
+    let sent: Arc<Mutex<Vec<String>>> = Arc::default();
+    let searches: Arc<Mutex<u32>> = Arc::default();
+    let (log, n) = (sent.clone(), searches.clone());
+    let schro = serve(
+        Router::new()
+            .route(
+                "/api/search",
+                get(move || async move {
+                    *n.lock().unwrap() += 1;
+                    Json(json!({"ok": true, "results": [
+                        {"title": "Movie 830 2010 1080p WEB DEAD", "size": 2_000_000_000u64, "seeders": 41, "magnetUrl": "magnet:?dead"},
+                        {"title": "Movie 830 2010 1080p WEB GONE", "size": 2_000_000_000u64, "seeders": 30, "magnetUrl": "magnet:?gone"},
+                        {"title": "Movie 830 2010 1080p WEB LIVE", "size": 2_000_000_000u64, "seeders": 6, "downloadUrl": "http://x/live"},
+                        {"title": "Movie 830 2010 1080p WEB MYSTERY", "size": 2_000_000_000u64, "seeders": 2, "magnetUrl": "magnet:?mystery"},
+                    ]}))
+                }),
+            )
+            .route(
+                "/api/seeders",
+                axum::routing::post(|Json(b): Json<Value>| async move {
+                    let counts: Vec<Value> = b["links"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|l| match l.as_str().unwrap() {
+                            "magnet:?dead" | "magnet:?gone" => json!(0),
+                            "http://x/live" => json!(7),
+                            _ => Value::Null,
+                        })
+                        .collect();
+                    Json(json!({"ok": true, "seeders": counts}))
+                }),
+            )
+            .route(
+                "/api/add",
+                axum::routing::post(move |Json(b): Json<Value>| async move {
+                    log.lock().unwrap().push(b["name"].as_str().unwrap().to_owned());
+                    Json(json!({"ok": true}))
+                }),
+            ),
+    )
+    .await;
+    let at = json!({"kind": "schrodrive", "url": schro});
+    t.native(json!({"indexer": at, "client": at})).await;
+    let id = t
+        .ok_as(
+            &t.token,
+            "POST",
+            "/requests",
+            Some(json!({"mediaType": "movie", "tmdbId": 830})),
+        )
+        .await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    tachyon_api::requests::tick(t.cat.pool(), Some(&t.enricher))
+        .await
+        .unwrap();
+    assert_eq!(*sent.lock().unwrap(), ["Movie 830 2010 1080p WEB LIVE"]);
+
+    t.ok_as(&t.token, "GET", &format!("/requests/{id}/releases"), None)
+        .await;
+    let before = *searches.lock().unwrap();
+    let named =
+        |x: &str| json!({"title": format!("Movie 830 2010 1080p WEB {x}"), "indexer": null});
+    let v = t
+        .ok_as(
+            &t.token,
+            "POST",
+            &format!("/requests/{id}/seeders"),
+            Some(json!({"releases": [named("MYSTERY"), named("nothing like it"), named("DEAD"), named("LIVE")]})),
+        )
+        .await;
+    assert_eq!(v, json!({"checked": true, "seeders": [null, null, 0, 7]}));
+    assert_eq!(*searches.lock().unwrap(), before); // the list from a moment ago
+    t.finish().await;
+}
+
 /// "Skip the queue", and a release picked by hand for debrid only.
 #[tokio::test]
 async fn a_request_can_skip_the_queue_and_stay_off_the_disk() {

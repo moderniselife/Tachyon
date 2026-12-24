@@ -17,6 +17,15 @@ export interface FoundRelease {
   private?: boolean;
 }
 
+/** The seeders of a release in words: what the trackers say now, next to what the site claims. */
+export function seedersLabel(claim: number, real: number | null | undefined, checking: boolean): { text: string; note: string | null; dead: boolean } {
+  if (real == null) return { text: String(claim), note: checking ? 'Checking…' : null, dead: false };
+  return { text: String(real), note: `${real === claim ? 'Checked' : `Checked, the site says ${claim}`}${real === 0 ? '. Only works if your debrid service already has it' : ''}`, dead: real === 0 };
+}
+
+/** How many are checked at once, from the top of the list. */
+const CHECKED = 20;
+
 export const sizeLabel = (bytes: number): string => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : bytes >= 1e6 ? `${Math.round(bytes / 1e6)} MB` : bytes > 0 ? `${Math.round(bytes / 1e3)} KB` : '—');
 
 /**
@@ -35,6 +44,17 @@ export default function ReleasePicker({ request, onClose }: { request: Pick<Medi
     retry: false,
     staleTime: 0,
     queryFn: ({ signal }) => api.get<{ query: string; releases: FoundRelease[]; fallback?: boolean | null }>(`/requests/${request.id}/releases`, { part: asked?.part || undefined, q: asked?.q || undefined }, signal),
+  });
+  const first = (found.data?.releases ?? []).filter((r) => !r.private).slice(0, CHECKED);
+  const real = useQuery({
+    queryKey: ['requests', 'seeders', request.id, asked?.part ?? '', asked?.q ?? '', found.dataUpdatedAt],
+    enabled: first.length > 0 && !found.isFetching,
+    retry: false,
+    staleTime: Infinity,
+    queryFn: () =>
+      api
+        .post<{ checked: boolean; seeders: (number | null)[] }>(`/requests/${request.id}/seeders`, { part: asked?.part || undefined, q: asked?.q || undefined, releases: first.map((r) => ({ title: r.title, indexer: r.indexer })) })
+        .then((v) => new Map(first.map((r, i) => [`${r.indexer ?? ''}|${r.title}`, v.seeders[i]]))),
   });
   const [where, setWhere] = useState<boolean | null>(null);
   // Null when something other than SchroDrive downloads, or the server is older than this page
@@ -92,8 +112,11 @@ export default function ReleasePicker({ request, onClose }: { request: Pick<Medi
                   <caption className="sr-only">Releases for “{d.query}”</caption>
                   <thead><tr><th>Release</th><th>Size</th><th>Seeders</th><th><span className="sr-only">Send</span></th></tr></thead>
                   <tbody>
-                    {d.releases.map((r) => (
-                      <tr key={`${r.indexer ?? ''}|${r.title}`}>
+                    {d.releases.map((r) => {
+                      const key = `${r.indexer ?? ''}|${r.title}`;
+                      const s = seedersLabel(r.seeders, real.data?.get(key), real.isFetching && first.includes(r));
+                      return (
+                      <tr key={key}>
                         <td>
                           {r.title}
                           <div className="ad-small">
@@ -103,12 +126,16 @@ export default function ReleasePicker({ request, onClose }: { request: Pick<Medi
                           </div>
                         </td>
                         <td>{sizeLabel(r.size)}</td>
-                        <td>{r.seeders}</td>
+                        <td>
+                          {s.dead ? <Pill tone="bad">Nobody</Pill> : s.text}
+                          {s.note && <div className="ad-muted ad-small">{s.note}</div>}
+                        </td>
                         <td className="ad-actions">
                           <button type="button" className={`btn btn-sm focusable ${r.fits ? 'btn-primary' : ''}`} disabled={send.isPending || (r.private && fallback === false)} onClick={() => send.mutate(r, { onSuccess: onClose })}>{r.fits ? 'Send this one' : 'Send anyway'}</button>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </TableWrap>

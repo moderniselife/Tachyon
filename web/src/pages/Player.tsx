@@ -43,6 +43,8 @@ import { chapterAt, chapterName } from '../lib/chapters';
 import { levelFactor } from '../lib/loudness';
 import { useSettings } from '../lib/settings';
 import { usePageTitle } from '../lib/usePageTitle';
+import { SlowStartNotice } from '../player/SlowStartNotice';
+import { sessionHeavy } from '../lib/slowStart';
 import { SLOW_SOURCE_MS, SOURCE_SLOW, playbackErrorText, probeStopped, stoppedFromResponse, stoppedMessage } from '../lib/playbackErrors';
 
 /** Playback speeds offered in the Audio menu. */
@@ -193,15 +195,9 @@ function PlayerInner({ id }: { id: string }) {
   const restartIn = useRestartNotice(!!session);
   const posRef = useRef(0);
   const [findOpen, setFindOpen] = useState(false);
-  // Opening a file on a slow remote source (WebDAV) can take most of a minute before the first frame:
-  // after 10 s say the source is slow rather than leave a bare spinner.
-  const [slowStart, setSlowStart] = useState(false);
-  useEffect(() => {
-    if (session) { setSlowStart(false); return; }
-    const t = window.setTimeout(() => setSlowStart(true), SLOW_SOURCE_MS);
-    return () => window.clearTimeout(t);
-  }, [session, restartKey]);
-  // The same once it is open but the first picture hasn't come yet, or it stalls mid-play.
+  // Opening a file on a slow remote source can take most of a minute before the first frame: the
+  // notice under the spinner (SlowStartNotice) says so after 5 s and again after 20 s.
+  // Stalling mid-play, once it had started: after 10 s say the source is slow.
   const [slowBuffer, setSlowBuffer] = useState(false);
 
   const videoRef = useRef<VideoEx>(null);
@@ -1220,7 +1216,7 @@ function PlayerInner({ id }: { id: string }) {
       {!session && !mediaError && (
         <div className="pl-opening" role="status" aria-live="polite">
           <div className="pl-spinner" aria-hidden="true" />
-          <span className="pl-opening-text">{slowStart ? SOURCE_SLOW : 'Opening…'}</span>
+          <span className="pl-opening-text">Opening…</span>
         </div>
       )}
       {noMedia && (
@@ -1244,7 +1240,8 @@ function PlayerInner({ id }: { id: string }) {
       )}
       {notice && !mediaError && <div className="pl-notice" role="status">{notice}</div>}
       {session && !noMedia && waiting && !mediaError && !ended && !castError && <div className="pl-spinner" role="status" aria-label="Buffering" />}
-      {session && !noMedia && waiting && slowBuffer && !mediaError && !ended && !castError && <div className="pl-slow" role="status" aria-live="polite">{SOURCE_SLOW}</div>}
+      {session && !noMedia && waiting && slowBuffer && startedIn !== null && !mediaError && !ended && !castError && <div className="pl-slow" role="status" aria-live="polite">{SOURCE_SLOW}</div>}
+      <SlowStartNotice starting={!mediaError && !ended && !castError && !noMedia && (!session || (waiting && startedIn === null))} heavy={sessionHeavy(session)} />
     </>
   );
 

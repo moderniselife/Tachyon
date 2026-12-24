@@ -12,6 +12,7 @@ import { isBackKey } from '../lib/focus';
 import { fmtClock } from '../lib/format';
 import { hasHostPlayer, onHostEvent, sendToHost } from '../lib/hostBridge';
 import { preferNativeHls } from '../lib/nativeHls';
+import { SlowStartNotice } from '../player/SlowStartNotice';
 import { usePageTitle } from '../lib/usePageTitle';
 import { playbackErrorText, stoppedFromResponse, stoppedMessage } from '../lib/playbackErrors';
 
@@ -315,6 +316,7 @@ function Watch({ id }: { id: string }) {
       )}
       {mediaError && <div className="pl-nomedia" role="alert"><strong>Playback failed</strong><span>{mediaError}</span></div>}
       {(!play || (waiting && !mediaError)) && !hasHostPlayer() && <div className="pl-spinner" role="status" aria-label={play ? 'Buffering' : 'Starting the video'} />}
+      <SlowStartNotice starting={!error && !mediaError && !hasHostPlayer() && (!play || (waiting && pos <= 0))} />
       {!play && <p className="pl-tuning" aria-live="polite">Getting the video from YouTube…</p>}
 
       <div className="pl-top pl-controls" aria-hidden={!active}>

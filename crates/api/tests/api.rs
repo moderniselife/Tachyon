@@ -4,6 +4,7 @@
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -47,6 +48,7 @@ struct T {
     name: String,
     token: Option<String>,
     art: ArtStore,
+    viewers: Arc<tachyon_api::viewers::Viewers>,
     _art_dir: tempfile::TempDir,
 }
 
@@ -93,12 +95,14 @@ impl T {
         cat.migrate().await.unwrap();
         let art_dir = tempfile::tempdir().unwrap();
         let art = ArtStore::new(art_dir.path()).unwrap();
+        let viewers = Arc::new(tachyon_api::viewers::Viewers::default());
         let state = ApiState::new(
             cat.clone(),
             Tokens::new(b"test-key".to_vec(), 3600),
             Arc::new(Hooks(playback)),
         )
-        .with_art(art.clone());
+        .with_art(art.clone())
+        .with_viewers(viewers.clone());
         let app = Router::new().nest("/api/v1", router(state));
         Some(Self {
             app,
@@ -107,6 +111,7 @@ impl T {
             name,
             token: None,
             art,
+            viewers,
             _art_dir: art_dir,
         })
     }
@@ -393,6 +398,23 @@ async fn browse_play_and_resume() {
         .starts_with("/stream/webdav/shows/The%20Office/"));
     assert!(p["url"].as_str().unwrap().contains("?token="));
     let sid = p["id"].as_str().unwrap().to_owned();
+    // whoever pressed Play counts as watching that file, from now until they stop
+    let watching = |d: Duration| {
+        t.viewers
+            .any(d, |source, path| source == "webdav" && path.contains("E0"))
+    };
+    let (soon, minute) = (Duration::from_millis(1), Duration::from_secs(60));
+    assert!(watching(minute));
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let (s, _) = t
+        .call(
+            "POST",
+            &format!("/sessions/{sid}/progress"),
+            Some(json!({"positionMs": 600000, "paused": true})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert!(!watching(soon), "a paused film is not being watched");
 
     let (s, _) = t
         .call(
@@ -418,6 +440,7 @@ async fn browse_play_and_resume() {
         )
         .await;
     assert_eq!(s, StatusCode::NOT_FOUND, "stopped sessions are gone");
+    assert!(!watching(minute));
 
     // Titles still waiting for art stay off home's recently-added rows.
     let bare = t.get("/home").await;

@@ -76,6 +76,7 @@ pub mod trackers;
 mod trailers;
 pub mod trakt;
 mod versions;
+pub mod viewers;
 mod vtt_shift;
 mod wanted;
 pub mod youtube;
@@ -210,6 +211,8 @@ pub struct ApiState {
     /// TMDB enrichment, for searching and re-matching; without it those routes answer 503.
     pub enricher: Option<Arc<tachyon_metadata::Enricher>>,
     sessions: Arc<Mutex<HashMap<String, Session>>>,
+    /// The files people are playing, for the server's own jobs to keep out of their way.
+    viewers: Arc<viewers::Viewers>,
     /// The automation event bus (`/automation/*`).
     automation: Arc<automation::Hub>,
     admin: Arc<admin::AdminState>,
@@ -244,6 +247,7 @@ impl ApiState {
             art: None,
             enricher: None,
             sessions: Default::default(),
+            viewers: Default::default(),
             automation: Default::default(),
             admin: Arc::new(admin::AdminState::none()),
             badges: Default::default(),
@@ -264,6 +268,12 @@ impl ApiState {
     /// Plug in the sender of confirmation and sign-in emails.
     pub fn with_mailer(mut self, m: Arc<dyn emailauth::Mailer>) -> Self {
         self.mailer = m;
+        self
+    }
+
+    /// Share the list of who plays what with the server's own jobs.
+    pub fn with_viewers(mut self, v: Arc<viewers::Viewers>) -> Self {
+        self.viewers = v;
         self
     }
 
@@ -1344,6 +1354,18 @@ async fn play(
     // The health canary plays real files but must not make the indexer read the next episodes too.
     if ci.client != canary::CANARY_CLIENT {
         state.hooks.on_play(target.0, upcoming);
+        if let Ok(file) = play.file_id.parse::<i64>() {
+            let at: Option<(String, String)> = sqlx::query_as(
+                "SELECT s.name, f.path FROM files f JOIN sources s ON s.id = f.source_id WHERE f.id = $1",
+            )
+            .bind(file)
+            .fetch_optional(state.catalog.pool())
+            .await
+            .unwrap_or_default();
+            if let Some((source, path)) = at {
+                state.viewers.started(&session_id, source, path);
+            }
+        }
     }
     let meta = admin::session_started(&state, &a, &ci, &session_id, target.0, &play).await;
     let session = Session {
@@ -1374,6 +1396,7 @@ async fn play(
             .map(|(id, _)| id.clone())
             .collect();
         for id in old {
+            state.viewers.ended(&id);
             if let Some(s) = sessions.remove(&id) {
                 if !s.gone {
                     replaced.push(automation::snapshot(&id, &s));
@@ -1433,6 +1456,9 @@ async fn progress(
     }
     if let Some(pb) = state.hooks.playback() {
         pb.note_paused(&id, p.paused);
+    }
+    if !p.paused {
+        state.viewers.playing(&id);
     }
     let done = finished(p.position_ms, s.duration_ms);
     if !barely_started(p.position_ms, s.furthest_ms) {
@@ -1511,6 +1537,7 @@ async fn stop(
             )
             .await?;
     }
+    state.viewers.ended(&id);
     let ended = state.sessions.lock().expect("sessions lock").remove(&id);
     if let Some(ended) = ended.filter(|e| !e.gone) {
         let mut snap = automation::snapshot(&id, &ended);

@@ -216,19 +216,37 @@ pub(crate) fn source_state(s: &tachyon_source::Source) -> SourceState {
 /// mounted here (whose reads go to the source behind it). "Only the sound" of ten minutes is still every byte of them
 /// (2 GB of a Blu-ray remux), and a WebDAV source may give less than one such film needs. Disks have room for both.
 pub(crate) fn watched_remote(app: &App, s: &tachyon_source::Source) -> bool {
-    let behind: Vec<&str> = app
+    remote_storage(app, s).is_some_and(|names| {
+        app.open.lock().unwrap().iter().any(|((source, _), f)| {
+            names.contains(&source.as_str()) && f.viewed_within(Duration::from_secs(120))
+        })
+    })
+}
+
+/// Whether someone has a film or episode from this remote source playing, whatever was read of it
+/// lately: they pressed Play a second ago, or their player is minutes ahead (see [`watched_remote`]).
+pub(crate) fn playing_remote(app: &App, s: &tachyon_source::Source) -> bool {
+    remote_storage(app, s).is_some_and(|names| {
+        app.viewers.any(Duration::from_secs(120), |source, path| {
+            names.contains(&source) || names.contains(&app.route(source, path).0)
+        })
+    })
+}
+
+/// The names the storage behind a remote source goes by (its own, and those its folders are mapped
+/// to); None for a disk.
+fn remote_storage<'a>(app: &'a App, s: &'a tachyon_source::Source) -> Option<Vec<&'a str>> {
+    let mut names: Vec<&str> = app
         .redirects
         .iter()
         .filter(|(folder, _, _)| folder == s.name())
         .map(|(_, _, remote)| remote.as_str())
         .collect();
-    if s.kind() == tachyon_source::SourceKind::Local && behind.is_empty() {
-        return false;
+    if s.kind() == tachyon_source::SourceKind::Local && names.is_empty() {
+        return None;
     }
-    app.open.lock().unwrap().iter().any(|((source, _), f)| {
-        (source == s.name() || behind.contains(&source.as_str()))
-            && f.viewed_within(Duration::from_secs(120))
-    })
+    names.push(s.name());
+    Some(names)
 }
 
 /// Skip intro is wanted by whoever is watching now, so intro detection waits only while more

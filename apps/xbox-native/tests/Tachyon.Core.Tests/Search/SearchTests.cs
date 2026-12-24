@@ -29,6 +29,21 @@ namespace Tachyon.Core.Tests
         }
 
         [Fact]
+        public async Task Matches_in_a_hidden_category_come_apart_and_older_servers_send_none()
+        {
+            var h = new StubHandler().Json("{\"items\":[],\"hidden\":[{\"id\":\"t9\",\"title\":\"Wicked: For Good\",\"kind\":\"movie\"}]}");
+            var vm = new SearchVm(Make.Api(h), NoWait);
+            await vm.SearchAsync("wicked");
+            Assert.Empty(vm.Results);
+            Assert.Single(vm.Hidden);
+            Assert.False(vm.HasNothing); // the folded section still has something to open
+            var old = new StubHandler().Json(Found);
+            var vm2 = new SearchVm(Make.Api(old), NoWait);
+            await vm2.SearchAsync("sev");
+            Assert.Empty(vm2.Hidden);
+        }
+
+        [Fact]
         public async Task With_requests_on_it_also_lists_titles_the_library_does_not_have()
         {
             var h = new StubHandler().Json(Found).Json(Tmdb);

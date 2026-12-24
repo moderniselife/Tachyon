@@ -319,6 +319,8 @@ namespace Tachyon.Core
     public sealed class SearchResult
     {
         public List<TitleCard> Items { get; set; } = new List<TitleCard>();
+        /// <summary>Matches left out of Items only because they sit in a category this profile hid (older servers send none).</summary>
+        public List<TitleCard> Hidden { get; set; } = new List<TitleCard>();
     }
 
     public sealed class SourceStatus

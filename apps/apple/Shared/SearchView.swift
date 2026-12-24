@@ -5,6 +5,9 @@ struct SearchView: View {
     @Environment(AppModel.self) private var app
     @State private var query = ""
     @State private var results: [TitleCard] = []
+    /// Matches in a category this profile hid: folded at the very bottom until opened.
+    @State private var hiddenResults: [TitleCard] = []
+    @State private var showHidden = false
     @State private var channels: [Channel] = []
     @State private var channelTotal = 0
     /// Matches the library doesn't have (TMDB, through Requests): open one to request it.
@@ -116,6 +119,7 @@ struct SearchView: View {
                     .padding(.vertical, 12)
                     if !channels.isEmpty { liveResults }
                 }
+                if shownKind == .video, !trimmed.isEmpty, error == nil, !hiddenResults.isEmpty { hiddenSection }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .searchFocusSection()
@@ -135,6 +139,35 @@ struct SearchView: View {
     }
 
     private var tileWidth: CGFloat { Metrics.posterWidth }
+
+    /// "Hidden by you (N)": folded by default, the last thing on the page. A button, so the remote and VoiceOver reach it.
+    private var hiddenSection: some View {
+        VStack(alignment: .leading, spacing: Metrics.pick(12, tv: 24)) {
+            Button { withAnimation { showHidden.toggle() } } label: {
+                HStack(spacing: 8) {
+                    Text("Hidden by you (\(hiddenResults.count))").bodyText(Metrics.pick(15, tv: 24), weight: 600)
+                    Image(systemName: showHidden ? "chevron.up" : "chevron.down").accessibilityHidden(true)
+                }
+                .foregroundStyle(Palette.muted)
+                .padding(.vertical, 6)
+            }
+            .buttonStyle(FocusRingStyle(radius: 12))
+            .accessibilityValue(showHidden ? "expanded" : "collapsed")
+            .accessibilityHint("Matches in a category you hid")
+            if showHidden {
+                Text("These match your search, but sit in a category you hid.")
+                    .bodyText(Metrics.pick(13, tv: 20)).foregroundStyle(Palette.muted)
+                LazyVGrid(columns: columns, alignment: .leading, spacing: Metrics.pick(16, tv: 40)) {
+                    ForEach(hiddenResults) { item in
+                        NavigationLink(value: Route.title(item.id)) { PosterCard(card: .title(item), pill: .play) }
+                            .buttonStyle(FocusRingStyle(radius: Metrics.cardRadius))
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, Metrics.gutter)
+        .padding(.top, Metrics.pick(8, tv: 20))
+    }
 
     /// Music chip: the library's artists and albums mixed with the ones that can be requested.
     private var musicResults: some View {
@@ -379,6 +412,7 @@ struct SearchView: View {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty, let client = app.client else {
             results = []
+            hiddenResults = []
             outside = []
             channels = []
             channelTotal = 0
@@ -439,13 +473,16 @@ struct SearchView: View {
                 : nil
             let reqOn = app.requestsEnabled
             async let tmdb: [RequestHit]? = reqOn && categories.isEmpty ? (try? await client.requestSearch(q)) : nil
-            let r = try await client.search(q, categories: categories, matchAny: matchAny)
+            let r = try await client.searchAll(q, categories: categories, matchAny: matchAny)
             let l = await live
             let o = await tmdb
             if Task.isCancelled { return }
-            results = r
+            results = r.items
+            if hiddenResults.map(\.id) != r.hidden.map(\.id) { showHidden = false }
+            hiddenResults = r.hidden
             channels = l?.items ?? []
             channelTotal = l?.total ?? 0
+            // A hit the library already has (even one this profile hid) is not a Request card: the server fills its titleId.
             outside = (o ?? []).filter { $0.titleId == nil }
             error = nil
         } catch {

@@ -1248,9 +1248,15 @@ async fn search(
     ids.retain(|i| !empty.contains(i));
     ids.truncate(60);
     let q = state.qa(&a).await?;
-    let ids = q.visible(ids).await?;
-    let items = q.cards(&ids, a.profile).await?;
-    Ok(Json(serde_json::json!({ "items": items })))
+    // Titles the profile hid by category aren't results, but they aren't lost: they come back
+    // apart, for a collapsed "Hidden by you" section at the bottom of the results. Only the
+    // hidden categories put a title there (a parental limit or a library limit still drops it).
+    let (shown, hidden_ids) = q.visible_and_hidden(ids).await?;
+    let items = q.cards(&shown, a.profile).await?;
+    let hidden = q.cards(&hidden_ids, a.profile).await?;
+    Ok(Json(
+        serde_json::json!({ "items": items, "hidden": hidden }),
+    ))
 }
 
 async fn status(State(state): State<ApiState>, _a: Authed) -> Result<Json<ServerStatus>, ApiError> {

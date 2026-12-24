@@ -32,7 +32,7 @@ export function useSearch(q: string, categories: string[] = [], match: 'all' | '
   const cats = categories.join(',');
   return useQuery({
     queryKey: keys.search(q, cats, match),
-    queryFn: ({ signal }) => api.get<{ items: TitleCard[] }>('/search', { q, categories: cats || undefined, match: cats && match === 'any' ? 'any' : undefined }, signal),
+    queryFn: ({ signal }) => api.get<{ items: TitleCard[]; hidden?: TitleCard[] }>('/search', { q, categories: cats || undefined, match: cats && match === 'any' ? 'any' : undefined }, signal),
     enabled: q.trim().length > 0,
     placeholderData: keepPreviousData,
   });

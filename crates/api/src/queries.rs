@@ -452,7 +452,21 @@ impl Q<'_> {
         self.visible_unhidden(ids).await
     }
 
-    /// The same, but titles in hidden categories stay: for a title the person asked for by name
+    /// The ids the caller may see, in the given order, and apart from them the ones left out only
+    /// because they sit in a category the profile hid (what a parental or library limit drops is in
+    /// neither list).
+    pub async fn visible_and_hidden(
+        &self,
+        ids: Vec<i64>,
+    ) -> Result<(Vec<i64>, Vec<i64>), ApiError> {
+        let ids = self.visible_unhidden(ids).await?;
+        Ok(match &self.hidden {
+            Some(h) => ids.into_iter().partition(|i| !h.ids.contains(i)),
+            None => (ids, Vec::new()),
+        })
+    }
+
+    /// The same as `visible`, but titles in hidden categories stay: for a title the person asked for by name
     /// (reporting a problem with it, a request they made).
     pub async fn visible_unhidden(&self, ids: Vec<i64>) -> Result<Vec<i64>, ApiError> {
         let ids = if self.show_hidden || ids.is_empty() {

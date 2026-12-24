@@ -106,6 +106,9 @@ namespace Tachyon.Core
         /// <summary>The library's matches, replaced by each search.</summary>
         public ObservableCollection<TitleCard> Results { get; } = new ObservableCollection<TitleCard>();
 
+        /// <summary>Matches in a category this profile hid: not results, listed folded at the very bottom ("Hidden by you").</summary>
+        public ObservableCollection<TitleCard> Hidden { get; } = new ObservableCollection<TitleCard>();
+
         /// <summary>Matches the library doesn't have (TMDB): open one to request it. Only filled where requests are on.</summary>
         public IReadOnlyList<OutsideHit> Outside { get => outside; private set => Set(ref outside, value); }
 
@@ -116,7 +119,7 @@ namespace Tachyon.Core
         public IReadOnlyList<SearchEntry> Mixed { get => mixed; private set => Set(ref mixed, value); }
         IReadOnlyList<SearchEntry> mixed = new List<SearchEntry>();
 
-        public bool HasNothing => State == SearchState.Done && (Kind == Video ? Results.Count == 0 && Outside.Count == 0 : Mixed.Count == 0);
+        public bool HasNothing => State == SearchState.Done && (Kind == Video ? Results.Count == 0 && Outside.Count == 0 && Hidden.Count == 0 : Mixed.Count == 0);
 
         // ---- what it looks through ----
 
@@ -252,6 +255,7 @@ namespace Tachyon.Core
             if (q.Length == 0)
             {
                 Results.Clear();
+                Hidden.Clear();
                 Outside = new List<OutsideHit>();
                 Mixed = new List<SearchEntry>();
                 Error = null;
@@ -267,15 +271,17 @@ namespace Tachyon.Core
                 if (ShownKind != Video)
                 {
                     Results.Clear();
+                    Hidden.Clear();
                     Outside = new List<OutsideHit>();
                     await SearchKindAsync(ShownKind, q, ct).ConfigureAwait(false);
                     return;
                 }
-                List<TitleCard> found;
-                try { found = await api.SearchTitlesAsync(q, ct, Categories); }
+                SearchResult found;
+                try { found = await api.SearchAllAsync(q, ct, Categories); }
                 catch (Exception e) when (!ct.IsCancellationRequested)
                 {
                     Results.Clear();
+                    Hidden.Clear();
                     Outside = new List<OutsideHit>();
                     Mixed = new List<SearchEntry>();
                     Error = Friendly.Message(e);
@@ -284,7 +290,9 @@ namespace Tachyon.Core
                 }
                 if (ct.IsCancellationRequested) return;
                 Results.Clear();
-                foreach (var c in found) Results.Add(c);
+                foreach (var c in found.Items) Results.Add(c);
+                Hidden.Clear();
+                foreach (var c in found.Hidden) Hidden.Add(c);
                 Outside = new List<OutsideHit>();
                 Mixed = SearchMix.Titles(Results, Outside, q);
                 State = SearchState.Done;

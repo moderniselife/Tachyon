@@ -134,6 +134,16 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(r.count, 1)
     }
 
+    func testSearchReadsTheHiddenSectionAndOlderServersHaveNone() async throws {
+        MockURLProtocol.handler = { _ in (200, "{\"items\":[],\"hidden\":[\(Fixtures.titleCard)]}") }
+        let r = try await client.searchAll("wicked")
+        XCTAssertEqual(r.items.count, 0)
+        XCTAssertEqual(r.hidden.count, 1)
+        MockURLProtocol.handler = { _ in (200, "{\"items\":[\(Fixtures.titleCard)]}") }
+        let old = try await client.searchAll("office")
+        XCTAssertEqual(old.hidden.count, 0)
+    }
+
     func testMediaURLAddsTokenAndWidth() {
         let u = client.mediaURL("/api/v1/art/abc", width: 300)
         XCTAssertEqual(u?.absoluteString, "http://nas.local:8080/api/v1/art/abc?w=300&token=tok")

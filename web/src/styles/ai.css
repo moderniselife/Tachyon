@@ -3,6 +3,8 @@
 .search-modes .chip.is-on { background: color-mix(in srgb, var(--accent) 22%, transparent); border-color: var(--accent); color: var(--text); }
 .search-hint { color: var(--muted); font-size: 13px; }
 .search-understood { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: 14px; }
+.search-hidden { margin-top: 32px; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+.search-hidden .grid { align-self: stretch; }
 .search-note { color: var(--muted); font-size: 14px; max-width: 640px; }
 
 .recap-card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; display: flex; flex-direction: column; gap: 10px; max-width: 760px; }

@@ -164,8 +164,9 @@ data class Version(
 @Serializable
 data class Page<T>(val items: List<T> = emptyList(), val nextCursor: String? = null)
 
+/** `hidden`: search matches left out of `items` only because they sit in a category this profile hid. */
 @Serializable
-data class SearchResult(val items: List<TitleCard> = emptyList())
+data class SearchResult(val items: List<TitleCard> = emptyList(), val hidden: List<TitleCard> = emptyList())
 
 @Serializable
 data class PlayTrack(

@@ -231,12 +231,16 @@ public final class TachyonClient: @unchecked Sendable {
     }
 
     public func search(_ q: String, categories: [String] = [], matchAny: Bool = false) async throws -> [TitleCard] {
-        let r: SearchResponse = try await get("/search", query: [
+        try await searchAll(q, categories: categories, matchAny: matchAny).items
+    }
+
+    /// The results and, apart from them, the matches in categories this profile hid (for Search's collapsed "Hidden by you").
+    public func searchAll(_ q: String, categories: [String] = [], matchAny: Bool = false) async throws -> SearchResponse {
+        try await get("/search", query: [
             "q": q,
             "categories": categories.isEmpty ? nil : categories.joined(separator: ","),
             "match": matchAny && categories.count > 1 ? "any" : nil,
         ])
-        return r.items
     }
 
     public func status() async throws -> ServerStatus { try await get("/status") }

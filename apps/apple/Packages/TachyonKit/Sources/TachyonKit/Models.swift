@@ -600,6 +600,16 @@ public struct Page<T: Decodable & Sendable>: Decodable, Sendable {
 
 public struct SearchResponse: Decodable, Sendable {
     public let items: [TitleCard]
+    /// Matches left out of `items` only because they sit in a category this profile hid. Older servers don't send it.
+    public let hidden: [TitleCard]
+
+    private enum CodingKeys: String, CodingKey { case items, hidden }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        items = try c.decode([TitleCard].self, forKey: .items)
+        hidden = try c.decodeIfPresent([TitleCard].self, forKey: .hidden) ?? []
+    }
 }
 
 public struct User: Decodable, Hashable, Sendable {

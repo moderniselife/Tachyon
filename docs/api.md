@@ -177,7 +177,7 @@ description today.
 | `GET /titles/{id}/markers` | `Markers` (`{}` when none) |
 | `GET /titles/{id}/trickplay` | `TrickplayManifest`, or 404 until generated |
 | `GET /titles/{id}/trickplay/{n}.jpg` | sheet `n` (from 0), needs the token |
-| `GET /search?q=&categories=` | `{items: TitleCard[]}`. `categories` and `match` as on a library. |
+| `GET /search?q=&categories=` | `{items: TitleCard[], hidden: TitleCard[]}`. `categories` and `match` as on a library. `hidden` holds matches left out of `items` only because they sit in a category this profile hid (not a rating or library limit); apps list them in a collapsed "Hidden by you" section at the very bottom of the results. Older apps ignore it. |
 | `GET /status` | `ServerStatus` |
 | `GET /art/{key}?w=` | image bytes, see below |
 | `GET /hls/{session}/{master.m3u8,index.m3u8,init.mp4,{n}.m4s}` | HLS fMP4 for a remuxed/transcoded session (session id is the credential) |

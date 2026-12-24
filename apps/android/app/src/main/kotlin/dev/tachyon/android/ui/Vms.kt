@@ -392,6 +392,9 @@ class SearchVm(val app: AppContainer) : ViewModel() {
         private set
     var results by mutableStateOf<Load<List<TitleCard>>?>(null)
         private set
+    /** Matches in a category this profile hid: folded at the very bottom of the results. */
+    var hiddenResults by mutableStateOf<List<TitleCard>>(emptyList())
+        private set
     private var job: Job? = null
     /** Category pills under the chips: only titles in all of them (the library's, not TMDB's). */
     var categories by mutableStateOf<List<String>>(emptyList())
@@ -513,7 +516,7 @@ class SearchVm(val app: AppContainer) : ViewModel() {
     fun onQuery(q: String) {
         query = q
         job?.cancel()
-        if (q.isBlank()) { results = null; channels = emptyList(); outside = emptyList(); music = null; books = null; askMusic = null; askBooks = emptyList(); return }
+        if (q.isBlank()) { results = null; hiddenResults = emptyList(); channels = emptyList(); outside = emptyList(); music = null; books = null; askMusic = null; askBooks = emptyList(); return }
         if (kind == "music") {
             job = viewModelScope.launch {
                 delay(250); music = Load.Loading
@@ -544,11 +547,13 @@ class SearchVm(val app: AppContainer) : ViewModel() {
             }
             // titles outside the library have no categories, so a narrowed search leaves them out
             val tmdb = async { if (categories.isEmpty()) runCatching { app.api.requestSearch(q.trim()) }.getOrNull() else null }
-            val r = loading { app.api.search(q.trim(), categories, matchAny) }
+            val all = loading { app.api.searchAll(q.trim(), categories, matchAny) }
+            val r = when (all) { is Load.Ok -> Load.Ok(all.value.items); is Load.Err -> all; is Load.Loading -> all }
             val l = live.await()
             outside = tmdb.await().orEmpty().filter { it.titleId == null }
             channels = l?.items.orEmpty()
             channelTotal = l?.total ?: channels.size
+            hiddenResults = (all as? Load.Ok)?.value?.hidden.orEmpty()
             results = r
         }
     }

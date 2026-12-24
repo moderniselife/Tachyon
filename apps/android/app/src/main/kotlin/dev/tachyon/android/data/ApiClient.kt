@@ -254,8 +254,10 @@ class ApiClient(
     suspend fun next(id: String): TitleCard? = call("GET", "/titles/$id/next") { t ->
         if (t.isBlank() || t.trim() == "null") null else json.decodeFromString(TitleCard.serializer(), t)
     }
-    suspend fun search(q: String, categories: List<String> = emptyList(), matchAny: Boolean = false) =
-        get("/search", SearchResult.serializer(), mapOf("q" to q, "categories" to categories.takeIf { it.isNotEmpty() }?.joinToString(","), "match" to "any".takeIf { matchAny && categories.size > 1 })).items
+    /** The results, and apart from them the matches in categories this profile hid. */
+    suspend fun searchAll(q: String, categories: List<String> = emptyList(), matchAny: Boolean = false) =
+        get("/search", SearchResult.serializer(), mapOf("q" to q, "categories" to categories.takeIf { it.isNotEmpty() }?.joinToString(","), "match" to "any".takeIf { matchAny && categories.size > 1 }))
+    suspend fun search(q: String, categories: List<String> = emptyList(), matchAny: Boolean = false) = searchAll(q, categories, matchAny).items
     suspend fun status() = get("/status", ServerStatus.serializer())
 
     // ---- playback ----

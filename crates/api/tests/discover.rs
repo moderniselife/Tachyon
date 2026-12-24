@@ -701,7 +701,42 @@ async fn hidden_categories_leave_every_list_and_categories_narrow_them() {
     assert_eq!((count(&v), v["nextCursor"].clone()), (2, Value::Null));
     let (_, v) = t.call("GET", "/search?q=Cartoon", None).await;
     assert_eq!(count(&v), 4, "{v}");
-    assert!(!v.to_string().contains("Cartoon Funny") && !v.to_string().contains("Cartoon 0"));
+    let items = v["items"].to_string();
+    assert!(!items.contains("Cartoon Funny") && !items.contains("Cartoon 0"));
+    // what was hidden comes back apart, for the collapsed "Hidden by you" section at the bottom
+    let names = |v: &Value, key: &str| -> Vec<String> {
+        let mut n: Vec<String> = v[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["title"].as_str().unwrap().to_string())
+            .collect();
+        n.sort();
+        n
+    };
+    assert_eq!(
+        names(&v, "hidden"),
+        ["Cartoon 0", "Cartoon 1", "Cartoon 2", "Cartoon Funny"],
+        "{v}"
+    );
+    assert!(names(&v, "items")
+        .iter()
+        .all(|n| n.starts_with("Cartoon Fan")));
+    // a search that finds nothing hidden has an empty section; narrowing by category still splits
+    let (_, v) = t.call("GET", "/search?q=Undead", None).await;
+    assert_eq!(
+        (count(&v), v["hidden"].as_array().unwrap().len()),
+        (2, 0),
+        "{v}"
+    );
+    let (_, v) = t
+        .call("GET", "/search?q=Cartoon&categories=anime", None)
+        .await;
+    assert_eq!(
+        (count(&v), v["hidden"].as_array().unwrap().len()),
+        (0, 4),
+        "{v}"
+    );
     let (_, home) = t.call("GET", "/home", None).await;
     let text = home.to_string();
     assert!(text.contains("Cartoon Fan"), "{text}");

@@ -182,12 +182,17 @@ fn io_pressure_avg60(s: &str) -> Option<f64> {
 fn snippet(b: &[u8]) -> String {
     let s = String::from_utf8_lossy(b);
     let v: Option<Value> = serde_json::from_str(&s).ok();
+    // The viewer's words, then the technical reason the server adds to them.
     let msg = v
         .and_then(|v| {
             v.get("error").and_then(|e| {
-                e.as_str()
-                    .map(str::to_owned)
-                    .or_else(|| e.get("message").and_then(Value::as_str).map(str::to_owned))
+                e.as_str().map(str::to_owned).or_else(|| {
+                    let m = e.get("message").and_then(Value::as_str)?;
+                    Some(match e.pointer("/data/reason").and_then(Value::as_str) {
+                        Some(r) if !r.is_empty() => format!("{m} ({r})"),
+                        _ => m.to_owned(),
+                    })
+                })
             })
         })
         .unwrap_or_else(|| s.trim().to_owned());
@@ -1294,5 +1299,11 @@ mod tests {
             "nothing playable"
         );
         assert_eq!(snippet(b"plain text"), "plain text");
+        assert_eq!(
+            snippet(
+                br#"{"error":{"code":"channel_unavailable","message":"This channel isn't available right now","data":{"reason":"HTTP 403"}}}"#
+            ),
+            "This channel isn't available right now (HTTP 403)"
+        );
     }
 }

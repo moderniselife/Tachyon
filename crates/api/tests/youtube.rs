@@ -423,6 +423,56 @@ async fn youtube_sign_in_browse_play_and_resume() {
     // asked for 117 s; the test media is 20 s long, so it starts near its end
     assert!(p2["startMs"].as_i64().unwrap() > 10_000, "{p2}");
     let sid = p2["id"].as_str().unwrap();
+    // an admin stops it from Now Playing: listed with who and what, the ffmpeg ends, the viewer is told
+    let (_, now) = t.call("GET", "/admin/sessions", None).await;
+    let e = now["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == sid)
+        .unwrap_or_else(|| panic!("{now}"));
+    assert_eq!(
+        (e["kind"].as_str(), e["title"].as_str()),
+        (Some("youtube"), Some("Bunny"))
+    );
+    let (s, v) = t
+        .call(
+            "POST",
+            &format!("/admin/sessions/{sid}/stop"),
+            Some(json!({"message": "Maintenance"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["streams"][0]["kind"], "youtube");
+    let (_, now) = t.call("GET", "/admin/sessions", None).await;
+    assert!(
+        now["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e["id"] != sid),
+        "{now}"
+    );
+    let (s, e) = t
+        .call(
+            "POST",
+            "/youtube/videos/aqz-KE-bpKQ/progress",
+            Some(json!({"positionS": 130.0})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::GONE, "{e}");
+    assert_eq!(e["error"]["code"], "stream_stopped");
+    assert_eq!(e["error"]["message"], "Maintenance");
+    let hls2 = p2["url"].as_str().unwrap().trim_start_matches("/api/v1");
+    let (s, e) = t.call("GET", hls2, None).await;
+    assert_eq!(s, StatusCode::GONE, "{e}");
+    assert_eq!(e["error"]["code"], "stream_stopped");
+    // playing it again is a new stream: progress works again
+    let (s, p3) = t
+        .call("POST", "/youtube/videos/aqz-KE-bpKQ/play", None)
+        .await;
+    assert_eq!(s, StatusCode::OK, "{p3}");
+    let sid = p3["id"].as_str().unwrap();
     let (s, _) = t
         .call("POST", &format!("/youtube/sessions/{sid}/stop"), None)
         .await;

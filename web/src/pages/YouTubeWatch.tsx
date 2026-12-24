@@ -13,6 +13,7 @@ import { fmtClock } from '../lib/format';
 import { hasHostPlayer, onHostEvent, sendToHost } from '../lib/hostBridge';
 import { preferNativeHls } from '../lib/nativeHls';
 import { usePageTitle } from '../lib/usePageTitle';
+import { playbackErrorText, stoppedFromResponse, stoppedMessage } from '../lib/playbackErrors';
 
 const HIDE_MS = 3500;
 const SEEK_S = 10;
@@ -67,8 +68,14 @@ function Watch({ id }: { id: string }) {
   const report = useCallback((keepalive = false) => {
     const p = playRef.current;
     if (!p || p.live || lastPos.current <= 0) return;
-    void reportYouTube(p.video.id, lastPos.current, p.durationMs ? p.durationMs / 1000 : undefined, keepalive).catch(() => undefined);
+    void reportYouTube(p.video.id, lastPos.current, p.durationMs ? p.durationMs / 1000 : undefined, keepalive).catch((e: unknown) => {
+      // an admin stopped this video: leave with their message
+      const gone = stoppedMessage(e);
+      if (gone !== null) stoppedRef.current(gone);
+    });
   }, []);
+  const stoppedRef = useRef<(message: string) => void>(() => undefined);
+  const stoppedHandled = useRef(false);
 
   // start the video
   useEffect(() => {
@@ -89,7 +96,11 @@ function Watch({ id }: { id: string }) {
         setPos(p.startMs / 1000);
         setPlay(p);
       },
-      (e: Error) => !cancelled && check(() => setError(e.message || "The video couldn't be started.")),
+      (e: Error) => !cancelled && check(() => {
+        const gone = stoppedMessage(e);
+        if (gone !== null) stoppedRef.current(gone);
+        else setError(playbackErrorText(e, "The video couldn't be started."));
+      }),
     );
     const leave = () => {
       report(true);
@@ -166,6 +177,11 @@ function Watch({ id }: { id: string }) {
       let recovered = false;
       h.on(Hls.Events.ERROR, (_e, d) => {
         if (!d.fatal) return;
+        const gone = stoppedFromResponse(d.response);
+        if (gone !== null) {
+          stoppedRef.current(gone);
+          return;
+        }
         if (d.type === Hls.ErrorTypes.MEDIA_ERROR && !recovered) {
           recovered = true;
           h.recoverMediaError();
@@ -219,6 +235,12 @@ function Watch({ id }: { id: string }) {
     document.addEventListener('fullscreenchange', on);
     return () => document.removeEventListener('fullscreenchange', on);
   }, []);
+  stoppedRef.current = (message: string) => {
+    if (stoppedHandled.current) return;
+    stoppedHandled.current = true;
+    videoRef.current?.pause();
+    navigate('/youtube', { replace: true, state: { stopMessage: message } });
+  };
   const goBack = useCallback(() => {
     if (window.history.length > 1) navigate(-1);
     else navigate('/youtube');

@@ -43,6 +43,7 @@ import { chapterAt, chapterName } from '../lib/chapters';
 import { levelFactor } from '../lib/loudness';
 import { useSettings } from '../lib/settings';
 import { usePageTitle } from '../lib/usePageTitle';
+import { SLOW_SOURCE_MS, SOURCE_SLOW, playbackErrorText, probeStopped, stoppedFromResponse, stoppedMessage } from '../lib/playbackErrors';
 
 /** Playback speeds offered in the Audio menu. */
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
@@ -192,13 +193,16 @@ function PlayerInner({ id }: { id: string }) {
   const restartIn = useRestartNotice(!!session);
   const posRef = useRef(0);
   const [findOpen, setFindOpen] = useState(false);
-  // Opening a file on a slow remote source (WebDAV) can take most of a minute before the first frame.
+  // Opening a file on a slow remote source (WebDAV) can take most of a minute before the first frame:
+  // after 10 s say the source is slow rather than leave a bare spinner.
   const [slowStart, setSlowStart] = useState(false);
   useEffect(() => {
     if (session) { setSlowStart(false); return; }
-    const t = window.setTimeout(() => setSlowStart(true), 6000);
+    const t = window.setTimeout(() => setSlowStart(true), SLOW_SOURCE_MS);
     return () => window.clearTimeout(t);
   }, [session, restartKey]);
+  // The same once it is open but the first picture hasn't come yet, or it stalls mid-play.
+  const [slowBuffer, setSlowBuffer] = useState(false);
 
   const videoRef = useRef<VideoEx>(null);
   // in a party only once the stream has started (its resume seek and autoplay are done)
@@ -207,6 +211,7 @@ function PlayerInner({ id }: { id: string }) {
   const sessionRef = useRef<PlaySession | null>(null);
   const hideTimer = useRef<number>();
   const stopped = useRef(false);
+  const stoppedHandled = useRef(false);
   const visibleRef = useRef(true);
   const pausedRef = useRef(true);
   const wanted = useRef<Wanted>({ audio: null, sub: null });
@@ -265,8 +270,12 @@ function PlayerInner({ id }: { id: string }) {
         // a server that's restarting answers nothing: wait for it instead of failing
         void serverUp().then((up) => {
           if (cancelled) return;
-          if (up) setError(e.message || 'Could not start playback');
-          else setRestarting(w.startMs ?? posRef.current);
+          if (!up) setRestarting(w.startMs ?? posRef.current);
+          else {
+            const gone = stoppedMessage(e);
+            if (gone !== null) stoppedRef.current(gone);
+            else setError(playbackErrorText(e, 'Could not start playback'));
+          }
         });
       },
     );
@@ -332,6 +341,7 @@ function PlayerInner({ id }: { id: string }) {
     setMediaError(why);
   }, [switchVersion]);
   const goBackRef = useRef<() => void>(() => undefined);
+  const stoppedRef = useRef<(message: string) => void>(() => undefined);
   const streamFailedRef = useRef(streamFailed);
   streamFailedRef.current = streamFailed;
   posRef.current = pos > 0 ? pos : posRef.current;
@@ -414,6 +424,13 @@ function PlayerInner({ id }: { id: string }) {
     };
   }, [waiting, paused, startedIn, restarting, switchTo]);
 
+  // Buffering for 10 s: the source is slow.
+  useEffect(() => {
+    if (!waiting || paused) { setSlowBuffer(false); return; }
+    const t = window.setTimeout(() => setSlowBuffer(true), SLOW_SOURCE_MS);
+    return () => window.clearTimeout(t);
+  }, [waiting, paused]);
+
   useEffect(() => {
     if (!notice) return;
     const t = window.setTimeout(() => setNotice(null), 8000);
@@ -464,6 +481,11 @@ function PlayerInner({ id }: { id: string }) {
       let recovered = false;
       h.on(Hls.Events.ERROR, (_e, d) => {
         if (!d.fatal) return;
+        const gone = stoppedFromResponse(d.response);
+        if (gone !== null) {
+          stoppedRef.current(gone);
+          return;
+        }
         if (d.type === Hls.ErrorTypes.MEDIA_ERROR && !recovered) {
           recovered = true;
           h.recoverMediaError();
@@ -520,7 +542,14 @@ function PlayerInner({ id }: { id: string }) {
         const now = Date.now();
         if (e.paused || now - lastSent >= REPORT_MS) {
           lastSent = now;
-          void api.post(`/sessions/${s.id}/progress`, { positionMs: Math.round(e.positionMs), paused: e.paused }).catch(() => undefined);
+          void api.post(`/sessions/${s.id}/progress`, { positionMs: Math.round(e.positionMs), paused: e.paused }).catch((err: unknown) => {
+            const gone = stoppedMessage(err);
+            if (gone !== null) {
+              done = true;
+              sendToHost({ type: 'stop' });
+              stoppedRef.current(gone);
+            }
+          });
         }
       } else if (e.type === 'ended') {
         finish(s.durationMs ?? last, true);
@@ -549,17 +578,22 @@ function PlayerInner({ id }: { id: string }) {
   }, [session, noMedia]);
 
   // ---- progress reporting ----
+  // An admin stopped this stream: the next progress report is answered 410 with their message.
+  const onProgressError = useCallback((err: unknown) => {
+    const gone = stoppedMessage(err);
+    if (gone !== null) stoppedRef.current(gone);
+  }, []);
   const report = useCallback((paused: boolean, keepalive = false) => {
     const cs = castSess.current;
     if (cs && castingRef.current) {
-      void api.post(`/sessions/${cs.id}/progress`, { positionMs: Math.round(getCastState().position * 1000), paused }, { keepalive }).catch(() => undefined);
+      void api.post(`/sessions/${cs.id}/progress`, { positionMs: Math.round(getCastState().position * 1000), paused }, { keepalive }).catch(onProgressError);
       return;
     }
     const s = sessionRef.current;
     const v = videoRef.current;
     if (HOSTED || !s || !v || stopped.current || s.url.startsWith('mock:')) return;
-    void api.post(`/sessions/${s.id}/progress`, { positionMs: Math.round(v.currentTime * 1000), paused }, { keepalive }).catch(() => undefined);
-  }, []);
+    void api.post(`/sessions/${s.id}/progress`, { positionMs: Math.round(v.currentTime * 1000), paused }, { keepalive }).catch(onProgressError);
+  }, [onProgressError]);
 
   const stop = useCallback(() => {
     const cs = castSess.current;
@@ -756,6 +790,17 @@ function PlayerInner({ id }: { id: string }) {
     else navigate(s && isEpisode(s.title as EpisodeCard) ? `/title/${(s.title as EpisodeCard).showId}` : s ? `/title/${s.title.id}` : '/');
   }, [location.key, navigate]);
   goBackRef.current = goBack;
+  // An admin stopped the stream: end the session here, go to the title page and show their message there.
+  stoppedRef.current = (message: string) => {
+    if (stoppedHandled.current) return;
+    stoppedHandled.current = true;
+    stopped.current = true;
+    videoRef.current?.pause();
+    const s = sessionRef.current;
+    const t = s?.title as EpisodeCard | undefined;
+    const to = t && isEpisode(t) ? `/title/${t.showId}` : `/title/${s?.title.id ?? id}`;
+    navigate(to, { replace: true, state: { stopMessage: message } });
+  };
   const toggleFs = useCallback(() => {
     const v = videoRef.current;
     if (document.fullscreenElement) {
@@ -1146,6 +1191,15 @@ function PlayerInner({ id }: { id: string }) {
             // A decode/format error before anything played is the browser, not the copy: no failover.
             const played = !!v && v.currentTime > 1;
             const why = usesHls(session) ? "This browser couldn't play the stream." : "This browser can't play this file directly. Try another browser or a native app.";
+            const hls = usesHls(session) ? mediaUrl(session.hlsUrl) : null;
+            if (hls) {
+              void probeStopped(hls).then((gone) => {
+                if (gone !== null) stoppedRef.current(gone);
+                else if (played || v?.error?.code === 2) streamFailed(why);
+                else void serverUp().then((up) => (up ? setMediaError(why) : setRestarting(posRef.current || session.startMs)));
+              });
+              return;
+            }
             if (played || v?.error?.code === 2) streamFailed(why);
             else void serverUp().then((up) => (up ? setMediaError(why) : setRestarting(posRef.current || session.startMs)));
           }}
@@ -1166,7 +1220,7 @@ function PlayerInner({ id }: { id: string }) {
       {!session && !mediaError && (
         <div className="pl-opening" role="status" aria-live="polite">
           <div className="pl-spinner" aria-hidden="true" />
-          <span className="pl-opening-text">{slowStart ? 'Still opening the file. From a remote drive this can take up to a minute.' : 'Opening…'}</span>
+          <span className="pl-opening-text">{slowStart ? SOURCE_SLOW : 'Opening…'}</span>
         </div>
       )}
       {noMedia && (
@@ -1190,6 +1244,7 @@ function PlayerInner({ id }: { id: string }) {
       )}
       {notice && !mediaError && <div className="pl-notice" role="status">{notice}</div>}
       {session && !noMedia && waiting && !mediaError && !ended && !castError && <div className="pl-spinner" role="status" aria-label="Buffering" />}
+      {session && !noMedia && waiting && slowBuffer && !mediaError && !ended && !castError && <div className="pl-slow" role="status" aria-live="polite">{SOURCE_SLOW}</div>}
     </>
   );
 

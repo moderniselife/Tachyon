@@ -13,6 +13,30 @@ Findroid and Android TV) are separate and described in `jellyfin-api.md`.
   `{items, nextCursor}` (`nextCursor` is `null` on the last page).
 - Errors: `{error: {code, message}}` with 400/401/403/404/409/429/5xx (`429` carries `Retry-After`).
 
+## Playback errors
+
+When a title or a channel can't be played, the answer carries one of these `error.code` values.
+Apps show the words below (the server's `error.message`, which is exactly this text) instead of a
+spinner or a black screen, and use the same words as their own default when no message arrived.
+`error.data.reason` (when present) is the technical reason, for logs and the admin panel, never
+for viewers.
+
+| `code` | Status | Words for the viewer | When |
+|--------|--------|----------------------|------|
+| `channel_unavailable` | 424 (or 404 for a channel that no longer exists) | This channel isn't available right now | `POST /livetv/channels/{id}/play`: the channel's source refused (403, "channel not found"), sent nothing playable, broke the connection or didn't answer in time. Channels that keep failing are marked down and left out of the lists and the guide until a later check finds them working again. |
+| `title_missing` | 404 | This title isn't in the library any more | `POST /titles/{id}/play`: the title was merged, removed or has no playable file left. |
+| `stream_stopped` | 410 | The admin's message, or "This stream was stopped by the server" when it is blank | A session an admin stopped: answered on the next progress report and any later request on that session. |
+| `tuner_busy` | 409 | Every tuner is in use (the server's message) | Live TV with no free tuner. |
+
+Not an error code, a client-side text: when a title or channel has not started playing after
+**10 seconds**, apps show "The source is slow, still trying…" (with the spinner) and keep trying.
+It goes away when playback starts. Other errors keep their `code` and `message` as before
+(`bad_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `internal`, ...). Apps that
+don't know a code show `error.message`.
+
+The admin panel's Playback errors page (`GET /admin/playback-errors`, below) groups these failures
+and says whether each group is a Tachyon bug or a source problem.
+
 ## Shared shapes
 
 ```ts
@@ -101,8 +125,8 @@ description today.
 | `GET /titles/{id}/children` | `TitleCard[]` (seasons) or `EpisodeCard[]` (episodes) |
 | `GET /titles/{id}/next` | `EpisodeCard \| null`: resume or next unwatched |
 | `POST /titles/{id}/play` | `PlaySession`; optional body `PlayRequest` ([Playback](#playback-profiles-hls-and-subtitles)) |
-| `POST /sessions/{id}/progress` | `{positionMs, paused}` → 204 |
-| `POST /sessions/{id}/stop` | `{positionMs}` → 204 |
+| `POST /sessions/{id}/progress` | `{positionMs, paused}` → 204. `410 stream_stopped` once an admin stopped the stream ([Stopped by an admin](#stopped-by-an-admin)). |
+| `POST /sessions/{id}/stop` | `{positionMs}` → 204 (also for a stream an admin already stopped) |
 | `POST /titles/{id}/watched` / `DELETE` | mark/unmark watched → 204 |
 | `GET /collections` | `CollectionSummary[]` visible to the profile (empty ones are left out) |
 | `GET /collections/{id}` | `CollectionSummary` |
@@ -518,6 +542,37 @@ process is producing it (so seeking is a restart, not a download), and the proce
 
 ffmpeg reads the file from the server's own `http://127.0.0.1:<port>/stream/...`, so every read uses the
 read-ahead and open-index cache, and loopback needs no token.
+
+### Stopped by an admin
+
+An admin can end a stream from Now Playing (`POST /admin/sessions/{id}/stop`, optionally with a
+message such as "Server maintenance, back in 10 minutes") or every stream at once
+(`POST /admin/sessions/stop-all`). The server ends the session and everything it holds: the ffmpeg
+transcode or remux, a live TV run and the tuner slot it uses, a friend's server slot, a YouTube session.
+
+The viewer is told on its next request on that session:
+
+- `POST /sessions/{id}/progress` (films, episodes, lessons), and `POST /youtube/videos/{id}/progress`
+  for a stopped YouTube video of that profile;
+- any playlist, segment or subtitle request: `/hls/{session}/...`, `/subtitles/{session}/...`,
+  `/livetv/hls/{session}/...`, `/youtube/hls/{session}/...`.
+
+The answer is `410 Gone`:
+
+```json
+{ "error": { "code": "stream_stopped", "message": "Server maintenance, back in 10 minutes", "data": { "custom": true } } }
+```
+
+`message` is what the admin wrote, shown to the viewer as it is, or **"This stream was stopped by the
+server"** when they left it blank (`data.custom` is then `false`). It is never empty, so a client can
+show `error.message` as it is. On this code every app shows the message and goes back to the title page
+(live TV: the channel list). The stream is not retried and nothing is saved as the new position beyond
+what earlier reports said.
+
+`POST /sessions/{id}/stop` (the player closing) still answers 204, so cleaning up never fails. A direct
+play can't be cut mid-file, since the player reads the file from its source without the server in between;
+it is told on its next progress report, a few seconds later. Playing the title again starts a new
+session, which is not stopped.
 
 ### When a source dies mid-stream
 
@@ -944,7 +999,10 @@ Library access is stored per user in `users.permissions` (jsonb): `{"admin": boo
 | Route | Purpose |
 | --- | --- |
 | `GET /admin/dashboard` | Server (name, version, uptime, listen), system (CPU %, load, RAM, process RSS, cache disk), cache, per-library counts, unassigned titles, totals, indexer stats, sources with health and connections, now playing, recent plays and additions. Library counts are cached for 20 s. |
-| `GET /admin/sessions` | Live sessions (seen within 150 s): user, profile, title, state, delivery method (`direct`/`remux`/`transcode`), position, client, IP, bitrate, `failover` (see [When a source dies mid-stream](#when-a-source-dies-mid-stream)). |
+| `GET /admin/sessions` | Live streams (seen within 150 s): films and episodes, plus live TV channels and YouTube videos (`kind` `live` / `youtube`, no position): user, profile, title, state, delivery method (`direct`/`remux`/`transcode`), position, client, IP, bitrate, `failover` (see [When a source dies mid-stream](#when-a-source-dies-mid-stream)). |
+| `POST /admin/sessions/{id}/stop` | Admin only (not the look-only diagnostics account). Body `{message?}` (up to 300 characters, shown to the viewer; blank = the standard wording). Ends one stream of any kind (film or episode, live TV, YouTube) and what it holds, see [Stopped by an admin](#stopped-by-an-admin). `{stopped: 1, streams: [{id, kind, title, user}]}`, or `404` when it has already ended. |
+| `POST /admin/sessions/stop-all` | Admin only. Body `{message?}`. Stops every stream listed by `GET /admin/sessions`, for maintenance. `{stopped, streams}`. |
+| `GET /admin/activity/stops?limit=` | Who stopped which stream, newest first: `{items: [{id, stoppedAt, admin, kind, title, user, profile, client, message, all}]}` (`all`: by "Stop all streams"). Also in the server log. |
 | `GET /admin/activity/history?q=&user=&cursor=&limit=` | Paged play history (the built-in Tautulli). Names are snapshotted, so history survives deleting titles or users. |
 | `GET /admin/activity/stats?days=` | Plays and minutes per day, top titles, per user, by client, by delivery method. |
 | `GET /admin/libraries` | `{libraries, unassigned, sources}`; each library has `rules` of `{sources, pathPrefixes, excludePrefixes, all}`. |

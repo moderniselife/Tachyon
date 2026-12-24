@@ -5,6 +5,7 @@ import { useForgetYouTube, useNotInterested, useYouTubeFeed, useYouTubeHome, use
 import { Row } from '../components/Cards';
 import { IconSearch } from '../components/Icons';
 import { YouTubeSignIn, YtCard, YtGrid, YtGridSkeleton } from '../components/YouTube';
+import { StopNotice } from '../components/StopNotice';
 import { usePageTitle } from '../lib/usePageTitle';
 
 const FEEDS: { id: 'home' | YtFeed; label: string; signIn?: boolean }[] = [
@@ -156,6 +157,7 @@ export default function YouTube() {
   const signedIn = !!s?.account;
   return (
     <div className="youtube">
+      <StopNotice />
       <header className="lib-head yt-head">
         <div className="lib-title">
           <h1>YouTube</h1>

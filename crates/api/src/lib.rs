@@ -59,6 +59,7 @@ mod pairing;
 pub mod parental;
 mod parties;
 mod people;
+pub mod playback_errors;
 pub mod playlist_import;
 pub mod plexfriends;
 pub mod plexsync;
@@ -71,6 +72,7 @@ pub mod releases;
 pub mod reqperm;
 pub mod requests;
 mod searchhealth;
+mod stopstream;
 mod torrents;
 pub mod trackers;
 mod trailers;
@@ -109,7 +111,7 @@ pub use tachyon_playback;
 use tachyon_playback::{FetchError, PlayRequest, PlaybackService};
 
 use dto::*;
-pub use error::ApiError;
+pub use error::{ApiError, STREAM_STOPPED_DEFAULT};
 
 /// What the API needs from the media server.
 pub trait MediaHooks: Send + Sync + 'static {
@@ -213,6 +215,10 @@ pub struct ApiState {
     sessions: Arc<Mutex<HashMap<String, Session>>>,
     /// The files people are playing, for the server's own jobs to keep out of their way.
     viewers: Arc<viewers::Viewers>,
+    /// Sessions an admin stopped, so their next request says so.
+    stops: Arc<stopstream::Book>,
+    /// Who the running live TV and YouTube sessions belong to (for Now Playing).
+    others: Arc<Mutex<HashMap<String, stopstream::Other>>>,
     /// The automation event bus (`/automation/*`).
     automation: Arc<automation::Hub>,
     admin: Arc<admin::AdminState>,
@@ -248,6 +254,8 @@ impl ApiState {
             enricher: None,
             sessions: Default::default(),
             viewers: Default::default(),
+            stops: Default::default(),
+            others: Default::default(),
             automation: Default::default(),
             admin: Arc::new(admin::AdminState::none()),
             badges: Default::default(),
@@ -396,6 +404,7 @@ where
     S: Clone + Send + Sync + 'static,
 {
     let playback = state.hooks.playback();
+    let stops = state.stops.clone();
     let r = Router::new()
         .merge(admin::invite_router())
         .merge(ops::public_router())
@@ -468,10 +477,15 @@ where
         .merge(media::routes())
         .fallback(|| async { ApiError::not_found("no such route") })
         .with_state(state);
-    match playback {
+    let r = match playback {
         Some(p) => r.merge(playback_router(p)),
         None => r,
-    }
+    };
+    // a stopped session's playlists, segments and subtitles answer "stream stopped"
+    r.layer(axum::middleware::from_fn_with_state(
+        stops,
+        stopstream::refuse_stopped,
+    ))
 }
 
 /// A probe result's chapters as catalog rows (for `Catalog::record_chapters`).
@@ -1291,8 +1305,9 @@ async fn play(
         .qa(&a)
         .await?
         .playable_target(id, a.profile)
-        .await?
-        .ok_or_else(|| ApiError::not_found("nothing playable"))?;
+        .await
+        .map_err(playback_errors::title_gone)?
+        .ok_or_else(|| ApiError::title_missing("nothing playable"))?;
     let mut session_id = hex::encode(rand::random::<[u8; 12]>());
     let mut play = match state
         .q()
@@ -1305,7 +1320,7 @@ async fn play(
             if let Some(f) = &state.friends {
                 f.release(&session_id).await;
             }
-            return Err(e);
+            return Err(playback_errors::title_gone(e));
         }
     };
     // "Always show subtitles": a file with none in the profile's language gets one from
@@ -1450,6 +1465,10 @@ async fn progress(
     Path(id): Path<String>,
     Json(p): Json<Progress>,
 ) -> Result<StatusCode, ApiError> {
+    // an admin ended this stream: say so (the message they wrote) instead of "no such session"
+    if let Some(m) = state.stops.stopped(&id) {
+        return Err(ApiError::stream_stopped(&m));
+    }
     let s = session_for(&state, &a, &id)?;
     if let Some(f) = &state.friends {
         f.touch(&id);
@@ -1515,6 +1534,10 @@ async fn stop(
     Path(id): Path<String>,
     Json(p): Json<Progress>,
 ) -> Result<StatusCode, ApiError> {
+    // A player closing the stream an admin stopped is just cleaning up: nothing left to end.
+    if state.stops.stopped(&id).is_some() {
+        return Ok(StatusCode::NO_CONTENT);
+    }
     let s = session_for(&state, &a, &id)?;
     // A player torn down mid-load can say 0 on its way out: the last report is the better word.
     let p = Progress {

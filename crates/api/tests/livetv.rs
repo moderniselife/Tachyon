@@ -1330,3 +1330,126 @@ async fn networks_are_derived_overridden_and_listed() {
     );
     t.finish().await;
 }
+
+#[tokio::test]
+async fn an_admin_stop_frees_the_tuner_at_once_and_the_viewer_is_told() {
+    let t = t!(true, false);
+    let base = fake_tuner().await;
+    t.add_tuner(&base).await;
+    let ch = t.ok("GET", "/livetv/channels", None).await;
+    let (c1, c2) = (
+        ch["items"][0]["id"].as_str().unwrap().to_string(),
+        ch["items"][1]["id"].as_str().unwrap().to_string(),
+    );
+    let profile = json!({"profile": {"videoCodecs": ["h264"], "hls": true}});
+    let a = t
+        .ok(
+            "POST",
+            &format!("/livetv/channels/{c1}/play"),
+            Some(profile.clone()),
+        )
+        .await;
+    let b = t
+        .ok(
+            "POST",
+            &format!("/livetv/channels/{c1}/play"),
+            Some(profile.clone()),
+        )
+        .await;
+    let (sa, sb) = (a["id"].as_str().unwrap(), b["id"].as_str().unwrap());
+    let url = a["hlsUrl"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("/api/v1")
+        .unwrap()
+        .to_string();
+    let (s, _) = t.raw("GET", &url, None, false).await;
+    assert_eq!(s, StatusCode::OK);
+    let live = t.tv.core().live.clone().unwrap();
+    assert_eq!(live.runs().len(), 1);
+
+    // Now Playing lists both viewers, with who and what
+    let now = t.ok("GET", "/admin/sessions", None).await;
+    let list = now["sessions"].as_array().unwrap();
+    assert_eq!(list.len(), 2, "{now}");
+    let e = list.iter().find(|s| s["id"] == sa).unwrap();
+    assert_eq!(
+        (e["kind"].as_str(), e["title"].as_str(), e["user"].as_str()),
+        (Some("live"), Some("One"), Some("joe"))
+    );
+
+    // stopping one viewer leaves the other (and the run) alone
+    let v = t
+        .ok(
+            "POST",
+            &format!("/admin/sessions/{sa}/stop"),
+            Some(json!({"message": "Back in 10 minutes"})),
+        )
+        .await;
+    assert_eq!(v["stopped"], 1);
+    assert_eq!(v["streams"][0]["kind"], "live");
+    assert_eq!(live.runs().len(), 1);
+    let (s, body) = t.raw("GET", &url, None, false).await;
+    assert_eq!(s, StatusCode::GONE);
+    let e: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(e["error"]["code"], "stream_stopped");
+    assert_eq!(e["error"]["message"], "Back in 10 minutes");
+    let url_b = b["hlsUrl"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("/api/v1")
+        .unwrap();
+    assert_eq!(t.raw("GET", url_b, None, false).await.0, StatusCode::OK);
+
+    // the last viewer going stops the ffmpeg and gives the tuner's only slot back now, not after
+    // the grace period: another channel can start right away
+    let (s, v) = t
+        .call("POST", &format!("/livetv/channels/{c2}/play"), None)
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    let v = t
+        .ok("POST", "/admin/sessions/stop-all", Some(json!({})))
+        .await;
+    assert_eq!(v["stopped"], 1);
+    assert!(live.runs().is_empty(), "the run ended with the stop");
+    let leftover: Vec<_> = std::fs::read_dir(live.config().work_dir.clone())
+        .unwrap()
+        .collect();
+    assert!(leftover.is_empty(), "files are cleaned: {leftover:?}");
+    let st = t.ok("GET", "/livetv/status", None).await;
+    assert_eq!(st["tuners"][0]["inUse"], 0);
+    let c = t
+        .ok("POST", &format!("/livetv/channels/{c2}/play"), None)
+        .await;
+    assert_eq!(c["live"], true, "the freed slot is usable");
+    let (s, body) = t.raw("GET", url_b, None, false).await;
+    assert_eq!(s, StatusCode::GONE);
+    let e: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        e["error"]["message"],
+        "This stream was stopped by the server"
+    );
+    let _ = sb;
+    t.ok(
+        "POST",
+        &format!("/livetv/sessions/{}/stop", c["id"].as_str().unwrap()),
+        None,
+    )
+    .await;
+
+    // both stops are in the activity log, naming the admin
+    let log = t.ok("GET", "/admin/activity/stops", None).await;
+    let items = log["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{log}");
+    assert!(items
+        .iter()
+        .all(|i| i["admin"] == "joe" && i["kind"] == "live" && i["title"] == "One"));
+    assert_eq!(
+        items
+            .iter()
+            .filter(|i| i["message"] == "Back in 10 minutes")
+            .count(),
+        1
+    );
+    t.finish().await;
+}

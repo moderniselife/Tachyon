@@ -68,26 +68,35 @@ private fun clock(ms: Long) = timeFmt.format(Instant.ofEpochMilli(ms).atZone(Zon
 private fun dayClock(ms: Long) = dayFmt.format(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()))
 private fun span(p: Programme): String = listOfNotNull(Iso.ms(p.start)?.let(::clock), Iso.ms(p.stop)?.let(::clock)).joinToString(" - ")
 
-enum class LiveTab(val label: String) { Channels("Channels"), Guide("Guide"), Recordings("Recordings") }
+enum class LiveTab(val label: String) { Networks("Networks"), Guide("Guide"), Channels("Channels"), Recordings("Recordings") }
 
 @Composable
 fun LiveTvScreen(
     initial: LiveTab,
+    networksVm: NetworksVm,
     channelsVm: ChannelsVm,
     guideVm: GuideVm,
     recordingsVm: RecordingsVm,
     onWatch: (String) -> Unit,
     onPlayRecording: (String) -> Unit,
+    onOpenNetwork: (String) -> Unit,
 ) {
     var tab by rememberSaveable { mutableStateOf(initial) }
     val pad = screenPad()
     Column(Modifier.fillMaxSize().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.padding(horizontal = pad).focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        val tv = LocalIsTv.current
+        val tabs: @Composable () -> Unit = { LiveTab.entries.forEach { t -> Chip(t.label, tab == t) { tab = t } } }
+        if (tv) Row(Modifier.padding(horizontal = pad).focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             ScreenTitle("Live TV", Modifier.padding(end = 12.dp))
-            LiveTab.entries.forEach { t -> Chip(t.label, tab == t) { tab = t } }
+            tabs()
+        } else {
+            // four tabs do not fit beside the title on a phone: the title, then the tabs under it
+            ScreenTitle("Live TV", Modifier.padding(horizontal = pad))
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = pad).focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { tabs() }
         }
         Box(Modifier.weight(1f)) {
             when (tab) {
+                LiveTab.Networks -> NetworksTab(networksVm, channelsVm, onWatch, onOpenNetwork)
                 LiveTab.Channels -> ChannelsTab(channelsVm, onWatch)
                 LiveTab.Guide -> GuideTab(guideVm, onWatch)
                 LiveTab.Recordings -> RecordingsTab(recordingsVm, onPlayRecording)
@@ -132,10 +141,7 @@ fun ChannelCard(c: Channel, onWatch: (String) -> Unit, modifier: Modifier = Modi
 
 @Composable
 private fun ChannelsTab(vm: ChannelsVm, onWatch: (String) -> Unit) {
-    val tv = LocalIsTv.current
     val pad = screenPad()
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(vm.state is Load.Ok) { if (tv) runCatching { focus.requestFocus() } }
     // keep now/next fresh while the list is open
     LaunchedEffect(Unit) { while (true) { delay(60_000); vm.refresh() } }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -146,25 +152,42 @@ private fun ChannelsTab(vm: ChannelsVm, onWatch: (String) -> Unit) {
                 vm.networks.forEach { n -> Chip(n.name, vm.network == n.id) { vm.chooseNetwork(n.id) } }
             }
         }
-        LoadView(vm.state, vm::refresh) { list ->
-            if (list.isEmpty()) Text(
-                if (vm.query.isNotBlank()) "No channel matches \"${vm.query.trim()}\"." else "No channels yet. Add a tuner on your server.",
-                color = TColors.Muted, modifier = Modifier.padding(pad),
-            )
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = pad, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                itemsIndexed(list, key = { _, c -> c.id }) { i, c ->
-                    // near the end of what came: the next page
-                    if (i >= list.size - 10) LaunchedEffect(list.size) { vm.loadMore() }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        ChannelCard(c, onWatch, Modifier.weight(1f).then(if (i == 0) Modifier.focusRequester(focus) else Modifier))
-                        Text(if (c.favourite) "Fav" else "+Fav", color = if (c.favourite) LocalAccent.current else TColors.Muted, fontSize = 12.sp,
-                            modifier = Modifier.tvClickable(999f, tv) { vm.toggleFavourite(c) }.clip(RoundedCornerShape(999.dp)).background(TColors.Fill).padding(horizontal = 10.dp, vertical = 8.dp))
-                    }
-                }
-                if (vm.loadingMore) item { Spinner() }
-            }
+        ChannelResults(vm, onWatch)
+    }
+}
+
+/** The channels matching the search and network, a page at a time. */
+@Composable
+fun ChannelResults(vm: ChannelsVm, onWatch: (String) -> Unit) {
+    val tv = LocalIsTv.current
+    val pad = screenPad()
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(vm.state is Load.Ok) { if (tv) runCatching { focus.requestFocus() } }
+    LoadView(vm.state, vm::refresh) { list ->
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = pad, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            channelRows(vm, list, onWatch, tv, focus)
         }
     }
+}
+
+/** The rows of a channel list: a message when empty, each channel with its favourite pill, the next page near the end. */
+fun androidx.compose.foundation.lazy.LazyListScope.channelRows(vm: ChannelsVm, list: List<Channel>, onWatch: (String) -> Unit, tv: Boolean, focus: FocusRequester?, pad: androidx.compose.ui.unit.Dp = 0.dp) {
+    if (list.isEmpty()) item {
+        Text(
+            if (vm.query.isNotBlank()) "No channel matches \"${vm.query.trim()}\"." else "No channels yet. Add a tuner on your server.",
+            color = TColors.Muted, modifier = Modifier.padding(horizontal = pad),
+        )
+    }
+    itemsIndexed(list, key = { _, c -> c.id }) { i, c ->
+        // near the end of what came: the next page
+        if (i >= list.size - 10) LaunchedEffect(list.size) { vm.loadMore() }
+        Row(Modifier.fillMaxWidth().padding(horizontal = pad), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            ChannelCard(c, onWatch, Modifier.weight(1f).then(if (i == 0 && focus != null) Modifier.focusRequester(focus) else Modifier))
+            Text(if (c.favourite) "Fav" else "+Fav", color = if (c.favourite) LocalAccent.current else TColors.Muted, fontSize = 12.sp,
+                modifier = Modifier.tvClickable(999f, tv) { vm.toggleFavourite(c) }.clip(RoundedCornerShape(999.dp)).background(TColors.Fill).padding(horizontal = 10.dp, vertical = 8.dp))
+        }
+    }
+    if (vm.loadingMore) item { Spinner(Modifier.height(80.dp)) }
 }
 
 // ---- guide grid ----

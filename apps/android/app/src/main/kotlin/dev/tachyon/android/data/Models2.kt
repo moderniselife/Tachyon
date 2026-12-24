@@ -115,7 +115,13 @@ data class Channel(
     val region: String? = null,
     /** How reliably it starts, once it has been tried. */
     val health: ChannelHealth? = null,
+    /** The network it belongs to (Seven, Pluto TV, IPTV.org). */
+    val network: ChannelNetwork? = null,
 )
+
+/** A channel's network: its name and colour (#rrggbb; null means the viewer's accent). */
+@Serializable
+data class ChannelNetwork(val id: String = "", val name: String = "", val colour: String? = null)
 
 /** How reliably a live channel starts: from people playing it and the server's own checks. */
 @kotlinx.serialization.Serializable
@@ -132,7 +138,27 @@ data class ChannelList(val items: List<Channel> = emptyList(), val total: Int? =
 
 /** A network of channels (Seven, Pluto TV, IPTV.org), as the server groups them. */
 @Serializable
-data class LiveNetwork(val id: String, val name: String = "", val channelCount: Int = 0)
+data class LiveNetwork(
+    val id: String,
+    val name: String = "",
+    val channelCount: Int = 0,
+    /** #rrggbb; null means the viewer's accent colour. */
+    val colour: String? = null,
+    val logo: String? = null,
+    val logoChannelId: String? = null,
+    val onNowCount: Int = 0,
+    /** Pictures of what is on now. */
+    val thumbs: List<String> = emptyList(),
+    /** A shelf's worth of its channels (on now with a picture first), when asked for. */
+    val preview: List<Channel> = emptyList(),
+    /** On a network's own page: how many channels match, and its categories. */
+    val channels: List<Channel> = emptyList(),
+    val total: Int? = null,
+    val categories: List<LiveCategory> = emptyList(),
+)
+
+@Serializable
+data class LiveCategory(val name: String = "", val count: Int = 0)
 
 @Serializable
 data class LiveNetworkList(val items: List<LiveNetwork> = emptyList())

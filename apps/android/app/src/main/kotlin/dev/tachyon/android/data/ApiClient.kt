@@ -538,11 +538,15 @@ class ApiClient(
         ),
     )
     /** The networks, in order; none from an older server. */
-    suspend fun liveNetworks(): List<LiveNetwork> = try {
-        get("/livetv/networks", LiveNetworkList.serializer()).items
+    suspend fun liveNetworks(preview: Int = 0): List<LiveNetwork> = try {
+        get("/livetv/networks", LiveNetworkList.serializer(), mapOf("preview" to preview.takeIf { it > 0 }?.toString())).items
     } catch (e: ApiException) {
         if (e.status == 404) emptyList() else throw e
     }
+    /** One network with a page of its channels (what is on now and next), narrowed to a category or words. */
+    suspend fun liveNetwork(id: String, offset: Int = 0, limit: Int = 60, category: String? = null, q: String? = null) =
+        get("/livetv/networks/${java.net.URLEncoder.encode(id, "UTF-8").replace("+", "%20")}", LiveNetwork.serializer(),
+            mapOf("offset" to offset.toString(), "limit" to limit.toString(), "category" to category, "q" to q?.trim()?.ifEmpty { null }))
     suspend fun liveGuide(startIso: String?, endIso: String?, channelIds: List<String>? = null) =
         get("/livetv/guide", Guide.serializer(), mapOf("start" to startIso, "end" to endIso, "channelIds" to channelIds?.joinToString(",")))
     suspend fun livePlay(channelId: String, profile: DeviceProfile) =

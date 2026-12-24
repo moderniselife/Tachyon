@@ -115,6 +115,8 @@ private object Routes {
     const val OFFLINEPLAY = "offlineplay/{id}"
     const val PLAYLIST = "playlist/{id}"
     const val LIVE = "live"
+    const val LIVENETWORK = "livenetwork/{id}"
+    fun liveNetwork(id: String) = "livenetwork/" + android.net.Uri.encode(id)
     const val RECORDINGS = "recordings"
     const val LIVEPLAY = "liveplay/{id}"
     const val YOUTUBE = "youtube"
@@ -457,7 +459,20 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                 )
             }
             composable(Routes.LIVE) {
-                LiveHome(app, LiveTab.Channels, features, shell, nav)
+                LiveHome(app, LiveTab.Networks, features, shell, nav)
+            }
+            composable(Routes.LIVENETWORK, idArg) { e ->
+                val id = e.arg("id")
+                val vm: NetworkVm = viewModel(key = "livenetwork-$id", factory = VmFactory { NetworkVm(app, id) })
+                val nets: NetworksVm = viewModel(factory = VmFactory { NetworksVm(app) })
+                LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+                shell(Routes.LIVE) { _ ->
+                    LiveNetworkScreen(
+                        vm, (nets.state as? Load.Ok)?.value.orEmpty(),
+                        onWatch = { nav.navigate(Routes.liveplay(it)) }, onOpenNetwork = { nav.navigate(Routes.liveNetwork(it)) { popUpTo(Routes.LIVE) } },
+                        onBack = { nav.popBackStack() },
+                    )
+                }
             }
             composable(Routes.RECORDINGS) {
                 LiveHome(app, LiveTab.Recordings, features, shell, nav)
@@ -615,13 +630,14 @@ private fun MainNav(app: AppContainer, settings: Settings) {
 
 @Composable
 private fun LiveHome(app: AppContainer, tab: LiveTab, features: Features, shell: @Composable (String, @Composable (@Composable () -> Unit) -> Unit) -> Unit, nav: NavHostController) {
+    val networks: NetworksVm = viewModel(factory = VmFactory { NetworksVm(app) })
     val channels: ChannelsVm = viewModel(factory = VmFactory { ChannelsVm(app) })
     val guide: GuideVm = viewModel(factory = VmFactory { GuideVm(app) })
     val recordings: RecordingsVm = viewModel(factory = VmFactory { RecordingsVm(app) })
     var first by remember { mutableStateOf(true) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (first) first = false else { recordings.refresh(); channels.refresh() } }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (first) first = false else { recordings.refresh(); channels.refresh(); networks.refresh() } }
     shell(if (tab == LiveTab.Recordings) Routes.RECORDINGS else Routes.LIVE) { _ ->
-        LiveTvScreen(tab, channels, guide, recordings, onWatch = { nav.navigate(Routes.liveplay(it)) }, onPlayRecording = { nav.navigate(Routes.player(it)) })
+        LiveTvScreen(tab, networks, channels, guide, recordings, onWatch = { nav.navigate(Routes.liveplay(it)) }, onPlayRecording = { nav.navigate(Routes.player(it)) }, onOpenNetwork = { nav.navigate(Routes.liveNetwork(it)) })
     }
 }
 

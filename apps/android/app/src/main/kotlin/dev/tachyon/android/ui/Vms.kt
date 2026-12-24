@@ -728,6 +728,9 @@ class PlayerVm(
     /** The new session is being fetched after a subtitle download. */
     var restarting by mutableStateOf(false); private set
 
+    /** The holder this player's ExoPlayer lives in while the window is showing. */
+    val hold: VideoHold get() = app.videoHold
+
     val evenOutVolume: Boolean get() = app.settings.value?.evenOutVolume ?: true
     val showCast: Boolean get() = !app.isTv && (app.settings.value?.showCast ?: true)
     val isTv: Boolean get() = app.isTv

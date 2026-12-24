@@ -67,7 +67,8 @@ private fun Context.activity(): Activity? = when (this) {
 @Composable
 fun PipWhilePlaying(player: Player, tv: Boolean) {
     val context = LocalContext.current
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // the app's own lifecycle: the screen's lifecycle also stops when the player is minimised, which must not pause it
+    val lifecycle = (context.activity() as? androidx.lifecycle.LifecycleOwner)?.lifecycle ?: LocalLifecycleOwner.current.lifecycle
     DisposableEffect(player, tv) {
         val activity = context.activity()
         val host = activity as? PipHost

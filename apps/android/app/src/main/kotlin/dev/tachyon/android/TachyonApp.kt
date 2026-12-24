@@ -26,6 +26,8 @@ class AppContainer(private val context: Context) {
     /** For finding servers on the home network. */
     val appContext: Context get() = context.applicationContext
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    /** The video playing now, kept alive outside the player screen so it can shrink into a floating window. */
+    val videoHold = dev.tachyon.android.ui.VideoHold()
     /** A profile was picked since the app started: "Who's watching?" shows once per start. */
     var pickedThisLaunch by mutableStateOf(false)
     /** The app has got past starting up (the default profile only applies then). */

@@ -673,6 +673,17 @@ impl AiService {
         })
     }
 
+    /// A pending proposal that can never be applied (its title or file is gone, or the file was
+    /// matched since): it is deleted so it stops sitting in To review, and the caller gets
+    /// `message` as the conflict. The next scan proposes afresh if the file still needs it.
+    async fn drop_stale(&self, id: i64, message: &str) -> Result<Value, OrgError> {
+        sqlx::query("DELETE FROM ai_proposals WHERE id = $1 AND status = 'pending'")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Err(OrgError::Conflict(message.into()))
+    }
+
     /// Apply a pending proposal: relink the file (creating titles if the proposal says so).
     pub async fn accept(&self, id: i64, actor: Option<i64>, auto: bool) -> Result<Value, OrgError> {
         let row = sqlx::query("SELECT file_id, source_id, status, current_title_id, proposal FROM ai_proposals WHERE id = $1").bind(id).fetch_optional(&self.pool).await?.ok_or(OrgError::NotFound)?;
@@ -691,12 +702,21 @@ impl AiService {
                 .bind(file_id)
                 .fetch_optional(&self.pool)
                 .await?;
-        let (now, _) =
-            file.ok_or_else(|| OrgError::Conflict("the file no longer exists".into()))?;
+        let Some((now, _)) = file else {
+            return self
+                .drop_stale(
+                    id,
+                    "the file no longer exists, so this proposal was removed",
+                )
+                .await;
+        };
         if now != was {
-            return Err(OrgError::Conflict(
-                "the file was re-matched since this was proposed".into(),
-            ));
+            return self
+                .drop_stale(
+                    id,
+                    "the file was re-matched since this was proposed, so this proposal was removed; the next scan makes a fresh one if the file still needs a match",
+                )
+                .await;
         }
         let mut created: Vec<i64> = vec![];
         let target: i64 = match prop.action {
@@ -709,13 +729,19 @@ impl AiService {
                 let tid = prop
                     .title_id
                     .ok_or_else(|| OrgError::Conflict("no title in the proposal".into()))?;
-                let kind: String = sqlx::query_scalar("SELECT kind FROM titles WHERE id = $1")
-                    .bind(tid)
-                    .fetch_optional(&self.pool)
-                    .await?
-                    .ok_or_else(|| {
-                        OrgError::Conflict("the proposed title no longer exists".into())
-                    })?;
+                let kind: Option<String> =
+                    sqlx::query_scalar("SELECT kind FROM titles WHERE id = $1")
+                        .bind(tid)
+                        .fetch_optional(&self.pool)
+                        .await?;
+                let Some(kind) = kind else {
+                    return self
+                        .drop_stale(
+                            id,
+                            "the proposed title no longer exists, so this proposal was removed; the next scan makes a fresh one",
+                        )
+                        .await;
+                };
                 match kind.as_str() {
                     "movie" | "episode" => tid,
                     "show" => {

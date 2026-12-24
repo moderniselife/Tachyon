@@ -84,6 +84,12 @@ pub fn merge_titles<'a>(
             .bind(into)
             .execute(&mut **tx)
             .await?;
+        // pending review proposals that pointed at the title going away now point at the survivor
+        sqlx::query("UPDATE ai_proposals SET proposal = jsonb_set(proposal, '{titleId}', to_jsonb($2::bigint)) WHERE status = 'pending' AND proposal->>'titleId' = $1::text")
+            .bind(from)
+            .bind(into)
+            .execute(&mut **tx)
+            .await?;
         sqlx::query("DELETE FROM titles WHERE id = $1")
             .bind(from)
             .execute(&mut **tx)

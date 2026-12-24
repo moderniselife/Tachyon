@@ -827,8 +827,13 @@ async fn review_queue_accept_undo_reject() {
             .0,
         StatusCode::CONFLICT
     );
-    t.ok("POST", &format!("/admin/ai/proposals/{hid}/reject"), None)
-        .await;
+    // ...and the dead proposal is removed rather than left to be rejected by hand
+    assert_eq!(
+        t.call("POST", &format!("/admin/ai/proposals/{hid}/reject"), None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
     assert_eq!(
         t.call("POST", "/admin/ai/proposals/99999/reject", None)
             .await
@@ -843,7 +848,7 @@ async fn review_queue_accept_undo_reject() {
             counts["undone"].as_i64(),
             counts["accepted"].as_i64()
         ),
-        (Some(1), Some(2), Some(0)),
+        (Some(0), Some(2), Some(0)),
         "{counts}"
     );
     let _ = (lib.src, lib.movies);
@@ -1149,6 +1154,157 @@ async fn the_reviewer_applies_the_sure_proposals_and_reports_its_progress() {
 }
 
 // ---- natural-language search, collections and recaps -------------------------------------------------
+
+/// Proposals that can never be applied (their title was deleted, their file was matched by
+/// someone else since, their file is gone) are removed instead of staying in To review for ever,
+/// and the proposals behind them in the same batch still apply. Pressing Accept on one says why.
+#[tokio::test]
+async fn proposals_that_can_never_apply_are_dropped_and_the_rest_still_apply() {
+    let t = t!();
+    let lib = catalog_for_review(&t).await;
+    let (base, _m) = mock(organiser).await;
+    t.configure(&base, json!({"organise": true})).await;
+    t.ok("POST", "/admin/ai/organise/scan?wait=true", Some(json!({})))
+        .await;
+    let pool = t.cat.pool().clone();
+    let id_of = |needle: &'static str| {
+        let p = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT id FROM ai_proposals WHERE status = 'pending' AND file_id IN (SELECT id FROM files WHERE path LIKE $1)",
+            )
+            .bind(format!("%{needle}%"))
+            .fetch_one(&p)
+            .await
+            .unwrap()
+        }
+    };
+    let left = |t: &T| {
+        let p = t.cat.pool().clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM ai_proposals WHERE status = 'pending'",
+            )
+            .fetch_one(&p)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(left(&t).await, 3);
+    let (heat, sev) = (id_of("Heat").await, id_of("severance").await);
+
+    // Heat (the surest one): the title it points at is deleted
+    sqlx::query("DELETE FROM titles WHERE id = $1")
+        .bind(lib.heat.0)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // Severance: somebody matched the file by hand since
+    let other: i64 = sqlx::query_scalar(
+        "INSERT INTO titles (kind, name, sort_name, library_id, playable) VALUES ('movie', 'Other', 'other', $1, true) RETURNING id",
+    )
+    .bind(lib.movies.0)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE files SET title_id = $1 WHERE path LIKE '%severance%'")
+        .bind(other)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // Accept on the dead Heat proposal says why and removes it
+    let (status, body) = t
+        .call("POST", &format!("/admin/ai/proposals/{heat}/accept"), None)
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.to_string().contains("no longer exists"), "{body}");
+    assert_eq!(left(&t).await, 2);
+
+    // the batch: Severance is dropped, Fargo (the least sure, behind it) still applies
+    assert_eq!(t.ai.apply_sure_proposals(0.5, 10).await.unwrap(), 1);
+    assert_eq!(left(&t).await, 0);
+    let gone: i64 = sqlx::query_scalar("SELECT count(*) FROM ai_proposals WHERE id = ANY($1)")
+        .bind(vec![heat, sev])
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(gone, 0, "the dead proposals are deleted, not left pending");
+    assert_eq!(
+        t.ok("GET", "/admin/ai/proposals?status=accepted", None)
+            .await["counts"]["accepted"],
+        1
+    );
+
+    // a file that no longer exists: its proposal is dropped as well
+    t.cat
+        .upsert_file(
+            lib.src,
+            "Movies/Gone.2001.mkv",
+            1,
+            None,
+            None,
+            &serde_json::to_value(tachyon_release_parser::parse("Gone.2001.mkv")).unwrap(),
+        )
+        .await
+        .unwrap();
+    let gone_file: i64 =
+        sqlx::query_scalar("SELECT id FROM files WHERE path = 'Movies/Gone.2001.mkv'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let pid: i64 = sqlx::query_scalar(
+        "INSERT INTO ai_proposals (file_id, source_id, path, reason, confidence, explanation, proposal) VALUES ($1, $2, 'Movies/Gone.2001.mkv', 'unmatched', 0.95, 'x', '{\"action\":\"create\",\"kind\":\"movie\",\"name\":\"Gone\",\"confidence\":0.95,\"explanation\":\"x\"}') RETURNING id",
+    )
+    .bind(gone_file)
+    .bind(lib.src.0)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query("DELETE FROM files WHERE id = $1")
+        .bind(gone_file)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(t.ai.apply_sure_proposals(0.5, 10).await.unwrap(), 0);
+    let still: i64 = sqlx::query_scalar("SELECT count(*) FROM ai_proposals WHERE id = $1")
+        .bind(pid)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(still, 0);
+    t.finish().await;
+}
+
+/// Merging a duplicate title into another keeps pending proposals that pointed at it working.
+#[tokio::test]
+async fn merging_a_title_moves_pending_proposals_to_the_survivor() {
+    let t = t!();
+    let lib = catalog_for_review(&t).await;
+    let (base, _m) = mock(organiser).await;
+    t.configure(&base, json!({"organise": true})).await;
+    t.ok("POST", "/admin/ai/organise/scan?wait=true", Some(json!({})))
+        .await;
+    let pool = t.cat.pool().clone();
+    let twin: i64 = sqlx::query_scalar(
+        "INSERT INTO titles (kind, name, sort_name, library_id, playable) VALUES ('movie', 'Heat', 'heat', $1, true) RETURNING id",
+    )
+    .bind(lib.movies.0)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    tachyon_catalog::merge_titles(&mut tx, lib.heat.0, twin)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(t.ai.apply_sure_proposals(0.9, 10).await.unwrap(), 1);
+    assert_eq!(
+        file_title(&t, "Movies/Heat.1995.REMASTERED.1080p.BluRay.mkv").await,
+        Some(twin)
+    );
+    t.finish().await;
+}
 
 async fn film(t: &T, lib: LibraryId, name: &str, year: i32, genres: Value) -> TitleId {
     let m = t

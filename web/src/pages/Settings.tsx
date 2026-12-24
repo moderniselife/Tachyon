@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAiStatus, usePreferences, useSetAutoSubtitles, useSetNoKids, useSetSubtitleLanguage } from '../api/ai';
 import { useSubtitlesStatus } from '../api/subtitles';
+import { DubSettings } from '../components/DubSettings';
 import { IconBack, IconCheck } from '../components/Icons';
 import { RenameProfile } from '../components/RenameProfile';
 import { ASK_PROFILE_KEY, askProfileOnStart, useAuth } from '../lib/auth';
@@ -209,6 +210,8 @@ export default function Settings() {
         </p>
         {(setLang.isError || setAuto.isError) && <p className="set-note" role="alert">Could not save that.</p>}
       </section>
+
+      <DubSettings />
 
       <PlexSection />
       <YouTubeSection />

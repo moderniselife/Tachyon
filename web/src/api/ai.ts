@@ -5,7 +5,7 @@ import type { AiRules, Language } from '../lib/ai';
 
 export interface AiStatus {
   enabled: boolean;
-  features: { subtitles?: boolean; translation?: boolean; search?: boolean; recap?: boolean };
+  features: { subtitles?: boolean; translation?: boolean; search?: boolean; recap?: boolean; dubbing?: boolean };
   languages: Language[];
 }
 
@@ -61,6 +61,10 @@ export interface Preferences {
   autoSubtitles?: boolean;
   /** Grown-ups only: children's titles in the history don't count and none are suggested. */
   noKids?: boolean;
+  /** The language this profile's films are dubbed into by AI ("ar-EG"), null for the original sound. */
+  dubLanguage?: string | null;
+  /** How the dub is mixed: voices over the original sound ("duck") or voices only. */
+  dubMix?: 'duck' | 'voice';
 }
 
 export const usePreferences = () =>

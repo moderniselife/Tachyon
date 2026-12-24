@@ -172,6 +172,16 @@
 [data-mode='tv'] .pl-restarting-card p { font-size: 22px; }
 [data-mode='tv'] .pl-restarting-card { max-width: 720px; }
 
+/* AI dub: how it is doing, under the top edge of the picture */
+.pl-dub-line {
+  position: absolute; top: max(64px, calc(env(safe-area-inset-top) + 48px)); left: 50%; transform: translateX(-50%);
+  z-index: 29; max-width: min(92vw, 520px); margin: 0; padding: 8px 14px; border-radius: 12px;
+  background: rgba(14, 16, 24, 0.78); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  color: var(--text); font-size: 13px; line-height: 1.35; text-align: center; pointer-events: none;
+}
+.pl-dub-line.is-error { color: #ffb4b4; }
+[data-mode='tv'] .pl-dub-line { font-size: 1.4rem; padding: 12px 20px; max-width: 900px; }
+
 /* "Tachyon restarts for an update in 30 s": over the top of any player, above the controls */
 .pl-restart-notice {
   position: absolute; top: max(16px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);

@@ -32,7 +32,7 @@ class LogicTest {
     @Test fun loadingMapsErrors() = runBlocking {
         assertEquals(Load.Ok(3), loading { 3 })
         val e = loading<Int> { throw ApiException(404, "not_found", "no such title") }
-        assertEquals(Load.Err("no such title"), e)
+        assertEquals(Load.Err("no such title", "not_found"), e)
     }
 
     @Test fun keepSeekingWhileWinding() {

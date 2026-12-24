@@ -350,6 +350,10 @@ class LivePlayerVm(private val app: AppContainer, var channelId: String) : ViewM
         viewModelScope.launch { if (app.api.serverUp()) orElse() else serverGone() }
     }
 
+    /** An admin stopped this channel's stream: the words to show until the viewer leaves. */
+    var stoppedMessage by mutableStateOf<String?>(null); private set
+    fun streamStopped(message: String?) { if (stoppedMessage == null) stoppedMessage = dev.tachyon.android.util.PlaybackErrors.stopped(message) }
+
     fun stayAway() { waitJob?.cancel(); restarting = false }
     suspend fun restartNotice() = app.api.restartNotice()
 
@@ -426,7 +430,8 @@ class LivePlayerVm(private val app: AppContainer, var channelId: String) : ViewM
             // a start that never answers gives up after 75 s (the server allows 45 s and a retry)
             val r = kotlinx.coroutines.withTimeoutOrNull(75_000) { loading { app.api.livePlay(id, app.deviceProfile) } }
             if (channelId == id && r is Load.Err && !app.api.serverUp()) { serverGone(); return@launch }
-            if (channelId == id) session = r ?: Load.Err("This channel didn't start. It may be off air or not working right now: try another channel.")
+            if (channelId == id && r is Load.Err && r.code == "stream_stopped") { streamStopped(r.message); return@launch }
+            if (channelId == id) session = r ?: Load.Err(dev.tachyon.android.util.PlaybackErrors.CHANNEL_UNAVAILABLE, "channel_unavailable")
         }
         // the channels either side, for channel up and down (not all 20,000)
         viewModelScope.launch {

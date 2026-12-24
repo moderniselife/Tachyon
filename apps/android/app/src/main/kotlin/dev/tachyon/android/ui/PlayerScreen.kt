@@ -66,6 +66,7 @@ import coil3.request.allowHardware
 import coil3.toBitmap
 import dev.tachyon.android.data.*
 import dev.tachyon.android.util.Format
+import dev.tachyon.android.util.PlaybackErrors
 import dev.tachyon.android.util.SubtitleTiming
 import dev.tachyon.android.util.TrackLabels
 import dev.tachyon.android.util.Urls
@@ -81,13 +82,17 @@ fun PlayerScreen(vm: PlayerVm, onExit: () -> Unit) {
 
 @Composable
 private fun PlayerBody(vm: PlayerVm, onExit: () -> Unit) {
+    vm.stoppedMessage?.let { msg -> StreamStopped(msg, onLeave = onExit); return }
     vm.restartingAt?.let { at -> ServerRestarting(at, onLeave = { vm.stayAway(); onExit() }); return }
     when (val s = vm.session) {
-        is Load.Loading -> Box(Modifier.fillMaxSize().background(Color.Black)) { Spinner() }
+        is Load.Loading -> Box(Modifier.fillMaxSize().background(Color.Black)) { SlowSourceSpinner(true) }
         is Load.Err -> Box(Modifier.fillMaxSize().background(Color.Black)) {
-            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(s.message, color = TColors.Muted2)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { TButton("Try again", { vm.load(vm.currentId) }, primary = true); TButton("Back", onExit) }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (PlaybackErrors.retryable(s.code)) TButton("Try again", { vm.load(vm.currentId) }, primary = true)
+                    TButton("Back", onExit, primary = !PlaybackErrors.retryable(s.code))
+                }
             }
         }
         is Load.Ok -> key(s.value.id) { PlayerContent(vm, s.value, onExit) }
@@ -310,6 +315,8 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     }
     var ended by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    // true once a picture has played: after that, buffering is a stall, not a slow start
+    var started by remember { mutableStateOf(false) }
     var tracks by remember { mutableStateOf(Tracks.EMPTY) }
     var controls by remember { mutableStateOf(true) }
     var lastInteraction by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -344,9 +351,13 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                 buffering = state == Player.STATE_BUFFERING
                 ended = state == Player.STATE_ENDED
                 if (state == Player.STATE_READY && player.duration > 0) duration = player.duration
+                if (state == Player.STATE_READY) started = true
             }
             override fun onTracksChanged(t: Tracks) { tracks = t }
             override fun onPlayerError(e: PlaybackException) {
+                // the server refused the stream because an admin stopped it
+                val http = generateSequence<Throwable>(e) { it.cause }.filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+                PlaybackErrors.stoppedFromResponse(http?.responseCode ?: 0, http?.responseBody)?.let { vm.streamStopped(it); return }
                 val msg = e.localizedMessage ?: "Playback failed (${e.errorCodeName})"
                 val at = player.currentPosition
                 // the server going away (a restart) isn't a broken stream: wait for it and carry on
@@ -547,7 +558,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             modifier = Modifier.fillMaxSize(),
         )
 
-        if (buffering && error == null) Box(Modifier.fillMaxSize()) { Spinner() }
+        if (buffering && error == null) Box(Modifier.fillMaxSize()) { SlowSourceSpinner(!started) }
 
         error?.let { msg ->
             Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1092,5 +1103,42 @@ internal fun RestartNoticeBanner(ask: suspend () -> Long?) {
             modifier = Modifier.widthIn(max = if (tv) 900.dp else 560.dp).padding(horizontal = 16.dp)
                 .background(Color(0xD10E1018), RoundedCornerShape(14.dp)).padding(horizontal = 16.dp, vertical = 10.dp),
         )
+    }
+}
+
+/** The spinner, with "The source is slow, still trying…" under it once [waiting] has gone on for 10 seconds. */
+@Composable
+internal fun SlowSourceSpinner(waiting: Boolean) {
+    val tv = LocalIsTv.current
+    var slow by remember { mutableStateOf(false) }
+    LaunchedEffect(waiting) {
+        slow = false
+        if (waiting) { delay(PlaybackErrors.SLOW_AFTER_MS); slow = true }
+    }
+    Box(Modifier.fillMaxSize()) {
+        Spinner()
+        if (slow && waiting) {
+            Text(
+                PlaybackErrors.SLOW_SOURCE, color = TColors.Muted2, fontSize = if (tv) 20.sp else 14.sp,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.align(Alignment.Center).padding(top = if (tv) 110.dp else 90.dp, start = 24.dp, end = 24.dp),
+            )
+        }
+    }
+}
+
+/** An admin stopped this stream: their message (or the default words) and one button back to the title page. */
+@Composable
+internal fun StreamStopped(message: String, onLeave: () -> Unit) {
+    val tv = LocalIsTv.current
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(150); runCatching { focus.requestFocus() } }
+    BackHandler { onLeave() }
+    Box(Modifier.fillMaxSize().background(Color(0xFF07080D)), contentAlignment = Alignment.Center) {
+        Column(Modifier.widthIn(max = if (tv) 720.dp else 420.dp).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("Playback stopped", fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = if (tv) 34.sp else 22.sp)
+            Text(message, color = TColors.Muted2, fontSize = if (tv) 20.sp else 15.sp, lineHeight = if (tv) 28.sp else 22.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            TButton("OK", onLeave, Modifier.focusRequester(focus), primary = true)
+        }
     }
 }

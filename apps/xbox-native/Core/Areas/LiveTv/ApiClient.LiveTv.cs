@@ -43,12 +43,38 @@ namespace Tachyon.Core
             return await GetAsync<ChannelList>("/livetv/channels", query, ct: ct).ConfigureAwait(false) ?? new ChannelList();
         }
 
-        /// <summary>GET /livetv/networks. An older server without them gives an empty list.</summary>
-        public async Task<List<LiveNetwork>> LiveNetworksAsync(CancellationToken ct = default(CancellationToken))
+        /// <summary>How many channels a network's shelf on the Networks page holds.</summary>
+        public const int LiveNetworkPreview = 12;
+
+        /// <summary>
+        /// GET /livetv/networks. An older server without them gives an empty list. With <paramref name="preview"/> each network
+        /// carries that many of its channels (with what is on now and next) for a shelf.
+        /// </summary>
+        public async Task<List<LiveNetwork>> LiveNetworksAsync(int preview = 0, CancellationToken ct = default(CancellationToken))
         {
-            try { return (await GetAsync<LiveNetworkList>("/livetv/networks", ct: ct).ConfigureAwait(false))?.Items ?? new List<LiveNetwork>(); }
+            try
+            {
+                var query = preview > 0 ? Query("preview", preview.ToString(CultureInfo.InvariantCulture)) : null;
+                return (await GetAsync<LiveNetworkList>("/livetv/networks", query, ct: ct).ConfigureAwait(false))?.Items ?? new List<LiveNetwork>();
+            }
             catch (ApiException) { return new List<LiveNetwork>(); }
         }
+
+        /// <summary>GET /livetv/networks/{id}: the network and a page of its channels, narrowed to a category or words in the name.</summary>
+        public async Task<LiveNetworkDetail> LiveNetworkAsync(string id, string category = null, string q = null, int offset = 0, int limit = LiveChannelPage,
+            CancellationToken ct = default(CancellationToken))
+        {
+            var query = Query(
+                "category", string.IsNullOrWhiteSpace(category) ? null : category,
+                "q", string.IsNullOrWhiteSpace(q) ? null : q.Trim(),
+                "offset", offset.ToString(CultureInfo.InvariantCulture),
+                "limit", limit.ToString(CultureInfo.InvariantCulture));
+            return await GetAsync<LiveNetworkDetail>("/livetv/networks/" + Uri.EscapeDataString(id ?? ""), query, ct: ct).ConfigureAwait(false) ?? new LiveNetworkDetail();
+        }
+
+        /// <summary>POST /livetv/recordings: records a programme from the guide.</summary>
+        public Task ScheduleRecordingAsync(string programmeId, CancellationToken ct = default(CancellationToken)) =>
+            PostUnitAsync("/livetv/recordings", new { programmeId }, ct);
 
         /// <summary>GET /livetv/guide: what is on in [start, end) on these channels.</summary>
         public async Task<Guide> LiveGuideAsync(DateTimeOffset start, DateTimeOffset end, IEnumerable<string> channelIds = null,

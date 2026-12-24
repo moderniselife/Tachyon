@@ -63,9 +63,6 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0" Spacing="16" Margin="0,0,0,16">
-            <TextBox x:Name="Box" PlaceholderText="Find a channel by name or number" FontSize="28" MinHeight="68" Width="900" HorizontalAlignment="Left"
-                     Margin="96,0,96,0" InputScope="Search" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False" VerticalContentAlignment="Center"
-                     TextChanged="OnTextChanged" AutomationProperties.Name="Find a channel" />
             <ContentControl x:Name="NetworkChips" HorizontalContentAlignment="Stretch" Visibility="Collapsed" />
             <TextBlock x:Name="NoticeText" Margin="96,0,96,0" Style="{StaticResource MetaStyle}" Foreground="{StaticResource AccentBrush}" Visibility="Collapsed" />
         </StackPanel>

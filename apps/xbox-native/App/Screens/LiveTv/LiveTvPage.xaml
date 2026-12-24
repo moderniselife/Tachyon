@@ -9,12 +9,21 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="16" Margin="96,24,96,20">
-            <TextBlock Text="Live TV" Style="{StaticResource PageTitleStyle}" Foreground="{StaticResource InkBrush}" VerticalAlignment="Center" Margin="0,0,24,0" />
-            <StackPanel x:Name="TabRow" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center" />
+        <StackPanel Grid.Row="0" Spacing="12" Margin="0,24,0,20">
+            <StackPanel Orientation="Horizontal" Spacing="24" Margin="96,0,96,0">
+                <StackPanel VerticalAlignment="Center" Spacing="4">
+                    <TextBlock Text="Live TV" Style="{StaticResource PageTitleStyle}" Foreground="{StaticResource InkBrush}" />
+                    <TextBlock x:Name="Subtitle" Style="{StaticResource MetaStyle}" TextTrimming="CharacterEllipsis" MaxLines="1" MaxWidth="900" />
+                </StackPanel>
+                <StackPanel x:Name="TabRow" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center" />
+            </StackPanel>
+            <TextBox x:Name="Box" PlaceholderText="Find a channel by name or number" FontSize="28" MinHeight="68" Width="900" HorizontalAlignment="Left"
+                     Margin="96,0,96,0" InputScope="Search" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False" VerticalContentAlignment="Center"
+                     TextChanged="OnTextChanged" AutomationProperties.Name="Find a channel" />
         </StackPanel>
 
-        <live:ChannelsView x:Name="ChannelsPane" Grid.Row="1" />
+        <live:NetworksView x:Name="NetworksPane" Grid.Row="1" />
+        <live:ChannelsView x:Name="ChannelsPane" Grid.Row="1" Visibility="Collapsed" />
         <live:GuideView x:Name="GuidePane" Grid.Row="1" Visibility="Collapsed" />
     </Grid>
 </Page>

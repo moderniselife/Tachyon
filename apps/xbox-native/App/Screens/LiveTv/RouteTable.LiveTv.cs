@@ -7,8 +7,16 @@ namespace Tachyon.XboxNative.Shell
         /// <summary>Parameter of the Live route that opens on the guide grid instead of the channel list.</summary>
         public const string LiveGuide = "guide";
 
-        // Live TV: the channel list and the guide grid. A channel plays through the player route (PlayerArgs.ChannelId).
+        /// <summary>One network's page; the parameter is the network's id.</summary>
+        public const string LiveNetwork = "live-network";
+
+        // Live TV: the networks, the channel list and the guide grid, and a network's own page. A channel plays through the player
+        // route (PlayerArgs.ChannelId).
         // (This is the Live area's hook: RegisterAll calls RegisterLive.)
-        static partial void RegisterLive(Router r) => r.Map<LiveTvPage>(Live);
+        static partial void RegisterLive(Router r)
+        {
+            r.Map<LiveTvPage>(Live);
+            r.Map<LiveNetworkPage>(LiveNetwork);
+        }
     }
 }

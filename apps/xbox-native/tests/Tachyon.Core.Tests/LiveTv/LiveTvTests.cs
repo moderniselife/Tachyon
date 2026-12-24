@@ -343,5 +343,155 @@ namespace Tachyon.Core.Tests
             Assert.NotNull(vm.Error);
             Assert.Empty(vm.Channels);
         }
+
+        // ---- the Networks tab ----
+
+        static string Net(string id, string name, int count, int onNow, string preview) =>
+            "{\"id\":\"" + id + "\",\"name\":\"" + name + "\",\"colour\":\"#336699\",\"logo\":\"https://tuner.lan/logo.png\",\"logoChannelId\":\"7\",\"channelCount\":" + count +
+            ",\"onNowCount\":" + onNow + ",\"thumbs\":[]" + (preview == null ? "" : ",\"preview\":[" + preview + "]") + "}";
+
+        static string Chan(string id, string cats, string icon, string start, string stop, bool fav = false, string next = null) =>
+            "{\"id\":\"" + id + "\",\"number\":\"" + id + "\",\"name\":\"Chan " + id + "\",\"favourite\":" + (fav ? "true" : "false") +
+            ",\"network\":{\"id\":\"n1\",\"name\":\"Net\",\"colour\":\"#336699\"}" +
+            ",\"now\":{\"id\":\"p" + id + "\",\"start\":\"" + start + "\",\"stop\":\"" + stop + "\",\"title\":\"Show " + id + "\",\"categories\":[" + cats + "]" + (icon == null ? "" : ",\"icon\":\"" + icon + "\"") + "}" +
+            (next == null ? "" : ",\"next\":{\"id\":\"q" + id + "\",\"start\":\"" + stop + "\",\"stop\":\"2026-12-17T23:00:00Z\",\"title\":\"" + next + "\"}") + "}";
+
+        [Fact]
+        public async Task Networks_can_ask_for_a_shelf_of_channels_each_and_decode_the_colour_logo_and_counts()
+        {
+            var h = new StubHandler().Json("{\"items\":[" + Net("n1", "Seven", 12, 9, Chan("1", "\"Sports\"", null, "2026-12-17T09:00:00Z", "2026-12-17T10:00:00Z")) + "]}");
+            var nets = await Make.Api(h).LiveNetworksAsync(ApiClient.LiveNetworkPreview);
+            Assert.Equal("?preview=12", h.Requests[0].Uri.Query);
+            Assert.Equal("#336699", nets[0].Colour);
+            Assert.Equal(9, nets[0].OnNowCount);
+            Assert.Equal("7", nets[0].LogoChannelId);
+            Assert.Equal("#336699", nets[0].Preview[0].Network.Colour);
+            Assert.Equal("Sports", nets[0].Preview[0].Now.Categories[0]);
+        }
+
+        [Fact]
+        public async Task A_networks_page_asks_for_a_page_with_its_category_and_search_and_a_recording_is_posted_by_programme()
+        {
+            var h = new StubHandler()
+                .Json("{\"id\":\"n 1\",\"name\":\"Seven\",\"channelCount\":2,\"onNowCount\":1,\"total\":1,\"channels\":[" + Chan("1", "", null, "2026-12-17T09:00:00Z", "2026-12-17T10:00:00Z") + "],\"categories\":[{\"name\":\"News\",\"count\":1}]}")
+                .Json("{}");
+            var api = Make.Api(h);
+            var page = await api.LiveNetworkAsync("n 1", "News", " abc ", 60, 60);
+            Assert.Equal("/api/v1/livetv/networks/n%201", h.Requests[0].Uri.AbsolutePath);
+            Assert.Equal("?category=News&q=abc&offset=60&limit=60", h.Requests[0].Uri.Query);
+            Assert.Equal(1, page.Total);
+            Assert.Equal("News", page.Categories[0].Name);
+            await api.ScheduleRecordingAsync("p1");
+            Assert.Equal("/api/v1/livetv/recordings", h.Requests[1].Uri.AbsolutePath);
+            Assert.Equal(HttpMethod.Post, h.Requests[1].Method);
+        }
+
+        static Channel Parsed(string json) => TachyonJson.Deserialize<Channel>(json);
+
+        [Fact]
+        public void The_billboard_prefers_live_sport_with_a_picture_then_films_then_a_favourite()
+        {
+            var now = Ms("2026-12-17T09:30:00Z");
+            var news = Parsed(Chan("1", "\"News\"", "http://x/a.jpg", "2026-12-17T09:00:00Z", "2026-12-17T10:00:00Z"));
+            var film = Parsed(Chan("2", "\"Movie\"", "http://x/b.jpg", "2026-12-17T09:00:00Z", "2026-12-17T11:00:00Z"));
+            var sport = Parsed(Chan("3", "\"Sports\"", "http://x/c.jpg", "2026-12-17T09:00:00Z", "2026-12-17T10:00:00Z"));
+            var sportNoPicture = Parsed(Chan("4", "\"Sports\"", null, "2026-12-17T09:00:00Z", "2026-12-17T10:00:00Z"));
+            Assert.Equal("3", LiveLogic.PickFeatured(new[] { news, film, sportNoPicture, sport }, now).Channel.Id);
+            Assert.Equal("2", LiveLogic.PickFeatured(new[] { news, film, sportNoPicture }, now).Channel.Id);
+            var fav = Parsed(Chan("5", "\"Kids\"", null, "2026-12-17T09:00:00Z", "2026-12-17T10:00:00Z", fav: true));
+            Assert.Equal("5", LiveLogic.PickFeatured(new[] { sportNoPicture, fav }, now).Channel.Id);
+            Assert.Equal("1", LiveLogic.PickFeatured(new[] { sportNoPicture, news }, now).Channel.Id);
+            Assert.Null(LiveLogic.PickFeatured(new[] { news }, Ms("2026-12-17T12:00:00Z")));
+            Assert.Null(LiveLogic.PickFeatured(null, now));
+        }
+
+        [Fact]
+        public void A_sport_that_is_nearly_over_gives_way_to_one_well_under_way()
+        {
+            var now = Ms("2026-12-17T09:58:00Z");
+            var nearlyOver = Parsed(Chan("1", "\"Sports\"", "http://x/a.jpg", "2026-12-17T09:00:00Z", "2026-12-17T10:00:00Z"));
+            var underWay = Parsed(Chan("2", "\"Sports\"", "http://x/b.jpg", "2026-12-17T09:00:00Z", "2026-12-17T11:00:00Z"));
+            Assert.Equal("2", LiveLogic.PickFeatured(new[] { nearlyOver, underWay }, now).Channel.Id);
+        }
+
+        [Fact]
+        public void The_words_on_the_networks_tab_match_the_web()
+        {
+            var nets = new[] { new LiveNetwork { ChannelCount = 4, OnNowCount = 2 }, new LiveNetwork { ChannelCount = 1 } };
+            Assert.Equal("2 networks · 5 channels · on now across free-to-air and your own channels", LiveLogic.NetworksSubtitle(nets));
+            Assert.Equal("1 channel · 0 on now", LiveLogic.NetworkCounts(1, 0));
+            Assert.Equal("5 channels · 4 on now", LiveLogic.NetworkCounts(5, 4));
+        }
+
+        [Fact]
+        public void A_networks_logo_goes_through_the_server_when_it_is_a_tuner_address()
+        {
+            Assert.Equal("/api/v1/livetv/channels/7/logo", LiveLogic.NetworkLogoPath("http://tuner.lan/l.png", "7"));
+            Assert.Equal("/api/v1/art/x", LiveLogic.NetworkLogoPath("/api/v1/art/x", "7"));
+            Assert.Null(LiveLogic.NetworkLogoPath(null, "7"));
+        }
+
+        [Fact]
+        public void The_billboard_line_says_when_it_started_ends_and_what_follows()
+        {
+            var c = Parsed(Chan("1", "\"Sports\"", null, "2026-12-17T21:57:00Z", "2026-12-17T22:57:00Z", next: "Late News"));
+            Func<long, string> clock = ms => DateTimeOffset.FromUnixTimeMilliseconds(ms).UtcDateTime.ToString("HH:mm");
+            Assert.Equal("Sports · started 21:57 · until 22:57. Then Late News at 22:57.", LiveLogic.AiringLine(c.Now, c, clock));
+            c.Next = null;
+            Assert.Equal("Sports · started 21:57 · until 22:57.", LiveLogic.AiringLine(c.Now, c, clock));
+        }
+
+        [Fact]
+        public async Task The_networks_view_model_loads_shelves_features_one_airing_and_records_it_once()
+        {
+            var now = Ms("2026-12-17T09:30:00Z");
+            var h = new StubHandler()
+                .Json("{\"items\":[" + Net("n1", "Seven", 2, 1, Chan("1", "\"Sports\"", "http://x/a.jpg", "2026-12-17T09:00:00Z", "2026-12-17T10:00:00Z")) + "," + Net("n2", "Empty", 0, 0, "") + "]}")
+                .Json("{\"enabled\":true,\"canPlay\":true,\"canRecord\":true}")
+                .Empty();
+            var vm = new LiveNetworksVm(Make.Api(h), () => now);
+            await vm.StartAsync();
+            Assert.Null(vm.Error);
+            Assert.Equal(2, vm.Networks.Count);
+            Assert.Single(vm.Shelves);
+            Assert.Equal("1", vm.Featured.Channel.Id);
+            Assert.True(vm.CanRecord);
+            Assert.False(vm.IsRecorded(vm.Featured.Programme));
+            await vm.RecordAsync(vm.Featured.Programme);
+            Assert.True(vm.IsRecorded(vm.Featured.Programme));
+            await vm.RecordAsync(vm.Featured.Programme);
+            Assert.Equal(3, h.Requests.Count);
+        }
+
+        [Fact]
+        public async Task A_networks_view_model_that_cannot_load_says_so()
+        {
+            var h = new StubHandler().Throw(new HttpRequestException("down")).Json("{}");
+            var vm = new LiveNetworksVm(Make.Api(h));
+            await vm.StartAsync();
+            Assert.NotNull(vm.Error);
+        }
+
+        [Fact]
+        public async Task A_network_page_loads_more_as_the_end_nears_and_filters_by_category()
+        {
+            string Page(int from, int n) => "{\"id\":\"n1\",\"name\":\"Seven\",\"channelCount\":62,\"onNowCount\":62,\"total\":62,\"channels\":[" +
+                string.Join(",", Enumerable.Range(from, n).Select(i => Chan(i.ToString(), "", null, "2026-12-17T09:00:00Z", "2026-12-17T10:00:00Z"))) + "],\"categories\":[{\"name\":\"News\",\"count\":3},{\"name\":\"Kids\",\"count\":2}]}";
+            var h = new StubHandler()
+                .Json(Page(1, 60)).Json("{\"canRecord\":true}").Json("{\"items\":[]}")
+                .Json(Page(61, 2)).Json(Page(1, 3));
+            var vm = new LiveNetworkVm(Make.Api(h), "n1");
+            await vm.StartAsync();
+            Assert.Equal(60, vm.Items.Count);
+            Assert.True(vm.ShowFilters);
+            Assert.True(vm.NeedsMore(55));
+            await vm.LoadMoreAsync();
+            Assert.Equal(62, vm.Items.Count);
+            Assert.False(vm.HasMore);
+            await vm.ChooseCategoryAsync("News");
+            Assert.Equal(3, vm.Items.Count);
+            Assert.Equal(2, vm.Categories.Count); // still the network's own list
+            Assert.Contains(h.Requests, r => r.Uri.Query.Contains("category=News"));
+        }
     }
 }

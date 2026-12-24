@@ -241,14 +241,26 @@ private fun MainNav(app: AppContainer, settings: Settings) {
         }
         // A link from the web app's "Open in app": a live channel plays; a watch party asks to join.
         var joinCode by remember { mutableStateOf<String?>(null) }
+        var otherServer by remember { mutableStateOf<String?>(null) }
         val link = PendingLink.link
         LaunchedEffect(link) {
             when (link) {
                 is DeepLink.Live -> nav.navigate(Routes.liveplay(link.channelId))
                 is DeepLink.Party -> joinCode = link.code
+                is DeepLink.Item -> if (link.server != null && !dev.tachyon.android.data.ShareLink.same(link.server, settings.serverUrl)) otherServer = link.server else nav.navigate(
+                    when (link.kind) { "album" -> Routes.album(link.id); "book" -> Routes.BOOK.replace("{id}", link.id); else -> Routes.title(link.id) },
+                )
                 null -> return@LaunchedEffect
             }
             PendingLink.link = null
+        }
+        otherServer?.let { s ->
+            TDialog("Another server", { otherServer = null }) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("This link is for the Tachyon server at $s, but you're signed in to a different one. Switch servers in Settings, then open the link again.", fontSize = 14.sp)
+                    TButton("OK", { otherServer = null })
+                }
+            }
         }
         // A TV's QR code read by the phone's camera: ask, then sign the TV in.
         PendingPair.link?.let { pl ->

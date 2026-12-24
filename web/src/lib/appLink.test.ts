@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appLink, canOpenInApp, inviteAppLink } from './appLink';
+import { appLink, canOpenInApp, inviteAppLink, sharedAppLink } from './appLink';
 
 describe('appLink', () => {
   it('builds the links the apps handle', () => {
@@ -30,5 +30,25 @@ describe('inviteAppLink', () => {
     expect(inviteAppLink('https://tv.example/party/ABC234', desktop, 0)).toBeNull();
     expect(inviteAppLink('https://tv.example/party', iphone, 5)).toBeNull();
     expect(inviteAppLink('https://tv.example/title/12', iphone, 5)).toBeNull();
+  });
+});
+
+describe('sharedAppLink', () => {
+  const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15';
+  const android = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36';
+  const desktop = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120';
+  it('opens the app with the server on iPhone', () => {
+    expect(sharedAppLink('https://tv.example/title/t1?from=share', iphone, 5)).toBe('tachyon://title/t1?s=https%3A%2F%2Ftv.example');
+    expect(sharedAppLink('https://tv.example/listen/b1?from=share', iphone, 5)).toBe('tachyon://book/b1?s=https%3A%2F%2Ftv.example');
+  });
+  it('falls back to the page on Android', () => {
+    const l = sharedAppLink('https://tv.example/album/a1?from=share', android, 5)!;
+    expect(l.startsWith('intent://album/a1?s=https%3A%2F%2Ftv.example#Intent;scheme=tachyon;package=dev.tachyon.android;')).toBe(true);
+    expect(l).toContain('S.browser_fallback_url=https%3A%2F%2Ftv.example%2Falbum%2Fa1%3Ffrom%3Dshare');
+  });
+  it('never redirects desktops or ordinary visits', () => {
+    expect(sharedAppLink('https://tv.example/title/t1?from=share', desktop, 0)).toBeNull();
+    expect(sharedAppLink('https://tv.example/title/t1', iphone, 5)).toBeNull();
+    expect(sharedAppLink('https://tv.example/library', iphone, 5)).toBeNull();
   });
 });

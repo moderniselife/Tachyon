@@ -255,7 +255,7 @@ fun TButton(
 }
 
 /** The small set of icons the title page's round buttons use, drawn as strokes. */
-enum class TIcon { Plus, Check, Heart, HeartFilled, ThumbDown, ThumbDownFilled, Download, More }
+enum class TIcon { Plus, Check, Heart, HeartFilled, ThumbDown, ThumbDownFilled, Download, More, Share }
 
 @Composable
 internal fun TIconGlyph(icon: TIcon, color: Color, size: Dp) {
@@ -298,6 +298,11 @@ internal fun TIconGlyph(icon: TIcon, color: Color, size: Dp) {
                 drawLine(color, p(0.5f, 0.18f), p(0.5f, 0.62f), stroke.width, stroke.cap)
                 drawPath(androidx.compose.ui.graphics.Path().apply { moveTo(0.3f * w, 0.44f * w); lineTo(0.5f * w, 0.64f * w); lineTo(0.7f * w, 0.44f * w) }, color, style = stroke)
                 drawLine(color, p(0.22f, 0.82f), p(0.78f, 0.82f), stroke.width, stroke.cap)
+            }
+            TIcon.Share -> {
+                drawLine(color, p(0.5f, 0.64f), p(0.5f, 0.14f), stroke.width, stroke.cap)
+                drawPath(androidx.compose.ui.graphics.Path().apply { moveTo(0.32f * w, 0.32f * w); lineTo(0.5f * w, 0.14f * w); lineTo(0.68f * w, 0.32f * w) }, color, style = stroke)
+                drawPath(androidx.compose.ui.graphics.Path().apply { moveTo(0.3f * w, 0.46f * w); lineTo(0.2f * w, 0.46f * w); lineTo(0.2f * w, 0.84f * w); lineTo(0.8f * w, 0.84f * w); lineTo(0.8f * w, 0.46f * w); lineTo(0.7f * w, 0.46f * w) }, color, style = stroke)
             }
             TIcon.More -> listOf(0.24f, 0.5f, 0.76f).forEach { x -> drawCircle(color, radius = w * 0.075f, center = p(x, 0.5f)) }
         }

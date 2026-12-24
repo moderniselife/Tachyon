@@ -129,6 +129,13 @@ public extension TachyonClient {
     func partyLink(code: String) -> URL? { webLink("/party/\(code)") }
     /// The web app's page for a live channel (to share).
     func liveChannelLink(id: String) -> URL? { webLink("/live/\(id)") }
+    /// The web page of a film, show, album or book, for the Share button: opens the app on a phone or tablet that has it,
+    /// the web app otherwise. An audiobook shares as `.book` with `audiobook: true` (the web app's `/listen/ID`).
+    func shareLink(_ kind: TopShelfLink.SharedKind, id: String, audiobook: Bool = false) -> URL? {
+        let route = kind == .book && audiobook ? "listen" : kind.rawValue
+        guard !id.isEmpty, !id.contains("/"), let u = webLink("/\(route)/\(id)") else { return nil }
+        return URL(string: u.absoluteString + "?from=share")
+    }
     private func webLink(_ path: String) -> URL? {
         guard var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else { return nil }
         var base = comps.path

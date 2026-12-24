@@ -173,6 +173,11 @@ fun BookScreen(vm: BookVm, onListen: () -> Unit, onRead: (BookDetail) -> Unit) {
                         val resumed = AudioQueueLogic.resumeMs(b) > 0
                         TButton(if (resumed) "Resume listening" else "Listen", { vm.listen(b); onListen() }, Modifier.focusRequester(focus), primary = true)
                     } else TButton("Read", { onRead(b) }, Modifier.focusRequester(focus), primary = true)
+                    if (!tv) {
+                        val context = androidx.compose.ui.platform.LocalContext.current
+                        val server = LocalMedia.current.base
+                        TButton("Share", { dev.tachyon.android.data.ShareLink.share(context, server, "book", b.id, b.title) })
+                    }
                 }
             }
             b.progress?.takeIf { it > 0 }?.let { item { Text(if (b.finished) "Finished" else "${(it * 100).toInt()}% complete", color = TColors.Muted, fontSize = 13.sp) } }

@@ -130,6 +130,11 @@ fun AlbumScreen(vm: LoadVm<AlbumDetail>, actions: MusicActions, playlists: Music
                     TButton("Play", { actions.playAlbum(a.id, false, null) }, Modifier.focusRequester(focus), primary = true)
                     TButton("Shuffle", { actions.playAlbum(a.id, true, null) })
                     if (playlists != null) TButton("Add to playlist", { addTo = a.tracks.map { it.id } })
+                    if (!tv) {
+                        val context = androidx.compose.ui.platform.LocalContext.current
+                        val server = LocalMedia.current.base
+                        TButton("Share", { dev.tachyon.android.data.ShareLink.share(context, server, "album", a.id, a.title) })
+                    }
                 }
             }
             items(a.tracks, key = { it.id }) { t ->

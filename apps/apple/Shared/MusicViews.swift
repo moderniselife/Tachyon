@@ -243,6 +243,14 @@ struct AlbumView: View {
                         Task { await app.playMusic(MusicQueueRequest(albumId: id, shuffle: true)) }
                     } label: { Label("Shuffle", systemImage: "shuffle") }
                         .buttonStyle(SecondaryButtonStyle())
+                    #if !os(tvOS)
+                    if let url = app.client?.shareLink(.album, id: id) {
+                        ShareLink(item: url, subject: Text(a.title), message: Text("\(a.title) on Tachyon")) {
+                            Label("Share", systemImage: "square.and.arrow.up")
+                        }
+                        .buttonStyle(SecondaryButtonStyle())
+                    }
+                    #endif
                 }
                 AddToPlaylistButton(trackIds: tracks.map(\.id))
             }

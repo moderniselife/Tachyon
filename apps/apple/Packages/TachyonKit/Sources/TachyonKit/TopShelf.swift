@@ -84,6 +84,11 @@ public enum TopShelfLink: Equatable, Sendable {
     case play(String)
     case party(String)
     case live(String)
+    /// A film, show, album or book someone shared (`tachyon://title/ID?s=<server>`, also `album` and `book`);
+    /// `server` is the address it lives on, when the link says.
+    case shared(SharedKind, String, server: String?)
+
+    public enum SharedKind: String, Sendable { case title, album, book }
 
     public static let scheme = "tachyon"
 
@@ -92,7 +97,10 @@ public enum TopShelfLink: Equatable, Sendable {
         let id = url.pathComponents.filter { $0 != "/" }.first ?? ""
         guard !id.isEmpty else { return nil }
         switch host {
-        case "title": self = .title(id)
+        case "title":
+            if let s = Self.server(in: url) { self = .shared(.title, id, server: s) } else { self = .title(id) }
+        case "album": self = .shared(.album, id, server: Self.server(in: url))
+        case "book": self = .shared(.book, id, server: Self.server(in: url))
         case "play": self = .play(id)
         case "party":
             let code = PartySync.normalise(id)
@@ -103,6 +111,23 @@ public enum TopShelfLink: Equatable, Sendable {
         }
     }
 
+    /// The `s=` address of a shared link (http or https only), without a trailing slash.
+    static func server(in url: URL) -> String? {
+        guard let s = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "s" })?.value else { return nil }
+        let t = s.trimmingCharacters(in: .whitespaces)
+        guard t.lowercased().hasPrefix("http://") || t.lowercased().hasPrefix("https://") else { return nil }
+        var out = t
+        while out.hasSuffix("/") { out.removeLast() }
+        return out
+    }
+
+    /// Whether two server addresses are the same one (case and a trailing slash don't matter).
+    public static func sameServer(_ a: String?, _ b: String?) -> Bool {
+        func norm(_ s: String) -> String { var t = s.trimmingCharacters(in: .whitespaces).lowercased(); while t.hasSuffix("/") { t.removeLast() }; return t }
+        guard let a, let b else { return false }
+        return norm(a) == norm(b)
+    }
+
     public var url: URL {
         var c = URLComponents()
         c.scheme = Self.scheme
@@ -111,6 +136,9 @@ public enum TopShelfLink: Equatable, Sendable {
         case .play(let id): c.host = "play"; c.path = "/" + id
         case .party(let code): c.host = "party"; c.path = "/" + code
         case .live(let id): c.host = "live"; c.path = "/" + id
+        case .shared(let kind, let id, let server):
+            c.host = kind.rawValue; c.path = "/" + id
+            if let server { c.queryItems = [URLQueryItem(name: "s", value: server)] }
         }
         return c.url!
     }

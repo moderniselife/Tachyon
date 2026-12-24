@@ -87,6 +87,10 @@ struct MainShell: View {
             app.partyInvite = PartyInvite(code: code)
         case .live(let id):
             app.playLive(id)
+        case .shared(let kind, let id, _):
+            selection = .home
+            path = NavigationPath()
+            path.append(kind == .album ? Route.album(id) : kind == .book ? Route.book(id) : Route.title(id))
         }
     }
 }

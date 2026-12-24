@@ -36,6 +36,13 @@ struct MainShell: View {
             app.partyInvite = PartyInvite(code: code)
         case .live(let id):
             app.playLive(id)
+        case .shared(let kind, let id, let server):
+            if let server, !TopShelfLink.sameServer(server, app.serverDisplay) {
+                app.linkNotice = "This link is for the Tachyon server at \(server), but you're signed in to a different one. Switch servers in Settings, then open the link again."
+                return
+            }
+            selection = .home
+            path(for: .home).wrappedValue.append(kind == .album ? Route.album(id) : kind == .book ? Route.book(id) : Route.title(id))
         }
     }
 
@@ -66,6 +73,9 @@ struct MainShell: View {
         }
         .onAppear(perform: openPendingLink)
         .onChange(of: app.pendingLink) { openPendingLink() }
+        .alert("Another server", isPresented: Binding(get: { app.linkNotice != nil }, set: { if !$0 { app.linkNotice = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(app.linkNotice ?? "") }
         .onChange(of: app.pushRoute) { _, r in
             guard let r else { return }
             path(for: selection).wrappedValue.append(r)

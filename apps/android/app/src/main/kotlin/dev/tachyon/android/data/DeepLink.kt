@@ -4,10 +4,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
-/** A link into the app: `tachyon://party/CODE` (a watch party) or `tachyon://live/ID` (a live channel). */
+/**
+ * A link into the app: `tachyon://party/CODE` (a watch party), `tachyon://live/ID` (a live channel), or one made by a
+ * Share button, `tachyon://title/ID?s=<server>` (also `album` and `book`; an audiobook is a book here).
+ */
 sealed interface DeepLink {
     data class Party(val code: String) : DeepLink
     data class Live(val channelId: String) : DeepLink
+    /** A shared film, show, album or book; `server` is the address it lives on (null when the link doesn't say). */
+    data class Item(val kind: String, val id: String, val server: String?) : DeepLink
 
     companion object {
         fun parse(url: String?): DeepLink? {
@@ -20,6 +25,7 @@ sealed interface DeepLink {
             return when (parts[0].lowercase()) {
                 "party" -> PartySync.normalise(value).takeIf { it.length == 6 }?.let(::Party)
                 "live" -> value.takeIf { it.isNotBlank() }?.let(::Live)
+                "title", "album", "book" -> value.takeIf { it.isNotBlank() }?.let { Item(parts[0].lowercase(), it, ShareLink.serverOf(u)) }
                 else -> null
             }
         }

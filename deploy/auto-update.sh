@@ -23,7 +23,8 @@ running=$(commit_of ./tachyon)
 pending=$(commit_of ./tachyon.new)
 [ "$short" = "$running" ] && exit 0
 waiter_running() { ps -eo args | grep -q '^/bin/bash ./deploy-when-idle.sh'; }
-start_waiter() { waiter_running || { setsid nohup ./deploy-when-idle.sh > deploy-when-idle.log 2>&1 & }; }
+# 9>&-: the waiter must not keep the lock, or newer builds are not picked up while it waits
+start_waiter() { waiter_running || { setsid nohup ./deploy-when-idle.sh > deploy-when-idle.log 2>&1 9>&- & }; }
 if [ "$short" = "$pending" ]; then start_waiter; exit 0; fi
 
 # never go backwards: only a build that's ahead of the running one

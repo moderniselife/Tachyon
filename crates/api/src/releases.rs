@@ -179,8 +179,35 @@ fn starts_with_title(w: &[String], title: &str) -> Option<usize> {
         {
             return Some(t.len() - 1);
         }
+        // "... the 36 Crazy Fist" is released as "... the 36 Crazy Fists". Only in longer titles:
+        // "King" and "Kings" are different films.
+        if let Some((last, first)) = t.split_last().filter(|(_, f)| f.len() >= 2) {
+            if w.len() >= t.len()
+                && w[..first.len()] == *first
+                && last.len() >= 4
+                && (w[first.len()] == format!("{last}s") || *last == format!("{}s", w[first.len()]))
+            {
+                return Some(t.len());
+            }
+        }
     }
     None
+}
+
+/// The same release however an indexer writes it: letters and digits only, without the tags of the
+/// site it was listed on ("... x265-MeGusta [eztv]").
+pub fn release_key(name: &str) -> String {
+    let mut n = name.trim();
+    while let Some(i) = n.ends_with(']').then(|| n.rfind('[')).flatten() {
+        if i == 0 {
+            break;
+        }
+        n = n[..i].trim_end();
+    }
+    n.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// A month's number from its name or abbreviation ("dec", "december", "sept").
@@ -371,7 +398,9 @@ pub fn score(r: &Release, q: &Quality) -> i64 {
     // Seeders matter a lot up to a point: a cached debrid torrent needs only to exist.
     s += (((r.seeders as f64 + 1.0).ln() * 8.0) as i64).min(40);
     if r.seeders == 0 {
-        s -= 60;
+        // Nobody to download it from: below everything that has someone, whatever its quality or
+        // language, and only tried when there is nothing else.
+        s -= 20_000;
     } else if r.seeders < q.min_seeders {
         s -= 45;
     }
@@ -465,14 +494,28 @@ const LANG_TAGS: &[(&str, &str)] = &[
 /// untagged name is neutral. A bare DUBBED (no language named) is rejected unless an English tag
 /// comes with it.
 pub fn lang_fit(after: &[String], pref: &LangPref) -> LangFit {
+    let tag = |w: &String| LANG_TAGS.iter().find(|(t, _)| t == w).map(|(_, c)| *c);
+    let subs = |w: Option<&String>| {
+        w.is_some_and(|w| {
+            matches!(
+                w.as_str(),
+                "sub" | "subs" | "subbed" | "subtitle" | "subtitles"
+            )
+        })
+    };
+    // "Eng.Sub" is subtitles, not audio. In "ITA ENG SUB ITA" the subtitles are the second ITA.
+    let subtitle = |i: usize| subs(after.get(i + 1)) && after.get(i + 2).and_then(tag).is_none();
     let tags: Vec<&str> = after
         .iter()
-        .filter_map(|w| LANG_TAGS.iter().find(|(t, _)| t == w).map(|(_, c)| *c))
+        .enumerate()
+        .filter(|(i, _)| !subtitle(*i))
+        .filter_map(|(_, w)| tag(w))
         .collect();
     let wanted = tags.iter().any(|c| pref.preferred.iter().any(|p| p == c));
     let multi = after
         .iter()
-        .any(|w| w == "multi" || w == "dual" || w == "multilang");
+        .enumerate()
+        .any(|(i, w)| (w == "multi" && !subs(after.get(i + 1))) || w == "dual" || w == "multilang");
     if wanted {
         return LangFit::Preferred;
     }
@@ -554,6 +597,15 @@ pub fn pick_with<'a>(
     pick_from(rs, want, q, skip, lang, 0)
 }
 
+/// Whether a release says it has one of the wanted languages (or several).
+pub fn says_language(r: &Release, want: &Want, l: &LangPref) -> bool {
+    let w = words(&r.title);
+    matches!(
+        lang_fit(&w[title_len(&w, want).min(w.len())..], l),
+        LangFit::Preferred | LangFit::Multi
+    )
+}
+
 /// The best fitting release with enough seeders to rely on.
 pub fn pick_healthy<'a>(
     rs: &'a [Release],
@@ -575,8 +627,9 @@ fn pick_from<'a>(
 ) -> (Option<&'a Release>, Option<String>) {
     let mut reasons: std::collections::HashMap<&'static str, usize> = Default::default();
     let mut best: Option<(&Release, i64)> = None;
+    let skip: std::collections::HashSet<String> = skip.iter().map(|s| release_key(s)).collect();
     for r in rs {
-        if skip.iter().any(|s| s == &r.title) {
+        if skip.contains(&release_key(&r.title)) {
             *reasons.entry("tried already").or_default() += 1;
             continue;
         }
@@ -956,6 +1009,82 @@ mod tests {
             ..q
         };
         assert_eq!(pick_healthy(&rs, &season, &any, &[], None), Some(&rs[0]));
+    }
+
+    #[test]
+    fn nobody_seeding_loses_to_anyone_seeding() {
+        let want = Want::Movie {
+            title: "Film".into(),
+            alt: vec![],
+            year: Some(2024),
+        };
+        let q = Quality::default();
+        let en = LangPref {
+            preferred: vec!["en".into()],
+            original: None,
+        };
+        let rs = [
+            r("Film.2024.1080p.ENGLISH.WEB", 3.0, 0),
+            r("Film.2024.480p.WEB", 1.0, 1),
+        ];
+        let got = |rs: &[Release]| {
+            pick_with(rs, &want, &q, &[], Some(&en))
+                .0
+                .map(|r| r.seeders)
+        };
+        assert_eq!(got(&rs), Some(1));
+        // Still better than nothing: a debrid service may have it already
+        assert_eq!(got(&rs[..1]), Some(0));
+    }
+
+    #[test]
+    fn the_same_release_from_another_site_is_not_tried_again() {
+        let want = Want::Movie {
+            title: "Drunken Master".into(),
+            alt: vec![],
+            year: Some(1978),
+        };
+        let tried =
+            ["Drunken Master (1978) + Extras (1080p BluRay AAC 1 0 SAMPA) [QxR]".to_string()];
+        let rs = [r(
+            "Drunken.Master.1978.Extras.1080p.BluRay.AAC.1.0.SAMPA [eztv]",
+            5.0,
+            9,
+        )];
+        let (got, why) = pick(&rs, &want, &Quality::default(), &tried);
+        assert!(got.is_none() && why.unwrap().contains("tried already"));
+        assert_ne!(
+            release_key("Film 2024 720p"),
+            release_key("Film 2024 1080p")
+        );
+    }
+
+    #[test]
+    fn subtitles_are_not_audio() {
+        let en = LangPref {
+            preferred: vec!["en".into()],
+            original: None,
+        };
+        let fit = |s: &str| lang_fit(&words(s), &en);
+        assert_eq!(fit("1080p DTS Eng.Sub Remastered"), LangFit::Neutral);
+        assert_eq!(fit("1080p Multi.Subs AAC"), LangFit::Neutral);
+        assert_eq!(
+            fit("1080p Chinese Eng Subs"),
+            LangFit::Reject("only another language's audio")
+        );
+        assert_eq!(fit("1080p ITA ENG SUB ITA"), LangFit::Preferred);
+        assert_eq!(fit("1080p Dual Audio Hindi English"), LangFit::Preferred);
+    }
+
+    #[test]
+    fn a_missing_plural_is_the_same_long_title_but_not_a_short_one() {
+        let has = |rel: &str, t: &str| starts_with_title(&words(rel), t).is_some();
+        assert!(has(
+            "Jackie Chan and The 36 Crazy Fists (1977)",
+            "Jackie Chan and the 36 Crazy Fist"
+        ));
+        assert!(!has("Kings 2026 1080p", "King"));
+        assert!(!has("The Kings 2026 1080p", "The King"));
     }
 
     #[test]

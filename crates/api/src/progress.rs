@@ -32,6 +32,10 @@ pub(crate) struct Torrent {
     pub speed_bps: f64,
     #[serde(default)]
     pub eta_secs: Option<f64>,
+    /// How many the provider sees, while it downloads (SchroDrive 0.19.1). Unlike the indexers'
+    /// numbers, these are real.
+    #[serde(default)]
+    pub seeders: Option<f64>,
 }
 
 const FEED_TTL: Duration = Duration::from_secs(10);
@@ -136,8 +140,32 @@ fn label_for(state: &str, provider: &str) -> String {
         "queued" => at("Queued"),
         "failed" => at("Failed"),
         "paused" => "Paused".into(),
-        "copying" => "Copying to the drive".into(),
+        // Nothing is copied to a disk: it is ready at the provider and streamed from there
+        "copying" if provider.is_empty() => "Downloaded, adding it to the library".into(),
+        "copying" => format!("Ready at {provider}, adding it to the library"),
         _ => "Downloading".into(),
+    }
+}
+
+/// The label with the seeders in it. The apps show labels as they are, so all of them say it.
+fn with_seeders(label: String, state: &str, torrents: &[&Torrent]) -> String {
+    if !matches!(state, "downloading" | "queued") {
+        return label;
+    }
+    let counts: Vec<u64> = torrents
+        .iter()
+        .filter(|t| t.state == "downloading" || t.state == "queued")
+        .filter_map(|t| t.seeders.map(|n| n.max(0.0) as u64))
+        .collect();
+    let none = counts.iter().filter(|n| **n == 0).count();
+    match (counts.as_slice(), none) {
+        ([], _) => label,
+        ([0], _) => format!("{label}, no seeders"),
+        ([1], _) => format!("{label}, 1 seeder"),
+        ([n], _) => format!("{label}, {n} seeders"),
+        (all, 0) => format!("{label}, {} seeders", all.iter().sum::<u64>()),
+        (all, n) if n == all.len() => format!("{label}, no seeders"),
+        (all, n) => format!("{label}, {n} of {} have no seeders", all.len()),
     }
 }
 
@@ -148,10 +176,11 @@ fn part(t: &Torrent) -> Value {
         &t.state
     };
     json!({
-        "name": t.name, "state": state, "label": label_for(state, &t.provider_name),
+        "name": t.name, "state": state, "label": with_seeders(label_for(state, &t.provider_name), state, &[t]),
         "percent": t.percent.clamp(0.0, 100.0).round(),
         "speedBps": (t.speed_bps > 0.0).then_some(t.speed_bps as i64),
         "etaSecs": t.eta_secs.map(|e| e as i64),
+        "seeders": t.seeders.map(|n| n as i64),
     })
 }
 
@@ -218,7 +247,7 @@ fn sent(i: &Input, feed: Option<&[Torrent]>) -> Value {
     let provider = {
         let names: HashSet<&str> = used
             .iter()
-            .filter(|t| t.state == state)
+            .filter(|t| t.state == state || (state == "copying" && t.state == "finished"))
             .map(|t| t.provider_name.as_str())
             .collect();
         if names.len() == 1 {
@@ -242,7 +271,7 @@ fn sent(i: &Input, feed: Option<&[Torrent]>) -> Value {
         .sum();
     let mut p = base(
         state,
-        &label_for(state, provider),
+        &with_seeders(label_for(state, provider), state, &used),
         Some(percent.clamp(0.0, 100.0).round()),
     );
     if speed > 0.0 {
@@ -253,6 +282,59 @@ fn sent(i: &Input, feed: Option<&[Torrent]>) -> Value {
     }
     p["parts"] = Value::Array(found.iter().take(6).map(|t| part(t)).collect());
     p
+}
+
+/// What became of the releases a request sent, as far as SchroDrive knows.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Fate {
+    /// Something is still coming, or it can't be told.
+    Coming,
+    /// Everything finished downloading.
+    Ready,
+    /// Every one of them failed, disappeared, or has nobody to download it from.
+    Dead,
+}
+
+pub(crate) fn fate(tried: &Value, detail: Option<&str>, feed: &[Torrent]) -> Fate {
+    let wanted = candidates(tried, detail);
+    let found: Vec<&Torrent> = feed
+        .iter()
+        .filter(|t| wanted.iter().any(|r| same_release(&t.name, r)))
+        .collect();
+    let dead = |t: &&Torrent| {
+        t.state == "failed"
+            || matches!(t.state.as_str(), "downloading" | "queued")
+                && t.seeders == Some(0.0)
+                && t.speed_bps <= 0.0
+                && t.percent < 1.0
+    };
+    if found.iter().all(dead) {
+        Fate::Dead
+    } else if found.iter().any(|t| t.state == "finished")
+        && found.iter().all(|t| t.state == "finished" || dead(t))
+    {
+        Fate::Ready
+    } else {
+        Fate::Coming
+    }
+}
+
+/// How long the releases last sent get before giving up on dead ones: half an hour, doubling with
+/// each round, so a title nobody seeds doesn't fill the debrid account. Never past the usual wait.
+pub(crate) fn patience_mins(tried: &Value, detail: Option<&str>) -> f64 {
+    let all = tried.as_array().map_or(0, Vec::len);
+    let rounds = all.div_ceil(candidates(tried, detail).len().max(1)).max(1);
+    30.0 * 2f64.powi((rounds - 1).min(5) as i32)
+}
+
+/// Whether one of the files is from a release this request sent: in a folder, or with a file name,
+/// that has the release's whole name in it.
+pub(crate) fn is_from(tried: &Value, paths: &[String]) -> bool {
+    let sent: Vec<String> = candidates(tried, None).into_iter().map(key).collect();
+    paths.iter().flat_map(|p| p.split('/')).any(|folder| {
+        let f = key(folder);
+        sent.iter().any(|r| r.len() >= 15 && f.contains(r))
+    })
 }
 
 /// Episodes of a series request the library has, and how many it covers (aired ones, from
@@ -323,6 +405,7 @@ mod tests {
             size,
             speed_bps: speed,
             eta_secs: None,
+            seeders: None,
         }
     }
 
@@ -412,6 +495,81 @@ mod tests {
         assert!(p["speedBps"].is_null() && p["etaSecs"].is_null());
     }
 
+    fn seeded(name: &str, state: &str, percent: f64, seeders: f64) -> Torrent {
+        Torrent {
+            seeders: Some(seeders),
+            ..t(name, state, percent, 1e9, 0.0)
+        }
+    }
+
+    #[test]
+    fn the_label_says_how_many_seeders() {
+        let label = |ts: &[Torrent]| {
+            let tried: Value = ts.iter().map(|t| json!(t.name)).collect();
+            describe(&sent_input("movie", &tried, "Sent"), Some(ts)).unwrap()["label"].clone()
+        };
+        let one = |state, n| label(&[seeded("Film.2024.1080p.A", state, 5.0, n)]);
+        assert_eq!(one("downloading", 0.0), "Downloading, no seeders");
+        assert_eq!(one("downloading", 1.0), "Downloading, 1 seeder");
+        assert_eq!(one("queued", 12.0), "Queued at Real-Debrid, 12 seeders");
+        let two = |a, b| {
+            label(&[
+                seeded("Show.S01E01.1080p", "downloading", 5.0, a),
+                seeded("Show.S01E02.1080p", "downloading", 5.0, b),
+            ])
+        };
+        assert_eq!(two(0.0, 4.0), "Downloading, 1 of 2 have no seeders");
+        assert_eq!(two(3.0, 4.0), "Downloading, 7 seeders");
+        // SchroDrive before 0.19.1 doesn't say
+        assert_eq!(
+            label(&[t("Film.2024.1080p.A", "downloading", 5.0, 1.0, 0.0)]),
+            "Downloading"
+        );
+    }
+
+    #[test]
+    fn dead_releases_are_told_from_slow_ones() {
+        let (a, b) = ("Show.S01E01.1080p.WEB", "Show.S01E02.1080p.WEB");
+        let tried = json!([a, b]);
+        let of = |feed: &[Torrent]| fate(&tried, Some("Sent"), feed);
+        assert_eq!(of(&[]), Fate::Dead, "SchroDrive threw them away");
+        assert_eq!(of(&[seeded(a, "downloading", 0.0, 0.0)]), Fate::Dead);
+        assert_eq!(of(&[seeded(a, "failed", 0.0, 0.0)]), Fate::Dead);
+        assert_eq!(of(&[seeded(a, "downloading", 0.0, 1.0)]), Fate::Coming);
+        assert_eq!(
+            of(&[seeded(a, "downloading", 40.0, 0.0)]),
+            Fate::Coming,
+            "had someone before"
+        );
+        assert_eq!(
+            of(&[t(a, "downloading", 0.0, 1.0, 0.0)]),
+            Fate::Coming,
+            "count not known"
+        );
+        let done = || t(a, "finished", 100.0, 1.0, 0.0);
+        assert_eq!(of(&[done()]), Fate::Ready);
+        assert_eq!(
+            of(&[done(), seeded(b, "downloading", 3.0, 2.0)]),
+            Fate::Coming
+        );
+        assert_eq!(patience_mins(&json!(["a"]), Some("Sent a")), 30.0);
+        assert_eq!(
+            patience_mins(&json!(["a1", "b2", "c3"]), Some("Sent c3")),
+            120.0
+        );
+        assert_eq!(patience_mins(&tried, Some(&format!("Sent {a}, {b}"))), 30.0);
+    }
+
+    #[test]
+    fn a_file_is_known_by_the_release_it_came_in() {
+        let tried = json!(["Shaolin Soccer 2001 1080p BluRay Dual Audio Eng DTS 5 1 By-Hammer"]);
+        let has = |p: &str| is_from(&tried, &[p.to_string()]);
+        assert!(has("movies/Shaolin Soccer (2001) 1080p BluRay {Dual Audio} {Eng DTS 5.1} By~Hammer~/film.mkv"));
+        assert!(!has(
+            "movies/Shaolin Soccer (2001)/Shaolin Soccer 2001 1080p Remux.mkv"
+        ));
+    }
+
     #[test]
     fn a_finished_torrent_is_being_copied() {
         let tried = json!(["Film.2024.1080p.WEB-DL"]);
@@ -427,7 +585,11 @@ mod tests {
                 p["label"].as_str(),
                 p["percent"].as_f64()
             ),
-            (Some("copying"), Some("Copying to the drive"), Some(100.0))
+            (
+                Some("copying"),
+                Some("Ready at Real-Debrid, adding it to the library"),
+                Some(100.0)
+            )
         );
     }
 

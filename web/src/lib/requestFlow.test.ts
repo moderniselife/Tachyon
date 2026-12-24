@@ -67,7 +67,7 @@ describe('download progress', () => {
   it('says what a download is doing in one line', () => {
     expect(progressLine(p({ percent: 40.4, speedBps: 20_000_000, etaSecs: 120 }))).toBe('Downloading · 40% · 20 MB/s · 2 min left');
     expect(progressLine(p({ state: 'queued', label: 'Queued at Real-Debrid', percent: 0 }))).toBe('Queued at Real-Debrid');
-    expect(progressLine(p({ state: 'copying', label: 'Copying to the drive', percent: 100 }))).toBe('Copying to the drive');
+    expect(progressLine(p({ state: 'copying', label: 'Ready at Real-Debrid, adding it to the library', percent: 100 }))).toBe('Ready at Real-Debrid, adding it to the library');
     expect(progressLine(p({ percent: 5, speedBps: 800_000 }))).toBe('Downloading · 5% · 800 KB/s');
   });
   it('words the time left', () => {

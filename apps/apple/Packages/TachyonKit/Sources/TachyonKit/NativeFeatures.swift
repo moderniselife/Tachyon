@@ -336,7 +336,7 @@ public struct MediaRequest: Decodable, Hashable, Identifiable, Sendable {
 public struct RequestProgress: Decodable, Hashable, Sendable {
     /// waiting, searching, failed, sent, queued, downloading, copying, available.
     public let state: String
-    /// Ready to show: "Queued at Real-Debrid", "Downloading", "Copying to the drive".
+    /// Ready to show: "Queued at Real-Debrid", "Downloading", "Ready at Real-Debrid, adding it to the library".
     public let label: String
     /// 0 to 100.
     public let percent: Double?

@@ -1409,11 +1409,13 @@ object, or `null` (declined requests, an artist request, and Seerr's requests):
 
 - `state` is one of `waiting` (needs approval, or the show hasn't aired), `searching`, `failed`,
   `sent` (sent to the download client, nothing more known), `queued`, `downloading`, `copying`
-  (finished at the provider, being put on the drive) and `available` (in the library). `label`
-  says it in words, ready to show: "Queued at Real-Debrid", "Downloading", "Copying to the drive",
+  (finished at the provider, not in the library yet) and `available` (in the library). `label`
+  says it in words, ready to show: "Queued at Real-Debrid", "Downloading, 5 seeders",
+  "Ready at Real-Debrid, adding it to the library",
   "In the library".
 - `percent` (0 to 100), `speedBps` and `etaSecs` are `null` when not known. Several torrents behind
-  one request (a pack in parts) are one bar: percent by size, speed added up. `parts` lists them.
+  one request (a pack in parts) are one bar: percent by size, speed added up. `parts` lists them,
+  each with its own `seeders` (what the provider sees, `null` when not known; SchroDrive 0.19.1).
 - `episodes` is only on series: how many of the episodes the request covers (aired ones) the
   library has, for "3 of 10 episodes in".
 - The percentage, speed and time left come from SchroDrive 0.19 or newer with

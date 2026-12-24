@@ -6,7 +6,7 @@ import type { TitleCard } from '../api/types';
 import type {
   AdminCollection, BadgeConfig, CollectionInput, CollectionRules,
   AdminLibrary, About, ActivityStats, AdminSession, AdminSource, AdminUser, Dashboard, HistoryItem, Invite, LibrariesResponse, LibraryInput,
-  DuplicateReport, NewInviteInput, NewUserInput, ProbeResult, SettingsResponse, SettingValue, SyncJob, TaskInfo,
+  DuplicateReport, UnassignedGroup, UnassignedResponse, NewInviteInput, NewUserInput, ProbeResult, SettingsResponse, SettingValue, SyncJob, TaskInfo,
   CanaryResponse, RemoteCheck, RemoteInfo, RemoteNonce, SetupStatus, SourceInput, UpdateInfo, WorkersResponse,
 } from './types';
 
@@ -103,6 +103,25 @@ export const useAddSuggestedLibrary = () =>
     },
     [libs, dash, ['libraries'], ['admin', 'library-suggestions']],
     'Courses library created. The course folders are moving into it.',
+  );
+const unassignedKey = ['admin', 'library-unassigned'];
+export const useUnassigned = () => useQuery({ queryKey: unassignedKey, queryFn: ({ signal }) => api.get<UnassignedResponse>('/admin/libraries/unassigned', undefined, signal), staleTime: 60_000 });
+/** Add a rule for the folder to a library (or a new one), then file just those files. */
+export const useAddRuleFor = () =>
+  useAct(
+    (v: { group: UnassignedGroup; libraryId?: string; kind?: string; name?: string }) =>
+      api.post<{ reassigned: number }>('/admin/libraries/suggestions/add', { source: v.group.source, pathPrefix: v.group.pathPrefix, excludePrefixes: v.group.excludePrefixes, libraryId: v.libraryId, kind: v.kind, name: v.name }),
+    [libs, dash, ['libraries'], unassignedKey],
+    (r, v) => `Rule added for ${v.group.source}/${v.group.pathPrefix}. ${r.reassigned.toLocaleString('en-US')} titles moved.`,
+  );
+export const useLeaveOut = () =>
+  useAct(
+    (v: { source: string; pathPrefix: string; undo?: boolean; copiesOnly?: boolean }) =>
+      v.undo
+        ? api.del(`/admin/libraries/left-out?source=${encodeURIComponent(v.source)}&pathPrefix=${encodeURIComponent(v.pathPrefix)}${v.copiesOnly ? '&copiesOnly=true' : ''}`)
+        : api.post('/admin/libraries/left-out', { source: v.source, pathPrefix: v.pathPrefix, ...(v.copiesOnly ? { copiesOnly: true } : {}) }),
+    [unassignedKey, dash],
+    (_, v) => (v.undo ? 'It will be suggested again.' : 'Left out. It stays out of the suggestions.'),
   );
 export const useDeleteLibrary = () => useAct((id: string) => api.del(`/admin/libraries/${id}`), [libs, dash, ['libraries'], ['admin', 'users']], 'Library deleted. Its titles are kept, unassigned.');
 export const useRefreshLibraries = () =>

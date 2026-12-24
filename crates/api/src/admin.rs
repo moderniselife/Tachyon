@@ -186,6 +186,11 @@ pub trait AdminHooks: Send + Sync + 'static {
     async fn refresh_libraries(&self) -> Result<Value, String> {
         Ok(json!({ "reassigned": 0 }))
     }
+    /// Like `refresh_libraries`, for the files under one folder of one source only (the folder
+    /// a rule was just added for), so a suggestion takes effect without reading every file.
+    async fn refresh_libraries_in(&self, _source: &str, _prefix: &str) -> Result<Value, String> {
+        self.refresh_libraries().await
+    }
     fn tasks(&self) -> Vec<TaskInfo> {
         Vec::new()
     }
@@ -255,6 +260,10 @@ pub(crate) struct AdminState {
     pub started: Instant,
     pub started_at: DateTime<Utc>,
     cache: Mutex<Option<(Instant, Value)>>,
+    /// The Libraries page's report on files in no library (grouped, copies found): it reads
+    /// every file, so it is reused for a few minutes.
+    pub(crate) report: Mutex<Option<(Instant, Value)>>,
+    pub(crate) report_running: std::sync::atomic::AtomicBool,
 }
 
 impl AdminState {
@@ -264,6 +273,8 @@ impl AdminState {
             started: Instant::now(),
             started_at: Utc::now(),
             cache: Mutex::new(None),
+            report: Mutex::new(None),
+            report_running: std::sync::atomic::AtomicBool::new(false),
         }
     }
     pub(crate) fn none() -> Self {
@@ -1070,6 +1081,7 @@ pub fn router() -> Router<ApiState> {
         .merge(crate::channels::admin_router())
         .merge(crate::ai::admin_router())
         .merge(crate::course_ai::admin_router())
+        .merge(crate::library_suggest::admin_router())
         .merge(crate::requests::admin_router())
         .merge(crate::playlist_import::admin_router())
         .merge(crate::notify::admin_router())
@@ -1125,6 +1137,10 @@ async fn library_summary(st: &ApiState) -> Result<Value, ApiError> {
         })
         .collect();
     let (ut, uf, ub) = of(None);
+    // Copies of files a library already holds through another source are not "in no library".
+    let (cf, cb) = crate::library_suggest::copies_known(st);
+    let (uf, ub) = ((uf - cf).max(0), (ub - cb).max(0));
+    let ut = if uf == 0 { 0 } else { ut };
     let v = json!({
         "libraries": rows,
         "unassigned": { "titles": ut, "files": uf, "bytes": ub },
@@ -1352,19 +1368,29 @@ async fn stats(
 
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
-struct RuleIn {
-    sources: Vec<String>,
-    path_prefixes: Vec<String>,
-    exclude_prefixes: Vec<String>,
-    all: bool,
+pub(crate) struct RuleIn {
+    pub(crate) sources: Vec<String>,
+    pub(crate) path_prefixes: Vec<String>,
+    pub(crate) exclude_prefixes: Vec<String>,
+    pub(crate) all: bool,
+}
+
+/// A rule in the API's shape (`rules_out`) back as input.
+pub(crate) fn rule_in_of(v: Value) -> RuleIn {
+    serde_json::from_value(v).unwrap_or_default()
+}
+
+/// Forget the cached dashboard numbers (after libraries or their files changed).
+pub(crate) fn clear_cache(st: &ApiState) {
+    *st.admin.cache.lock().expect("admin cache") = None;
 }
 
 #[derive(Debug, Deserialize)]
-struct LibraryIn {
-    name: String,
-    kind: String,
+pub(crate) struct LibraryIn {
+    pub(crate) name: String,
+    pub(crate) kind: String,
     #[serde(default)]
-    rules: Vec<RuleIn>,
+    pub(crate) rules: Vec<RuleIn>,
 }
 
 const LIBRARY_KINDS: [&str; 8] = [
@@ -1383,7 +1409,7 @@ fn clean_list(v: &[String]) -> Vec<String> {
 }
 
 /// Validates a library body and returns (name, kind, stored rules json).
-async fn check_library(
+pub(crate) async fn check_library(
     pool: &sqlx::PgPool,
     b: LibraryIn,
 ) -> Result<(String, String, Value), ApiError> {
@@ -1440,7 +1466,7 @@ async fn check_library(
 }
 
 /// The rules of a stored library as the API shows them (camelCase), from either stored form.
-fn rules_out(stored: &Value) -> Vec<Value> {
+pub(crate) fn rules_out(stored: &Value) -> Vec<Value> {
     let list = |v: Option<&Value>| -> Vec<String> {
         match v {
             Some(Value::String(s)) => vec![s.clone()],

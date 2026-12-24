@@ -42,6 +42,7 @@ mod issues;
 pub mod langhide;
 pub mod langsig;
 pub mod languages;
+mod library_suggest;
 mod lists;
 pub mod livetv;
 pub mod logbuf;

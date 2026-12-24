@@ -12,7 +12,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 use tachyon_ai::config::{apply_update, FileConfig, Settings};
 use tachyon_ai::dub::plan::{SEG_SAMPLES, SEG_SECS};
-use tachyon_ai::dub::{DubInput, DubIo, DubParams, Mix, Pipeline};
+use tachyon_ai::dub::{DubInput, DubIo, DubParams, Mix, Pipeline, PreDubOutcome};
 use tachyon_ai::provider::{LlmClient, LlmRequest};
 use tachyon_ai::stt::{SttClient, Transcript};
 use tachyon_ai::tts::{Audio, TtsClient};
@@ -20,7 +20,7 @@ use tachyon_ai::AiError;
 
 #[derive(Default)]
 struct Counts {
-    stt: AtomicUsize,
+    stt: Arc<AtomicUsize>,
     llm: AtomicUsize,
     tts: AtomicUsize,
     prompts: Mutex<Vec<String>>,
@@ -126,6 +126,11 @@ struct Io {
     /// Once set, the language model says the monthly budget is used up.
     out_of_budget: AtomicBool,
     index: Mutex<Vec<(String, String, i32)>>,
+    /// Voice cloning offered by the provider (the settings must also switch it on).
+    cloning: bool,
+    /// The voice each line was spoken in, and the samples (bytes) each clone was made from.
+    voices_used: Mutex<Vec<String>>,
+    clones: Mutex<Vec<usize>>,
 }
 
 #[async_trait::async_trait]
@@ -153,7 +158,16 @@ impl DubIo for Io {
             .await?
             .text)
     }
+    fn can_clone(&self) -> bool {
+        self.cloning && self.s.dubbing.voice_cloning
+    }
+    async fn clone_voice(&self, _name: &str, sample: Vec<u8>) -> Result<String, AiError> {
+        let mut c = self.clones.lock().unwrap();
+        c.push(sample.len());
+        Ok(format!("clone-{}", c.len()))
+    }
     async fn tts(&self, text: &str, voice: &str, lang: &str) -> Result<Audio, AiError> {
+        self.voices_used.lock().unwrap().push(voice.to_owned());
         TtsClient::new(self.http.clone(), &self.s)?
             .synthesize(text, voice, lang, 1.0)
             .await
@@ -167,10 +181,11 @@ impl DubIo for Io {
     async fn index_touch(&self, _key: &str, _kind: &str, _idx: i32) {}
 }
 
-fn settings(base: &str) -> Arc<Settings> {
+fn settings_with(base: &str, cloning: bool) -> Arc<Settings> {
     let v = apply_update(
         None,
         &json!({
+            "dubbing": {"voiceCloning": cloning},
             "llm": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "model": "m", "apiKey": "k"},
             "stt": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "model": "whisper-1", "apiKey": "k"},
             "tts": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "model": "kokoro", "apiKey": "k"},
@@ -182,11 +197,18 @@ fn settings(base: &str) -> Arc<Settings> {
 }
 
 fn make_io(base: &str) -> Arc<Io> {
+    make_io_cloning(base, false)
+}
+
+fn make_io_cloning(base: &str, cloning: bool) -> Arc<Io> {
     Arc::new(Io {
-        s: settings(base),
+        s: settings_with(base, cloning),
         http: reqwest::Client::new(),
         out_of_budget: AtomicBool::new(false),
         index: Default::default(),
+        cloning,
+        voices_used: Default::default(),
+        clones: Default::default(),
     })
 }
 
@@ -463,4 +485,205 @@ async fn late_segment_falls_back_to_the_original_and_pause_stops_work() {
     assert!(t.elapsed() >= Duration::from_secs(3) && t.elapsed() < Duration::from_secs(10));
     assert!(seg.len() > 1000);
     p.cancel();
+}
+
+/// A mono 48 kHz WAV of a voice-like tone (a fundamental with harmonics) for `secs`.
+fn voice_film(path: &std::path::Path, hz: f64, secs: f64) {
+    let rate = 48_000u32;
+    let pcm: Vec<u8> = (0..(secs * rate as f64) as usize)
+        .flat_map(|i| {
+            let t = i as f64 / rate as f64;
+            let v: f64 = (1..=5)
+                .map(|h| (2.0 * std::f64::consts::PI * hz * h as f64 * t).sin() / h as f64)
+                .sum();
+            ((v * 6000.0) as i16).to_le_bytes()
+        })
+        .collect();
+    let mut w = b"RIFF".to_vec();
+    w.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
+    w.extend_from_slice(b"WAVEfmt ");
+    w.extend_from_slice(&16u32.to_le_bytes());
+    w.extend_from_slice(&1u16.to_le_bytes());
+    w.extend_from_slice(&1u16.to_le_bytes());
+    w.extend_from_slice(&rate.to_le_bytes());
+    w.extend_from_slice(&(rate * 2).to_le_bytes());
+    w.extend_from_slice(&2u16.to_le_bytes());
+    w.extend_from_slice(&16u16.to_le_bytes());
+    w.extend_from_slice(b"data");
+    w.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+    w.extend_from_slice(&pcm);
+    std::fs::write(path, w).unwrap();
+}
+
+#[tokio::test]
+async fn pre_dubbing_makes_the_whole_film_resumes_and_gives_way() {
+    if !have_ffmpeg() {
+        eprintln!("SKIP: ffmpeg is not installed, so no audio was read");
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let src = work.path().join("film.wav");
+    voice_film(&src, 120.0, 30.0);
+    let counts = Arc::new(Counts::default());
+    let base = serve(counts.clone()).await;
+    let cache = work.path().join("dub");
+    let never = || false;
+    let seen = Mutex::new(vec![]);
+    let progress = |d: usize, t: usize| seen.lock().unwrap().push((d, t));
+
+    // someone starts watching after the second chunk was heard: it lets go and says how far it got
+    let stt_calls = counts.stt.clone();
+    let busy = move || stt_calls.load(Ordering::SeqCst) >= 2;
+    let p = pipeline(make_io(&base), &src, &cache);
+    let r = p.pre_dub(&busy, &progress).await.unwrap();
+    let PreDubOutcome::Interrupted { done, total } = r else {
+        panic!("expected an interruption, got {r:?}");
+    };
+    assert_eq!(total, 4);
+    assert!(done >= 1 && done < total, "{done} of {total}");
+    let (stt_1, tts_1) = (
+        counts.stt.load(Ordering::SeqCst),
+        counts.tts.load(Ordering::SeqCst),
+    );
+    assert!(stt_1 >= 2 && tts_1 >= 1);
+
+    // later it resumes: what was made is not made again, and the film is done
+    let r = pipeline(make_io(&base), &src, &cache)
+        .pre_dub(&never, &progress)
+        .await
+        .unwrap();
+    assert_eq!(
+        r,
+        PreDubOutcome::Done {
+            total: 4,
+            failed: 0
+        }
+    );
+    assert_eq!(
+        counts.stt.load(Ordering::SeqCst),
+        4,
+        "every chunk heard once in all"
+    );
+    assert_eq!(seen.lock().unwrap().last(), Some(&(4, 4)));
+
+    // done is done: a third run asks no model at all, not even with the budget used up
+    let io = make_io(&base);
+    io.out_of_budget.store(true, Ordering::SeqCst);
+    let before = (
+        counts.stt.load(Ordering::SeqCst),
+        counts.llm.load(Ordering::SeqCst),
+        counts.tts.load(Ordering::SeqCst),
+    );
+    let r = pipeline(io, &src, &cache)
+        .pre_dub(&never, &progress)
+        .await
+        .unwrap();
+    assert_eq!(
+        r,
+        PreDubOutcome::Done {
+            total: 4,
+            failed: 0
+        }
+    );
+    assert_eq!(
+        before,
+        (
+            counts.stt.load(Ordering::SeqCst),
+            counts.llm.load(Ordering::SeqCst),
+            counts.tts.load(Ordering::SeqCst)
+        )
+    );
+
+    // a film that is not cached, with the budget used up: an error that says stop
+    let io = make_io(&base);
+    io.out_of_budget.store(true, Ordering::SeqCst);
+    let e = pipeline(io, &src, &work.path().join("other"))
+        .pre_dub(&never, &progress)
+        .await
+        .unwrap_err();
+    assert!(e.is_stop(), "{e}");
+}
+
+#[tokio::test]
+async fn voices_are_cloned_from_the_films_own_audio_once_enough_is_heard() {
+    if !have_ffmpeg() {
+        eprintln!("SKIP: ffmpeg is not installed, so no audio was read");
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let src = work.path().join("film.wav");
+    // one low voice all through: one speaker cluster
+    voice_film(&src, 115.0, 30.0);
+    let counts = Arc::new(Counts::default());
+    let base = serve(counts.clone()).await;
+    let cache = work.path().join("dub");
+    let never = || false;
+    let nothing = |_: usize, _: usize| {};
+
+    let io = make_io_cloning(&base, true);
+    let r = pipeline(io.clone(), &src, &cache)
+        .pre_dub(&never, &nothing)
+        .await
+        .unwrap();
+    assert_eq!(
+        r,
+        PreDubOutcome::Done {
+            total: 4,
+            failed: 0
+        }
+    );
+    // one voice, made once, from 8 to 30 seconds of the speaker (16 kHz mono 16-bit)
+    let clones = io.clones.lock().unwrap().clone();
+    assert_eq!(clones.len(), 1, "{clones:?}");
+    let secs = (clones[0] - 44) as f64 / 32_000.0;
+    assert!((8.0..=30.5).contains(&secs), "{secs} s of sample");
+    // the first lines, before there was enough of the voice, are in the ordinary voice, the
+    // later ones in the cloned one
+    let used = io.voices_used.lock().unwrap().clone();
+    assert_eq!(&used[..2], ["v1", "v1"], "{used:?}");
+    assert!(used[2..].iter().all(|v| v == "clone-1"), "{used:?}");
+    assert!(used.len() >= 4);
+    // the voice is remembered next to the film's audio, and the samples are gone
+    let key = tachyon_ai::dub::cache::track_key("local\0film.wav", None);
+    let rec = std::fs::read_to_string(cache.join(&key).join("voice/0.json")).unwrap();
+    assert!(rec.contains("clone-1"), "{rec}");
+    assert!(!cache.join(&key).join("ref/0-0.wav").exists());
+    let kinds: Vec<String> = io
+        .index
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|k| k.1.clone())
+        .collect();
+    assert!(kinds.contains(&"voice".to_owned()) && kinds.contains(&"ref".to_owned()));
+
+    // a new run (a restart) finds the voice and does not clone again
+    let io2 = make_io_cloning(&base, true);
+    pipeline(io2.clone(), &src, &cache)
+        .pre_dub(&never, &nothing)
+        .await
+        .unwrap();
+    assert!(io2.clones.lock().unwrap().is_empty());
+
+    // switched off, or a provider that cannot: ordinary voices only, no samples kept
+    for (io, dir) in [
+        (make_io_cloning(&base, false), "off"),
+        (
+            {
+                let mut io = Arc::try_unwrap(make_io_cloning(&base, true)).ok().unwrap();
+                io.cloning = false;
+                Arc::new(io)
+            },
+            "unsupported",
+        ),
+    ] {
+        let d = work.path().join(dir);
+        pipeline(io.clone(), &src, &d)
+            .pre_dub(&never, &nothing)
+            .await
+            .unwrap();
+        assert!(io.clones.lock().unwrap().is_empty());
+        assert!(io.voices_used.lock().unwrap().iter().all(|v| v == "v1"));
+        assert!(!d.join(&key).join("ref").exists(), "{dir}");
+    }
 }

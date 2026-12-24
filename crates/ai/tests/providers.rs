@@ -395,7 +395,29 @@ async fn serve_tts(script: Vec<u16>) -> (String, Mock) {
             post(audio!(Json(json!({"audioContent": base64::Engine::encode(&base64::engine::general_purpose::STANDARD, wav())})))),
         )
         .route("/piper", post(audio!(wav())))
-        .route("/v1/audio/voices", get(|| async { Json(json!({"voices": ["af_bella", "bm_george"]})) }))
+        .route(
+            "/v1/audio/voices",
+            get(|| async { Json(json!({"voices": ["af_bella", "bm_george"]})) }).post(
+                |State(m): State<Mock>, uri: axum::http::Uri, h: HeaderMap, b: axum::body::Bytes| async move {
+                    record(&m, &uri, h, b).await;
+                    Json(json!({"id": "local-voice-1"}))
+                },
+            ),
+        )
+        .route(
+            "/v1/audio/voices/:id",
+            axum::routing::delete(|State(m): State<Mock>, uri: axum::http::Uri, h: HeaderMap| async move {
+                record(&m, &uri, h, axum::body::Bytes::new()).await;
+                Json(json!({"deleted": true}))
+            }),
+        )
+        .route(
+            "/v1/voices/:id",
+            axum::routing::delete(|State(m): State<Mock>, uri: axum::http::Uri, h: HeaderMap| async move {
+                record(&m, &uri, h, axum::body::Bytes::new()).await;
+                Json(json!({"status": "ok"}))
+            }),
+        )
         .route("/v1/voices", get(|| async {
             Json(json!({"voices": [
                 {"voice_id": "v1", "name": "Rachel", "labels": {"gender": "female"}},
@@ -602,7 +624,7 @@ async fn text_to_speech_retries_and_hides_the_key() {
 }
 
 #[tokio::test]
-async fn voice_cloning_is_elevenlabs_only_and_off_unless_allowed() {
+async fn voice_cloning_is_for_elevenlabs_and_local_servers_and_off_unless_allowed() {
     let (base, m) = serve_tts(vec![200]).await;
     let eleven = |cloning: bool| {
         fast(settings(
@@ -626,10 +648,59 @@ async fn voice_cloning_is_elevenlabs_only_and_off_unless_allowed() {
     assert_eq!(h["xi-api-key"], "xi-key");
     let body = body.as_str().unwrap().to_owned();
     assert!(body.contains("name=\"name\"\r\n\r\nActor") && body.contains("sample-audio"));
+    // a cloned voice is deleted with the provider's own route
+    tts(&eleven(true)).delete_voice("cloned-1").await.unwrap();
+    let (uri, _, h) = last_request(&m);
+    assert_eq!(uri, "/v1/voices/cloned-1");
+    assert_eq!(h["xi-api-key"], "xi-key");
+    // a WAV sample is sent as WAV
+    let wav_sample = vec![[b"RIFF".as_slice(), &[0; 4], b"WAVE", &[0; 20]].concat()];
+    tts(&eleven(true))
+        .clone_voice("Actor", &wav_sample)
+        .await
+        .unwrap();
+    let (_, body, _) = last_request(&m);
+    let body = body.as_str().unwrap().to_owned();
+    assert!(
+        body.contains("sample0.wav") && body.contains("audio/wav"),
+        "{body}"
+    );
+
+    // a local OpenAI-compatible server with the custom-voices route takes one reference sample
+    let local = |cloning: bool| {
+        fast(settings(
+            json!({"tts": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "model": "xtts"}, "dubbing": {"voiceCloning": cloning}}),
+        ))
+    };
+    let e = tts(&local(false))
+        .clone_voice("Actor", &wav_sample)
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("switched off"), "{e}");
+    assert!(tts(&local(true)).can_clone());
+    let id = tts(&local(true))
+        .clone_voice("Actor", &wav_sample)
+        .await
+        .unwrap();
+    assert_eq!(id, "local-voice-1");
+    let (uri, body, _) = last_request(&m);
+    assert_eq!(uri, "/v1/audio/voices");
+    let body = body.as_str().unwrap().to_owned();
+    assert!(
+        body.contains("name=\"audio_sample\"") && body.contains("name=\"name\"\r\n\r\nActor"),
+        "{body}"
+    );
+    tts(&local(true))
+        .delete_voice("local-voice-1")
+        .await
+        .unwrap();
+    assert_eq!(last_request(&m).0, "/v1/audio/voices/local-voice-1");
+
     // other providers say so
     let s = fast(settings(
         json!({"tts": {"provider": "piper", "baseUrl": base}, "dubbing": {"voiceCloning": true}}),
     ));
+    assert!(!tts(&s).can_clone());
     let e = tts(&s).clone_voice("Actor", &samples).await.unwrap_err();
     assert!(e.to_string().contains("not supported"), "{e}");
 }

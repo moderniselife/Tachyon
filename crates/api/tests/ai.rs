@@ -3155,3 +3155,454 @@ async fn the_dub_cache_is_trimmed_oldest_first_and_segments_before_transcripts()
     assert_eq!(t.ai.evict_dub_cache().await.unwrap(), (0, 0));
     t.finish().await;
 }
+
+// ---- pre-dubbing and cloned voices -------------------------------------------------------------
+
+/// A film with a file of `secs` seconds (or none playable) and `plays` plays `days` days ago.
+async fn played_film(
+    t: &T,
+    src: SourceId,
+    lib: LibraryId,
+    name: &str,
+    secs: Option<i64>,
+    state: &str,
+    plays: &[i32],
+) -> TitleId {
+    let title = t
+        .cat
+        .upsert_movie(&NewTitle {
+            library_id: Some(lib),
+            ..NewTitle::new(name)
+        })
+        .await
+        .unwrap();
+    let f = t
+        .cat
+        .upsert_file(src, &format!("{name}.mkv"), 1000, None, None, &json!({}))
+        .await
+        .unwrap();
+    t.cat.attach_file_to_title(f, title).await.unwrap();
+    sqlx::query("UPDATE files SET duration_ms = $2, state = $3 WHERE id = $1")
+        .bind(f.0)
+        .bind(secs.map(|s| s * 1000))
+        .bind(state)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    for (i, days) in plays.iter().enumerate() {
+        sqlx::query("INSERT INTO play_history (session_id, title_id, user_name, profile_name, title_name, group_name, kind, started_at) VALUES ($1, $2, 'u', 'p', $3, $3, 'movie', now() - make_interval(days => $4))")
+            .bind(format!("{name}-{i}"))
+            .bind(title.0)
+            .bind(name)
+            .bind(*days)
+            .execute(t.cat.pool())
+            .await
+            .unwrap();
+    }
+    title
+}
+
+#[tokio::test]
+async fn popular_files_are_the_most_played_playable_films_and_episodes() {
+    let t = t!();
+    let src = t
+        .cat
+        .upsert_source("disk", SourceKind::Local, &json!({}))
+        .await
+        .unwrap();
+    let lib = t
+        .cat
+        .upsert_library("Movies", LibraryKind::Movies, &json!({}))
+        .await
+        .unwrap();
+    // most played first; the newest play breaks a tie
+    let top = played_film(&t, src, lib, "Top", Some(7200), "available", &[1, 2, 3, 4]).await;
+    let _second = played_film(&t, src, lib, "Second", Some(5400), "available", &[1, 5]).await;
+    let _third = played_film(&t, src, lib, "Third", Some(5400), "available", &[3, 6]).await;
+    // not wanted: plays too old, a file that is gone, no known length, never played
+    played_film(
+        &t,
+        src,
+        lib,
+        "Old",
+        Some(5400),
+        "available",
+        &[40, 50, 60, 70, 80],
+    )
+    .await;
+    played_film(
+        &t,
+        src,
+        lib,
+        "Gone",
+        Some(5400),
+        "missing",
+        &[1, 1, 1, 1, 1],
+    )
+    .await;
+    played_film(
+        &t,
+        src,
+        lib,
+        "NoLength",
+        None,
+        "available",
+        &[1, 1, 1, 1, 1],
+    )
+    .await;
+    played_film(&t, src, lib, "Unwatched", Some(5400), "available", &[]).await;
+    // an episode counts, a show does not (it has no file of its own)
+    let show = t
+        .cat
+        .upsert_show(&NewTitle {
+            library_id: Some(lib),
+            ..NewTitle::new("Series")
+        })
+        .await
+        .unwrap();
+    let season = t
+        .cat
+        .upsert_season(show, 1, &NewTitle::new(""))
+        .await
+        .unwrap();
+    let ep = t
+        .cat
+        .upsert_episode(season, 1, &NewTitle::new("Pilot"))
+        .await
+        .unwrap();
+    let ef = t
+        .cat
+        .upsert_file(src, "series.s01e01.mkv", 1000, None, None, &json!({}))
+        .await
+        .unwrap();
+    t.cat.attach_file_to_title(ef, ep).await.unwrap();
+    sqlx::query("UPDATE files SET duration_ms = 1500000 WHERE id = $1")
+        .bind(ef.0)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO streams (file_id, idx, kind, language, is_default) VALUES ($1, 0, 'audio', 'jpn', false), ($1, 1, 'audio', 'eng', true)")
+        .bind(ef.0)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    for (i, id) in [(0, ep.0), (1, ep.0), (2, show.0), (3, show.0), (4, show.0)] {
+        sqlx::query("INSERT INTO play_history (session_id, title_id, user_name, profile_name, title_name, group_name, kind) VALUES ($1, $2, 'u', 'p', 'x', 'x', 'episode')")
+            .bind(format!("ep-{i}"))
+            .bind(id)
+            .execute(t.cat.pool())
+            .await
+            .unwrap();
+    }
+    // a second, newer file for Top: that one is dubbed
+    let newer = t
+        .cat
+        .upsert_file(src, "Top (better).mkv", 2000, None, None, &json!({}))
+        .await
+        .unwrap();
+    t.cat.attach_file_to_title(newer, top).await.unwrap();
+    sqlx::query("UPDATE files SET duration_ms = 7300000 WHERE id = $1")
+        .bind(newer.0)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+
+    let got = t.ai.popular_files(10).await.unwrap();
+    let names: Vec<(&str, i64)> = got.iter().map(|f| (f.title.as_str(), f.plays)).collect();
+    // two plays each for the rest: the newest play first (the episode was played just now)
+    assert_eq!(
+        names,
+        [("Top", 4), ("Pilot", 2), ("Second", 2), ("Third", 2)],
+        "{got:?}"
+    );
+    assert_eq!(got[0].path, "Top (better).mkv");
+    assert_eq!(
+        (got[0].source.as_str(), got[0].duration_ms),
+        ("disk", 7_300_000)
+    );
+    let pilot = got.iter().find(|f| f.title == "Pilot").unwrap();
+    assert_eq!(pilot.audio_lang.as_deref(), Some("en"));
+    assert_eq!(got.len(), 4, "{got:?}");
+    // the limit counts
+    assert_eq!(t.ai.popular_files(2).await.unwrap().len(), 2);
+    assert!(t.ai.popular_files(0).await.unwrap().is_empty());
+    t.finish().await;
+}
+
+/// A pre-dub runner that makes nothing but says what it was asked, and charges `cost_micro`
+/// of dubbing money for each dub (as the real models would).
+struct FakeRunner {
+    pool: sqlx::PgPool,
+    cost_micro: i64,
+    asked: Mutex<Vec<(String, String)>>,
+}
+
+#[async_trait::async_trait]
+impl tachyon_ai::dub::predub::PreDubRunner for FakeRunner {
+    async fn dub(
+        &self,
+        file: &tachyon_ai::dub::predub::PopularFile,
+        lang: &str,
+        _voice: &str,
+        _busy: &(dyn Fn() -> bool + Send + Sync),
+        _progress: &(dyn Fn(usize, usize) + Send + Sync),
+    ) -> std::result::Result<tachyon_ai::dub::PreDubOutcome, tachyon_ai::AiError> {
+        self.asked
+            .lock()
+            .unwrap()
+            .push((file.title.clone(), lang.to_owned()));
+        sqlx::query("INSERT INTO ai_usage (month, feature, requests, cost_micro) VALUES (to_char(now() AT TIME ZONE 'utc', 'YYYY-MM'), 'dubbing', 1, $1) ON CONFLICT (month, feature) DO UPDATE SET cost_micro = ai_usage.cost_micro + EXCLUDED.cost_micro")
+            .bind(self.cost_micro)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        Ok(tachyon_ai::dub::PreDubOutcome::Done {
+            total: 10,
+            failed: 0,
+        })
+    }
+}
+
+#[tokio::test]
+async fn pre_dubbing_runs_in_its_window_stops_at_its_share_of_the_budget_and_resumes() {
+    let t = t!();
+    let base = dub_models().await;
+    t.ok(
+        "PUT",
+        "/admin/ai/config",
+        Some(json!({
+            "llm": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "model": "m", "apiKey": "k"},
+            "stt": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "model": "whisper-1", "apiKey": "k"},
+            "tts": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "model": "kokoro", "apiKey": "k"},
+            "retries": 0,
+            "spendCapUsd": null,
+            "dubbing": {"enabled": true, "languages": ["es"], "voices": {"es": "v1"},
+                        "budgetUsd": 10, "preDub": {"enabled": true, "popularCount": 5, "schedule": "02:00-06:00"}},
+        })),
+    )
+    .await;
+    let src = t
+        .cat
+        .upsert_source("disk", SourceKind::Local, &json!({}))
+        .await
+        .unwrap();
+    let lib = t
+        .cat
+        .upsert_library("Movies", LibraryKind::Movies, &json!({}))
+        .await
+        .unwrap();
+    for (name, plays) in [("A", 5), ("B", 4), ("C", 3), ("D", 2), ("E", 1)] {
+        played_film(&t, src, lib, name, Some(3600), "available", &vec![1; plays]).await;
+    }
+    let runner = FakeRunner {
+        pool: t.cat.pool().clone(),
+        cost_micro: 3_000_000,
+        asked: Default::default(),
+    };
+    let at = |h: u32| move || chrono::NaiveTime::from_hms_opt(h, 30, 0).unwrap();
+    let never = || false;
+    use tachyon_ai::dub::predub::PassEnd;
+
+    // outside the window: nothing is made
+    let r = t.ai.run_pre_dub(&runner, &never, at(12)).await;
+    assert_eq!((r.end, r.dubbed), (PassEnd::Outside, 0));
+    assert!(runner.asked.lock().unwrap().is_empty());
+    // someone is watching: nothing is made either
+    let r = t.ai.run_pre_dub(&runner, &|| true, at(3)).await;
+    assert_eq!((r.end, r.dubbed), (PassEnd::Viewers, 0));
+    assert!(runner.asked.lock().unwrap().is_empty());
+
+    // inside the window: the most played first, until 80 % of the $10 budget is spent (3 x $3
+    // is $9, over $8: the fourth is not started)
+    let r = t.ai.run_pre_dub(&runner, &never, at(3)).await;
+    assert_eq!((r.end.clone(), r.dubbed, r.cached), (PassEnd::Budget, 3, 0));
+    let asked: Vec<String> = runner
+        .asked
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|a| a.0.clone())
+        .collect();
+    assert_eq!(asked, ["A", "B", "C"]);
+    let p = t.ai.pre_dub_progress();
+    assert_eq!((p.state.as_str(), p.dubbed, p.wanted), ("budget", 3, 5));
+    // the budget itself is not used up: viewers can still be served
+    assert!(t.ai.synthesize("Hello", "v1", "es", 1.0).await.is_ok());
+    // the admin screen says so
+    let v = t.ok("GET", "/admin/ai/dub/predub", None).await;
+    assert_eq!(v["readyDubs"], 3, "{v}");
+    assert_eq!(v["progress"]["state"], "budget");
+
+    // the owner raises the budget: it resumes, skipping the three that are done
+    t.ok(
+        "PUT",
+        "/admin/ai/config",
+        Some(json!({"dubbing": {"budgetUsd": 100}})),
+    )
+    .await;
+    let r = t.ai.run_pre_dub(&runner, &never, at(3)).await;
+    assert_eq!((r.end, r.dubbed, r.cached), (PassEnd::Finished, 2, 3));
+    let asked: Vec<String> = runner
+        .asked
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|a| a.0.clone())
+        .collect();
+    assert_eq!(asked, ["A", "B", "C", "D", "E"]);
+    // all done: the next pass asks for nothing
+    let r = t.ai.run_pre_dub(&runner, &never, at(3)).await;
+    assert_eq!((r.end, r.dubbed, r.cached), (PassEnd::Finished, 0, 5));
+    assert_eq!(runner.asked.lock().unwrap().len(), 5);
+
+    // losing part of a dub from the cache makes it a dub to be made again; a purge, all of them
+    let key = tachyon_ai::dub::cache::dub_key("disk\0A.mkv", None, "es", "v1");
+    sqlx::query("INSERT INTO ai_dub_chunks (key, kind, idx, path, bytes, last_used_at) VALUES ($1, 'tts', 0, 'x/y.wav', 5000000000, now() - interval '1 day')")
+        .bind(&key)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    t.ok(
+        "PUT",
+        "/admin/ai/config",
+        Some(json!({"dubbing": {"cacheGb": 1}})),
+    )
+    .await;
+    let (files, _) = t.ai.evict_dub_cache().await.unwrap();
+    assert_eq!(files, 1);
+    let r = t.ai.run_pre_dub(&runner, &never, at(3)).await;
+    assert_eq!((r.dubbed, r.cached), (1, 4));
+    assert_eq!(runner.asked.lock().unwrap().last().unwrap().0, "A");
+    t.ok("DELETE", "/admin/ai/dub/cache", None).await;
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM ai_dub_chunks WHERE kind = 'predub'")
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
+
+    // switched off: nothing
+    t.ok(
+        "PUT",
+        "/admin/ai/config",
+        Some(json!({"dubbing": {"preDub": {"enabled": false}}})),
+    )
+    .await;
+    let r = t.ai.run_pre_dub(&runner, &never, at(3)).await;
+    assert_eq!((r.end, r.dubbed), (PassEnd::Off, 0));
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn purging_the_dub_cache_deletes_the_voices_cloned_at_the_provider() {
+    let t = t!();
+    // a text-to-speech provider that lists the voice deletions it is asked for
+    let deleted = Arc::new(Mutex::new(Vec::<String>::new()));
+    let d = deleted.clone();
+    let app = Router::new().route(
+        "/v1/voices/:id",
+        axum::routing::delete(
+            move |axum::extract::Path(id): axum::extract::Path<String>, h: HeaderMap| {
+                let d = d.clone();
+                async move {
+                    assert_eq!(h["xi-api-key"], "xi-secret");
+                    d.lock().unwrap().push(id);
+                    axum::Json(json!({"status": "ok"}))
+                }
+            },
+        ),
+    );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let eleven = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    t.ok(
+        "PUT",
+        "/admin/ai/config",
+        Some(json!({
+            "tts": {"provider": "elevenlabs", "baseUrl": eleven, "apiKey": "xi-secret"},
+            "retries": 0,
+            "dubbing": {"voiceCloning": true},
+        })),
+    )
+    .await;
+    let dir = t.ai.dub_cache_dir();
+    for (k, id) in [(0, "voice-low"), (1, "voice-high")] {
+        std::fs::create_dir_all(dir.join("film/voice")).unwrap();
+        let rel = format!("film/voice/{k}.json");
+        std::fs::write(
+            dir.join(&rel),
+            json!({"voiceId": id, "cluster": k}).to_string(),
+        )
+        .unwrap();
+        sqlx::query("INSERT INTO ai_dub_chunks (key, kind, idx, path, bytes) VALUES ('film', 'voice', $1, $2, 40)")
+            .bind(k)
+            .bind(&rel)
+            .execute(t.cat.pool())
+            .await
+            .unwrap();
+    }
+    // a row that tries to leave the folder is never followed
+    sqlx::query("INSERT INTO ai_dub_chunks (key, kind, idx, path) VALUES ('film', 'voice', 9, '../../etc/x')")
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    let v = t.ok("GET", "/admin/ai/dub/cache", None).await;
+    assert_eq!(v["clonedVoices"], 3, "{v}");
+    t.ok("DELETE", "/admin/ai/dub/cache", None).await;
+    let mut got = deleted.lock().unwrap().clone();
+    got.sort();
+    assert_eq!(got, ["voice-high", "voice-low"]);
+    assert!(!dir.join("film").exists());
+    let v = t.ok("GET", "/admin/ai/dub/cache", None).await;
+    assert_eq!(v["clonedVoices"], 0);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn pressing_play_with_a_dub_language_makes_the_first_seconds_before_the_track_is_picked() {
+    let Some((t, movie)) = dub_world().await else {
+        return;
+    };
+    t.ok(
+        "PUT",
+        "/preferences",
+        Some(json!({"dubLanguage": "es", "dubMix": "duck"})),
+    )
+    .await;
+    let profile: Value = serde_json::from_str(DUB_PROFILE).unwrap();
+    let play = t
+        .ok("POST", &format!("/titles/{movie}/play"), Some(profile))
+        .await;
+    let session = play["id"].as_str().unwrap().to_owned();
+    // nobody asked for the dub, yet its first seconds get made (first_seconds_on_demand is 8)
+    let mut lead = 0.0;
+    for _ in 0..60 {
+        let st = t
+            .ok("GET", &format!("/ai/dub/{session}/status"), None)
+            .await;
+        assert_ne!(st["state"], "idle", "{st}");
+        lead = st["leadSecs"].as_f64().unwrap_or(0.0);
+        if lead >= 8.0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    assert!(lead >= 8.0, "only {lead} s were made");
+    // and it did not run on: the viewer has not asked for the dub, so only the first stretch is made
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    let st = t
+        .ok("GET", &format!("/ai/dub/{session}/status"), None)
+        .await;
+    assert!(st["leadSecs"].as_f64().unwrap() < 13.0, "{st}");
+    // picking the track starts the rest from there
+    let (code, _, seg) = t
+        .raw(
+            "GET",
+            &format!("/hls/{session}/dub/duck/0.m4s"),
+            None,
+            false,
+        )
+        .await;
+    assert_eq!(code, StatusCode::OK);
+    assert!(seg.len() > 1000);
+    t.finish().await;
+}

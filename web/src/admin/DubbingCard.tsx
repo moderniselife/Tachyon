@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useDubCache, useDubVoices, usePurgeDubCache, type AiConfigResponse, type AiDraft } from './ai';
+import { preDubLine, useDubCache, useDubPreDub, useDubVoices, usePurgeDubCache, type AiConfigResponse, type AiDraft } from './ai';
 import { fmtBytes } from '../lib/format';
 import { Card, Field, Meter, Pill, Toggle, useConfirm } from './ui';
 
@@ -10,6 +10,7 @@ export function DubbingCard({ data, d, setD, errors }: { data: AiConfigResponse;
   const set = <K extends keyof AiDraft['dubbing']>(k: K, v: AiDraft['dubbing'][K]) => setD((x) => ({ ...x, dubbing: { ...x.dubbing, [k]: v } }));
   const cache = useDubCache();
   const purge = usePurgeDubCache();
+  const preDub = useDubPreDub(c.dubbing.preDub.enabled);
   const confirm = useConfirm();
   const [custom, setCustom] = useState('');
   const usage = data.usage.features.dubbing;
@@ -77,8 +78,14 @@ export function DubbingCard({ data, d, setD, errors }: { data: AiConfigResponse;
       )}
 
       <h4 className="ai-sub">Voice cloning</h4>
-      <Toggle checked={dub.voiceCloning} onChange={(v) => set('voiceCloning', v)} label="Let dubs sound like the original actors" description="Off by default. Only ElevenLabs does this as a service; local models such as XTTS-v2 can too, and XTTS-v2 is licensed for non-commercial use only." />
-      {dub.voiceCloning && <p className="ai-test is-bad" role="note">Cloning a person&rsquo;s voice needs their consent and can be restricted by law and by the provider&rsquo;s terms. Only switch this on if you are sure it is allowed for the titles you dub.</p>}
+      <Toggle checked={dub.voiceCloning} onChange={(v) => set('voiceCloning', v)} label="Let dubs sound like the original actors" description="Off by default. A voice is made from the film's own audio at ElevenLabs (instant voice cloning), or at a local server that is OpenAI-compatible and offers custom voices (POST /audio/voices). Other providers speak in the voice you chose." />
+      {dub.voiceCloning && (
+        <>
+          <p className="ai-test is-bad" role="note">Cloning a person&rsquo;s voice needs their consent and can be restricted by law and by the provider&rsquo;s terms. Only switch this on if you are sure it is allowed for the titles you dub. Cloning models can have their own licences: XTTS-v2, for one, is for non-commercial use only. The samples are sent to the provider, and a cloned voice counts against its plan&rsquo;s voice limit until you purge the cache.</p>
+          <p className="ad-hint">It is approximate. Each film gets one cloned voice for low voices and one for high voices (told apart by pitch, so two men share a voice), made after the first few lines; lines before that are in the voice chosen above.</p>
+        </>
+      )}
+      {cacheInfo && cacheInfo.clonedVoices > 0 && <p className="ad-hint">{cacheInfo.clonedVoices.toLocaleString('en-US')} cloned {cacheInfo.clonedVoices === 1 ? 'voice' : 'voices'} exist at the provider. Purging the cache deletes them.</p>}
 
       <h4 className="ai-sub">When dubs are made</h4>
       <div className="ai-grid">
@@ -89,7 +96,8 @@ export function DubbingCard({ data, d, setD, errors }: { data: AiConfigResponse;
           <input className="ad-input ai-narrow" inputMode="numeric" value={dub.firstSecondsOnDemand} onChange={(e) => set('firstSecondsOnDemand', e.target.value)} />
         </Field>
       </div>
-      <Toggle checked={dub.preDubEnabled} onChange={(v) => set('preDubEnabled', v)} label="Dub popular titles ahead of time" description="The most played titles are dubbed in the time window below, within the budget, so they start at once." />
+      <Toggle checked={dub.preDubEnabled} onChange={(v) => set('preDubEnabled', v)} label="Dub popular titles ahead of time" description="The most played titles of the last 30 days are dubbed into your languages in the time window below, so they start at once. It waits while anyone is watching and keeps a fifth of the monthly budget for viewers." />
+      {dub.preDubEnabled && preDub.data && <p className="ad-hint ai-state" role="status">{preDubLine(preDub.data)}</p>}
       <div className="ai-grid">
         <Field label="How many titles" error={errors['dubbing.popularCount']}>
           <input className="ad-input ai-narrow" inputMode="numeric" value={dub.popularCount} onChange={(e) => set('popularCount', e.target.value)} disabled={!dub.preDubEnabled} />

@@ -277,6 +277,9 @@ pub(crate) async fn add_dub_tracks(
             want.mix,
         ),
     );
+    // The first seconds are made now, before the person picks the track, so that picking it
+    // starts at once (only profiles with a dub language get here).
+    dub.warm(session, play.start_ms.max(0) as f64 / 1000.0);
     let name = tachyon_ai::dub::hook::language_name(&want.lang);
     for (k, title) in [format!("{name} (dub)"), format!("{name} (dub, voice only)")]
         .into_iter()
@@ -892,6 +895,7 @@ pub(crate) fn admin_router() -> Router<ApiState> {
             get(admin_dub_cache).delete(admin_dub_purge),
         )
         .route("/ai/dub/voices", get(admin_dub_voices))
+        .route("/ai/dub/predub", get(admin_dub_predub))
         .route("/ai/proposals", get(admin_proposals))
         .route("/ai/proposals/:id/accept", post(admin_accept))
         .route("/ai/proposals/:id/reject", post(admin_reject))
@@ -947,9 +951,33 @@ async fn admin_dub_cache(
 ) -> Result<Json<Value>, ApiError> {
     let ai = ai_of(&st)?;
     let (files, bytes) = ai.dub_cache_stats().await.map_err(ai_err)?;
+    let voices = ai.cloned_voice_count().await.map_err(ai_err)?;
     Ok(Json(
-        json!({ "files": files, "bytes": bytes, "limitGb": ai.settings().dubbing.cache_gb }),
+        json!({ "files": files, "bytes": bytes, "limitGb": ai.settings().dubbing.cache_gb, "clonedVoices": voices }),
     ))
+}
+
+/// Where pre-dubbing is: what it is doing now, what the last pass did and how many dubs are
+/// ready ahead of time.
+async fn admin_dub_predub(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+) -> Result<Json<Value>, ApiError> {
+    let ai = ai_of(&st)?;
+    let s = ai.settings();
+    let ready = ai.pre_dubbed_count().await.map_err(ai_err)?;
+    let mut p = serde_json::to_value(ai.pre_dub_progress()).unwrap_or_default();
+    // before the first pass: off or waiting, by the settings
+    if p["state"] == "off" && s.dubbing.pre_dub.enabled {
+        p["state"] = json!("waiting");
+    }
+    Ok(Json(json!({
+        "enabled": s.dubbing.pre_dub.enabled,
+        "popularCount": s.dubbing.pre_dub.popular_count,
+        "schedule": s.dubbing.pre_dub.schedule,
+        "readyDubs": ready,
+        "progress": p,
+    })))
 }
 
 /// Throw away every dubbed chunk (files and index rows).

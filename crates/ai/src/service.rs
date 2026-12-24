@@ -38,6 +38,8 @@ pub struct AiService {
     pub(crate) pacer: Arc<crate::pacer::Pacer>,
     /// AI dubbing's sessions and pipelines, once connected to playback.
     pub(crate) dub: std::sync::OnceLock<Arc<crate::dub::hook::DubManager>>,
+    /// Where pre-dubbing is (see [`crate::dub::predub`]).
+    pub(crate) predub: crate::dub::predub::Slot,
 }
 
 pub fn month_key() -> String {
@@ -64,6 +66,7 @@ impl AiService {
             scan: Default::default(),
             pacer: Default::default(),
             dub: Default::default(),
+            predub: Default::default(),
         })
     }
 
@@ -349,7 +352,7 @@ impl AiService {
     /// How much dubbed audio is kept: `(files, bytes)`.
     pub async fn dub_cache_stats(&self) -> Result<(i64, i64)> {
         Ok(sqlx::query_as(
-            "SELECT count(*)::bigint, coalesce(sum(bytes), 0)::bigint FROM ai_dub_chunks",
+            "SELECT count(*)::bigint, coalesce(sum(bytes), 0)::bigint FROM ai_dub_chunks WHERE kind <> 'predub'",
         )
         .fetch_one(&self.pool)
         .await?)
@@ -360,6 +363,8 @@ impl AiService {
     pub async fn purge_dub_cache(&self) -> Result<(i64, i64)> {
         let dir = self.dub_cache_dir();
         let stats = self.dub_cache_stats().await?;
+        // cloned voices live at the provider: remove them too (a failure is logged, not fatal)
+        self.delete_cloned_voices(&dir).await;
         if dir.is_dir() {
             let dir2 = dir.clone();
             tokio::task::spawn_blocking(move || {
@@ -380,6 +385,7 @@ impl AiService {
         sqlx::query("DELETE FROM ai_dub_chunks")
             .execute(&self.pool)
             .await?;
+        self.set_pre_dub(|p| *p = Default::default());
         Ok(stats)
     }
 

@@ -642,11 +642,47 @@ fn parse_simple_voices(v: &Value) -> Vec<Voice> {
 pub trait CloneVoice {
     /// Make a voice from `samples` (audio files) and return its id.
     async fn clone_voice(&self, name: &str, samples: &[Vec<u8>]) -> Result<String>;
+    /// Remove a voice made by [`CloneVoice::clone_voice`].
+    async fn delete_voice(&self, id: &str) -> Result<()>;
 }
 
-impl CloneVoice for TtsClient {
-    async fn clone_voice(&self, name: &str, samples: &[Vec<u8>]) -> Result<String> {
-        if self.kind != TtsKind::ElevenLabs {
+/// The multipart body of an upload: text fields, then the files as `(field, file name, bytes)`.
+fn multipart(
+    boundary: &str,
+    fields: &[(&str, &str)],
+    files: &[(&str, String, &Vec<u8>)],
+) -> Vec<u8> {
+    let mut body = Vec::new();
+    for (k, v) in fields {
+        body.extend_from_slice(
+            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n")
+                .as_bytes(),
+        );
+    }
+    for (field, name, bytes) in files {
+        let mime = if looks_like_wav(bytes) {
+            "audio/wav"
+        } else {
+            "audio/mpeg"
+        };
+        body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"{name}\"\r\nContent-Type: {mime}\r\n\r\n").as_bytes());
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    body
+}
+
+impl TtsClient {
+    /// Whether this provider can make a voice from a sample: ElevenLabs (instant voice cloning),
+    /// or an OpenAI-compatible server that has the custom-voices route `POST /audio/voices`
+    /// (a local cloning model behind such a server).
+    pub fn can_clone(&self) -> bool {
+        matches!(self.kind, TtsKind::ElevenLabs | TtsKind::OpenAiCompatible)
+    }
+
+    fn clone_ready(&self) -> Result<()> {
+        if !self.can_clone() {
             return Err(AiError::Other(format!(
                 "voice cloning is not supported by {}",
                 self.kind.as_str()
@@ -657,32 +693,66 @@ impl CloneVoice for TtsClient {
                 "voice cloning is switched off in the dubbing settings".into(),
             ));
         }
+        Ok(())
+    }
+
+    /// The voices route of an OpenAI-compatible server (`.../v1/audio/voices`).
+    fn voices_url(&self) -> String {
+        let b = self.base.trim_end_matches('/');
+        let b = b.strip_suffix("/audio/speech").unwrap_or(b);
+        join_v1(b, "/audio/voices")
+    }
+
+    fn authorised(&self, r: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        if self.kind == TtsKind::ElevenLabs {
+            r.header("xi-api-key", self.key.expose())
+        } else if self.key.is_set() {
+            r.header("authorization", format!("Bearer {}", self.key.expose()))
+        } else {
+            r
+        }
+    }
+}
+
+impl CloneVoice for TtsClient {
+    async fn clone_voice(&self, name: &str, samples: &[Vec<u8>]) -> Result<String> {
+        self.clone_ready()?;
         if samples.is_empty() {
             return Err(AiError::Invalid("voice cloning needs a sample".into()));
         }
         let boundary = format!("tachyon{}", hex::encode(rand::random::<[u8; 12]>()));
-        let mut body = Vec::new();
-        body.extend_from_slice(
-            format!(
-                "--{boundary}\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\n{name}\r\n"
+        let ext = |b: &Vec<u8>| if looks_like_wav(b) { "wav" } else { "mp3" };
+        let (url, body) = if self.kind == TtsKind::ElevenLabs {
+            let files: Vec<_> = samples
+                .iter()
+                .enumerate()
+                .map(|(i, s)| ("files", format!("sample{i}.{}", ext(s)), s))
+                .collect();
+            (
+                format!("{}/v1/voices/add", self.base),
+                multipart(&boundary, &[("name", name)], &files),
             )
-            .as_bytes(),
-        );
-        for (i, s) in samples.iter().enumerate() {
-            body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"sample{i}.mp3\"\r\nContent-Type: audio/mpeg\r\n\r\n").as_bytes());
-            body.extend_from_slice(s);
-            body.extend_from_slice(b"\r\n");
-        }
-        body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+        } else {
+            // the first sample is the reference (these servers take one)
+            let files = [(
+                "audio_sample",
+                format!("sample.{}", ext(&samples[0])),
+                &samples[0],
+            )];
+            (
+                self.voices_url(),
+                multipart(&boundary, &[("name", name)], &files),
+            )
+        };
         let ctype = format!("multipart/form-data; boundary={boundary}");
-        let url = format!("{}/v1/voices/add", self.base);
         let text = http::send(
             || {
-                self.http
-                    .post(&url)
-                    .header("content-type", ctype.as_str())
-                    .header("xi-api-key", self.key.expose())
-                    .body(body.clone())
+                self.authorised(
+                    self.http
+                        .post(&url)
+                        .header("content-type", ctype.as_str())
+                        .body(body.clone()),
+                )
             },
             &self.retry,
             &self.key,
@@ -690,10 +760,30 @@ impl CloneVoice for TtsClient {
         .await?;
         let v: Value = serde_json::from_str(&text)
             .map_err(|_| AiError::Invalid("the cloning answer is not JSON".into()))?;
-        v.get("voice_id")
-            .and_then(Value::as_str)
+        ["voice_id", "id", "name"]
+            .iter()
+            .find_map(|k| v.get(*k).and_then(Value::as_str))
             .map(str::to_owned)
             .ok_or_else(|| AiError::Invalid("the cloning answer has no voice id".into()))
+    }
+
+    async fn delete_voice(&self, id: &str) -> Result<()> {
+        if !self.can_clone() {
+            return Ok(());
+        }
+        let id = id.replace(['/', '?', '#'], "");
+        let url = if self.kind == TtsKind::ElevenLabs {
+            format!("{}/v1/voices/{id}", self.base)
+        } else {
+            format!("{}/{id}", self.voices_url())
+        };
+        http::send(
+            || self.authorised(self.http.delete(&url)),
+            &self.retry,
+            &self.key,
+        )
+        .await
+        .map(|_| ())
     }
 }
 

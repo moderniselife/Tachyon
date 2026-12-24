@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildUpdate, draftErrors, draftFromConfig, type AiConfig } from './ai';
+import { buildUpdate, draftErrors, draftFromConfig, preDubLine, type AiConfig, type PreDubInfo } from './ai';
 
 const base: AiConfig = {
   killSwitch: false,
@@ -141,3 +141,24 @@ describe('AI settings draft', () => {
     expect(Object.keys(draftErrors(d)).sort()).toEqual(['budgets.recap', 'llm.baseUrl', 'retries', 'stt.apiKey', 'threshold', 'timeoutSecs']);
   });
 });
+
+describe('pre-dubbing line', () => {
+  const info = (state: string, over: Partial<PreDubInfo['progress']> = {}, ready = 12): PreDubInfo => ({
+    enabled: true,
+    popularCount: 20,
+    schedule: '02:00-06:00',
+    readyDubs: ready,
+    progress: { state, current: null, chunksDone: 0, chunksTotal: 0, dubbed: 0, cached: 0, wanted: 0, message: '', ...over },
+  });
+
+  it('says in plain words what it is doing', () => {
+    expect(preDubLine(info('working', { current: 'Dune (es)', chunksDone: 310, chunksTotal: 880 }))).toBe('Working on Dune (es) (35%). 12 dubs ready ahead of time.');
+    expect(preDubLine(info('paused'))).toContain('someone is watching');
+    expect(preDubLine(info('budget'))).toContain('used up');
+    expect(preDubLine(info('waiting'))).toContain('02:00-06:00');
+    expect(preDubLine(info('done', {}, 1))).toBe('Every popular title is dubbed. 1 dub ready ahead of time.');
+    expect(preDubLine(info('failed', { message: 'stopped: the provider is down' }))).toContain('Stopped: the provider is down');
+    expect(preDubLine(info('off'))).toContain('Waiting for the first run');
+  });
+});
+

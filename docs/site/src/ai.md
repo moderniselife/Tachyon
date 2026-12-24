@@ -34,7 +34,7 @@ Dubbing needs three models: speech to text (to hear the original), a language mo
 | --- | --- | --- |
 | OpenAI | API key | `tts-1`, `tts-1-hd`, `gpt-4o-mini-tts`; a fixed set of voices. |
 | OpenAI-compatible endpoint | base URL (key if it wants one) | The `/v1/audio/speech` shape: OpenRouter-style gateways, Kokoro-FastAPI, LocalAI, openedai-speech, or a separate machine on your network that copies the OpenAI API. |
-| ElevenLabs | API key | Multilingual voices; the only provider that can clone a voice. |
+| ElevenLabs | API key | Multilingual voices; also clones voices from a sample (see Voice cloning below). |
 | Azure Speech | key and region (or base URL) | Has Egyptian Arabic (`ar-EG`) neural voices and many other dialects. |
 | Google Cloud | API key | Standard, WaveNet, Neural2 and Chirp voices. |
 | Piper | base URL of its HTTP server | Small, fast, runs on a CPU; many languages. |
@@ -57,11 +57,38 @@ All under **Admin, AI, Dubbing**:
 
 - **Switch** (off by default) and the **monthly budget** for dubbing, in dollars (default $50). Dubbing also counts toward the overall monthly spending cap. Local models cost nothing; cloud speech is priced per minute (speech to text) or per character (text to speech).
 - **Languages** people can dub into, with a voice for each. Dialects such as `ar-EG` are languages in their own right. How good a dub is in a language nobody has checked is not guaranteed.
-- **Voice cloning** (off by default). Only ElevenLabs does it as a service. Cloning a voice needs the speaker's consent and may be restricted by law and by the provider's terms; check before switching it on.
+- **Voice cloning** (off by default; see below). Cloning a voice needs the speaker's consent and may be restricted by law and by the provider's terms; check before switching it on.
 - **Ready ahead**: how many seconds ahead of the viewer the dub is kept (default 30), and how many seconds are made first when someone starts a dub that does not exist yet (default 30).
-- **Pre-dub**: keep the most played titles dubbed ahead of time, within a time window you choose (default 02:00-06:00) and within the budget.
+- **Pre-dub** (off by default; see below): keep the most played titles dubbed ahead of time, within a time window you choose (default 02:00-06:00) and within the budget.
 - **Children's profiles**: whether they may use dubbing.
 - **Cache**: dubbed audio is kept so the next viewer gets it at once. The size limit defaults to 20 GB; point it at a larger volume with the cache path (`dubbing_cache_path` in the `[ai]` table, or the admin field). **Purge cache** deletes everything at once.
+
+### Pre-dubbing popular titles
+
+With **Dub popular titles ahead of time** on, the `AI pre-dubbing` task (see Admin, Tasks) takes the titles played most in the last 30 days (films and episodes; *How many titles* of them, default 20) and dubs each into every language on your list that has a voice, so that the first person to ask for it gets the dub at once. It makes the same cache a viewer's dub uses: speech-to-text transcripts, translations and speech; the final audio is mixed when someone plays, which is cheap. Because each title is dubbed into every language that has a voice, the cost is titles x languages: start with a few of each and watch the budget meter.
+
+- It only starts **inside the time window** (server time, for example `02:00-06:00`, which may cross midnight, or `anytime`).
+- It **gives way to people**: it does nothing while anyone is playing anything, drops the title it is working on within a couple of seconds of someone pressing Play, and tries again a minute later.
+- It **never spends the last fifth of the monthly dubbing budget**: it stops at 80 %, and the rest is for viewers (when dubbing has no budget of its own, the overall spending cap counts the same way). The next month it carries on.
+- It is **resumable**: every step is cached, so a run that was cut off (a viewer, the window closing, a restart) carries on where it stopped, and a title that is complete is skipped. Anything that leaves the cache (the size limit, a purge) makes the title a candidate again.
+- The admin screen shows a line with what it is doing, and how many dubs are ready ahead of time.
+
+For titles that are not pre-dubbed, a profile with a dub language gets the first seconds made **when it presses Play**, before it picks the audio track (*First seconds made at once*, default 30), so picking the track starts quickly. Profiles without a dub language cost nothing. The work for such a play goes on only while the viewer asks for the dub.
+
+### Voice cloning
+
+Off by default (**Let dubs sound like the original actors**). When on, and the text-to-speech provider can do it, the dub speaks a film's lines in a voice made from the film's own audio instead of the voice you chose:
+
+- **ElevenLabs**: instant voice cloning (`POST /v1/voices/add`).
+- **A local model behind an OpenAI-compatible server** that offers custom voices (`POST /audio/voices` with `name` and `audio_sample`, answering `{"id": ...}`, and `DELETE /audio/voices/{id}`). The id is then used as the `voice` of `/audio/speech`. Check your server's licence: XTTS-v2 is for non-commercial use only. Other providers (OpenAI, Azure, Google, Piper) do not clone; they keep speaking the chosen voice.
+
+What is built, and what is approximate:
+
+- **Speakers are told apart by pitch only.** Each line of dialogue is measured and put into a low band (below about 165 Hz, most men) or a high band (most women and children). Each band of a film is one speaker cluster with **one cloned voice**. Two men in a film share a voice, and a deep-voiced woman may land in the low band. There is no per-actor voice and no neural speaker embedding yet.
+- The voice is made from the film's own clean speech of that band: lines of at least 1.2 seconds, up to 30 seconds in all, as soon as 8 seconds of it have been heard. Lines before that (usually the first minute) are spoken in the ordinary voice. The samples are deleted once the voice exists.
+- The voice is kept with the film's audio (not per language: the model carries it into the language), so the next language or viewer does not make it again. It counts against the provider's voice limit (ElevenLabs plans have one).
+- **Purging the cache deletes the cloned voices at the provider** as well as the files. The admin screen shows how many exist.
+- The admin screen carries the consent and licence warning. Cloning a person's voice needs their consent, and the samples are sent to the provider.
 
 ### How a dub is made while someone watches
 

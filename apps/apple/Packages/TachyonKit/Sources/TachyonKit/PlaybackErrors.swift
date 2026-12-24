@@ -10,6 +10,20 @@ public enum PlaybackErrorText {
     /// Shown (with the spinner) when nothing has started playing after `slowSourceSeconds`.
     public static let slowSource = "The source is slow, still trying\u{2026}"
     public static let slowSourceSeconds: Double = 10
+
+    /// The "Playback failed" text: plain words first, then a blank line and the technical code (shown small and grey).
+    public static func streamFailed(domain: String?, code: Int?) -> String {
+        let plain: String
+        if domain == NSURLErrorDomain, code == -1013 || code == -1012 {
+            plain = "Tachyon couldn't open this video. Try again; if it keeps happening, sign out and back in."
+        } else if domain == NSURLErrorDomain, code != nil {
+            plain = "The connection to Tachyon dropped. Check your connection and try again."
+        } else {
+            plain = "This version may be too heavy for your connection. Try again to use a lighter one."
+        }
+        guard let code else { return plain }
+        return plain + "\n\n" + (domain ?? "Error") + " " + String(code)
+    }
 }
 
 /// What an error from a play request or a progress report means for the viewer.

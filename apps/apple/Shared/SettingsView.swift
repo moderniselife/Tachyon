@@ -57,6 +57,8 @@ struct SettingsView: View {
                     #endif
                 }
 
+                group("Streaming") { StreamQualityRow() }
+
                 group("Subtitles") { SubtitleSettingsRows() }
 
                 #if os(iOS)
@@ -243,6 +245,23 @@ private struct CarPlaySettingsRows: View {
     }
 }
 #endif
+
+/// Settings › Streaming quality: Auto plays the best version; the others cap bitrate and height.
+private struct StreamQualityRow: View {
+    @AppStorage(StreamQuality.key) private var raw = StreamQuality.auto.rawValue
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Picker(selection: $raw) {
+                ForEach(StreamQuality.allCases) { q in Text(q.title).tag(q.rawValue) }
+            } label: {
+                Text("Streaming quality")
+            }
+            Text((StreamQuality(rawValue: raw) ?? .auto).detail).foregroundStyle(Palette.muted)
+        }
+        .bodyText(Metrics.pick(14, tv: 26), style: .subheadline)
+    }
+}
 
 /// The profile's subtitle language and "always show subtitles" (fetched from OpenSubtitles when a
 /// file has none). Saved on the server, so it follows the profile to every device.

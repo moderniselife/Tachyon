@@ -152,11 +152,18 @@ struct PlayerStatusView: View {
                 Text("Playback failed")
                     .display(Metrics.pick(20, tv: 38), weight: 600)
                     .foregroundStyle(Palette.text)
-                Text(message)
+                // plain words first; anything after a blank line is the technical code
+                let parts = message.components(separatedBy: "\n\n")
+                Text(parts[0])
                     .bodyText(Metrics.pick(15, tv: 24))
                     .foregroundStyle(Palette.soft)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: Metrics.isTV ? 1000 : 480)
+                if parts.count > 1 {
+                    Text(parts[1...].joined(separator: " "))
+                        .bodyText(Metrics.pick(11, tv: 18))
+                        .foregroundStyle(Palette.muted)
+                }
                 HStack {
                     Button("Try again", action: onRetry).buttonStyle(PrimaryButtonStyle())
                     Button("Close", action: onClose).buttonStyle(SecondaryButtonStyle())

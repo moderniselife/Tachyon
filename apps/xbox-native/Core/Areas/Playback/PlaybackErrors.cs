@@ -16,14 +16,6 @@ namespace Tachyon.Core.Playback
         public const string TitleMissingText = "This title isn't in the library any more";
         public const string StreamStoppedText = "This stream was stopped by the server";
 
-        /// <summary>Shown under the spinner when opening or buffering takes longer than <see cref="SlowAfterMs"/>.</summary>
-        public const string SlowSourceText = "The source is slow, still trying…";
-
-        public const long SlowAfterMs = 10000;
-
-        /// <summary>The slow-source notice shows once the player has been opening or buffering for 10 s.</summary>
-        public static bool ShowSlowNotice(long waitingMs) => waitingMs >= SlowAfterMs;
-
         public static bool IsStopped(string code) => code == StreamStopped;
 
         /// <summary>

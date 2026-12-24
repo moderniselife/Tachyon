@@ -324,20 +324,21 @@ fun TIconButton(icon: TIcon, description: String, onClick: () -> Unit, modifier:
 }
 
 @Composable
-fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
+fun Chip(label: String, selected: Boolean, icon: androidx.compose.ui.graphics.vector.ImageVector? = null, onClick: () -> Unit) {
     val tv = LocalIsTv.current
     val accent = LocalAccent.current
-    Text(
-        label,
-        color = if (selected) TColors.Text else TColors.Ink2,
-        fontSize = 14.sp,
-        fontWeight = FontWeight.Medium,
+    val tint = if (selected) TColors.Text else TColors.Ink2
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .tvClickable(999f, tv, onClick)
             .glass(CircleShape, GlassWeight.Thin)
             .then(if (selected) Modifier.background(accent.copy(alpha = 0.28f), CircleShape) else Modifier)
             .padding(horizontal = 16.dp, vertical = 8.dp),
-    )
+    ) {
+        if (icon != null) androidx.compose.material3.Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.padding(end = 8.dp).size(16.dp))
+        Text(label, color = tint, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    }
 }
 
 @Composable

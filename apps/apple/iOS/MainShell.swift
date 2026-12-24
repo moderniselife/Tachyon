@@ -175,7 +175,7 @@ private struct SidebarShell: View {
                     Section("More libraries") {
                         ForEach(app.otherLibraries) { lib in
                             Button { path(selection).wrappedValue.append(Route.library(lib)) } label: {
-                                Label(lib.name, systemImage: lib.kind == .movies ? "film" : "tv")
+                                Label(lib.name, systemImage: lib.kind.symbol)
                             }
                         }
                     }

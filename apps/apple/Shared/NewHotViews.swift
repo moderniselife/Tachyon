@@ -632,7 +632,7 @@ struct MyStuffView: View {
                                 .buttonStyle(FocusRingStyle(radius: 14))
                         }
                         ForEach(app.otherLibraries) { lib in
-                            NavigationLink(value: Route.library(lib)) { Tile(title: lib.name, symbol: "tv") }
+                            NavigationLink(value: Route.library(lib)) { Tile(title: lib.name, symbol: lib.kind.symbol) }
                                 .buttonStyle(FocusRingStyle(radius: 14))
                         }
                     }

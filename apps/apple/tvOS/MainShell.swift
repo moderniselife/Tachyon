@@ -143,7 +143,7 @@ private struct TopBar: View {
                         // Libraries that are not a section of their own (Recordings) open over the page.
                         ForEach(app.otherLibraries) { lib in
                             Button { open(.library(lib)) } label: {
-                                Label(lib.name, systemImage: lib.kind == .movies ? "film" : "tv")
+                                Label(lib.name, systemImage: lib.kind.symbol)
                             }
                         }
                         ForEach(menu) { section in

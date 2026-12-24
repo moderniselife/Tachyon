@@ -314,3 +314,19 @@ private struct TVBarInset: ViewModifier {
         }
     }
 }
+
+extension LibraryKind {
+    /// One SF Symbol per library kind, the same pairing as the web Browse menu and the Android app.
+    var symbol: String {
+        switch self {
+        case .movies: return "film"
+        case .shows, .anime: return "tv"
+        case .music: return "music.note"
+        case .photos: return "photo"
+        case .books: return "book"
+        case .courses: return "graduationcap"
+        case .live: return "antenna.radiowaves.left.and.right"
+        case .other: return "tv"
+        }
+    }
+}

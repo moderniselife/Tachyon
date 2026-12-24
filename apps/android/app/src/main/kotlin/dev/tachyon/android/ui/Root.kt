@@ -766,43 +766,48 @@ internal fun FloatingTabBar(bar: List<TabItem>, searchSelected: Boolean, onGo: (
     }
 }
 
+private data class MoreRow(val label: String, val route: String, val icon: androidx.compose.ui.graphics.vector.ImageVector? = null)
+
 /** Destinations that are not in the bar: the phone's More tab, the TV's Libraries page. */
 @Composable
 private fun MoreScreen(f: Features, header: @Composable () -> Unit, tv: Boolean, go: (String) -> Unit) {
     val pad = screenPad()
-    val rows = buildList {
+    val rows = buildList<MoreRow> {
         if (tv) {
-            add("Join a watch party" to JOIN_PARTY)
+            add(MoreRow("Join a watch party", JOIN_PARTY))
             // the top bar has the first shows and the first films library; every other one is here
             val pinned = listOfNotNull(f.video.firstOrNull { it.kind == "shows" }, f.video.firstOrNull { it.kind == "movies" })
-            f.video.filter { it !in pinned }.forEach { add(it.name to Routes.library(it.id)) }
-            f.music.forEach { add(it.name to Routes.music(it.id)) }
-            add("Watchlist" to Routes.WATCHLIST); add("Collections" to Routes.COLLECTIONS); add("Playlists" to Routes.PLAYLISTS)
-            if (f.liveEnabled) add("Recordings" to Routes.RECORDINGS)
-            f.photos.forEach { add(it.name to Routes.photos(it.id)) }
-            f.books.forEach { add(it.name to Routes.books(it.id)) }
-            f.courses.forEach { add(it.name to Routes.courses(it.id)) }
-            if (f.requestsEnabled) add("Requests" to Routes.REQUESTS)
-            add("Downloads" to Routes.DOWNLOADS)
-            add("Settings" to Routes.SETTINGS)
+            f.video.filter { it !in pinned }.forEach { add(MoreRow(it.name, Routes.library(it.id), TIcons.forLibraryKind(it.kind))) }
+            f.music.forEach { add(MoreRow(it.name, Routes.music(it.id), TIcons.forLibraryKind(it.kind))) }
+            add(MoreRow("Watchlist", Routes.WATCHLIST)); add(MoreRow("Collections", Routes.COLLECTIONS)); add(MoreRow("Playlists", Routes.PLAYLISTS))
+            if (f.liveEnabled) add(MoreRow("Recordings", Routes.RECORDINGS))
+            f.photos.forEach { add(MoreRow(it.name, Routes.photos(it.id), TIcons.forLibraryKind(it.kind))) }
+            f.books.forEach { add(MoreRow(it.name, Routes.books(it.id), TIcons.forLibraryKind(it.kind))) }
+            f.courses.forEach { add(MoreRow(it.name, Routes.courses(it.id), TIcons.forLibraryKind(it.kind))) }
+            if (f.requestsEnabled) add(MoreRow("Requests", Routes.REQUESTS))
+            add(MoreRow("Downloads", Routes.DOWNLOADS))
+            add(MoreRow("Settings", Routes.SETTINGS))
             return@buildList
         }
-        if (f.youtubeEnabled) add("YouTube" to Routes.YOUTUBE)
-        add("Downloads" to Routes.DOWNLOADS); add("Watchlist" to Routes.WATCHLIST); add("Collections" to Routes.COLLECTIONS); add("Playlists" to Routes.PLAYLISTS)
-        f.video.drop(1).forEach { add(it.name to Routes.library(it.id)) }
-        if (f.liveEnabled) add("Recordings" to Routes.RECORDINGS)
-        f.music.drop(1).forEach { add(it.name to Routes.music(it.id)) }
-        f.photos.forEach { add(it.name to Routes.photos(it.id)) }
-        f.books.forEach { add(it.name to Routes.books(it.id)) }
-        f.courses.forEach { add(it.name to Routes.courses(it.id)) }
-        if (f.requestsEnabled) add("Requests" to Routes.REQUESTS)
-        add("Settings" to Routes.SETTINGS)
+        if (f.youtubeEnabled) add(MoreRow("YouTube", Routes.YOUTUBE, TIcons.Play))
+        add(MoreRow("Downloads", Routes.DOWNLOADS)); add(MoreRow("Watchlist", Routes.WATCHLIST)); add(MoreRow("Collections", Routes.COLLECTIONS)); add(MoreRow("Playlists", Routes.PLAYLISTS))
+        f.video.drop(1).forEach { add(MoreRow(it.name, Routes.library(it.id), TIcons.forLibraryKind(it.kind))) }
+        if (f.liveEnabled) add(MoreRow("Recordings", Routes.RECORDINGS))
+        f.music.drop(1).forEach { add(MoreRow(it.name, Routes.music(it.id), TIcons.forLibraryKind(it.kind))) }
+        f.photos.forEach { add(MoreRow(it.name, Routes.photos(it.id), TIcons.forLibraryKind(it.kind))) }
+        f.books.forEach { add(MoreRow(it.name, Routes.books(it.id), TIcons.forLibraryKind(it.kind))) }
+        f.courses.forEach { add(MoreRow(it.name, Routes.courses(it.id), TIcons.forLibraryKind(it.kind))) }
+        if (f.requestsEnabled) add(MoreRow("Requests", Routes.REQUESTS))
+        add(MoreRow("Settings", Routes.SETTINGS))
     }
     androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { header() }
         items(rows.size) { i ->
-            val (label, route) = rows[i]
-            Text(label, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = pad).fillMaxWidth().tvClickable(12f, false) { go(route) }.glass(RoundedCornerShape(20.dp), GlassWeight.Thin).padding(16.dp))
+            val (label, route, icon) = rows[i]
+            Row(Modifier.padding(horizontal = pad).fillMaxWidth().tvClickable(12f, false) { go(route) }.glass(RoundedCornerShape(20.dp), GlassWeight.Thin).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (icon != null) androidx.compose.material3.Icon(icon, contentDescription = null, tint = TColors.Ink2, modifier = Modifier.padding(end = 14.dp).size(22.dp))
+                Text(label, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            }
         }
     }
 }

@@ -209,6 +209,13 @@ namespace Tachyon.XboxNative.Shell
             MiniPlayerHost.Visibility = player == null ? Visibility.Collapsed : Visibility.Visible;
         }
 
+        /// <summary>The floating mini video player above the page (null removes it). See MiniVideo.</summary>
+        public void SetMiniVideo(UIElement player)
+        {
+            MiniVideoLayer.Children.Clear();
+            if (player != null) MiniVideoLayer.Children.Add(player);
+        }
+
         /// <summary>The art the ambient backdrop shows while a page is up (an image address; null for none). It resets on every navigation.</summary>
         public void SetAmbient(string imageUrl) => Ambient.SetArt(imageUrl);
 

@@ -57,5 +57,8 @@
             <!-- Room for the mini player (music keeps its controls on screen under a page) -->
             <Border x:Name="MiniPlayerHost" Grid.Row="2" Visibility="Collapsed" />
         </Grid>
+
+        <!-- The mini video player floats here, above the page frame (Windows PC only) -->
+        <Canvas x:Name="MiniVideoLayer" />
     </Grid>
 </Page>

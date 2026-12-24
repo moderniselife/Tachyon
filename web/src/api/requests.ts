@@ -139,6 +139,10 @@ export const useTmdbSearch = (q: string, enabled: boolean) =>
     retry: false,
   });
 
+/** Whether "Skip the queue" would do something: it waits to be looked for, or in the debrid service's queue. */
+export const skippable = (r: Pick<MediaRequest, 'backend' | 'status' | 'detail' | 'progress'>): boolean =>
+  r.backend === 'native' && (r.status === 'searching' || (r.status === 'approved' && r.progress?.state !== 'waiting') || (r.status === 'sent' && !!r.progress?.canSkipQueue));
+
 /** Seasons of a show by TMDB id, for a show the library doesn't have. */
 export const useShowSeasons = (tmdbId: number, enabled: boolean) =>
   useQuery({

@@ -36,6 +36,12 @@ pub(crate) struct Torrent {
     /// numbers, these are real.
     #[serde(default)]
     pub seeders: Option<f64>,
+    /// The provider's id at SchroDrive (`torbox`), for `start_id`.
+    #[serde(default)]
+    pub provider: String,
+    /// It waits in the provider's own queue and can be started with this (SchroDrive 0.20).
+    #[serde(default)]
+    pub start_id: Option<String>,
 }
 
 const FEED_TTL: Duration = Duration::from_secs(10);
@@ -45,10 +51,18 @@ const NO_FEED_TTL: Duration = Duration::from_secs(60);
 /// When it was asked, which SchroDrive, and what it said.
 type Cached = Option<(Instant, String, Option<Arc<Vec<Torrent>>>)>;
 
+static CACHE: OnceLock<Mutex<Cached>> = OnceLock::new();
+
+/// Something was just changed at SchroDrive: ask it again.
+pub(crate) fn forget() {
+    if let Some(c) = CACHE.get() {
+        *c.lock().unwrap() = None;
+    }
+}
+
 /// SchroDrive's torrents, kept for 10 seconds. `None`: SchroDrive isn't set up, is too old or has
 /// the option off.
 pub(crate) async fn feed(pool: &PgPool) -> Option<Arc<Vec<Torrent>>> {
-    static CACHE: OnceLock<Mutex<Cached>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     let base = crate::requests::schrodrive_url(pool).await.ok().flatten()?;
     if let Some((at, from, v)) = cache.lock().unwrap().as_ref() {
@@ -280,6 +294,9 @@ fn sent(i: &Input, feed: Option<&[Torrent]>) -> Value {
             p["etaSecs"] = json!((left / speed) as i64);
         }
     }
+    if found.iter().any(|t| t.start_id.is_some()) {
+        p["canSkipQueue"] = json!(true);
+    }
     p["parts"] = Value::Array(found.iter().take(6).map(|t| part(t)).collect());
     p
 }
@@ -308,7 +325,9 @@ pub(crate) fn fate(tried: &Value, detail: Option<&str>, feed: &[Torrent]) -> Fat
                 && t.speed_bps <= 0.0
                 && t.percent < 1.0
     };
-    if found.iter().all(dead) {
+    // One that waits in TorBox's queue, which can be hundreds long, doesn't keep a dead one alive
+    let waiting = |t: &&Torrent| t.start_id.is_some();
+    if found.iter().all(|t| dead(t) || waiting(t)) && (found.is_empty() || found.iter().any(dead)) {
         Fate::Dead
     } else if found.iter().any(|t| t.state == "finished")
         && found.iter().all(|t| t.state == "finished" || dead(t))
@@ -317,6 +336,19 @@ pub(crate) fn fate(tried: &Value, detail: Option<&str>, feed: &[Torrent]) -> Fat
     } else {
         Fate::Coming
     }
+}
+
+/// The releases a request sent that wait in a provider's own queue: `(provider, id)` each.
+pub(crate) fn queued(
+    tried: &Value,
+    detail: Option<&str>,
+    feed: &[Torrent],
+) -> Vec<(String, String)> {
+    let wanted = candidates(tried, detail);
+    feed.iter()
+        .filter(|t| wanted.iter().any(|r| same_release(&t.name, r)))
+        .filter_map(|t| Some((t.provider.clone(), t.start_id.clone()?)))
+        .collect()
 }
 
 /// How long the releases last sent get before giving up on dead ones: half an hour, doubling with
@@ -406,6 +438,8 @@ mod tests {
             speed_bps: speed,
             eta_secs: None,
             seeders: None,
+            provider: "torbox".into(),
+            start_id: None,
         }
     }
 
@@ -546,6 +580,18 @@ mod tests {
             Fate::Coming,
             "count not known"
         );
+        let mut waits = t(a, "queued", 0.0, 0.0, 0.0);
+        waits.start_id = Some("77".into());
+        assert_eq!(
+            queued(&tried, None, std::slice::from_ref(&waits)),
+            [("torbox".to_string(), "77".to_string())]
+        );
+        assert_eq!(
+            of(std::slice::from_ref(&waits)),
+            Fate::Coming,
+            "its turn will come"
+        );
+        assert_eq!(of(&[waits, seeded(a, "downloading", 0.0, 0.0)]), Fate::Dead);
         let done = || t(a, "finished", 100.0, 1.0, 0.0);
         assert_eq!(of(&[done()]), Fate::Ready);
         assert_eq!(

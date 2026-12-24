@@ -24,6 +24,9 @@ pub struct Indexer {
     /// SchroDrive also downloads, so it can be given the results only it can fetch.
     #[serde(skip)]
     pub same_client: bool,
+    /// Leave out what can only be downloaded to our own disk (private trackers).
+    #[serde(skip)]
+    pub debrid_only: bool,
 }
 
 /// What is wanted, for the trackers and scrapers that can look it up instead of reading a name.
@@ -47,6 +50,8 @@ pub struct Client {
     /// The same private trackers, to fetch what they found.
     #[serde(skip)]
     pub trackers: Vec<Tracker>,
+    /// Whether SchroDrive downloads to its own disk what debrid can't get (`None`: it may).
+    pub fallback: Option<bool>,
 }
 
 impl Indexer {
@@ -192,9 +197,11 @@ async fn search_with(ix: &Indexer, q: &str, cat: &str, ids: &Ids) -> Result<Vec<
         }
     };
     let (main, private) = tokio::join!(main, trackers::search_all(&ix.trackers, q, &cats));
+    let private = if ix.debrid_only { vec![] } else { private };
     match main {
         Ok(mut rs) => {
             rs.extend(private);
+            rs.retain(|r| !(ix.debrid_only && r.last));
             Ok(rs)
         }
         Err(e) if private.is_empty() => Err(e),
@@ -346,6 +353,26 @@ pub async fn send(cl: &Client, r: &Release) -> Result<(), String> {
 pub async fn send_as(cl: &Client, r: &Release, category: Option<&str>) -> Result<(), String> {
     let c = http()?;
     let base = cl.url.trim_end_matches('/');
+    let debrid_only = cl.kind == "schrodrive" && cl.fallback == Some(false);
+    if debrid_only {
+        if r.last || r.tracker.is_some() {
+            return Err("It is from a private tracker, so it can only be downloaded to your own disk, and debrid only was chosen".into());
+        }
+        // An older SchroDrive would ignore the choice and use the disk after all
+        let res = c
+            .get(format!("{base}/api/status"))
+            .send()
+            .await
+            .map_err(|e| format!("SchroDrive unreachable: {}", e.without_url()))?;
+        let v: Value =
+            serde_json::from_slice(&res.bytes().await.unwrap_or_default()).unwrap_or_default();
+        if !v["features"]
+            .as_array()
+            .is_some_and(|f| f.iter().any(|x| x == "add-fallback"))
+        {
+            return Err("Debrid only needs SchroDrive 0.20 or newer".into());
+        }
+    }
     if let Some(id) = &r.tracker {
         let t = cl
             .trackers
@@ -365,13 +392,16 @@ pub async fn send_as(cl: &Client, r: &Release, category: Option<&str>) -> Result
             let res = c
                 .post(format!("{base}/api/add"))
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
-                .body(
-                    match category {
-                        Some(cat) => json!({ "magnet": magnet, "name": r.title, "category": cat }),
-                        None => json!({ "magnet": magnet, "name": r.title }),
+                .body({
+                    let mut b = json!({ "magnet": magnet, "name": r.title });
+                    if let Some(cat) = category {
+                        b["category"] = json!(cat);
                     }
-                    .to_string(),
-                )
+                    if debrid_only {
+                        b["fallback"] = json!(false);
+                    }
+                    b.to_string()
+                })
                 .send()
                 .await
                 .map_err(|e| format!("SchroDrive unreachable: {}", e.without_url()))?;

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
-import { requestParts, statusLabel, useMyRequests, type MediaRequest } from '../../api/requests';
+import { requestParts, skippable, statusLabel, useMyRequests, type MediaRequest } from '../../api/requests';
 import { usePageTitle } from '../../lib/usePageTitle';
 import { errorMessage, useAct } from '../api';
 import { Async, Card, Field, PageHeader, Pill, Toggle, TableWrap } from '../ui';
@@ -30,7 +30,7 @@ export interface RequestsConfig {
   movieQuota: { limit: number; days: number };
   seriesQuota: { limit: number; days: number };
   indexer: { kind: string; url: string; hasKey: boolean };
-  client: { kind: string; url: string; username: string; hasPassword: boolean; category: string };
+  client: { kind: string; url: string; username: string; hasPassword: boolean; category: string; /** Missing from older servers. */ fallback?: boolean };
   quality: Quality;
   /** Missing from servers older than this page. */
   trackers?: PrivateTracker[];
@@ -94,7 +94,7 @@ export default function Requests() {
   const [mq, setMq] = useState({ limit: '', days: '' });
   const [sq, setSq] = useState({ limit: '', days: '' });
   const [ix, setIx] = useState({ kind: 'schrodrive', url: '', apiKey: '' });
-  const [cl, setCl] = useState({ kind: 'schrodrive', url: '', username: '', password: '', category: '' });
+  const [cl, setCl] = useState({ kind: 'schrodrive', url: '', username: '', password: '', category: '', fallback: true });
   const [q, setQ] = useState({ resolution: '1080', maxMovieGb: '30', maxEpisodeGb: '6', minSeeders: '3', exclude: '' });
   const [trackers, setTrackers] = useState<PrivateTracker[]>([]);
   useEffect(() => {
@@ -109,12 +109,13 @@ export default function Requests() {
     setMq({ limit: d.movieQuota.limit ? String(d.movieQuota.limit) : '', days: d.movieQuota.days ? String(d.movieQuota.days) : '' });
     setSq({ limit: d.seriesQuota.limit ? String(d.seriesQuota.limit) : '', days: d.seriesQuota.days ? String(d.seriesQuota.days) : '' });
     setIx({ kind: d.indexer.kind || 'schrodrive', url: d.indexer.url, apiKey: '' });
-    setCl({ kind: d.client.kind || 'schrodrive', url: d.client.url, username: d.client.username, password: '', category: d.client.category });
+    setCl({ kind: d.client.kind || 'schrodrive', url: d.client.url, username: d.client.username, password: '', category: d.client.category, fallback: d.client.fallback ?? true });
     setQ({ resolution: String(d.quality.resolution), maxMovieGb: String(d.quality.maxMovieGb), maxEpisodeGb: String(d.quality.maxEpisodeGb), minSeeders: String(d.quality.minSeeders ?? 3), exclude: d.quality.exclude.join(', ') });
     setTrackers(d.trackers ?? []);
   }, [cfg.data]);
   const save = useAct((b: Record<string, unknown>) => api.put<RequestsConfig>('/admin/requests/config', b), [['admin', 'requests'], ['requests']], 'Requests settings saved.');
   const decide = useAct(({ id, action }: { id: string; action: 'approve' | 'decline' | 'retry' }) => api.post(`/admin/requests/${id}/${action}`, {}), [['requests']], 'Request updated.');
+  const first = useAct((id: string) => api.post<{ message: string }>(`/requests/${id}/first`, {}), [['requests']], (v) => `${v.message}.`);
   const body = () => ({
     enabled,
     mode,
@@ -126,7 +127,7 @@ export default function Requests() {
     movieQuota: { limit: numberOr(mq.limit, 0), days: mq.limit ? numberOr(mq.days, 7) : 0 },
     seriesQuota: { limit: numberOr(sq.limit, 0), days: sq.limit ? numberOr(sq.days, 7) : 0 },
     indexer: { kind: ix.kind, url: ix.url, ...(ix.apiKey ? { apiKey: ix.apiKey } : {}) },
-    client: { kind: cl.kind, url: cl.url, username: cl.username, category: cl.category, ...(cl.password ? { password: cl.password } : {}) },
+    client: { kind: cl.kind, url: cl.url, username: cl.username, category: cl.category, fallback: cl.fallback, ...(cl.password ? { password: cl.password } : {}) },
     quality: {
       resolution: Number(q.resolution),
       maxMovieGb: numberOr(q.maxMovieGb, 30),
@@ -181,6 +182,9 @@ export default function Requests() {
                         )}
                         {r.backend === 'native' && (r.status === 'failed' || r.status === 'sent' || r.status === 'declined') && (
                           <button type="button" className="btn btn-sm focusable" onClick={() => decide.mutate({ id: r.id, action: 'retry' })}>{r.status === 'declined' ? 'Approve' : 'Try again'}</button>
+                        )}
+                        {skippable(r) && (
+                          <button type="button" className="btn btn-sm focusable" disabled={first.isPending} onClick={() => first.mutate(r.id)}>Skip the queue</button>
                         )}
                         {r.backend === 'native' && (r.status === 'failed' || r.status === 'sent') && (
                           <button type="button" className="btn btn-sm focusable" onClick={() => setPicking(r)}>Pick a release</button>
@@ -264,6 +268,9 @@ export default function Requests() {
               <Field label="Address">
                 <input className="ad-input" type="url" value={cl.url} onChange={(e) => setCl({ ...cl, url: e.target.value })} placeholder="http://host:port" />
               </Field>
+              {cl.kind === 'schrodrive' && (
+                <Toggle checked={cl.fallback} onChange={(fallback) => setCl({ ...cl, fallback })} label="Use your own disk when debrid can’t get it" description="On: debrid first, then SchroDrive’s own torrent client. Off: debrid only, so private trackers aren’t used. You can choose differently when you pick a release by hand." />
+              )}
               {cl.kind === 'qbittorrent' && (
                 <>
                   <Field label="Username">

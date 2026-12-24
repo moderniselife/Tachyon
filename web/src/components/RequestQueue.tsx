@@ -1,13 +1,16 @@
 import { useMemo, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { ApiError } from '../api/client';
-import { requestParts, useBulkDecide, useDecide, useEditRequest, useMyRequests, type MediaRequest } from '../api/requests';
+import { api, ApiError } from '../api/client';
+import { requestParts, skippable, useBulkDecide, useDecide, useEditRequest, useMyRequests, type MediaRequest } from '../api/requests';
 import { bulkActions, declineBody, lifecycleLabel, lifecycleOf, parseSeasons } from '../lib/requestFlow';
 import { RequestProgress } from './RequestProgress';
 
 function Row({ r, picked, onPick }: { r: MediaRequest; picked: boolean; onPick: (on: boolean) => void }) {
   const decide = useDecide();
   const edit = useEditRequest();
+  const qc = useQueryClient();
+  const first = useMutation({ mutationFn: () => api.post(`/requests/${r.id}/first`, {}), onSuccess: () => qc.invalidateQueries({ queryKey: ['requests'] }) });
   const [declining, setDeclining] = useState(false);
   const [reason, setReason] = useState('');
   const [editing, setEditing] = useState(false);
@@ -35,6 +38,7 @@ function Row({ r, picked, onPick }: { r: MediaRequest; picked: boolean; onPick: 
           )}
           {r.status !== 'declined' && r.status !== 'available' && <button type="button" className="btn btn-sm focusable" onClick={() => setDeclining(true)}>Decline</button>}
           {r.canRetry && <button type="button" className="btn btn-sm focusable" disabled={decide.isPending} onClick={() => decide.mutate({ id: r.id, action: 'retry' }, { onError: fail })}>Try again</button>}
+          {skippable(r) && <button type="button" className="btn btn-sm focusable" disabled={first.isPending} onClick={() => first.mutate(undefined, { onError: fail })}>Skip the queue</button>}
           {r.mediaType === 'tv' && r.status !== 'declined' && r.status !== 'available' && <button type="button" className="btn btn-sm focusable" onClick={() => setEditing(true)}>Edit seasons</button>}
           {r.titleId && <Link className="btn btn-sm focusable" to={`/title/${r.titleId}`}>Open</Link>}
         </span>

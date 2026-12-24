@@ -52,6 +52,8 @@ impl Settings {
     fn share_trackers(&mut self) {
         self.indexer.trackers = self.trackers.clone();
         self.client.trackers = self.trackers.clone();
+        self.indexer.debrid_only =
+            self.client.kind == "schrodrive" && self.client.fallback == Some(false);
         self.indexer.same_client = self.client.kind == "schrodrive"
             && self.client.url.trim_end_matches('/') == self.indexer.url.trim_end_matches('/');
     }
@@ -130,7 +132,7 @@ fn public(s: &Settings) -> Value {
         "autoApprove": s.auto_approve, "autoApproveAdmins": s.auto_approve_admins.unwrap_or(true), "perAccount": s.per_account,
         "movieQuota": s.movie_quota, "seriesQuota": s.series_quota,
         "indexer": { "kind": s.indexer.kind, "url": s.indexer.url, "hasKey": !s.indexer.api_key.is_empty() },
-        "client": { "kind": s.client.kind, "url": s.client.url, "username": s.client.username, "hasPassword": !s.client.password.is_empty(), "category": s.client.category },
+        "client": { "kind": s.client.kind, "url": s.client.url, "username": s.client.username, "hasPassword": !s.client.password.is_empty(), "category": s.client.category, "fallback": s.client.fallback.unwrap_or(true) },
         "quality": s.quality,
         "trackers": s.trackers.iter().map(|t| t.public()).collect::<Vec<_>>(),
     })
@@ -1411,6 +1413,12 @@ fn merged(cur: &Settings, b: &Value) -> Result<Settings, ApiError> {
         if let Some(x) = text(o, "category")? {
             s.client.category = x;
         }
+        if let Some(v) = o.get("fallback") {
+            s.client.fallback = Some(
+                v.as_bool()
+                    .ok_or_else(|| ApiError::bad_request("fallback must be true or false"))?,
+            );
+        }
     }
     if let Some(q) = b.get("quality") {
         let q: crate::releases::Quality = serde_json::from_value(q.clone())
@@ -1529,6 +1537,10 @@ async fn decide(
     let id: i64 = id
         .parse()
         .map_err(|_| ApiError::not_found("no such request"))?;
+    if action == "first" {
+        let said = go_first(state.catalog.pool(), id).await?;
+        return Ok(Json(json!({ "id": id.to_string(), "message": said })));
+    }
     let action = crate::reqperm::Action::parse(&action)
         .ok_or_else(|| ApiError::not_found("unknown action"))?;
     let reason = body
@@ -1541,6 +1553,80 @@ async fn decide(
     Ok(Json(
         json!({ "id": id.to_string(), "status": next, "lifecycle": crate::reqperm::lifecycle(next, false) }),
     ))
+}
+
+/// `POST /requests/{id}/first`: past whatever it waits behind. One that is being looked for goes to
+/// the front of the search line; one that waits in TorBox's queue is started. Says what happened.
+async fn go_first(pool: &PgPool, id: i64) -> Result<String, ApiError> {
+    let row: Option<(String, String, Option<String>, Value)> =
+        sqlx::query_as("SELECT backend, status, detail, tried FROM media_requests WHERE id = $1")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?;
+    let Some((backend, status, detail, tried)) = row else {
+        return Err(ApiError::not_found("no such request"));
+    };
+    if backend != "native" {
+        return Err(ApiError::bad_request("Seerr requests are handled in Seerr"));
+    }
+    match status.as_str() {
+        "approved" if detail.as_deref() == Some(AIRING) => Err(ApiError::conflict(
+            "It hasn't aired yet, so there is nothing to download",
+        )),
+        // The search line goes by `updated_at`
+        "approved" | "searching" | "failed" => {
+            sqlx::query("UPDATE media_requests SET status = 'approved', detail = NULL, attempts = 0, next_try_at = NULL, updated_at = 'epoch' WHERE id = $1 AND status = $2")
+                .bind(id)
+                .bind(&status)
+                .execute(pool)
+                .await?;
+            Ok("It's next: Tachyon looks for it within a minute".into())
+        }
+        "sent" => start_queued(pool, &tried, detail.as_deref()).await,
+        _ => Err(ApiError::conflict("It isn't waiting for anything")),
+    }
+}
+
+/// Starts what a request has waiting in TorBox's queue. TorBox has about ten slots, so a long
+/// series doesn't get them all at once.
+async fn start_queued(
+    pool: &PgPool,
+    tried: &Value,
+    detail: Option<&str>,
+) -> Result<String, ApiError> {
+    let feed = crate::progress::feed(pool).await.unwrap_or_default();
+    let queued = crate::progress::queued(tried, detail, &feed);
+    let base = schrodrive_url(pool).await?.unwrap_or_default();
+    if queued.is_empty() {
+        return Err(ApiError::conflict("It isn't waiting in a queue. If it doesn't move, nobody seeds it: pick another release"));
+    }
+    let (all, mut started, mut why) = (queued.len(), 0, None);
+    for (provider, qid) in queued.into_iter().take(5) {
+        let body = json!({ "provider": provider, "id": qid });
+        let asked = crate::torrents::schrodrive(
+            &base,
+            reqwest::Method::POST,
+            "/api/progress/start",
+            Some(body),
+            90,
+            "0.20",
+        );
+        match asked.await {
+            Ok(_) => started += 1,
+            Err(e) => {
+                why = Some(e);
+                break;
+            }
+        }
+    }
+    crate::progress::forget();
+    match why {
+        Some(e) if started == 0 => Err(e),
+        _ if started == all => Ok("Started".into()),
+        _ => Ok(format!(
+            "Started {started} of {all}; the others wait their turn"
+        )),
+    }
 }
 
 /// Moves a native request along (see `reqperm::transition`) and tells the requester.
@@ -1717,7 +1803,9 @@ async fn find_releases(
     if backend != "native" {
         return Err(ApiError::bad_request("Seerr requests are handled in Seerr"));
     }
-    let settings = settings(pool).await?;
+    let mut settings = settings(pool).await?;
+    // Everything is listed for someone who picks by hand; where it goes is chosen with it
+    settings.indexer.debrid_only = false;
     if !settings.indexer.ready() || !settings.client.ready() {
         return Err(ApiError::unavailable(
             "Set up the indexer and download client under Requests first",
@@ -1794,13 +1882,15 @@ async fn releases_for(
             (
                 why.is_none(),
                 sc,
-                json!({ "title": r.title, "size": r.size, "seeders": r.seeders, "indexer": r.indexer, "fits": why.is_none(), "why": why }),
+                json!({ "title": r.title, "size": r.size, "seeders": r.seeders, "indexer": r.indexer, "fits": why.is_none(), "why": why, "private": r.last || r.tracker.is_some() }),
             )
         })
         .collect();
     rows.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
     Ok(Json(json!({
         "query": f.query,
+        // Where a pick goes, when SchroDrive does the downloading
+        "fallback": (f.settings.client.kind == "schrodrive").then(|| f.settings.client.fallback.unwrap_or(true)),
         "releases": rows.into_iter().take(50).map(|r| r.2).collect::<Vec<_>>(),
     })))
 }
@@ -1812,9 +1902,11 @@ struct PickBody {
     /// The release's name, as `releases_for` listed it.
     title: String,
     indexer: Option<String>,
+    /// `true`: debrid first, then our own disk. `false`: debrid only. Left out: the server's setting.
+    fallback: Option<bool>,
 }
 
-/// `POST /requests/{id}/release` with `{ part?, q?, title, indexer? }`: sends the release picked
+/// `POST /requests/{id}/release` with `{ part?, q?, title, indexer?, fallback? }`: sends the release picked
 /// by hand to the download client, whether or not it fits the quality settings, and waits for
 /// it to arrive like any other. The same search is run again and the release found by name, so
 /// the indexer's links (which can hold its key) never go to the browser.
@@ -1843,7 +1935,9 @@ async fn send_release(
         .find(|r| r.title == b.title && (b.indexer.is_none() || r.indexer == b.indexer))
         .or_else(|| f.releases.iter().find(|r| r.title == b.title))
         .ok_or_else(|| ApiError::conflict("That release isn't listed any more; search again"))?;
-    crate::fulfil::send(&f.settings.client, r)
+    let mut client = f.settings.client.clone();
+    client.fallback = b.fallback.or(client.fallback);
+    crate::fulfil::send(&client, r)
         .await
         .map_err(|e| ApiError::outside(&e))?;
     let pool = state.catalog.pool();
@@ -2281,6 +2375,8 @@ fn describe(media_type: &str, seasons: Option<&[i32]>, eps: &[Ep]) -> String {
 
 /// How long a sent release gets to show up before another is tried.
 const ARRIVAL_HOURS: i64 = 12;
+/// The `detail` of a request whose show isn't out yet.
+const AIRING: &str = "Waiting for it to air";
 /// Gives up (until an admin retries) after this many tries.
 const MAX_ATTEMPTS: i32 = 10;
 
@@ -2440,7 +2536,7 @@ pub async fn tick(
             Err(e) if e == NOT_AIRED => {
                 sqlx::query("UPDATE media_requests SET status = 'approved', detail = $2, next_try_at = now() + interval '12 hours', updated_at = now() WHERE id = $1")
                     .bind(job.id)
-                    .bind("Waiting for it to air")
+                    .bind(AIRING)
                     .execute(pool)
                     .await?;
             }

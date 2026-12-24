@@ -32,6 +32,13 @@ struct PlayerScreen: View {
                         subtitleOffset: controller.subtitleOffsetMs,
                         speed: controller.speed,
                         speedOptions: controller.speedOptions,
+                        dubLanguages: controller.dubAvailable ? controller.dubLanguageChoices : [],
+                        dubMixes: controller.dubMixChoices,
+                        dubLanguage: controller.dubLanguage,
+                        dubMix: controller.dubMix,
+                        dubLine: controller.dubStateLine,
+                        onDub: { controller.chooseDub(language: $0) },
+                        onDubMix: { controller.chooseDubMix($0) },
                         onSpeed: { controller.setSpeed($0) },
                         onNudge: { controller.nudgeSubtitles(by: $0) },
                         onVersion: { id in Task { await controller.switchVersion(id) } },
@@ -63,6 +70,7 @@ struct PlayerScreen: View {
             }
         }
         .overlay(alignment: .top) { EpisodeNoteBanner(controller: controller) }
+        .overlay(alignment: .top) { DubNoteBanner(controller: controller) }
         .task { await controller.start(titleId: titleId, app: app, queue: queue, fileId: fileId) }
         .onDisappear { controller.stop() }
         .fullScreenCover(isPresented: $showFind, onDismiss: {
@@ -90,6 +98,13 @@ private struct NativePlayer: UIViewControllerRepresentable {
     let subtitleOffset: Int
     let speed: Float
     let speedOptions: [Float]
+    let dubLanguages: [DubLanguage]
+    let dubMixes: [DubMixChoice]
+    let dubLanguage: String?
+    let dubMix: String
+    let dubLine: String?
+    let onDub: (String?) -> Void
+    let onDubMix: (String) -> Void
     let onSpeed: (Float) -> Void
     let onNudge: (Int) -> Void
     let onVersion: (String) -> Void
@@ -175,6 +190,24 @@ private struct NativePlayer: UIViewControllerRepresentable {
                 actions.append(UIAction(title: "Find subtitles\u{2026}", image: UIImage(systemName: "magnifyingglass")) { _ in onFind() })
             }
             menus.append(UIMenu(title: "Subtitles", image: UIImage(systemName: "captions.bubble"), children: actions))
+        }
+        if !dubLanguages.isEmpty {
+            // AI dubbing: the language to hear (the stream's own audio menu lists the dub tracks too), and the mix.
+            var rows: [UIMenuElement] = [UIAction(title: "Original sound", state: dubLanguage == nil ? .on : .off) { _ in onDub(nil) }]
+            rows += dubLanguages.map { l in
+                UIAction(title: l.name, state: dubLanguage.map { DubLogic.sameLanguage($0, l.code) } == true ? .on : .off) { _ in onDub(l.code) }
+            }
+            let mixRows: [UIMenuElement] = dubMixes.map { m in
+                UIAction(title: m.name, state: dubMix == m.id ? .on : .off) { _ in onDubMix(m.id) }
+            }
+            var sections: [UIMenuElement] = [
+                UIMenu(title: "Dub into\u{2026}", options: .displayInline, children: rows),
+                UIMenu(title: "Dub sound", options: .displayInline, children: mixRows),
+            ]
+            if let dubLine {
+                sections.append(UIMenu(options: .displayInline, children: [UIAction(title: dubLine, attributes: .disabled) { _ in }]))
+            }
+            menus.append(UIMenu(title: "Dub", image: UIImage(systemName: "person.wave.2"), children: sections))
         }
         let speeds: [UIMenuElement] = speedOptions.map { r in
             UIAction(title: PlayerSpeed.label(r), state: r == speed ? .on : .off) { _ in onSpeed(r) }

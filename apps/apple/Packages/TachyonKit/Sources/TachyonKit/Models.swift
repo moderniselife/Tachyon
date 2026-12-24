@@ -387,6 +387,10 @@ public struct PlayTrack: Decodable, Hashable, Sendable {
     public let language: String?
     public let title: String?
     public let `default`: Bool
+    /// "ai-dub" for a track the server makes by dubbing; absent for the file's own tracks and on older servers.
+    public let generated: String?
+    /// For a generated track: "pending", "ready"...
+    public let state: String?
 }
 
 public struct VideoInfo: Decodable, Hashable, Sendable {

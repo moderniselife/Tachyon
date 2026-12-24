@@ -49,6 +49,10 @@ pub struct PlayRequest {
     /// Play this version (`versions[].fileId` of the title) instead of the best one.
     #[serde(deserialize_with = "id_or_number")]
     pub file_id: Option<i64>,
+    /// Set by the server, not by clients: play over HLS even when the file could be sent as it
+    /// is (an AI dub is offered as an extra audio rendition).
+    #[serde(skip_deserializing)]
+    pub force_hls: bool,
 }
 
 /// An id sent as a JSON string or number.

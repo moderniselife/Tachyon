@@ -8,6 +8,7 @@
 //! - [`nl`]: natural-language rules and recaps.
 
 pub mod config;
+pub mod dub;
 pub mod error;
 pub mod http;
 pub mod json;

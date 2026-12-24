@@ -36,6 +36,8 @@ pub struct AiService {
     pub(crate) scan: Mutex<crate::organise::ScanState>,
     /// How fast the language model is asked: more at once while it keeps up, fewer when it pushes back.
     pub(crate) pacer: Arc<crate::pacer::Pacer>,
+    /// AI dubbing's sessions and pipelines, once connected to playback.
+    pub(crate) dub: std::sync::OnceLock<Arc<crate::dub::hook::DubManager>>,
 }
 
 pub fn month_key() -> String {
@@ -61,6 +63,7 @@ impl AiService {
             translate_gate: Semaphore::new(2),
             scan: Default::default(),
             pacer: Default::default(),
+            dub: Default::default(),
         })
     }
 

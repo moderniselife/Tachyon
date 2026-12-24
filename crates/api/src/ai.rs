@@ -25,6 +25,9 @@ use crate::{ApiError, ApiState, Authed};
 
 /// The subtitle index of the AI transcription track.
 pub const AI_TRACK_INDEX: i32 = 2000;
+/// The track index of a dub in `PlaySession.tracks` (`+ 0` with the original under it, `+ 1`
+/// voices only).
+pub const DUB_TRACK_BASE: i32 = 5000;
 
 fn ai_of(st: &ApiState) -> Result<&Arc<AiService>, ApiError> {
     st.ai
@@ -153,6 +156,307 @@ pub(crate) async fn add_tracks(
     });
 }
 
+// ---- AI dubbing ---------------------------------------------------------------------------
+
+/// What a profile may be dubbed into right now: its language and mix, the voice, and the
+/// settings. None when dubbing is off, the profile has no dub language, the language is not on
+/// the owner's list or has no voice, or the profile is a children's one and the owner keeps
+/// dubbing from those.
+pub(crate) struct DubWant {
+    pub lang: String,
+    pub mix: tachyon_ai::dub::Mix,
+    pub voice: String,
+}
+
+async fn profile_dub(st: &ApiState, profile: ProfileId) -> (Option<String>, tachyon_ai::dub::Mix) {
+    let row: Option<(Option<String>, String)> =
+        sqlx::query_as("SELECT dub_language, dub_mix FROM profiles WHERE id = $1")
+            .bind(profile.0)
+            .fetch_optional(st.catalog.pool())
+            .await
+            .ok()
+            .flatten();
+    let (l, m) = row.unwrap_or((None, "duck".into()));
+    (
+        l.filter(|l| !l.trim().is_empty()),
+        tachyon_ai::dub::Mix::parse(&m)
+            .filter(|m| *m != tachyon_ai::dub::Mix::Original)
+            .unwrap_or(tachyon_ai::dub::Mix::Duck),
+    )
+}
+
+/// Children's profiles are the ones with a rating limit.
+async fn is_kids(st: &ApiState, a: &Authed) -> bool {
+    let perms = crate::admin_queries::permissions_of(st.catalog.pool(), a.user)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    crate::parental::limit_for(st.catalog.pool(), &perms, a.profile.0)
+        .await
+        .ok()
+        .flatten()
+        .is_some()
+}
+
+fn allowed_voice(s: &tachyon_ai::Settings, lang: &str) -> Option<String> {
+    let lang = tachyon_ai::tts::normalise_lang(lang);
+    s.dubbing
+        .languages
+        .iter()
+        .any(|l| l.eq_ignore_ascii_case(&lang))
+        .then(|| s.dubbing.voice_for(&lang).map(str::to_owned))
+        .flatten()
+}
+
+/// The dub this caller may have, for `lang` (their saved language when None).
+pub(crate) async fn dub_for(st: &ApiState, a: &Authed, lang: Option<&str>) -> Option<DubWant> {
+    let ai = st.ai.as_ref()?;
+    st.hooks.playback()?;
+    ai.dubbing()?;
+    if !ai.feature_on(Feature::Dubbing) {
+        return None;
+    }
+    let (saved, mix) = profile_dub(st, a.profile).await;
+    let lang = lang.map(str::to_owned).or(saved)?;
+    let s = ai.settings();
+    let voice = allowed_voice(&s, &lang)?;
+    if !s.dubbing.kids_profiles && is_kids(st, a).await {
+        return None;
+    }
+    Some(DubWant {
+        lang: tachyon_ai::tts::normalise_lang(&lang),
+        mix,
+        voice,
+    })
+}
+
+/// Offer the dub in a play session (`tracks` entries and the audio group in the master
+/// playlist). The session must have been started with HLS (`PlayRequest.force_hls`).
+pub(crate) async fn add_dub_tracks(
+    st: &ApiState,
+    want: &DubWant,
+    session: &str,
+    play: &mut PlaySession,
+) {
+    let (Some(ai), Some(pb)) = (&st.ai, st.hooks.playback()) else {
+        return;
+    };
+    let (Some(dub), Some(total)) = (ai.dubbing(), play.duration_ms.filter(|d| *d > 0)) else {
+        return;
+    };
+    if !pb.is_hls_session(session) {
+        return;
+    }
+    let Some((source, path)) = pb.session_file(session) else {
+        return;
+    };
+    let spoken = play
+        .tracks
+        .iter()
+        .filter(|t| t.kind == "audio")
+        .find(|t| Some(t.index) == pb.session_audio_index(session))
+        .or_else(|| {
+            play.tracks
+                .iter()
+                .filter(|t| t.kind == "audio")
+                .min_by_key(|t| !t.default)
+        })
+        .and_then(|t| t.language.clone())
+        .and_then(|l| language_info(&l).map(|i| i.0.to_owned()));
+    dub.register(
+        session,
+        tachyon_ai::dub::hook::DubSession::new(
+            &source,
+            &path,
+            pb.session_audio_index(session),
+            total as f64 / 1000.0,
+            spoken,
+            &want.lang,
+            &want.voice,
+            want.mix,
+        ),
+    );
+    let name = tachyon_ai::dub::hook::language_name(&want.lang);
+    for (k, title) in [format!("{name} (dub)"), format!("{name} (dub, voice only)")]
+        .into_iter()
+        .enumerate()
+    {
+        play.tracks.push(crate::dto::Track {
+            index: DUB_TRACK_BASE + k as i32,
+            kind: "audio".into(),
+            codec: "aac".into(),
+            language: Some(want.lang.clone()),
+            title: Some(title),
+            default: false,
+            generated: Some("ai-dub".into()),
+            state: Some("pending".into()),
+        });
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DubStart {
+    session: String,
+    language: String,
+    #[serde(default)]
+    mix: Option<String>,
+    /// Where the viewer is, when the app knows (seconds into the film are taken from the video
+    /// requests otherwise).
+    #[serde(default)]
+    position_ms: Option<i64>,
+}
+
+fn dub_status_json(
+    st: &tachyon_ai::dub::DubStatus,
+    lang: &str,
+    mix: tachyon_ai::dub::Mix,
+) -> Value {
+    json!({
+        "state": st.state,
+        "leadSecs": st.lead_secs,
+        "etaSecs": st.eta_secs,
+        "error": st.error,
+        "language": lang,
+        "mix": mix.as_str(),
+    })
+}
+
+/// `GET /ai/dub/languages`: what this profile can be dubbed into. Off (an empty list) when
+/// dubbing is off or not set up, or this is a children's profile and the owner keeps dubbing
+/// from those.
+async fn dub_languages(State(st): State<ApiState>, a: Authed) -> Json<Value> {
+    let (saved, mix) = profile_dub(&st, a.profile).await;
+    let mut out = json!({
+        "enabled": false, "languages": [], "preferred": { "language": saved, "mix": mix.as_str() },
+        "mixes": [
+            { "id": "duck", "name": "With the original sound underneath" },
+            { "id": "voice", "name": "Voices only" },
+        ],
+    });
+    let Some(ai) = &st.ai else { return Json(out) };
+    if !ai.feature_on(Feature::Dubbing) || ai.dubbing().is_none() {
+        return Json(out);
+    }
+    let s = ai.settings();
+    if !s.dubbing.kids_profiles && is_kids(&st, &a).await {
+        out["kidsBlocked"] = json!(true);
+        return Json(out);
+    }
+    let list: Vec<Value> = s
+        .dubbing
+        .languages
+        .iter()
+        .filter_map(|l| {
+            let voice = allowed_voice(&s, l)?;
+            Some(json!({ "code": l, "name": tachyon_ai::dub::hook::language_name(l), "voice": voice }))
+        })
+        .collect();
+    out["enabled"] = json!(!list.is_empty());
+    out["languages"] = Value::Array(list);
+    Json(out)
+}
+
+/// `POST /ai/dub/start {session, language, mix?, positionMs?}`: start (or join) the dub of a
+/// play session. The first seconds are made at once, the rest a little ahead of the viewer.
+async fn dub_start(
+    State(st): State<ApiState>,
+    a: Authed,
+    Json(b): Json<DubStart>,
+) -> Result<Json<Value>, ApiError> {
+    let ai = ai_of(&st)?;
+    ai.gate(Feature::Dubbing).map_err(ai_err)?;
+    let pb = st
+        .hooks
+        .playback()
+        .ok_or_else(|| ApiError::unavailable("dubbing needs playback"))?;
+    let dub = ai
+        .dubbing()
+        .ok_or_else(|| ApiError::unavailable("dubbing is not connected to playback"))?;
+    let s = crate::session_for(&st, &a, &b.session)?;
+    let s_ai = ai.settings();
+    let lang = tachyon_ai::tts::normalise_lang(&b.language);
+    let voice = allowed_voice(&s_ai, &lang)
+        .ok_or_else(|| ApiError::bad_request("that language is not available for dubbing"))?;
+    if !s_ai.dubbing.kids_profiles && is_kids(&st, &a).await {
+        return Err(ApiError::forbidden(
+            "Dubbing is not available on children's profiles on this server.",
+        ));
+    }
+    if !pb.is_hls_session(&b.session) {
+        return Err(ApiError::conflict(
+            "This playback can't carry dubbed audio. Start it again with dubbing on.",
+        ));
+    }
+    let (_, saved_mix) = profile_dub(&st, a.profile).await;
+    let mix = match b.mix.as_deref() {
+        None => saved_mix,
+        Some(m) => tachyon_ai::dub::Mix::parse(m)
+            .filter(|m| *m != tachyon_ai::dub::Mix::Original)
+            .ok_or_else(|| ApiError::bad_request("mix must be duck or voice"))?,
+    };
+    let (source, path) = pb
+        .session_file(&b.session)
+        .ok_or_else(|| ApiError::not_found("no such session"))?;
+    let total = s
+        .duration_ms
+        .filter(|d| *d > 0)
+        .ok_or_else(|| ApiError::conflict("this file's length is not known"))?;
+    let before = dub.session(&b.session);
+    let reload = before.as_ref().is_some_and(|d| d.lang != lang);
+    let spoken = before.as_ref().and_then(|d| d.source_lang.clone());
+    dub.register(
+        &b.session,
+        tachyon_ai::dub::hook::DubSession::new(
+            &source,
+            &path,
+            pb.session_audio_index(&b.session),
+            total as f64 / 1000.0,
+            spoken,
+            &lang,
+            &voice,
+            mix,
+        ),
+    );
+    let pos = b.position_ms.unwrap_or(0).max(0) as f64 / 1000.0;
+    dub.start(&b.session, pos)
+        .ok_or_else(|| ApiError::unavailable("dubbing could not start"))?;
+    let status = dub
+        .status(&b.session)
+        .unwrap_or(tachyon_ai::dub::DubStatus {
+            state: "idle",
+            lead_secs: 0.0,
+            eta_secs: None,
+            error: None,
+        });
+    let mut out = dub_status_json(&status, &lang, mix);
+    out["reloadPlaylist"] = json!(reload);
+    Ok(Json(out))
+}
+
+/// `GET /ai/dub/:session/status`: how far the dub is. While `preparing` the original sound
+/// plays; `stopped` means the monthly budget ran out, `failed` that a provider did.
+async fn dub_status(
+    State(st): State<ApiState>,
+    a: Authed,
+    Path(session): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    crate::session_for(&st, &a, &session)?;
+    let dub = st
+        .ai
+        .as_ref()
+        .and_then(|ai| ai.dubbing())
+        .ok_or_else(|| ApiError::not_found("dubbing is not available on this server"))?;
+    let Some(ds) = dub.session(&session) else {
+        return Ok(Json(
+            json!({ "state": "off", "leadSecs": 0, "etaSecs": null, "error": null }),
+        ));
+    };
+    let status = dub.status(&session).unwrap();
+    Ok(Json(dub_status_json(&status, &ds.lang, ds.mix)))
+}
+
 // ---- viewer routes ------------------------------------------------------------------------
 
 pub(crate) fn router() -> Router<ApiState> {
@@ -161,6 +465,9 @@ pub(crate) fn router() -> Router<ApiState> {
         .route("/ai/search", post(search))
         .route("/ai/subtitles/translate", post(translate))
         .route("/ai/subtitles/:session/:file", get(subtitle_vtt))
+        .route("/ai/dub/languages", get(dub_languages))
+        .route("/ai/dub/start", post(dub_start))
+        .route("/ai/dub/:session/status", get(dub_status))
         .route("/titles/:id/recap", get(recap))
         .route("/preferences", get(get_preferences).put(put_preferences))
 }
@@ -184,17 +491,19 @@ async fn status(State(st): State<ApiState>, _a: Authed) -> Json<Value> {
     let on =
         |f: Feature| s.feature_on(f) && !(f == Feature::Subtitles && st.hooks.playback().is_none());
     let translation = on(Feature::Translation) && st.hooks.playback().is_some();
-    let enabled = [
-        Feature::Subtitles,
-        Feature::Translation,
-        Feature::Search,
-        Feature::Recap,
-    ]
-    .iter()
-    .any(|f| on(*f));
+    let dubbing = on(Feature::Dubbing) && st.hooks.playback().is_some() && ai.dubbing().is_some();
+    let enabled = dubbing
+        || [
+            Feature::Subtitles,
+            Feature::Translation,
+            Feature::Search,
+            Feature::Recap,
+        ]
+        .iter()
+        .any(|f| on(*f));
     Json(json!({
         "enabled": enabled,
-        "features": { "subtitles": on(Feature::Subtitles), "translation": translation, "search": on(Feature::Search), "recap": on(Feature::Recap) },
+        "features": { "subtitles": on(Feature::Subtitles), "translation": translation, "search": on(Feature::Search), "recap": on(Feature::Recap), "dubbing": dubbing },
         "languages": language_list(),
     }))
 }
@@ -220,10 +529,13 @@ async fn no_kids(st: &ApiState, profile: ProfileId) -> bool {
 }
 
 async fn preferences_json(st: &ApiState, profile: ProfileId) -> Value {
+    let (dub_language, dub_mix) = profile_dub(st, profile).await;
     json!({
         "subtitleLanguage": preferred_language(st, profile).await,
         "autoSubtitles": auto_subtitles(st, profile).await,
         "noKids": no_kids(st, profile).await,
+        "dubLanguage": dub_language,
+        "dubMix": dub_mix.as_str(),
     })
 }
 
@@ -235,7 +547,8 @@ async fn get_preferences(State(st): State<ApiState>, a: Authed) -> Result<Json<V
 /// name), `null` or `""` clears it. `{"autoSubtitles": true}` turns subtitles on in that
 /// language for everything, fetching them from OpenSubtitles when a file has none.
 /// `{"noKids": true}`: recommendations for grown-ups only (children's titles in the history
-/// don't count and none are suggested).
+/// don't count and none are suggested). `{"dubLanguage": "ar-EG"}` (a language tag, `null` clears)
+/// and `{"dubMix": "duck" | "voice"}`: the AI dub this profile wants offered in what it plays.
 async fn put_preferences(
     State(st): State<ApiState>,
     a: Authed,
@@ -279,6 +592,39 @@ async fn put_preferences(
         sqlx::query("UPDATE profiles SET no_kids = $2 WHERE id = $1")
             .bind(a.profile.0)
             .bind(on)
+            .execute(st.catalog.pool())
+            .await?;
+    }
+    if let Some(v) = b.get("dubLanguage") {
+        let code: Option<String> = match v {
+            Value::Null => None,
+            Value::String(s) if s.trim().is_empty() => None,
+            Value::String(s) => {
+                let t = tachyon_ai::tts::normalise_lang(s);
+                let ok = (2..=3).contains(&t.split('-').next().unwrap_or("").len())
+                    && t.len() <= 16
+                    && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+                if !ok {
+                    return Err(ApiError::bad_request("unknown language"));
+                }
+                Some(t)
+            }
+            _ => return Err(ApiError::bad_request("dubLanguage must be text or null")),
+        };
+        sqlx::query("UPDATE profiles SET dub_language = $2 WHERE id = $1")
+            .bind(a.profile.0)
+            .bind(code)
+            .execute(st.catalog.pool())
+            .await?;
+    }
+    if let Some(v) = b.get("dubMix") {
+        let m = v
+            .as_str()
+            .filter(|m| matches!(*m, "duck" | "voice"))
+            .ok_or_else(|| ApiError::bad_request("dubMix must be duck or voice"))?;
+        sqlx::query("UPDATE profiles SET dub_mix = $2 WHERE id = $1")
+            .bind(a.profile.0)
+            .bind(m)
             .execute(st.catalog.pool())
             .await?;
     }

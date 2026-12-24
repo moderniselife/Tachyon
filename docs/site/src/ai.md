@@ -62,3 +62,17 @@ All under **Admin, AI, Dubbing**:
 - **Pre-dub**: keep the most played titles dubbed ahead of time, within a time window you choose (default 02:00-06:00) and within the budget.
 - **Children's profiles**: whether they may use dubbing.
 - **Cache**: dubbed audio is kept so the next viewer gets it at once. The size limit defaults to 20 GB; point it at a larger volume with the cache path (`dubbing_cache_path` in the `[ai]` table, or the admin field). **Purge cache** deletes everything at once.
+
+### How a dub is made while someone watches
+
+A person turns dubbing on for their profile (a language, and whether the original sound stays quietly underneath or only the voices play). When they start something, the picture and sound play as usual and the dub appears as an extra audio track in the player, next to "Original".
+
+Behind it, one pipeline per film, audio track, language and voice does the work in pieces of about eight seconds: it listens (speech to text), writes short speakable lines in the language (the language model sees the last few lines for context, and the Egyptian setting asks for colloquial Egyptian Arabic), speaks each line (text to speech, kept by language, voice and words, so a repeated line costs nothing), plays it a little faster if it needs to fit (at most 1.25 times, 1.5 at the very most, otherwise it is cut short with a fade), places it where the original line was said, mixes it, and cuts it into AAC segments. Two versions are made on request: with the original quietly under the voices (`duck`), and voices only (`voice`).
+
+- The dub stays **30 seconds ahead** of the viewer (the *Ready ahead* setting, between 12 and 90). A seek drops the work for the old place; a pause stops new work; a viewer who has sent nothing for a minute is let go. Everyone watching the same film in the same language and voice shares the work.
+- **Late or unavailable audio is never silence**: a stretch that is not ready 3 seconds after the player asks for it, or that nobody could dub (nothing said, or the budget used up), plays the original sound.
+- **Budget**: before every step the monthly dubbing budget and the overall spending cap are checked. When one is used up the dub stops, the player carries on in the original sound, and the status says so. What was already made still plays, and costs nothing.
+- **Cache**: speech-to-text transcripts, translated lines, speech and finished audio are kept in the dub cache folder. When it is over its size, the least recently used files go first: finished audio, then speech, then translations, then transcripts (the costliest to redo).
+- **Children's profiles** (profiles with a rating limit) get dubbing only when the setting allows it.
+
+Players list the dub from the stream's playlist, so no extra request is needed to see it; the apps' own "Dub into..." picker comes later. A person's dub language and mix are in `PUT /preferences` (`dubLanguage`, `dubMix`), described in the API reference.

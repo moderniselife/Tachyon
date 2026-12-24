@@ -22,6 +22,39 @@ pub fn master_playlist(r: &Rendition, index_uri: &str) -> String {
     format!("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-STREAM-INF:{attrs}\n{index_uri}\n")
 }
 
+/// The master playlist when a session offers dubbed audio: an audio group with the original
+/// sound (carried in the video stream, so no URI) and one rendition per mix of the dub.
+pub fn master_playlist_with_audio(
+    r: &Rendition,
+    index_uri: &str,
+    offer: &crate::dub::DubOffer,
+) -> String {
+    let mut out = String::from("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n");
+    let q = |s: &str| s.replace(['"', '\n', '\r'], "");
+    if offer.separate_original {
+        out += "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"dub\",NAME=\"Original\",DEFAULT=YES,AUTOSELECT=YES,CHANNELS=\"2\",URI=\"dub/original/index.m3u8\"\n";
+    } else {
+        out += "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"dub\",NAME=\"Original\",DEFAULT=YES,AUTOSELECT=YES\n";
+    }
+    for d in &offer.renditions {
+        out += &format!(
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"dub\",NAME=\"{}\",LANGUAGE=\"{}\",DEFAULT=NO,AUTOSELECT=NO,CHANNELS=\"2\",URI=\"dub/{}/index.m3u8\"\n",
+            q(&d.name),
+            q(&offer.language),
+            q(&d.mix)
+        );
+    }
+    let mut attrs = format!("BANDWIDTH={}", r.bandwidth_bps.max(100_000));
+    if let Some((w, h)) = r.resolution {
+        attrs += &format!(",RESOLUTION={w}x{h}");
+    }
+    if let Some(c) = &r.codecs {
+        attrs += &format!(",CODECS=\"{c}\"");
+    }
+    out += &format!("#EXT-X-STREAM-INF:{attrs},AUDIO=\"dub\"\n{index_uri}\n");
+    out
+}
+
 /// The full VOD playlist: every segment is listed up front, so a client can seek anywhere
 /// and the server starts producing from there. `start` is the segment playback resumes at: the
 /// playlist says so (`EXT-X-START`), so a player begins there instead of loading the opening
@@ -92,6 +125,45 @@ mod tests {
         assert!(p.contains("#EXTINF:5.500,\n0.m4s"));
         assert!(p.contains("#EXTINF:3.000,\n2.m4s"));
         assert!(p.contains("#EXT-X-TARGETDURATION:6\n"));
+    }
+
+    #[test]
+    fn master_playlist_lists_the_dub_as_an_audio_group() {
+        use crate::dub::{DubOffer, DubRendition};
+        let offer = DubOffer {
+            language: "ar-EG".into(),
+            renditions: vec![
+                DubRendition {
+                    mix: "duck".into(),
+                    name: "Arabic (Egyptian) (dub)".into(),
+                },
+                DubRendition {
+                    mix: "voice".into(),
+                    name: "Arabic (Egyptian) (dub, voice only)".into(),
+                },
+            ],
+            separate_original: false,
+        };
+        let r = Rendition {
+            bandwidth_bps: 5_000_000,
+            resolution: Some((1280, 720)),
+            codecs: Some("avc1.64001f,mp4a.40.2".into()),
+        };
+        let m = super::master_playlist_with_audio(&r, "index.m3u8", &offer);
+        assert!(m.contains("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"dub\",NAME=\"Original\",DEFAULT=YES,AUTOSELECT=YES\n"));
+        assert!(m.contains("NAME=\"Arabic (Egyptian) (dub, voice only)\",LANGUAGE=\"ar-EG\",DEFAULT=NO,AUTOSELECT=NO,CHANNELS=\"2\",URI=\"dub/voice/index.m3u8\"\n"));
+        assert!(m.contains("URI=\"dub/duck/index.m3u8\""));
+        assert!(m.ends_with(",AUDIO=\"dub\"\nindex.m3u8\n"));
+        // the fallback lists the original as a rendition of its own
+        let m = super::master_playlist_with_audio(
+            &r,
+            "index.m3u8",
+            &DubOffer {
+                separate_original: true,
+                ..offer
+            },
+        );
+        assert!(m.contains("NAME=\"Original\",DEFAULT=YES,AUTOSELECT=YES,CHANNELS=\"2\",URI=\"dub/original/index.m3u8\""));
     }
 
     #[test]

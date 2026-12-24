@@ -243,7 +243,8 @@ interface PlaySession {
   startMs: number;               // where to resume
   durationMs: number | null;
   ready: boolean;                // open index cached
-  tracks: { index: number; type: "video" | "audio" | "subtitle"; codec: string; language: string | null; title: string | null; default: boolean }[];
+  tracks: { index: number; type: "video" | "audio" | "subtitle"; codec: string; language: string | null; title: string | null; default: boolean;
+            generated?: "ai-dub"; state?: "pending" | "ready" }[];   // a dub: audio track of the HLS audio group, index 5000 (with the original underneath) and 5001 (voices only)
   video: { codec: string; width: number | null; height: number | null; bitrateKbps: number | null } | null;
   sourceLabel: string;           // "WebDAV · indexed"
   fileId: string;                // the version being played
@@ -551,6 +552,8 @@ that can't attach a token to every request. No `Authorization` header is needed.
 | `GET /api/v1/hls/{session}/index.m3u8` | VOD playlist listing **every** segment up front (`#EXT-X-MAP:URI="init.mp4"`, `#EXTINF`, `#EXT-X-ENDLIST`), so a player can seek anywhere |
 | `GET /api/v1/hls/{session}/init.mp4` | fMP4 init segment |
 | `GET /api/v1/hls/{session}/{n}.m4s` | Media segment `n` (about 4 s; for remux, one keyframe-aligned stretch of at least 4 s). Timestamps are on the file's own timeline |
+| `GET /api/v1/hls/{session}/dub/{mix}/{index.m3u8,init.mp4,{n}.m4s}` | The AI dub's audio renditions (`mix` is `duck` or `voice`; `original` is the original sound, for the fallback below). A VOD playlist of AAC fMP4 segments of 4.096 s (192 AAC frames, so they join without a gap), the whole film listed up front. Asking for a playlist, init or segment starts the dub. A segment that is not ready in 3 s, or that has nothing to dub, is the original sound for that stretch |
+| `GET /api/v1/hls/{session}/master.m3u8?originalAudio=separate` | When the session offers a dub, the master playlist has an audio group `dub`: `Original` (default, no URI: it is the sound in the video stream) and one entry per mix, `LANGUAGE="ar-EG"`, `NAME="Arabic (Egyptian) (dub, voice only)"`, `URI="dub/voice/index.m3u8"`, and the stream's `AUDIO="dub"`. With `originalAudio=separate` the original is listed as a rendition of its own (`dub/original/index.m3u8`) for a player that mishandles a default entry without a URI (the video variant still carries its own audio then) |
 | `GET /api/v1/subtitles/{session}/{index}.vtt` | A `subtitles[]` track as WebVTT |
 
 Segments are produced on demand. A request for segment `n` starts ffmpeg at that segment's time when no
@@ -1295,14 +1298,19 @@ the confidence is at least `threshold`. Every accept, auto-apply and undo is in 
 
 | Route | |
 | --- | --- |
-| `GET /ai/status` | `{enabled, features, languages: [{code, iso3, name}]}`; never an error |
+| `GET /ai/status` | `{enabled, features: {subtitles, translation, search, recap, dubbing}, languages: [{code, iso3, name}]}`; never an error |
 | `POST /ai/search` | `{query}` → `{mode: "ai", rules, explanation, items}` or `{mode: "text", fallback: true, reason, items}`. The model's rules are validated strictly (unknown keys are rejected); any failure falls back to plain title search |
 | `GET /titles/{id}/recap` | `{available, text?, cached?}`: a spoiler-free "previously on" from what the profile has watched, cached per profile and episode |
-| `GET /preferences`, `PUT /preferences` | `{subtitleLanguage: string \| null}` the profile's preferred subtitle language (`null` clears it) |
+| `GET /preferences`, `PUT /preferences` | `{subtitleLanguage: string \| null, autoSubtitles, noKids, dubLanguage: string \| null, dubMix: "duck" \| "voice"}`: the profile's preferred subtitle language (`null` clears it) and AI dub (a language tag such as `ar-EG`, and how it is mixed) |
+| `GET /ai/dub/languages` | `{enabled, languages: [{code, name, voice}], mixes: [{id, name}], preferred: {language, mix}, kidsBlocked?}`: what this profile can be dubbed into. `enabled: false` with an empty list when dubbing is off or not set up, or `kidsBlocked: true` on a children's profile (one with a rating limit) when the owner keeps dubbing from those |
+| `POST /ai/dub/start` | `{session, language, mix?, positionMs?}` starts (or joins) the dub of a play session → `DubStatus` plus `reloadPlaylist` (true when the language differs from the one the master playlist lists: load it again). 400 for a language that is not on the list, 403 on a children's profile the owner keeps dubbing from, 409 when the session is not HLS, 503 when dubbing is off or not set up (a used-up budget is not an error here: the status says `stopped`) |
+| `GET /ai/dub/{session}/status` | `DubStatus = {state: "off" \| "idle" \| "preparing" \| "ready" \| "stopped" \| "failed", leadSecs, etaSecs, error, language, mix}`. While `preparing` the original sound plays; `stopped`: the monthly budget is used up (what is already made still plays); `failed`: a provider failed |
 | `POST /ai/subtitles/translate` | `{session, from, language}` → `SubtitleTrack` (`generated: "ai-translation"`) |
 | `GET /ai/subtitles/{session}/{file}` | WebVTT (the session id is the credential, as for `/subtitles`) |
 
 **AI subtitles.** When the subtitles feature is available and the file has no track in the viewer's language,
+A profile with a `dubLanguage` (and dubbing on, the language on the owner's list, and not a children's profile the owner keeps dubbing from) is played over HLS even when the file could be played as it is, and `PlaySession.tracks` gains two audio tracks `{index: 5000 | 5001, type: "audio", codec: "aac", language, title: "Arabic (Egyptian) (dub)" | "... (dub, voice only)", generated: "ai-dub", state}`. They are renditions of the master playlist's audio group (see HLS above): a player that lists audio tracks from the playlist (AVPlayer, hls.js, ExoPlayer) shows them with no extra request; `POST /ai/dub/start` warms the dub up and `GET /ai/dub/{session}/status` says how far it is.
+
 `PlaySession.subtitles` gains `{index: 2000, external: true, generated: "ai-transcription", state}`. Fetching its
 URL starts transcription: the audio is extracted with ffmpeg in chunks (60 s, then 120 s, then 300 s), each chunk
 is sent to the speech-to-text endpoint, and the results are stitched with the chunk offsets into one WebVTT that

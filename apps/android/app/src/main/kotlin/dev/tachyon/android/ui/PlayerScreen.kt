@@ -67,6 +67,8 @@ import coil3.toBitmap
 import dev.tachyon.android.data.*
 import dev.tachyon.android.util.Format
 import dev.tachyon.android.util.PlaybackErrors
+import dev.tachyon.android.util.SlowStart
+import dev.tachyon.android.util.SlowStartClock
 import dev.tachyon.android.util.SubtitleTiming
 import dev.tachyon.android.util.TrackLabels
 import dev.tachyon.android.util.Urls
@@ -85,8 +87,9 @@ private fun PlayerBody(vm: PlayerVm, onExit: () -> Unit, onMinimise: (() -> Unit
     vm.stoppedMessage?.let { msg -> StreamStopped(msg, onLeave = onExit); return }
     vm.restartingAt?.let { at -> ServerRestarting(at, onLeave = { vm.stayAway(); onExit() }); return }
     when (val s = vm.session) {
-        is Load.Loading -> Box(Modifier.fillMaxSize().background(Color.Black)) { SlowSourceSpinner(true) }
+        is Load.Loading -> Box(Modifier.fillMaxSize().background(Color.Black)) { SlowSourceSpinner(true, vm.slowClock) }
         is Load.Err -> Box(Modifier.fillMaxSize().background(Color.Black)) {
+            SideEffect { vm.slowClock.stop() }
             Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(s.message, color = TColors.Muted2)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -320,6 +323,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     var error by remember { mutableStateOf(player.playerError?.let { it.localizedMessage ?: "Playback failed (${it.errorCodeName})" }) }
     // true once a picture has played: after that, buffering is a stall, not a slow start
     var started by remember { mutableStateOf(player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED) }
+    LaunchedEffect(started) { if (started) vm.slowClock.stop() }
     var tracks by remember { mutableStateOf(player.currentTracks) }
     var controls by remember { mutableStateOf(true) }
     var lastInteraction by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -515,6 +519,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     fun minimise() {
         // moved subtitles are this screen's own; hand the player's own back so the window shows the right ones
         if (shifted != null) { dropShift(); player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build() }
+        vm.slowClock.stop() // the window shows no slow-start notice; a later full player counts afresh
         vm.hold.park()
         onMinimise?.invoke()
     }
@@ -573,7 +578,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             modifier = Modifier.fillMaxSize(),
         )
 
-        if (buffering && error == null) Box(Modifier.fillMaxSize()) { SlowSourceSpinner(!started) }
+        if (buffering && error == null) Box(Modifier.fillMaxSize()) { SlowSourceSpinner(!started, vm.slowClock, SlowStart.isHeavy(session)) }
 
         error?.let { msg ->
             Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1121,24 +1126,28 @@ internal fun RestartNoticeBanner(ask: suspend () -> Long?) {
     }
 }
 
-/** The spinner, with "The source is slow, still trying…" under it once [waiting] has gone on for 10 seconds. */
+/** The spinner, with the [SlowStart] notices under it as [waiting] goes on (5 s, then 20 s). [heavy]: a 4K or HDR file. */
 @Composable
-internal fun SlowSourceSpinner(waiting: Boolean) {
+internal fun SlowSourceSpinner(waiting: Boolean, clock: SlowStartClock, heavy: Boolean = false) {
     val tv = LocalIsTv.current
-    var slow by remember { mutableStateOf(false) }
-    LaunchedEffect(waiting) {
-        slow = false
-        if (waiting) { delay(PlaybackErrors.SLOW_AFTER_MS); slow = true }
-    }
     Box(Modifier.fillMaxSize()) {
         Spinner()
-        if (slow && waiting) {
-            Text(
-                PlaybackErrors.SLOW_SOURCE, color = TColors.Muted2, fontSize = if (tv) 20.sp else 14.sp,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                modifier = Modifier.align(Alignment.Center).padding(top = if (tv) 110.dp else 90.dp, start = 24.dp, end = 24.dp),
-            )
-        }
+        SlowStartNotice(waiting, heavy, clock, Modifier.align(Alignment.Center).padding(top = if (tv) 130.dp else 110.dp, start = 24.dp, end = 24.dp), if (tv) 20.sp else 14.sp)
+    }
+}
+
+/** The text of [SlowStart.notice] for how long [waiting] has been true; nothing at first, gone the moment waiting stops. */
+@Composable
+internal fun SlowStartNotice(waiting: Boolean, heavy: Boolean, clock: SlowStartClock, modifier: Modifier = Modifier, size: androidx.compose.ui.unit.TextUnit = 14.sp) {
+    var elapsed by remember { mutableStateOf(0L) }
+    LaunchedEffect(waiting) {
+        if (!waiting) { clock.stop(); elapsed = 0; return@LaunchedEffect }
+        clock.begin()
+        while (true) { elapsed = clock.elapsed(); delay(500) }
+    }
+    val msg = if (waiting) SlowStart.notice(elapsed, heavy) else null
+    if (msg != null) {
+        Text(msg, color = TColors.Muted2, fontSize = size, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = modifier)
     }
 }
 

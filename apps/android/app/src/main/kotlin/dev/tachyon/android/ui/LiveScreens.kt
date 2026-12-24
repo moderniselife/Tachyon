@@ -322,12 +322,13 @@ fun LivePlayerScreen(vm: LivePlayerVm, channels: List<Channel>, onExit: () -> Un
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Box(Modifier.size(56.dp)) { CircularProgressIndicator(color = LocalAccent.current, strokeWidth = 3.dp) }
                 Text("Tuning in…", color = TColors.Muted2)
-                SlowSourceNote(true)
+                SlowStartNotice(true, false, vm.slowClock, Modifier.padding(horizontal = 24.dp), 14.sp)
                 Text("Some channels take up to 45 seconds to start.", color = TColors.Dim, fontSize = 12.sp)
                 TButton("Cancel", onExit)
             }
         }
         is Load.Err -> Box(Modifier.fillMaxSize().background(Color.Black)) {
+            SideEffect { vm.slowClock.stop() }
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(s.message, color = TColors.Muted2)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -365,6 +366,7 @@ private fun LiveContent(vm: LivePlayerVm, session: LivePlaySession, channels: Li
     var error by remember { mutableStateOf<String?>(null) }
     var buffering by remember { mutableStateOf(true) }
     var started by remember { mutableStateOf(false) }
+    LaunchedEffect(started) { if (started) vm.slowClock.stop() }
     // started on the server but no picture arrives: say so after 25 s instead of a spinner forever
     LaunchedEffect(player) { delay(25_000); if (!started && error == null) error = PlaybackErrors.CHANNEL_UNAVAILABLE }
     var overlay by remember { mutableStateOf(true) }
@@ -409,7 +411,7 @@ private fun LiveContent(vm: LivePlayerVm, session: LivePlaySession, channels: Li
         }.androidTap { overlay = !overlay; last = System.currentTimeMillis() },
     ) {
         AndroidView(factory = { ctx -> PlayerView(ctx).apply { useController = false; resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT; this.player = player; isFocusable = false } }, modifier = Modifier.fillMaxSize())
-        if (buffering && error == null) SlowSourceSpinner(!started)
+        if (buffering && error == null) SlowSourceSpinner(!started, vm.slowClock)
         error?.let { msg ->
             Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Can't play this channel", fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
@@ -522,12 +524,4 @@ private fun LivePartyPanel(vm: LivePlayerVm, serverBase: String, onClose: () -> 
             }
         }
     }
-}
-
-/** "The source is slow, still trying…" once this has been on screen for 10 seconds. */
-@Composable
-private fun SlowSourceNote(waiting: Boolean) {
-    var slow by remember { mutableStateOf(false) }
-    LaunchedEffect(waiting) { slow = false; if (waiting) { delay(PlaybackErrors.SLOW_AFTER_MS); slow = true } }
-    if (slow && waiting) Text(PlaybackErrors.SLOW_SOURCE, color = TColors.Muted2, fontSize = 14.sp)
 }

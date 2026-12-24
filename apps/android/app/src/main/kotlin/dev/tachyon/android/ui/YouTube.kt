@@ -112,6 +112,7 @@ class YouTubeChannelVm(private val app: AppContainer, private val id: String) : 
 }
 
 class YouTubePlayerVm(private val app: AppContainer, val videoId: String, private val restart: Boolean) : ViewModel() {
+    val slowClock = dev.tachyon.android.util.SlowStartClock()
     var play by mutableStateOf<Load<YouTubePlay>>(Load.Loading); private set
     /** Where the video was last seen playing, to carry on from after a server restart. */
     var lastPosS = 0.0
@@ -355,8 +356,10 @@ fun YouTubePlayerScreen(vm: YouTubePlayerVm, onExit: () -> Unit) {
         is Load.Loading -> Box(Modifier.fillMaxSize().background(Color.Black)) {
             Spinner()
             Text("Getting the video from YouTube", color = TColors.Muted2, modifier = Modifier.align(Alignment.Center).padding(top = 90.dp))
+            SlowStartNotice(true, false, vm.slowClock, Modifier.align(Alignment.Center).padding(top = 150.dp, start = 24.dp, end = 24.dp))
         }
         is Load.Err -> Box(Modifier.fillMaxSize().background(Color.Black)) {
+            SideEffect { vm.slowClock.stop() }
             Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(s.message, color = TColors.Muted2)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { TButton("Try again", vm::start, primary = true); TButton("Back", onExit) }
@@ -395,6 +398,8 @@ private fun YouTubeContent(vm: YouTubePlayerVm, play: YouTubePlay, onExit: () ->
     PipWhilePlaying(player, tv)
     var error by remember { mutableStateOf<String?>(null) }
     var controls by remember { mutableStateOf(true) }
+    var started by remember { mutableStateOf(false) }
+    LaunchedEffect(started) { if (started) vm.slowClock.stop() }
     fun report(ended: Boolean = false) {
         if (play.live) return
         val pos = if (ended) durationS ?: return else player.currentPosition / 1000.0
@@ -410,7 +415,10 @@ private fun YouTubeContent(vm: YouTubePlayerVm, play: YouTubePlay, onExit: () ->
                 vm.checkServer { if (stopped != null) vm.streamStopped(stopped) else error = why }
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) { if (!isPlaying) report() }
-            override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) report(ended = true) }
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY) started = true
+                if (state == Player.STATE_ENDED) report(ended = true)
+            }
         }
         player.addListener(l)
         onDispose { report(); vm.stop(play.id); player.removeListener(l); player.release() }
@@ -450,6 +458,7 @@ private fun YouTubeContent(vm: YouTubePlayerVm, play: YouTubePlay, onExit: () ->
                 play.video.channel?.let { Text(it, color = TColors.Muted2, fontSize = 14.sp) }
             }
         }
+        if (error == null) SlowStartNotice(!started, false, vm.slowClock, Modifier.align(Alignment.Center).padding(top = 80.dp, start = 24.dp, end = 24.dp))
         error?.let { msg ->
             Column(Modifier.align(Alignment.Center).padding(24.dp).background(Color(0xCC000000), RoundedCornerShape(20.dp)).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Can't play this video", fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 20.sp)

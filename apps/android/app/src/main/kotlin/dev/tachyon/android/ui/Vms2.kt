@@ -316,6 +316,7 @@ class RecordingsVm(private val app: AppContainer) : ViewModel() {
 }
 
 class LivePlayerVm(private val app: AppContainer, var channelId: String) : ViewModel() {
+    val slowClock = dev.tachyon.android.util.SlowStartClock()
     // watch together on Live TV (declared first: the first start() below reads them)
     var party by mutableStateOf<dev.tachyon.android.data.Party?>(null); private set
     var partyNote by mutableStateOf<String?>(null)

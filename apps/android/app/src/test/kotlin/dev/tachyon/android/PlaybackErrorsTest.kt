@@ -9,8 +9,6 @@ class PlaybackErrorsTest {
         assertEquals("This channel isn't available right now", PlaybackErrors.CHANNEL_UNAVAILABLE)
         assertEquals("This title isn't in the library any more", PlaybackErrors.TITLE_MISSING)
         assertEquals("This stream was stopped by the server", PlaybackErrors.STREAM_STOPPED)
-        assertEquals("The source is slow, still trying…", PlaybackErrors.SLOW_SOURCE)
-        assertEquals(10_000L, PlaybackErrors.SLOW_AFTER_MS)
         assertNull(PlaybackErrors.defaultFor("internal"))
     }
 

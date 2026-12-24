@@ -341,6 +341,12 @@ pub fn build_args(cfg: &FfmpegConfig, job: &Job) -> Vec<String> {
             push(&["-c:v", "copy"]);
             if job.source.hevc {
                 push(&["-tag:v", "hvc1"]);
+                // Dolby Vision files carry its metadata (NAL 62) and, on Blu-ray rips, a second
+                // layer (NAL 63) inside every picture. The output declares no Dolby Vision (no
+                // dvvC box), so a player gets data it was not told about: AVPlayer on Apple TV
+                // is the one that cannot be trusted with it. The HDR10 picture underneath is whole
+                // without them, and the segments are smaller by the second layer.
+                push(&["-bsf:v", "filter_units=remove_types=62|63"]);
             }
         }
         VideoPlan::Encode {
@@ -859,6 +865,25 @@ mod tests {
             },
         );
         assert!(has(&a, &["-c:v", "copy", "-tag:v", "hvc1"]));
+        assert!(has(&a, &["-bsf:v", "filter_units=remove_types=62|63"]));
+    }
+
+    #[test]
+    fn copied_h264_has_no_filter() {
+        let d = decision(VideoPlan::Copy, AudioPlan::Copy);
+        let plan = SegmentPlan::grid(40.0);
+        let a = build_args(
+            &FfmpegConfig::software("ffmpeg"),
+            &Job {
+                input_url: "u",
+                first_segment: 0,
+                plan: &plan,
+                decision: &d,
+                source: SourceFacts::default(),
+                out_dir: &PathBuf::from("/t"),
+            },
+        );
+        assert!(!a.iter().any(|x| x == "-bsf:v"));
     }
 
     #[test]

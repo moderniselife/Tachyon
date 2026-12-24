@@ -361,6 +361,48 @@ async fn play_picks_by_health_then_capability_then_score_and_honours_file_id() {
 }
 
 #[tokio::test]
+async fn a_client_limit_steers_the_pick_but_an_explicit_file_id_wins() {
+    let Some(t) = T::new().await else { return };
+    let s = seed(&t).await;
+    let path = format!("/titles/{}/play", s.movie.0);
+    let all = json!({"containers": ["mkv", "mp4"], "videoCodecs": ["h264", "hevc"], "audioCodecs": ["aac", "truehd"], "hdr": true, "hls": true});
+    // no limit: the 66 Mbit/s 4K remux, exactly as before (older apps send none)
+    let (_, p) = t
+        .call("POST", &path, Some(json!({"profile": all.clone()})))
+        .await;
+    assert_eq!(p["fileId"], s.remux.0.to_string(), "{p}");
+    // a bitrate limit: the remux (60 GB over 2 hours) is passed over for a copy within it
+    let mut capped = all.clone();
+    capped["maxBitrateKbps"] = json!(20_000);
+    let (_, p) = t
+        .call("POST", &path, Some(json!({"profile": capped})))
+        .await;
+    assert_eq!(p["fileId"], s.web.0.to_string(), "{p}");
+    // a height limit does the same
+    let mut tall = all.clone();
+    tall["maxHeight"] = json!(1080);
+    let (_, p) = t.call("POST", &path, Some(json!({"profile": tall}))).await;
+    assert_eq!(p["fileId"], s.web.0.to_string(), "{p}");
+    // a limit nothing fits: the best copy as before
+    let mut none = all.clone();
+    none["maxBitrateKbps"] = json!(100);
+    let (_, p) = t.call("POST", &path, Some(json!({"profile": none}))).await;
+    assert_eq!(p["fileId"], s.remux.0.to_string(), "{p}");
+    // the app asking for the heavy version by id gets it, limit or not
+    let mut capped = all;
+    capped["maxBitrateKbps"] = json!(20_000);
+    let (_, p) = t
+        .call(
+            "POST",
+            &path,
+            Some(json!({"profile": capped, "fileId": s.remux.0.to_string()})),
+        )
+        .await;
+    assert_eq!(p["fileId"], s.remux.0.to_string(), "{p}");
+    t.finish().await;
+}
+
+#[tokio::test]
 async fn duplicate_report_lists_redundant_copies_per_edition_and_is_admin_only() {
     let Some(t) = T::new().await else { return };
     let s = seed(&t).await;

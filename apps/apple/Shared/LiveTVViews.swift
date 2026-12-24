@@ -527,12 +527,13 @@ struct ServerRestartingCard: View {
 
 // MARK: - Live TV screen
 
-private enum LiveTab: Hashable { case channels, guide, recordings }
+private enum LiveTab: Hashable { case networks, guide, channels, recordings }
 
 struct LiveTVView: View {
     @Environment(AppModel.self) private var app
-    @State private var tab: LiveTab = .channels
+    @State private var tab: LiveTab = .networks
     @State private var networks: [LiveNetwork] = []
+    @State private var networksLoaded = false
     @State private var categories: [ChannelCategory] = []
     @State private var filter = ChannelFilter()
     @State private var search = ""
@@ -544,29 +545,45 @@ struct LiveTVView: View {
 
     private static let page = 60
 
+    /// Searching from the Networks tab lists the matching channels from every network.
+    private var searching: Bool { tab == .networks && !filter.query.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    private var subtitle: String {
+        let all = networks.reduce(0) { $0 + $1.channelCount }
+        switch tab {
+        case .networks where !searching:
+            guard !networks.isEmpty else { return "" }
+            return "\(networks.count) \(networks.count == 1 ? "network" : "networks") \u{00B7} \(all.formatted()) \(all == 1 ? "channel" : "channels") \u{00B7} on now across free-to-air and your own channels"
+        case .recordings: return ""
+        default: return total > 0 ? "\(total.formatted()) \(total == 1 ? "channel" : "channels")" : ""
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.pick(10, tv: 20)) {
-            ScreenTitle("Live TV")
-            ChipBar(options: [(LiveTab.channels, "Channels"), (LiveTab.guide, "Guide"), (LiveTab.recordings, "Recordings")], selection: $tab)
-            if tab != .recordings {
+            ScreenTitle("Live TV", subtitle: subtitle)
+            ChipBar(options: [(LiveTab.networks, "Networks"), (LiveTab.guide, "Guide"), (LiveTab.channels, "Channels"), (LiveTab.recordings, "Recordings")], selection: $tab)
+            if tab == .guide || tab == .channels || searching {
                 // A server can have 20,000 channels: pick a network (and a category), or search.
-                if networks.count > 1 {
+                if networks.count > 1, !searching {
                     ChipBar(options: [("", "All networks")] + networks.map { ($0.id, $0.name) }, selection: Binding(
                         get: { filter.network ?? "" },
                         set: { filter = ChannelFilter(network: $0.isEmpty ? nil : $0, category: nil, query: filter.query) }
                     ))
                 }
-                if categories.count > 1 {
+                if categories.count > 1, !searching {
                     ChipBar(options: [("", "All")] + categories.prefix(24).map { ($0.name, "\($0.name) \($0.count)") }, selection: Binding(
                         get: { filter.category ?? "" },
                         set: { filter.category = $0.isEmpty ? nil : $0 }
                     ))
                 }
-                searchField
             }
+            if tab != .recordings { searchField }
             Group {
                 switch tab {
-                case .channels: ChannelsList(items: items, loaded: loaded, error: error, more: items.count < total, loadingMore: loadingMore, reload: { await reload() }, loadMore: { await loadMore() })
+                case .networks where !searching:
+                    LiveNetworksView(networks: networks, loaded: networksLoaded)
+                case .networks, .channels: ChannelsList(items: items, loaded: loaded, error: error, more: items.count < total, loadingMore: loadingMore, reload: { await reload() }, loadMore: { await loadMore() })
                 case .guide: GuideView(channels: items)
                 case .recordings: RecordingsView()
                 }
@@ -574,7 +591,9 @@ struct LiveTVView: View {
         }
         .ambientPage()
         .task(id: app.refreshToken) { await loadNetworks() }
-        .task(id: filter) { await reload() }
+        .task(id: filter) { if tab != .networks || searching { await reload() } }
+        .task(id: tab) { if tab != .networks || searching { await reload() } }
+        .onChange(of: tab) { _, t in if t == .networks { filter = ChannelFilter(query: filter.query) } }
         .task(id: filter.network) { await loadCategories() }
         .task(id: search) {
             // a moment after the last key
@@ -595,7 +614,7 @@ struct LiveTVView: View {
                 .submitLabel(.search)
                 #endif
                 .accessibilityLabel("Find a channel")
-            if total > 0 { Text("\(total.formatted()) channels").bodyText(Metrics.pick(13, tv: 20)).foregroundStyle(Palette.muted) }
+            if total > 0, tab != .networks || searching { Text("\(total.formatted()) channels").bodyText(Metrics.pick(13, tv: 20)).foregroundStyle(Palette.muted) }
         }
         .padding(.horizontal, Metrics.pick(14, tv: 24))
         .padding(.vertical, Metrics.pick(10, tv: 16))
@@ -606,8 +625,9 @@ struct LiveTVView: View {
 
     private func loadNetworks() async {
         guard let client = app.client else { return }
-        networks = (try? await client.liveNetworks()) ?? []
-        await reload()
+        networks = (try? await client.liveNetworks(preview: 12)) ?? []
+        networksLoaded = true
+        if tab != .networks || searching { await reload() }
     }
 
     private func loadCategories() async {

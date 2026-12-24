@@ -372,6 +372,70 @@ final class LiveTVTests: XCTestCase {
         XCTAssertEqual(ISODate.parse("2026-12-09T09:30:00.250Z")?.timeIntervalSince1970 ?? 0, ISODate.parse("2026-12-09T09:30:00Z")!.timeIntervalSince1970 + 0.25, accuracy: 0.001)
     }
 
+    // Networks (the Live TV front page)
+
+    private func chan(_ id: String, network: String = "n1", favourite: Bool = false, cats: [String] = [], icon: String? = "/art/x", start: String = "2026-12-09T09:00:00Z", stop: String = "2026-12-09T11:00:00Z") -> Channel {
+        let iconJSON = icon.map { "\"\($0)\"" } ?? "null"
+        let json = ##"{"id":"\##(id)","name":"Ch \##(id)","number":"1","favourite":\##(favourite),"network":{"id":"\##(network)","name":"Net","colour":"#ff0000"},"categories":[],"now":{"id":"p\##(id)","channelId":"\##(id)","start":"\##(start)","stop":"\##(stop)","title":"T\##(id)","categories":[\##(cats.map { "\"\($0)\"" }.joined(separator: ","))],"icon":\##(iconJSON),"isNew":false,"isPremiere":false}}"##
+        return try! JSONDecoder().decode(Channel.self, from: Data(json.utf8))
+    }
+
+    func testNetworksDecodeWithPreviewAndOldServers() throws {
+        let json = ##"{"id":"n1","name":"IPTV.org","colour":"#112233","logo":"http://tuner/x.png","logoChannelId":"c1","channelCount":10174,"onNowCount":900,"thumbs":["/art/a"],"preview":[{"id":"c1","name":"One","network":{"id":"n1","name":"IPTV.org","colour":null},"categories":["News"]}]}"##
+        let n = try decode(LiveNetwork.self, json)
+        XCTAssertEqual(n.preview.first?.network?.name, "IPTV.org")
+        XCTAssertEqual(n.preview.first?.categories, ["News"])
+        XCTAssertEqual(n.thumbs, ["/art/a"])
+        XCTAssertEqual(n.countsLabel.contains("on now"), true)
+        // an older server: no logo, preview or thumbs
+        let old = try decode(LiveNetwork.self, #"{"id":"n2","name":"Seven","colour":null,"channelCount":3,"onNowCount":1}"#)
+        XCTAssertTrue(old.preview.isEmpty)
+        XCTAssertNil(old.logo)
+    }
+
+    func testNetworksRequestAsksForTheShelves() async throws {
+        MockURLProtocol.handler = { _ in (200, #"{"items":[]}"#) }
+        _ = try await client.liveNetworks(preview: 12)
+        let q = URLComponents(url: try XCTUnwrap(MockURLProtocol.requests.last?.url), resolvingAgainstBaseURL: false)
+        XCTAssertEqual(q?.path, "/api/v1/livetv/networks")
+        XCTAssertEqual(q?.queryItems?.first { $0.name == "preview" }?.value, "12")
+    }
+
+    func testNetworkPageDecodesChannelsAndTotal() async throws {
+        MockURLProtocol.handler = { _ in (200, #"{"id":"n1","name":"Net","colour":null,"channelCount":2,"onNowCount":1,"total":2,"channels":[{"id":"c1","name":"One"},{"id":"c2","name":"Two"}],"categories":[{"name":"News","count":2}]}"#) }
+        let page = try await client.liveNetwork(id: "n1", category: "News", query: " bbc ", offset: 30)
+        XCTAssertEqual(page.channels.map(\.id), ["c1", "c2"])
+        XCTAssertEqual(page.total, 2)
+        let items = URLComponents(url: try XCTUnwrap(MockURLProtocol.requests.last?.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(items.first { $0.name == "q" }?.value, "bbc")
+        XCTAssertEqual(items.first { $0.name == "category" }?.value, "News")
+        XCTAssertEqual(items.first { $0.name == "offset" }?.value, "30")
+    }
+
+    func testFeaturedPrefersLiveSportThenFilmsThenFavourites() {
+        let now = ISODate.parse("2026-12-09T09:30:00Z")!
+        let plain = chan("a")
+        let film = chan("b", cats: ["Movie"])
+        let sport = chan("c", cats: ["Sports"])
+        XCTAssertEqual(FeaturedAiring.pick(from: [plain, film, sport], now: now)?.channel.id, "c")
+        XCTAssertEqual(FeaturedAiring.pick(from: [plain, film], now: now)?.channel.id, "b")
+        // no sport or film: the favourite channel's, then anything
+        XCTAssertEqual(FeaturedAiring.pick(from: [plain, chan("d", favourite: true)], now: now)?.channel.id, "d")
+        XCTAssertEqual(FeaturedAiring.pick(from: [plain], now: now)?.channel.id, "a")
+        XCTAssertEqual(FeaturedAiring.pick(from: [plain, chan("e", network: "fav")], now: now, favouriteNetworks: ["fav"])?.channel.id, "e")
+        // sport nearly over loses to a film well under way
+        let late = chan("f", cats: ["Sports"], start: "2026-12-09T08:00:00Z", stop: "2026-12-09T09:35:00Z")
+        XCTAssertEqual(FeaturedAiring.pick(from: [late, film], now: now)?.channel.id, "b")
+        // nothing airing: nothing to feature
+        XCTAssertNil(FeaturedAiring.pick(from: [plain], now: ISODate.parse("2026-12-09T12:00:00Z")!))
+    }
+
+    func testChannelLogoGoesThroughTheServerForOutsideAddresses() {
+        XCTAssertEqual(client.channelLogoURL(channelId: "c1", logo: "http://192.168.1.5/l.png")?.path, "/api/v1/livetv/channels/c1/logo")
+        XCTAssertEqual(client.channelLogoURL(channelId: "c1", logo: "/api/v1/art/logo1")?.path, "/api/v1/art/logo1")
+        XCTAssertNil(client.channelLogoURL(channelId: "c1", logo: nil))
+    }
+
     func testRecordingRuleAndLiveSession() throws {
         let r = try decode(Recording.self, Fixtures.recording)
         XCTAssertEqual(r.state, .recorded)

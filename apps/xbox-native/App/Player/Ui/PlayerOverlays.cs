@@ -196,12 +196,13 @@ namespace Tachyon.XboxNative.Player.Controls
         public event Action BackClicked;
         public Button RetryButton { get; private set; }
         readonly TextBlock message = Kit.Text("", 26, "Ink2Brush");
+        readonly TextBlock heading = Kit.Text("Can't play this", 44, "InkBrush", true);
+        Button back;
 
         public PlayerStatusView()
         {
             Background = Ui.Brush(0xFF000000);
             Visibility = Visibility.Collapsed;
-            var heading = Kit.Text("Can't play this", 44, "InkBrush", true);
             heading.HorizontalAlignment = HorizontalAlignment.Center;
             message.TextWrapping = TextWrapping.Wrap;
             message.TextAlignment = TextAlignment.Center;
@@ -209,7 +210,7 @@ namespace Tachyon.XboxNative.Player.Controls
             message.MaxWidth = 1000;
             RetryButton = Kit.Primary("Try again");
             RetryButton.Click += (s, e) => { var h = RetryClicked; if (h != null) h(); };
-            var back = Kit.Button("Back");
+            back = Kit.Button("Back");
             back.Click += (s, e) => { var h = BackClicked; if (h != null) h(); };
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, HorizontalAlignment = HorizontalAlignment.Center };
             row.Children.Add(RetryButton);
@@ -221,11 +222,20 @@ namespace Tachyon.XboxNative.Player.Controls
             Children.Add(stack);
         }
 
-        public void Show(string text)
+        public void Show(string text) { Show(text, null); }
+
+        /// <summary>
+        /// Shows the sentence. With the server's error code it also picks the heading, and leaves out "Try again" when trying again
+        /// cannot help (the stream was stopped by an admin, the title is gone): then the one button is Back, which goes to the title page.
+        /// </summary>
+        public void Show(string text, string code)
         {
             message.Text = text ?? "";
+            heading.Text = PlaybackErrors.Heading(code);
+            var retry = PlaybackErrors.CanRetry(code);
+            RetryButton.Visibility = retry ? Visibility.Visible : Visibility.Collapsed;
             Visibility = Visibility.Visible;
-            RetryButton.Focus(FocusState.Programmatic);
+            (retry ? RetryButton : back).Focus(FocusState.Programmatic);
         }
 
         public void Hide() { Visibility = Visibility.Collapsed; }

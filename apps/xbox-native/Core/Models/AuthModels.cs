@@ -60,6 +60,9 @@ namespace Tachyon.Core
         public string SubtitleLanguage { get; set; }
         public bool AutoSubtitles { get; set; }
         public bool NoKids { get; set; }
+        /// <summary>AI dub: the language tag this profile hears films in (null: none) and how it is mixed ("duck" or "voice").</summary>
+        public string DubLanguage { get; set; }
+        public string DubMix { get; set; }
     }
 
     /// <summary>Who a new profile is for: a rating limit the server applies on every device.</summary>

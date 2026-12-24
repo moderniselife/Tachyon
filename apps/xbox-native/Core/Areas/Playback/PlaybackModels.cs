@@ -36,6 +36,11 @@ namespace Tachyon.Core.Playback
         public string Language { get; set; }
         public string Title { get; set; }
         [JsonProperty("default")] public bool IsDefault { get; set; }
+        /// <summary>"ai-dub" for dubbed audio the server makes (a rendition of the stream's audio group), else null.</summary>
+        public string Generated { get; set; }
+        /// <summary>"pending" or "ready", for generated tracks.</summary>
+        public string State { get; set; }
+        [JsonIgnore] public bool IsDub => Generated == "ai-dub";
     }
 
     public class VideoInfo
@@ -152,7 +157,9 @@ namespace Tachyon.Core.Playback
         /// <summary>HLS whenever the server did not choose direct play.</summary>
         [JsonIgnore] public bool IsHls => Method != "direct" && !string.IsNullOrWhiteSpace(HlsUrl);
         [JsonIgnore] public string PlaybackUrl => IsHls ? HlsUrl : Url;
-        [JsonIgnore] public IEnumerable<PlayTrack> AudioTracks { get { foreach (var t in Tracks) if (t.Type == "audio") yield return t; } }
+        [JsonIgnore] public IEnumerable<PlayTrack> AudioTracks { get { foreach (var t in Tracks) if (t.Type == "audio" && !t.IsDub) yield return t; } }
+        /// <summary>The dubbed audio tracks (index 5000: the original underneath, 5001: voices only); empty when the stream offers none.</summary>
+        [JsonIgnore] public IEnumerable<PlayTrack> DubTracks { get { foreach (var t in Tracks) if (t.Type == "audio" && t.IsDub) yield return t; } }
     }
 
     /// <summary>Sent with POST /titles/{id}/play: what this device can play.</summary>

@@ -53,10 +53,12 @@ namespace Tachyon.XboxNative.SettingsScreens
         static async System.Threading.Tasks.Task StartAsync(SettingsVm v)
         {
             var hide = v.LoadHideAsync();
+            var dub = v.LoadDubAsync();
             var email = v.LoadEmailAsync();
             await v.StartAsync();
             await email;
             await hide;
+            await dub;
         }
 
         protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -199,6 +201,31 @@ namespace Tachyon.XboxNative.SettingsScreens
                     s.Children.Add(Toggle("autosub", "Always show subtitles",
                         lang.Length == 0 ? "Pick a language first." : "On for everything in this language. When a file has none, Tachyon downloads them as it starts.",
                         vm.Prefs?.AutoSubtitles == true, vm.Prefs != null && lang.Length > 0, on => _ = vm.SetAutoSubtitlesAsync(on)));
+                });
+
+                if (vm.Dub != null) Section("AI dubbing", s =>
+                {
+                    var lang = vm.DubLanguage;
+                    s.Children.Add(Note("Hear films and shows in another language, spoken by an AI voice. It is made while you watch, so the first seconds can take a moment and the original sound plays meanwhile. Pick a language and every film starts dubbed; the Audio menu in the player can change it for one film."));
+                    s.Children.Add(Label("Dub into"));
+                    var all = new System.Collections.Generic.List<ToggleButton> { Chip("dub:none", "Off", lang == "", () => _ = vm.SetDubLanguageAsync(""), vm.Prefs != null) };
+                    foreach (var l in vm.Dub.Languages)
+                    {
+                        var code = l.Code;
+                        all.Add(Chip("dub:" + code, l.Name, DubLogic.SameLanguage(lang, code), () => _ = vm.SetDubLanguageAsync(code), vm.Prefs != null));
+                    }
+                    // many languages: several short rows, so every chip is reachable with the stick and the mouse
+                    for (var i = 0; i < all.Count; i += 6)
+                    {
+                        var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
+                        foreach (var chip in all.Skip(i).Take(6)) line.Children.Add(chip);
+                        s.Children.Add(Scroller(line));
+                    }
+                    s.Children.Add(Label("Dub sound"));
+                    var mixes = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
+                    mixes.Children.Add(Chip("dubmix:duck", DubLogic.MixName(DubLogic.MixDuck), vm.DubMix == DubLogic.MixDuck, () => _ = vm.SetDubMixAsync(DubLogic.MixDuck), vm.Prefs != null));
+                    mixes.Children.Add(Chip("dubmix:voice", DubLogic.MixName(DubLogic.MixVoice), vm.DubMix == DubLogic.MixVoice, () => _ = vm.SetDubMixAsync(DubLogic.MixVoice), vm.Prefs != null));
+                    s.Children.Add(Scroller(mixes));
                 });
 
                 Section("Account", s =>

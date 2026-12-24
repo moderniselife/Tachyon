@@ -168,6 +168,33 @@ namespace Tachyon.Core
 
         public string SubtitleLanguage => Prefs?.SubtitleLanguage ?? "";
 
+        // ---- AI dubbing ----
+
+        /// <summary>What this profile can be dubbed into; null (the section is left out) when the server has dubbing off, an older server, or a children's profile it is kept from.</summary>
+        public DubLanguages Dub { get => dub; private set => Set(ref dub, value); }
+        DubLanguages dub;
+
+        /// <summary>Asks the server whether dubbing is on and into what; the screen calls it after <see cref="StartAsync"/>.</summary>
+        public async Task LoadDubAsync()
+        {
+            try
+            {
+                var ai = await api.AiStatusAsync().ConfigureAwait(false);
+                var langs = ai != null && ai.Features != null && ai.Features.Dubbing ? await api.DubLanguagesAsync().ConfigureAwait(false) : null;
+                Dub = DubLogic.Offered(ai, langs) ? langs : null;
+            }
+            catch (Exception) { Dub = null; }
+        }
+
+        /// <summary>The language tag films are dubbed into for this profile; "" for none.</summary>
+        public string DubLanguage => Prefs?.DubLanguage ?? "";
+        public string DubMix => DubLogic.MixOrDefault(Prefs?.DubMix);
+
+        /// <summary>The default dub language for this profile ("" for none); the player's Audio menu can still pick another.</summary>
+        public Task SetDubLanguageAsync(string code) => SaveAsync(() => string.IsNullOrEmpty(code) ? api.SetDubPreferencesAsync(clearLanguage: true) : api.SetDubPreferencesAsync(language: code));
+
+        public Task SetDubMixAsync(string mix) => SaveAsync(() => api.SetDubPreferencesAsync(mix: DubLogic.MixOrDefault(mix)));
+
         public async Task StartAsync()
         {
             // one after the other: the choices matter most, and each is a small request

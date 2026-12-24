@@ -59,7 +59,7 @@ namespace Tachyon.XboxNative.Player.Engine
         public bool AutoSubtitles { get; set; } = true;
     }
 
-    public sealed class PlaybackEngine : IDisposable
+    public sealed partial class PlaybackEngine : IDisposable
     {
         public static readonly double[] Speeds = { 0.5, 0.75, 1.0, 1.25, 1.5, 2.0 };
 
@@ -207,6 +207,9 @@ namespace Tachyon.XboxNative.Player.Engine
             options = options ?? new OpenOptions();
             if (channelId != null) titleId = channelId;
             var gen = ++_openGeneration;
+            _dubSkip = channelId != null;
+            _dubCarry = _dubCarryNext;
+            _dubCarryNext = false;
             await CloseCurrentAsync(false);
             if (_titleId != titleId) SubtitleOffsetMs = 0;   // a new title starts in sync; a reload (audio, version...) keeps the nudge
             _titleId = titleId;
@@ -244,7 +247,8 @@ namespace Tachyon.XboxNative.Player.Engine
             await TvMode.ForAsync(TvModeLogic.Want(session.Method, copy == null ? null : copy.Hdr, copy == null ? null : copy.Resolution));
             if (gen != _openGeneration) { Quietly(_api.PlaybackStopAsync(session.Id, 0)); return; }
             MediaSource source;
-            var uri = new Uri(plan.Url);
+            // a stream with a dub where Windows did not list the audio renditions is opened again with the server's fallback playlist
+            var uri = new Uri(plan.IsHls && _separateOriginal && session.DubTracks.Any() ? DubLogic.SeparateOriginalUrl(plan.Url) : plan.Url);
             if (plan.IsHls)
             {
                 RunMarker.Step("opening the HLS stream");
@@ -295,6 +299,7 @@ namespace Tachyon.XboxNative.Player.Engine
             }
             else _item = null;
 
+            DubSessionBegan(session, gen);
             RunMarker.Step("creating the media player");
             var mp = new MediaPlayer { AutoPlay = true };
             if (PlaySafe.Step >= PlaySafety.PlainScreen) mp.CommandManager.IsEnabled = false;
@@ -508,6 +513,7 @@ namespace Tachyon.XboxNative.Player.Engine
             if (_item != null) DisableSystemSubtitles(_item);
             if (_startAtOpen > 0) { mp.PlaybackSession.Position = TimeSpan.FromMilliseconds(_startAtOpen); _startAtOpen = 0; }
             SelectAudioOnItem();
+            DubItemOpened(_openGeneration);
         }
 
         void DisableSystemSubtitles(MediaPlaybackItem it)
@@ -842,6 +848,7 @@ namespace Tachyon.XboxNative.Player.Engine
             if (_offlinePath != null || _externalKind != null) return;   // a download, a video from YouTube or a book is one stream: nothing to start again
             var titleId = _titleId;
             var pos = PositionMs;
+            _dubCarryNext = true;   // the same film again: the dub choice stays
             var opts = new OpenOptions
             {
                 StartMs = pos,
@@ -1053,6 +1060,9 @@ namespace Tachyon.XboxNative.Player.Engine
             var mp = _mp;
             _mp = null;
             _item = null;
+            StopDubPoll();
+            _itemOpened = false;
+            _dubOn = false;
             if (mp == null) return;
             // The screen lets go of the player first: closing one that is still on the screen can take the whole app down.
             PlayerChanged?.Invoke();

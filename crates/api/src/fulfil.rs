@@ -343,6 +343,90 @@ async fn search_one(ix: &Indexer, q: &str, cats: &[&str], ids: &Ids) -> Result<A
     Ok(Answer { releases, problems })
 }
 
+/// How many people really seed these releases, asked of public trackers by SchroDrive 0.23 with
+/// CHECK_SEEDERS=true. `None` for one it can't tell; an error when it doesn't offer it. Releases
+/// from private trackers are never asked about.
+pub async fn real_seeders(ix: &Indexer, rs: &[&Release]) -> Result<Vec<Option<u32>>, String> {
+    use std::sync::Mutex;
+    use std::time::Instant;
+    /// Where it isn't offered, and when that was found out.
+    static WITHOUT: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+    let base = ix.url.trim_end_matches('/').to_owned();
+    let without = || {
+        WITHOUT
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|(b, at)| *b == base && at.elapsed() < Duration::from_secs(600))
+    };
+    if ix.kind != "schrodrive" || !ix.main_ready() || without() {
+        return Err("needs SchroDrive 0.23 with CHECK_SEEDERS=true".into());
+    }
+    let mut out = vec![None; rs.len()];
+    let (at, links): (Vec<usize>, Vec<&str>) = rs
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| !r.last && r.tracker.is_none())
+        .filter_map(|(i, r)| Some((i, r.magnet.as_deref().or(r.link.as_deref())?)))
+        .take(40)
+        .unzip();
+    if links.is_empty() {
+        return Ok(out);
+    }
+    let res = http()?
+        .post(format!("{base}/api/seeders"))
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(json!({ "links": links }).to_string())
+        .send()
+        .await
+        .map_err(|e| format!("SchroDrive unreachable: {}", e.without_url()))?;
+    if res.status().as_u16() == 404 {
+        *WITHOUT.lock().unwrap() = Some((base.clone(), Instant::now()));
+        return Err("needs SchroDrive 0.23 with CHECK_SEEDERS=true".into());
+    }
+    let v: Value =
+        serde_json::from_slice(&res.bytes().await.unwrap_or_default()).unwrap_or_default();
+    let counts = v["seeders"]
+        .as_array()
+        .filter(|c| c.len() == links.len())
+        .ok_or("SchroDrive couldn't check the seeders")?;
+    for (i, n) in at.into_iter().zip(counts) {
+        out[i] = n.as_u64().map(|n| n as u32);
+    }
+    Ok(out)
+}
+
+/// Puts real seeder counts on the releases that would be picked, best first, until the best one
+/// has somebody seeding it: at most three rounds of eight. Without the check nothing changes.
+pub async fn verify(
+    ix: &Indexer,
+    rs: &mut [Release],
+    top: impl Fn(&[Release], usize) -> Vec<usize>,
+) {
+    for _ in 0..3 {
+        let best = top(rs, 8);
+        match best.first() {
+            None => return,
+            Some(&b) if rs[b].checked && rs[b].seeders > 0 => return,
+            _ => {}
+        }
+        let ask: Vec<usize> = best.into_iter().filter(|i| !rs[*i].checked).collect();
+        if ask.is_empty() {
+            return;
+        }
+        let refs: Vec<&Release> = ask.iter().map(|i| &rs[*i]).collect();
+        let Ok(counts) = real_seeders(ix, &refs).await else {
+            return;
+        };
+        for (i, n) in ask.into_iter().zip(counts) {
+            rs[i].checked = true;
+            if let Some(n) = n {
+                rs[i].seeders = n;
+            }
+        }
+    }
+}
+
 /// Hands a release to the download client.
 pub async fn send(cl: &Client, r: &Release) -> Result<(), String> {
     send_as(cl, r, None).await

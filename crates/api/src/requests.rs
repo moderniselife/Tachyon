@@ -306,6 +306,7 @@ pub(crate) fn router() -> Router<ApiState> {
         .route("/requests/:id", axum::routing::delete(cancel).put(edit))
         .route("/requests/:id/releases", get(releases_for))
         .route("/requests/:id/release", post(send_release))
+        .route("/requests/:id/seeders", post(check_seeders))
         .route("/requests/:id/:action", post(decide))
 }
 
@@ -1774,6 +1775,28 @@ async fn want_for(
 }
 
 /// A hand search for a request: what the indexer returned and what Tachyon was looking for.
+type Listed =
+    std::collections::HashMap<(i64, String), (std::time::Instant, Vec<crate::releases::Release>)>;
+static LISTED: std::sync::LazyLock<std::sync::Mutex<Listed>> =
+    std::sync::LazyLock::new(Default::default);
+const LISTED_FOR: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// What a search for a request found, if someone looked at it in the last ten minutes.
+fn listed(key: &(i64, String)) -> Option<Vec<crate::releases::Release>> {
+    let l = LISTED.lock().unwrap();
+    l.get(key)
+        .filter(|(at, _)| at.elapsed() < LISTED_FOR)
+        .map(|(_, rs)| rs.clone())
+}
+
+fn remember(key: (i64, String), rs: &[crate::releases::Release]) {
+    let mut l = LISTED.lock().unwrap();
+    l.retain(|_, (at, _)| at.elapsed() < LISTED_FOR);
+    if l.len() < 50 {
+        l.insert(key, (std::time::Instant::now(), rs.to_vec()));
+    }
+}
+
 struct Found {
     releases: Vec<crate::releases::Release>,
     want: Option<crate::releases::Want>,
@@ -1789,6 +1812,8 @@ async fn find_releases(
     id: i64,
     part: Option<&str>,
     text: Option<&str>,
+    // What was listed a moment ago will do: a search takes many seconds
+    again: bool,
 ) -> Result<Found, ApiError> {
     let pool = state.catalog.pool();
     let row: Option<(String, i64, Value, String, String, Option<String>)> = sqlx::query_as(
@@ -1828,11 +1853,18 @@ async fn find_releases(
         (Some(w), None) => crate::releases::query(w),
         (None, None) => String::new(),
     };
-    let releases = match (&want, text) {
-        (Some(w), None) => crate::fulfil::search_for(&settings.indexer, w, imdb.as_deref()).await,
-        _ => crate::fulfil::search(&settings.indexer, &query, movie).await,
-    }
-    .map_err(|e| ApiError::outside(&e))?;
+    let key = (id, query.clone());
+    let listed = again.then(|| listed(&key)).flatten();
+    let releases = match (listed, &want, text) {
+        (Some(rs), _, _) => rs,
+        (None, Some(w), None) => crate::fulfil::search_for(&settings.indexer, w, imdb.as_deref())
+            .await
+            .map_err(|e| ApiError::outside(&e))?,
+        _ => crate::fulfil::search(&settings.indexer, &query, movie)
+            .await
+            .map_err(|e| ApiError::outside(&e))?,
+    };
+    remember(key, &releases);
     Ok(Found {
         releases,
         want,
@@ -1865,7 +1897,7 @@ async fn releases_for(
     let id: i64 = id
         .parse()
         .map_err(|_| ApiError::not_found("no such request"))?;
-    let f = find_releases(&state, id, q.part.as_deref(), q.q.as_deref()).await?;
+    let f = find_releases(&state, id, q.part.as_deref(), q.q.as_deref(), false).await?;
     let mut rows: Vec<(bool, i64, Value)> = f
         .releases
         .iter()
@@ -1896,6 +1928,55 @@ async fn releases_for(
 }
 
 #[derive(Deserialize)]
+struct SeedersBody {
+    part: Option<String>,
+    q: Option<String>,
+    /// The releases to check, as `releases_for` listed them.
+    releases: Vec<Named>,
+}
+
+#[derive(Deserialize)]
+struct Named {
+    title: String,
+    indexer: Option<String>,
+}
+
+/// `POST /requests/{id}/seeders` with `{ part?, q?, releases: [{ title, indexer }] }`: how many
+/// people really seed releases that were just listed, in the same order; `null` for not known.
+/// `checked` is false when SchroDrive doesn't offer it.
+async fn check_seeders(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+    Json(b): Json<SeedersBody>,
+) -> Result<Json<Value>, ApiError> {
+    require_manage(&state, &a).await?;
+    let id: i64 = id
+        .parse()
+        .map_err(|_| ApiError::not_found("no such request"))?;
+    let f = find_releases(&state, id, b.part.as_deref(), b.q.as_deref(), true).await?;
+    let mut at = Vec::new();
+    let mut rs = Vec::new();
+    for (i, n) in b.releases.iter().take(40).enumerate() {
+        if let Some(r) = f
+            .releases
+            .iter()
+            .find(|r| r.title == n.title && r.indexer == n.indexer)
+        {
+            at.push(i);
+            rs.push(r);
+        }
+    }
+    let mut out: Vec<Option<u32>> = vec![None; b.releases.len().min(40)];
+    let counts = crate::fulfil::real_seeders(&f.settings.indexer, &rs).await;
+    let checked = counts.is_ok();
+    for (i, n) in at.into_iter().zip(counts.unwrap_or_default()) {
+        out[i] = n;
+    }
+    Ok(Json(json!({ "checked": checked, "seeders": out })))
+}
+
+#[derive(Deserialize)]
 struct PickBody {
     part: Option<String>,
     q: Option<String>,
@@ -1920,7 +2001,7 @@ async fn send_release(
     let id: i64 = id
         .parse()
         .map_err(|_| ApiError::not_found("no such request"))?;
-    let f = find_releases(&state, id, b.part.as_deref(), b.q.as_deref()).await?;
+    let f = find_releases(&state, id, b.part.as_deref(), b.q.as_deref(), true).await?;
     if !matches!(
         f.status.as_str(),
         "approved" | "searching" | "sent" | "failed"
@@ -2690,7 +2771,7 @@ async fn fulfil_one(
     lang: Option<&crate::releases::LangPref>,
     hidden: Option<&[String]>,
 ) -> Result<Vec<String>, String> {
-    use crate::releases::{pick_healthy, pick_with, says_language, Want};
+    use crate::releases::{pick_healthy, pick_with, says_language, top, Want};
     // With language hiding on, releases in the wrong language are ruled out and ones that say
     // they have a wanted language come first (so a foreign-only title is fetched in English).
     let movie = job.media_type == "movie";
@@ -2726,6 +2807,10 @@ async fn fulfil_one(
             rs.retain(|r| says_language(r, &want, l));
             crate::missing::only_in(found)
         });
+        crate::fulfil::verify(&s.indexer, &mut rs, |rs, n| {
+            top(rs, &want, &s.quality, tried, lang, n)
+        })
+        .await;
         let (best, why) = pick_with(&rs, &want, &s.quality, tried, lang);
         let r = best.ok_or_else(|| match only {
             Some(only) => {
@@ -2816,7 +2901,11 @@ async fn fulfil_one(
                 alt: alt.clone(),
                 date,
             };
-            let rs = crate::fulfil::search_for(&s.indexer, &want, imdb.as_deref()).await?;
+            let mut rs = crate::fulfil::search_for(&s.indexer, &want, imdb.as_deref()).await?;
+            crate::fulfil::verify(&s.indexer, &mut rs, |rs, n| {
+                top(rs, &want, &s.quality, tried, lang, n)
+            })
+            .await;
             if let (Some(r), _) = pick_with(&rs, &want, &s.quality, tried, lang) {
                 crate::fulfil::send(&s.client, r).await?;
                 sent.push(r.title.clone());
@@ -2830,7 +2919,11 @@ async fn fulfil_one(
                 season,
                 episode,
             };
-            let rs = crate::fulfil::search_for(&s.indexer, &want, imdb.as_deref()).await?;
+            let mut rs = crate::fulfil::search_for(&s.indexer, &want, imdb.as_deref()).await?;
+            crate::fulfil::verify(&s.indexer, &mut rs, |rs, n| {
+                top(rs, &want, &s.quality, tried, lang, n)
+            })
+            .await;
             match pick_with(&rs, &want, &s.quality, tried, lang) {
                 (Some(r), _) => {
                     crate::fulfil::send(&s.client, r).await?;
@@ -2856,7 +2949,11 @@ async fn fulfil_one(
             season,
         };
         searches += 1;
-        let rs = crate::fulfil::search_for(&s.indexer, &want, imdb.as_deref()).await?;
+        let mut rs = crate::fulfil::search_for(&s.indexer, &want, imdb.as_deref()).await?;
+        crate::fulfil::verify(&s.indexer, &mut rs, |rs, n| {
+            top(rs, &want, &s.quality, tried, lang, n)
+        })
+        .await;
         if let Some(r) = pick_healthy(&rs, &want, &s.quality, tried, lang) {
             crate::fulfil::send(&s.client, r).await?;
             sent.push(r.title.clone());
@@ -2899,7 +2996,11 @@ async fn fulfil_one(
                 break;
             }
             searches += 1;
-            let rs = crate::fulfil::search_for(&s.indexer, &want, imdb.as_deref()).await?;
+            let mut rs = crate::fulfil::search_for(&s.indexer, &want, imdb.as_deref()).await?;
+            crate::fulfil::verify(&s.indexer, &mut rs, |rs, n| {
+                top(rs, &want, &s.quality, tried, lang, n)
+            })
+            .await;
             found.push(pick_with(&rs, &want, &s.quality, tried, lang).0.cloned());
         }
         let have: Vec<_> = found.into_iter().flatten().collect();
@@ -2937,7 +3038,11 @@ async fn fulfil_one(
             season: e.season,
             episode: e.episode,
         };
-        let rs = crate::fulfil::search_for(&s.indexer, &want, imdb.as_deref()).await?;
+        let mut rs = crate::fulfil::search_for(&s.indexer, &want, imdb.as_deref()).await?;
+        crate::fulfil::verify(&s.indexer, &mut rs, |rs, n| {
+            top(rs, &want, &s.quality, tried, lang, n)
+        })
+        .await;
         match pick_with(&rs, &want, &s.quality, tried, lang) {
             (Some(r), _) => {
                 crate::fulfil::send(&s.client, r).await?;

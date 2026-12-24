@@ -115,6 +115,8 @@ export interface RequestProgress {
   etaSecs?: number | null;
   /** Series: episodes the request covers that the library has. */
   episodes?: { done: number; total: number } | null;
+  /** Something of it waits in the debrid service's own queue and can be started now. */
+  canSkipQueue?: boolean;
   parts?: { name: string; state: string; label: string; percent?: number | null; speedBps?: number | null; etaSecs?: number | null }[];
 }
 

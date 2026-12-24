@@ -1967,3 +1967,164 @@ async fn sent_requests_are_followed_up() {
     );
     t.finish().await;
 }
+
+/// "Skip the queue", and a release picked by hand for debrid only.
+#[tokio::test]
+async fn a_request_can_skip_the_queue_and_stay_off_the_disk() {
+    let t = t!();
+    let calls: Arc<Mutex<Vec<String>>> = Arc::default();
+    let knows: Arc<Mutex<bool>> = Arc::default();
+    let (adds, starts, k) = (calls.clone(), calls.clone(), knows.clone());
+    let schro = serve(
+        Router::new()
+            .route(
+                "/api/status",
+                get(move || async move {
+                    Json(if *k.lock().unwrap() { json!({"ok": true, "features": ["add-fallback"]}) } else { json!({"ok": true}) })
+                }),
+            )
+            .route(
+                "/api/search",
+                get(|| async {
+                    Json(json!({"ok": true, "results": [
+                        {"title": "Movie 820 2010 1080p WEB", "size": 2_000_000_000u64, "seeders": 5, "magnetUrl": "magnet:?xt=urn:btih:1"},
+                        {"title": "Movie 820 2010 1080p SECRET", "size": 2_000_000_000u64, "seeders": 50, "downloadUrl": "indexer:x:1", "private": true},
+                    ]}))
+                }),
+            )
+            .route(
+                "/api/add",
+                axum::routing::post(move |Json(b): Json<Value>| async move {
+                    adds.lock().unwrap().push(format!("add {} {}", b["name"].as_str().unwrap(), b["fallback"]));
+                    Json(json!({"ok": true}))
+                }),
+            )
+            .route(
+                "/api/progress",
+                get(|| async {
+                    Json(json!({"ok": true, "torrents": [
+                        {"name": "Movie 820 2010 1080p WEB", "state": "queued", "provider": "torbox", "providerName": "TorBox", "percent": 0, "size": 0, "speedBps": 0, "etaSecs": null, "seeders": null, "startId": "77"},
+                    ]}))
+                }),
+            )
+            .route(
+                "/api/progress/start",
+                axum::routing::post(move |Json(b): Json<Value>| async move {
+                    starts.lock().unwrap().push(format!("start {} {}", b["provider"], b["id"]));
+                    Json(json!({"ok": true}))
+                }),
+            ),
+    )
+    .await;
+    let at = json!({"kind": "schrodrive", "url": schro});
+    t.native(json!({"indexer": at, "client": at})).await;
+    let id = t
+        .ok_as(
+            &t.token,
+            "POST",
+            "/requests",
+            Some(json!({"mediaType": "movie", "tmdbId": 820})),
+        )
+        .await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let pool = t.cat.pool();
+
+    // Waiting to be looked for: to the front of the line
+    let v = t
+        .ok_as(&t.token, "POST", &format!("/requests/{id}/first"), None)
+        .await;
+    assert!(
+        v["message"].as_str().unwrap().starts_with("It's next"),
+        "{v}"
+    );
+    let old: bool =
+        sqlx::query_scalar("SELECT updated_at < '2000-01-01' FROM media_requests WHERE id = $1")
+            .bind(id.parse::<i64>().unwrap())
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert!(old);
+
+    // By hand, debrid only: refused by a SchroDrive that would use the disk anyway
+    let list = t
+        .ok_as(&t.token, "GET", &format!("/requests/{id}/releases"), None)
+        .await;
+    assert_eq!(list["fallback"], true);
+    assert!(list["releases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["private"] == true));
+    let pick = |title: &str, fallback: Value| {
+        let (t, path, b) = (
+            &t,
+            format!("/requests/{id}/release"),
+            json!({"title": title, "fallback": fallback}),
+        );
+        async move { t.call("POST", &path, Some(b)).await }
+    };
+    let (st, v) = pick("Movie 820 2010 1080p WEB", json!(false)).await;
+    assert_eq!(st, StatusCode::FAILED_DEPENDENCY, "{v}");
+    assert!(calls.lock().unwrap().is_empty());
+    *knows.lock().unwrap() = true;
+    let (st, v) = pick("Movie 820 2010 1080p SECRET", json!(false)).await;
+    assert_eq!(st, StatusCode::FAILED_DEPENDENCY, "{v}");
+    let (st, v) = pick("Movie 820 2010 1080p WEB", json!(false)).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    pick("Movie 820 2010 1080p WEB", Value::Null).await;
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [
+            "add Movie 820 2010 1080p WEB false",
+            "add Movie 820 2010 1080p WEB null"
+        ]
+    );
+
+    // In TorBox's queue: started
+    calls.lock().unwrap().clear();
+    let l = t.ok_as(&t.token, "GET", "/requests", None).await;
+    assert_eq!(l["items"][0]["progress"]["canSkipQueue"], true, "{l}");
+    let v = t
+        .ok_as(&t.token, "POST", &format!("/requests/{id}/first"), None)
+        .await;
+    assert_eq!(v["message"], "Started");
+    assert_eq!(*calls.lock().unwrap(), ["start \"torbox\" \"77\""]);
+
+    // The server's own setting: private ones aren't even looked at
+    let c = t
+        .ok_as(
+            &t.token,
+            "PUT",
+            "/admin/requests/config",
+            Some(json!({"client": {"fallback": false}})),
+        )
+        .await;
+    assert_eq!(c["client"]["fallback"], false, "{c}");
+    calls.lock().unwrap().clear();
+    t.ok_as(
+        &t.token,
+        "POST",
+        &format!("/admin/requests/{id}/retry"),
+        None,
+    )
+    .await;
+    sqlx::query("UPDATE media_requests SET tried = '[]'")
+        .execute(pool)
+        .await
+        .unwrap();
+    tachyon_api::requests::tick(pool, Some(&t.enricher))
+        .await
+        .unwrap();
+    assert_eq!(
+        *calls.lock().unwrap(),
+        ["add Movie 820 2010 1080p WEB false"]
+    );
+    let (_, ben) = t.user("ben").await;
+    let (st, _) = t
+        .call_as(&ben, "POST", &format!("/requests/{id}/first"), None)
+        .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    t.finish().await;
+}

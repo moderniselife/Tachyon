@@ -22,9 +22,10 @@ describe('ReleasePicker', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
-        calls.push(`${init?.method ?? 'GET'} ${url}`);
+        calls.push(`${init?.method ?? 'GET'} ${url} ${typeof init?.body === 'string' ? init.body : ''}`);
         const body = String(url).includes('/releases')
-          ? { query: 'close enough S01E02', releases: [
+          ? { query: 'close enough S01E02', fallback: true, releases: [
+              { title: 'Close.Enough.S01E02.SECRET', size: 1, seeders: 9, indexer: 'p', fits: true, why: null, private: true },
               { title: 'Close.Enough.S01E02.1080p', size: 900_000_000, seeders: 12, indexer: 'x', fits: true, why: null },
               { title: 'Close.Enough.S01E02.480p.x264-mSD', size: 150_000_000, seeders: 3, indexer: 'x', fits: false, why: 'too small' },
             ] }
@@ -51,11 +52,19 @@ describe('ReleasePicker', () => {
     expect(document.body.textContent).toContain('Close.Enough.S01E02.480p.x264-mSD');
     expect(document.body.textContent).toContain('Skipped: too small');
     expect(calls.some((c) => c.includes('/requests/7/releases') && c.includes('part=S01E02'))).toBe(true);
+    const where = document.querySelector('select')!;
+    expect(where.value).toBe('both');
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(where, 'debrid');
+      where.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const row = [...document.querySelectorAll('tr')].find((r) => r.textContent?.includes('SECRET'))!;
+    expect(row.querySelector('button')!.disabled).toBe(true); // a private one can't go to debrid
     const anyway = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Send anyway');
     expect(anyway).toBeTruthy();
     await act(async () => { anyway!.click(); });
     await tick();
-    expect(calls.some((c) => c.startsWith('POST') && c.includes('/requests/7/release'))).toBe(true);
+    expect(calls.some((c) => c.startsWith('POST') && c.includes('/requests/7/release') && c.includes('"fallback":false'))).toBe(true);
     expect(onClose).toHaveBeenCalled();
     act(() => root.unmount());
   });

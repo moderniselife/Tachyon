@@ -13,6 +13,8 @@ export interface FoundRelease {
   fits: boolean;
   /** Why it was ruled out (when it doesn't fit). */
   why: string | null;
+  /** From a private tracker: only ever downloaded to your own disk. */
+  private?: boolean;
 }
 
 export const sizeLabel = (bytes: number): string => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : bytes >= 1e6 ? `${Math.round(bytes / 1e6)} MB` : bytes > 0 ? `${Math.round(bytes / 1e3)} KB` : '—');
@@ -32,10 +34,13 @@ export default function ReleasePicker({ request, onClose }: { request: Pick<Medi
     enabled: asked !== null,
     retry: false,
     staleTime: 0,
-    queryFn: ({ signal }) => api.get<{ query: string; releases: FoundRelease[] }>(`/requests/${request.id}/releases`, { part: asked?.part || undefined, q: asked?.q || undefined }, signal),
+    queryFn: ({ signal }) => api.get<{ query: string; releases: FoundRelease[]; fallback?: boolean | null }>(`/requests/${request.id}/releases`, { part: asked?.part || undefined, q: asked?.q || undefined }, signal),
   });
+  const [where, setWhere] = useState<boolean | null>(null);
+  // Null when something other than SchroDrive downloads, or the server is older than this page
+  const fallback = found.data?.fallback == null ? undefined : where ?? found.data.fallback;
   const send = useAct(
-    (r: FoundRelease) => api.post(`/requests/${request.id}/release`, { part: asked?.part || undefined, q: asked?.q || undefined, title: r.title, indexer: r.indexer ?? undefined }),
+    (r: FoundRelease) => api.post(`/requests/${request.id}/release`, { part: asked?.part || undefined, q: asked?.q || undefined, title: r.title, indexer: r.indexer ?? undefined, fallback }),
     [['requests']],
     (_, r) => `Sent ${r.title}.`,
   );
@@ -66,6 +71,14 @@ export default function ReleasePicker({ request, onClose }: { request: Pick<Medi
           <button type="submit" className="btn btn-primary focusable" disabled={tv && !part.trim() && !text.trim()}>Search</button>
         </div>
       </form>
+      {fallback !== undefined && (
+        <Field label="Download with" hint="Releases from private trackers always go to your own disk. Your own disk needs local torrents on in SchroDrive.">
+          <select className="ad-input" value={fallback ? 'both' : 'debrid'} onChange={(e) => setWhere(e.target.value === 'both')}>
+            <option value="both">Debrid first, then your own disk</option>
+            <option value="debrid">Debrid only</option>
+          </select>
+        </Field>
+      )}
       {asked === null ? (
         <p className="ad-muted">Choose what to look for, then search.</p>
       ) : (
@@ -85,13 +98,14 @@ export default function ReleasePicker({ request, onClose }: { request: Pick<Medi
                           {r.title}
                           <div className="ad-small">
                             {r.fits ? <Pill tone="ok">Fits</Pill> : <Pill tone="warn">{`Skipped: ${r.why ?? 'doesn’t fit'}`}</Pill>}
+                            {r.private && <Pill tone="muted">Private</Pill>}
                             {r.indexer && <span className="ad-muted"> {r.indexer}</span>}
                           </div>
                         </td>
                         <td>{sizeLabel(r.size)}</td>
                         <td>{r.seeders}</td>
                         <td className="ad-actions">
-                          <button type="button" className={`btn btn-sm focusable ${r.fits ? 'btn-primary' : ''}`} disabled={send.isPending} onClick={() => send.mutate(r, { onSuccess: onClose })}>{r.fits ? 'Send this one' : 'Send anyway'}</button>
+                          <button type="button" className={`btn btn-sm focusable ${r.fits ? 'btn-primary' : ''}`} disabled={send.isPending || (r.private && fallback === false)} onClick={() => send.mutate(r, { onSuccess: onClose })}>{r.fits ? 'Send this one' : 'Send anyway'}</button>
                         </td>
                       </tr>
                     ))}

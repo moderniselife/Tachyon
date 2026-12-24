@@ -1,3 +1,4 @@
+import { skippable } from '../api/requests';
 import { describe, expect, it } from 'vitest';
 import { ago, bulkActions, checkTemplate, declineBody, episodesLine, etaText, isMoving, lifecycleOf, parseSeasons, progressLine, quotaLines, quotaText, requestChip, unreadBadge, type RequestProgress } from './requestFlow';
 
@@ -83,5 +84,16 @@ describe('download progress', () => {
     expect(isMoving([{ progress: p({}) }, { progress: null }])).toBe(true);
     expect(isMoving([{ progress: p({ state: 'searching', label: 'Looking for a release' }) }, {}])).toBe(false);
     expect(isMoving(undefined)).toBe(false);
+  });
+});
+
+describe('skip the queue', () => {
+  const r = (o: object) => skippable({ backend: 'native', status: 'sent', detail: null, progress: null, ...o } as Parameters<typeof skippable>[0]);
+  it('is offered only when there is something to skip', () => {
+    expect(r({ progress: { state: 'queued', label: 'Queued at TorBox', canSkipQueue: true } })).toBe(true);
+    expect(r({ progress: { state: 'downloading', label: 'Downloading, no seeders' } })).toBe(false);
+    expect(r({ status: 'approved' })).toBe(true);
+    expect(r({ status: 'approved', progress: { state: 'waiting', label: 'Waiting for it to air' } })).toBe(false);
+    expect(r({ status: 'available' })).toBe(false);
   });
 });

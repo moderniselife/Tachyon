@@ -541,6 +541,11 @@ pub(crate) fn admin_router() -> Router<ApiState> {
     Router::new()
         .route("/ai/config", get(admin_config).put(admin_put_config))
         .route("/ai/test", post(admin_test))
+        .route(
+            "/ai/dub/cache",
+            get(admin_dub_cache).delete(admin_dub_purge),
+        )
+        .route("/ai/dub/voices", get(admin_dub_voices))
         .route("/ai/proposals", get(admin_proposals))
         .route("/ai/proposals/:id/accept", post(admin_accept))
         .route("/ai/proposals/:id/reject", post(admin_reject))
@@ -590,7 +595,47 @@ async fn admin_put_config(
     Ok(Json(config_view(ai).await?))
 }
 
-/// Try a configuration, saved or not: `{"target": "llm" | "stt" | "posters" | "all", ...the same fields as PUT}`.
+async fn admin_dub_cache(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+) -> Result<Json<Value>, ApiError> {
+    let ai = ai_of(&st)?;
+    let (files, bytes) = ai.dub_cache_stats().await.map_err(ai_err)?;
+    Ok(Json(
+        json!({ "files": files, "bytes": bytes, "limitGb": ai.settings().dubbing.cache_gb }),
+    ))
+}
+
+/// Throw away every dubbed chunk (files and index rows).
+async fn admin_dub_purge(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+) -> Result<Json<Value>, ApiError> {
+    let ai = ai_of(&st)?;
+    let (files, bytes) = ai.purge_dub_cache().await.map_err(ai_err)?;
+    Ok(Json(json!({ "files": files, "bytes": bytes })))
+}
+
+#[derive(Deserialize)]
+struct VoiceQuery {
+    lang: Option<String>,
+}
+
+/// The voices the text-to-speech provider offers for a language.
+async fn admin_dub_voices(
+    State(st): State<ApiState>,
+    _a: AdminAuthed,
+    Query(q): Query<VoiceQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let ai = ai_of(&st)?;
+    let v = ai
+        .tts_voices(q.lang.as_deref().unwrap_or(""))
+        .await
+        .map_err(ai_err)?;
+    Ok(Json(json!({ "voices": v })))
+}
+
+/// Try a configuration, saved or not: `{"target": "llm" | "stt" | "tts" | "posters" | "all", ...the same fields as PUT}`.
 async fn admin_test(
     State(st): State<ApiState>,
     _a: AdminAuthed,
@@ -602,16 +647,32 @@ async fn admin_test(
         .and_then(Value::as_str)
         .unwrap_or("all")
         .to_owned();
-    if !["llm", "stt", "posters", "all"].contains(&target.as_str()) {
+    if !["llm", "stt", "tts", "posters", "all"].contains(&target.as_str()) {
         return Err(ApiError::bad_request(
-            "target must be llm, stt, posters or all",
+            "target must be llm, stt, tts, posters or all",
         ));
     }
+    // the tts test says one phrase: `{"text": ..., "voice": ..., "lang": ...}` (all optional)
+    let say = |k: &str| {
+        b.get(k)
+            .and_then(Value::as_str)
+            .map(|t| t.trim().chars().take(200).collect::<String>())
+            .unwrap_or_default()
+    };
+    let phrase = (
+        Some(say("text"))
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| {
+                "Hello, this is Tachyon. This is how your dubbed shows will sound.".into()
+            }),
+        say("voice"),
+        say("lang"),
+    );
     let s = ai
         .candidate(&b)
         .await
         .map_err(|m| ApiError::bad_request(&m))?;
-    Ok(Json(ai.test(&s, &target).await))
+    Ok(Json(ai.test(&s, &target, phrase).await))
 }
 
 #[derive(Deserialize)]

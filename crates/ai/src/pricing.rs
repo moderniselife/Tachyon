@@ -56,9 +56,104 @@ pub fn cost_micro(model: &str, input: u64, output: u64) -> i64 {
     (pi * input as f64 + po * output as f64).round() as i64
 }
 
+/// Dollars per minute of audio for speech-to-text, if the model is a priced one. Local and
+/// self-hosted models (and endpoints that are not OpenAI's) are free here.
+pub fn stt_per_minute(kind: crate::config::SttKind, model: &str) -> f64 {
+    if kind != crate::config::SttKind::OpenAi {
+        return 0.0;
+    }
+    let m = model.to_ascii_lowercase();
+    if m.contains("mini-transcribe") {
+        0.003
+    } else {
+        // whisper-1 and gpt-4o-transcribe
+        0.006
+    }
+}
+
+/// Millionths of a dollar for `secs` seconds of audio sent to speech-to-text.
+pub fn stt_cost_micro(kind: crate::config::SttKind, model: &str, secs: f64) -> i64 {
+    (stt_per_minute(kind, model) * secs.max(0.0) / 60.0 * 1_000_000.0).round() as i64
+}
+
+/// Dollars per million characters of speech, by provider and model. Local text-to-speech
+/// (Piper, Kokoro, anything behind a compatible endpoint) is free here; the compatible kind is
+/// only priced when its model name is one of OpenAI's.
+pub fn tts_per_mchar(kind: crate::config::TtsKind, model: &str) -> f64 {
+    use crate::config::TtsKind::*;
+    let m = model.to_ascii_lowercase();
+    match kind {
+        OpenAi | OpenAiCompatible => {
+            if m.contains("tts-1-hd") {
+                30.0
+            } else if m.contains("gpt-4o-mini-tts") {
+                12.0
+            } else if m == "tts-1" || m.is_empty() && kind == OpenAi {
+                15.0
+            } else {
+                0.0
+            }
+        }
+        // about $0.18 per 1,000 characters on a mid plan
+        ElevenLabs => {
+            if m.contains("flash") || m.contains("turbo") {
+                90.0
+            } else {
+                180.0
+            }
+        }
+        Azure => 16.0,
+        Google => {
+            if m.contains("chirp") {
+                30.0
+            } else if m.contains("standard") {
+                4.0
+            } else {
+                16.0
+            }
+        }
+        Piper => 0.0,
+    }
+}
+
+/// Millionths of a dollar for speaking `chars` characters. For Google and Azure the model is
+/// the voice name (`en-US-Standard-A`, `...Neural`), so the voice is passed as `model`.
+pub fn tts_cost_micro(kind: crate::config::TtsKind, model: &str, chars: u64) -> i64 {
+    // dollars per million characters is exactly micro-dollars per character
+    (tts_per_mchar(kind, model) * chars as f64).round() as i64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::{SttKind, TtsKind};
+
+    #[test]
+    fn speech_is_priced_by_minute_and_character() {
+        // an hour of whisper-1 is $0.36
+        assert_eq!(
+            stt_cost_micro(SttKind::OpenAi, "whisper-1", 3600.0),
+            360_000
+        );
+        assert_eq!(stt_cost_micro(SttKind::WhisperCpp, "x", 3600.0), 0);
+        assert_eq!(
+            stt_cost_micro(SttKind::OpenAiCompatible, "whisper-1", 3600.0),
+            0
+        );
+        // 1,000 characters on tts-1 is $0.015
+        assert_eq!(tts_cost_micro(TtsKind::OpenAi, "tts-1", 1_000), 15_000);
+        assert_eq!(tts_cost_micro(TtsKind::OpenAi, "tts-1-hd", 1_000), 30_000);
+        assert_eq!(tts_cost_micro(TtsKind::ElevenLabs, "", 1_000), 180_000);
+        assert_eq!(
+            tts_cost_micro(TtsKind::OpenAiCompatible, "kokoro", 1_000_000),
+            0
+        );
+        assert_eq!(tts_cost_micro(TtsKind::Piper, "", 1_000_000), 0);
+        assert_eq!(
+            tts_cost_micro(TtsKind::Google, "en-US-Standard-A", 1_000_000),
+            4_000_000
+        );
+    }
 
     #[test]
     fn prices_follow_the_model_name() {

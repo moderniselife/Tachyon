@@ -9,12 +9,14 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 use tokio::sync::Semaphore;
 
-use crate::config::Feature;
 use crate::config::{apply_update, FileConfig, Settings, Usage, UsageMap, FEATURES, SETTING_KEY};
+use crate::config::{Feature, TtsKind};
 use crate::error::{AiError, Result};
 use crate::provider::{Completion, LlmClient, LlmRequest};
 use crate::stt::SttClient;
 use crate::subtitles::JobShared;
+use crate::tts::{Audio, TtsClient, Voice};
+use base64::Engine;
 
 #[derive(Debug)]
 pub enum UpdateError {
@@ -132,6 +134,16 @@ impl AiService {
                 "no language model is set up for posters".into(),
             )),
             Feature::Posters => Ok(s),
+            Feature::Dubbing if !s.stt_configured() => Err(AiError::NotConfigured(
+                "dubbing needs speech-to-text".into(),
+            )),
+            Feature::Dubbing if !s.llm_configured() => Err(AiError::NotConfigured(
+                "dubbing needs a language model for the translation".into(),
+            )),
+            Feature::Dubbing if !s.tts_configured() => Err(AiError::NotConfigured(
+                "dubbing needs text-to-speech".into(),
+            )),
+            Feature::Dubbing => Ok(s),
             _ if !s.llm_configured() => {
                 Err(AiError::NotConfigured("no language model is set up".into()))
             }
@@ -179,13 +191,28 @@ impl AiService {
     }
 
     pub(crate) async fn check_budget(&self, s: &Settings, f: Feature) -> Result<()> {
-        // The dollar cap covers every call that has a price (not speech-to-text, which has none here).
+        // The dollar cap covers every call that has a price (subtitles' speech-to-text has none
+        // here; dubbing prices its speech-to-text and text-to-speech, so it is covered).
         if f != Feature::Subtitles {
             if let Some(cap) = s.spend_cap_usd {
                 if self.spend_micro(&month_key()).await? as f64 >= cap * 1_000_000.0 {
                     return Err(AiError::SpendCap(cap));
                 }
             }
+        }
+        // Dubbing has a dollar budget of its own (speech-to-text, translation and speech together).
+        if f == Feature::Dubbing {
+            if let Some(b) = s.dubbing.budget_usd {
+                let spent: i64 = sqlx::query_scalar("SELECT coalesce(sum(cost_micro), 0)::bigint FROM ai_usage WHERE month = $1 AND feature = $2")
+                    .bind(month_key())
+                    .bind(f.as_str())
+                    .fetch_one(&self.pool)
+                    .await?;
+                if spent as f64 >= b * 1_000_000.0 {
+                    return Err(AiError::Budget("dubbing"));
+                }
+            }
+            return Ok(());
         }
         // The match assistant works continuously: its limit is the dollar cap, not a token count.
         if f == Feature::Organise {
@@ -250,7 +277,7 @@ impl AiService {
             out.insert(
                 f.as_str().into(),
                 json!({ "inputTokens": u.input_tokens, "outputTokens": u.output_tokens, "audioSeconds": u.audio_seconds, "requests": u.requests,
-                        "used": u.counted(f), "budget": s.budget(f), "unit": if f == Feature::Subtitles { "audio minutes" } else { "tokens" },
+                        "used": u.counted(f), "budget": s.budget(f), "unit": if matches!(f, Feature::Subtitles | Feature::Dubbing) { "audio minutes" } else { "tokens" },
                         "costUsd": costs.iter().find(|(n, _)| n == f.as_str()).map(|(_, c)| *c as f64 / 1_000_000.0).unwrap_or(0.0) }),
             );
         }
@@ -265,6 +292,92 @@ impl AiService {
             },
             "pace": self.pace(),
         }))
+    }
+
+    // ---- dubbing -------------------------------------------------------------------------
+
+    /// Say `text` for a dub: checked against the switches, the spending cap and dubbing's own
+    /// dollar budget, and counted afterwards (characters in `input_tokens`).
+    pub async fn synthesize(
+        &self,
+        text: &str,
+        voice: &str,
+        lang: &str,
+        speed: f32,
+    ) -> Result<Audio> {
+        let s = self.gate(Feature::Dubbing)?;
+        let client = TtsClient::new(self.http.clone(), &s)?;
+        self.check_budget(&s, Feature::Dubbing).await?;
+        let audio = client.synthesize(text, voice, lang, speed).await?;
+        let chars = text.chars().count() as u64;
+        let priced = if matches!(client.kind(), TtsKind::Azure | TtsKind::Google) {
+            voice
+        } else {
+            &s.tts.model
+        };
+        let cost = crate::pricing::tts_cost_micro(client.kind(), priced, chars);
+        self.record(Feature::Dubbing, chars, 0, 0, cost).await;
+        Ok(audio)
+    }
+
+    /// The voices the text-to-speech provider offers for `lang`.
+    pub async fn tts_voices(&self, lang: &str) -> Result<Vec<Voice>> {
+        let s = self.settings();
+        TtsClient::new(self.http.clone(), &s)?.voices(lang).await
+    }
+
+    /// Count `secs` of audio sent to speech-to-text for a dub (priced when the provider charges).
+    pub async fn record_dub_stt(&self, secs: f64) {
+        let s = self.settings();
+        let cost = s
+            .stt
+            .kind
+            .map(|k| crate::pricing::stt_cost_micro(k, &s.stt.model, secs))
+            .unwrap_or(0);
+        self.record(Feature::Dubbing, 0, 0, secs.round() as i64, cost)
+            .await;
+    }
+
+    /// Where dubbed audio is kept.
+    pub fn dub_cache_dir(&self) -> PathBuf {
+        self.settings().dub_cache_dir(&self.cache_dir)
+    }
+
+    /// How much dubbed audio is kept: `(files, bytes)`.
+    pub async fn dub_cache_stats(&self) -> Result<(i64, i64)> {
+        Ok(sqlx::query_as(
+            "SELECT count(*)::bigint, coalesce(sum(bytes), 0)::bigint FROM ai_dub_chunks",
+        )
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
+    /// Throw away every dubbed chunk: the files in the cache folder and their rows. Returns
+    /// `(files removed, bytes freed)` as counted by the index.
+    pub async fn purge_dub_cache(&self) -> Result<(i64, i64)> {
+        let dir = self.dub_cache_dir();
+        let stats = self.dub_cache_stats().await?;
+        if dir.is_dir() {
+            let dir2 = dir.clone();
+            tokio::task::spawn_blocking(move || {
+                if let Ok(rd) = std::fs::read_dir(&dir2) {
+                    for e in rd.flatten() {
+                        let p = e.path();
+                        let _ = if p.is_dir() && !p.is_symlink() {
+                            std::fs::remove_dir_all(&p)
+                        } else {
+                            std::fs::remove_file(&p)
+                        };
+                    }
+                }
+            })
+            .await
+            .map_err(|e| AiError::Other(e.to_string()))?;
+        }
+        sqlx::query("DELETE FROM ai_dub_chunks")
+            .execute(&self.pool)
+            .await?;
+        Ok(stats)
     }
 
     // ---- calling the model --------------------------------------------------------------
@@ -351,8 +464,14 @@ impl AiService {
     }
 
     /// Try a (possibly unsaved) configuration: one tiny request to the language model, and one
-    /// second of silence to the speech-to-text endpoint. Never touches budgets.
-    pub async fn test(&self, s: &Settings, target: &str) -> Value {
+    /// second of silence to the speech-to-text endpoint. `target` `tts` says one `phrase`
+    /// (text, voice, language) and returns the audio. Never touches budgets.
+    pub async fn test(
+        &self,
+        s: &Settings,
+        target: &str,
+        phrase: (String, String, String),
+    ) -> Value {
         let mut out = serde_json::Map::new();
         if target == "llm" || target == "all" {
             let t = Instant::now();
@@ -395,6 +514,18 @@ impl AiService {
                 .unwrap_or_default();
             out.insert("posters".into(), match r {
                 Ok((text, _)) => json!({ "ok": true, "ms": t.elapsed().as_millis() as u64, "model": model, "reply": text.chars().take(40).collect::<String>() }),
+                Err(e) => json!({ "ok": false, "ms": t.elapsed().as_millis() as u64, "error": e.to_string() }),
+            });
+        }
+        if target == "tts" {
+            let t = Instant::now();
+            let r = match TtsClient::new(self.http.clone(), s) {
+                Ok(c) => c.synthesize(&phrase.0, &phrase.1, &phrase.2, 1.0).await,
+                Err(e) => Err(e),
+            };
+            out.insert("tts".into(), match r {
+                Ok(a) => json!({ "ok": true, "ms": t.elapsed().as_millis() as u64, "mime": a.mime, "bytes": a.bytes.len(),
+                                 "audio": base64::engine::general_purpose::STANDARD.encode(&a.bytes) }),
                 Err(e) => json!({ "ok": false, "ms": t.elapsed().as_millis() as u64, "error": e.to_string() }),
             });
         }

@@ -1226,6 +1226,13 @@ stt_base_url = "http://localhost:8080"
 stt_model = "whisper-1"
 stt_api_key = ""
 stt_language = ""        # optional ISO code; empty detects it
+tts_provider = "openai-compatible"   # openai | openai-compatible | elevenlabs | azure | google | piper (AI dubbing)
+tts_base_url = ""
+tts_model = ""
+tts_api_key = ""
+tts_voice = ""
+tts_region = ""          # Azure
+dubbing_cache_path = ""  # where dubbed audio is kept (a dub folder is made inside); empty = beside the AI cache
 timeout_secs = 90        # 5..600
 retries = 2              # 0..6, for 429, 5xx and timeouts (honours Retry-After)
 ```
@@ -1240,7 +1247,10 @@ unlimited, `0` blocks the feature. A feature over budget answers 429 `budget` an
 | --- | --- |
 | `GET /admin/ai/config` | `{config, usage, proposals}` |
 | `PUT /admin/ai/config` | partial update, see below; answers like GET. An empty or missing `apiKey` keeps the saved key |
-| `POST /admin/ai/test` | `{target: "llm"\|"stt"\|"all", ...same fields as PUT}` (tries unsaved values) → `{llm?: {ok, ms, model?, reply?, error?}, stt?: {ok, ms, error?}}` |
+| `POST /admin/ai/test` | `{target: "llm"\|"stt"\|"tts"\|"all", ...same fields as PUT}` (tries unsaved values) → `{llm?: {ok, ms, model?, reply?, error?}, stt?: {ok, ms, error?}, tts?: {ok, ms, mime?, bytes?, audio? (base64), error?}}`; for `tts` the optional `text`, `voice` and `lang` say the phrase |
+| `GET /admin/ai/dub/cache` | `{files, bytes, limitGb}`: what dubbing keeps |
+| `DELETE /admin/ai/dub/cache` | deletes every dubbed chunk (files and index rows) → `{files, bytes}` removed |
+| `GET /admin/ai/dub/voices?lang=ar-EG` | `{voices: [{id, name, lang, gender}]}` from the text-to-speech provider |
 | `GET /admin/ai/proposals?status=&limit=&offset=` | `{items: Proposal[], counts}`; status is `pending`, `accepted`, `rejected`, `undone` or `all`; pending first, most confident first |
 | `POST /admin/ai/proposals/{id}/accept` | applies it (relinks the file, creating titles if needed), writes the audit log |
 | `POST /admin/ai/proposals/{id}/reject` | → 204 |
@@ -1256,8 +1266,13 @@ interface AiConfig {
   killSwitch: boolean; configured: boolean; sttConfigured: boolean;
   llm: { provider: string | null; baseUrl: string; model: string; hasKey: boolean };       // never the key
   stt: { provider: string | null; baseUrl: string; model: string; hasKey: boolean; language: string };
+  tts: { provider: string | null; baseUrl: string; model: string; hasKey: boolean; voice: string; region: string };  // dubbing's speech
+  ttsConfigured: boolean;
+  dubbing: { enabled: boolean; languages: string[]; voices: Record<string, string>; voiceCloning: boolean; leadSecs: number;
+    preDub: { enabled: boolean; popularCount: number; schedule: string }; firstSecondsOnDemand: number; kidsProfiles: boolean;
+    cacheGb: number; cachePath: string; budgetUsd: number | null; knownLanguages: {code: string; name: string}[] };  // off by default
   timeoutSecs: number; sttTimeoutSecs: number; retries: number;
-  features: Record<"subtitles" | "translation" | "organise" | "search" | "recap", boolean>;
+  features: Record<"subtitles" | "translation" | "organise" | "search" | "recap" | "posters" | "dubbing", boolean>;
   budgets: Record<Feature, number | null>;
   available: Record<Feature, boolean>;                 // switched on AND usable right now
   autoApply: { enabled: boolean; threshold: number };  // off by default; threshold 0.5..1, default 0.95
@@ -1265,7 +1280,8 @@ interface AiConfig {
   reviewer: { enabled: boolean; threshold: number };  // the match assistant, on by default; threshold default 0.85
 }
 // PUT body: any of {killSwitch, llm: {provider, baseUrl, model, apiKey, clearKey}, stt: {...same, language},
-//   timeoutSecs, retries, features: {...}, budgets: {...}, autoApply: {enabled, threshold}}
+//   tts: {...same, voice, region}, dubbing: {enabled, languages, voices, voiceCloning, leadSecs, preDub: {...}, firstSecondsOnDemand,
+//   kidsProfiles, cacheGb, cachePath, budgetUsd}, timeoutSecs, retries, features: {...}, budgets: {...}, autoApply: {enabled, threshold}}
 interface Proposal { id; status; reason: "unmatched" | "misfiled" | "low-confidence"; fileId; path; source;
   current: {id, name, kind, year} | null; confidence: number; explanation: string; auto: boolean;
   proposal: { action: "match" | "create" | "none"; titleId?; titleName?; kind?; name?; year?; show?; season?; episode?; episodeName? } }

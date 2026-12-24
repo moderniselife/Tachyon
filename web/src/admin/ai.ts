@@ -26,6 +26,34 @@ export const STT_PROVIDERS = [
   { id: 'whisper-cpp', label: 'whisper.cpp server', hint: 'A local whisper.cpp server (/inference)' },
 ] as const;
 
+export const TTS_PROVIDERS = [
+  { id: 'openai', label: 'OpenAI', hint: 'api.openai.com, models tts-1, tts-1-hd, gpt-4o-mini-tts' },
+  { id: 'openai-compatible', label: 'OpenAI-compatible endpoint', hint: '/v1/audio/speech: Kokoro-FastAPI, LocalAI, openedai-speech, OpenRouter-style gateways or another machine of yours. Set the base URL' },
+  { id: 'elevenlabs', label: 'ElevenLabs', hint: 'Needs an API key. The only provider that can clone voices' },
+  { id: 'azure', label: 'Azure Speech', hint: 'Key and region (for example westeurope). Has Egyptian Arabic voices' },
+  { id: 'google', label: 'Google Cloud Text-to-Speech', hint: 'Needs an API key' },
+  { id: 'piper', label: 'Piper (local)', hint: 'The base URL of its HTTP server' },
+] as const;
+
+export interface DubLanguage { code: string; name: string }
+
+/** The `dubbing` settings; whether it is on at all is `enabled`. */
+export interface DubConfig {
+  enabled: boolean;
+  languages: string[];
+  voices: Record<string, string>;
+  voiceCloning: boolean;
+  leadSecs: number;
+  preDub: { enabled: boolean; popularCount: number; schedule: string };
+  firstSecondsOnDemand: number;
+  kidsProfiles: boolean;
+  cacheGb: number;
+  cachePath: string;
+  /** Dollars a month for dubbing alone; null = no limit of its own. */
+  budgetUsd: number | null;
+  knownLanguages: DubLanguage[];
+}
+
 /** What the server shows of the AI settings. Keys are never included, only `hasKey`. */
 export interface AiConfig {
   killSwitch: boolean;
@@ -33,14 +61,17 @@ export interface AiConfig {
   sttConfigured: boolean;
   llm: { provider: string | null; baseUrl: string; model: string; hasKey: boolean };
   stt: { provider: string | null; baseUrl: string; model: string; hasKey: boolean; language: string };
+  ttsConfigured: boolean;
+  tts: { provider: string | null; baseUrl: string; model: string; hasKey: boolean; voice: string; region: string };
+  dubbing: DubConfig;
   /** Generated posters' own model and key; empty means they use `llm`. */
   posterLlm: { provider: string | null; baseUrl: string; model: string; hasKey: boolean; configured: boolean };
   timeoutSecs: number;
   sttTimeoutSecs: number;
   retries: number;
-  features: Record<AiFeature, boolean>;
+  features: Record<AiFeature, boolean> & { dubbing?: boolean };
   budgets: Record<AiFeature, number | null>;
-  available: Record<AiFeature, boolean>;
+  available: Record<AiFeature, boolean> & { dubbing?: boolean };
   autoApply: { enabled: boolean; threshold: number };
   /** What every model call together may cost in a month, in US dollars; null = no cap. */
   spendCapUsd: number | null;
@@ -70,7 +101,7 @@ export interface AiSpend {
 
 export interface AiConfigResponse {
   config: AiConfig;
-  usage: { month: string; features: Record<AiFeature, AiUsageEntry>; spend?: AiSpend };
+  usage: { month: string; features: Record<AiFeature, AiUsageEntry> & { dubbing?: AiUsageEntry }; spend?: AiSpend };
   proposals: { pending: number; accepted: number; rejected: number; undone: number };
 }
 
@@ -79,6 +110,8 @@ export interface AiDraft {
   llm: { provider: string; baseUrl: string; model: string; apiKey: string; clearKey: boolean };
   stt: { provider: string; baseUrl: string; model: string; apiKey: string; language: string; clearKey: boolean };
   posterLlm: { provider: string; baseUrl: string; model: string; apiKey: string; clearKey: boolean };
+  tts: { provider: string; baseUrl: string; model: string; apiKey: string; voice: string; region: string; clearKey: boolean };
+  dubbing: DubDraft;
   timeoutSecs: string;
   retries: string;
   features: Record<AiFeature, boolean>;
@@ -90,6 +123,23 @@ export interface AiDraft {
   reviewer: { enabled: boolean; threshold: string };
 }
 
+export interface DubDraft {
+  enabled: boolean;
+  languages: string[];
+  voices: Record<string, string>;
+  voiceCloning: boolean;
+  leadSecs: string;
+  preDubEnabled: boolean;
+  popularCount: string;
+  schedule: string;
+  firstSecondsOnDemand: string;
+  kidsProfiles: boolean;
+  cacheGb: string;
+  cachePath: string;
+  /** Dollars; empty = no limit. */
+  budgetUsd: string;
+}
+
 export function draftFromConfig(c: AiConfig): AiDraft {
   const budgets = {} as Record<AiFeature, string>;
   for (const f of AI_FEATURES) budgets[f.key] = c.budgets[f.key] === null ? '' : String(c.budgets[f.key]);
@@ -98,6 +148,22 @@ export function draftFromConfig(c: AiConfig): AiDraft {
     llm: { provider: c.llm.provider ?? '', baseUrl: c.llm.baseUrl, model: c.llm.model, apiKey: '', clearKey: false },
     stt: { provider: c.stt.provider ?? '', baseUrl: c.stt.baseUrl, model: c.stt.model, apiKey: '', language: c.stt.language, clearKey: false },
     posterLlm: { provider: c.posterLlm.provider ?? '', baseUrl: c.posterLlm.baseUrl, model: c.posterLlm.model, apiKey: '', clearKey: false },
+    tts: { provider: c.tts.provider ?? '', baseUrl: c.tts.baseUrl, model: c.tts.model, apiKey: '', voice: c.tts.voice, region: c.tts.region, clearKey: false },
+    dubbing: {
+      enabled: c.dubbing.enabled,
+      languages: [...c.dubbing.languages],
+      voices: { ...c.dubbing.voices },
+      voiceCloning: c.dubbing.voiceCloning,
+      leadSecs: String(c.dubbing.leadSecs),
+      preDubEnabled: c.dubbing.preDub.enabled,
+      popularCount: String(c.dubbing.preDub.popularCount),
+      schedule: c.dubbing.preDub.schedule,
+      firstSecondsOnDemand: String(c.dubbing.firstSecondsOnDemand),
+      kidsProfiles: c.dubbing.kidsProfiles,
+      cacheGb: String(c.dubbing.cacheGb),
+      cachePath: c.dubbing.cachePath,
+      budgetUsd: c.dubbing.budgetUsd === null ? '' : String(c.dubbing.budgetUsd),
+    },
     timeoutSecs: String(c.timeoutSecs),
     retries: String(c.retries),
     features: { ...c.features },
@@ -119,6 +185,20 @@ export function draftErrors(d: AiDraft): Record<string, string> {
   url('llm.baseUrl', d.llm.baseUrl);
   url('stt.baseUrl', d.stt.baseUrl);
   url('posterLlm.baseUrl', d.posterLlm.baseUrl);
+  url('tts.baseUrl', d.tts.baseUrl);
+  if (d.tts.apiKey && /\s/.test(d.tts.apiKey.trim())) e['tts.apiKey'] = 'That does not look like an API key.';
+  const dub = d.dubbing;
+  const range = (k: string, v: string, lo: number, hi: number, what: string) => {
+    if (!wholeNumber(v) || Number(v) < lo || Number(v) > hi) e[k] = `${what}: between ${lo} and ${hi}.`;
+  };
+  range('dubbing.leadSecs', dub.leadSecs, 12, 90, 'Seconds ahead');
+  range('dubbing.firstSecondsOnDemand', dub.firstSecondsOnDemand, 8, 120, 'First seconds');
+  range('dubbing.cacheGb', dub.cacheGb, 1, 100000, 'Cache size in GB');
+  range('dubbing.popularCount', dub.popularCount, 0, 500, 'Titles');
+  if (!/^(anytime|([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d)$/.test(dub.schedule.trim())) e['dubbing.schedule'] = 'Like 02:00-06:00, or anytime.';
+  if (dub.cachePath.trim() && !/^(\/|[A-Za-z]:\\)/.test(dub.cachePath.trim())) e['dubbing.cachePath'] = 'A full path, such as /mnt/storage/dubbing.';
+  if (dub.cachePath.includes('..')) e['dubbing.cachePath'] = 'A full path without "..".';
+  if (dub.budgetUsd.trim() && !/^\d+(\.\d{1,2})?$/.test(dub.budgetUsd.trim())) e['dubbing.budgetUsd'] = 'An amount in dollars such as 50, or leave empty for no limit.';
   if (d.posterLlm.apiKey && /\s/.test(d.posterLlm.apiKey.trim())) e['posterLlm.apiKey'] = 'That does not look like an API key.';
   if (d.llm.apiKey && /\s/.test(d.llm.apiKey.trim())) e['llm.apiKey'] = 'That does not look like an API key.';
   if (d.stt.apiKey && /\s/.test(d.stt.apiKey.trim())) e['stt.apiKey'] = 'That does not look like an API key.';
@@ -133,16 +213,53 @@ export function draftErrors(d: AiDraft): Record<string, string> {
   return e;
 }
 
+const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+const sameVoices = (a: Record<string, string>, b: Record<string, string>) => {
+  const ka = Object.keys(a).filter((k) => a[k].trim());
+  const kb = Object.keys(b).filter((k) => b[k].trim());
+  return ka.length === kb.length && ka.every((k) => (a[k] ?? '').trim() === (b[k] ?? '').trim());
+};
+
+/** The `dubbing` part of the update: only what changed. */
+export function dubbingUpdate(d: DubDraft, c: DubConfig): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (d.enabled !== c.enabled) out.enabled = d.enabled;
+  if (!sameList(d.languages, c.languages)) out.languages = d.languages;
+  if (!sameVoices(d.voices, c.voices)) {
+    const v: Record<string, string> = {};
+    for (const [k, x] of Object.entries(d.voices)) if (x.trim() && d.languages.includes(k)) v[k] = x.trim();
+    out.voices = v;
+  }
+  if (d.voiceCloning !== c.voiceCloning) out.voiceCloning = d.voiceCloning;
+  if (d.kidsProfiles !== c.kidsProfiles) out.kidsProfiles = d.kidsProfiles;
+  if (Number(d.leadSecs) !== c.leadSecs) out.leadSecs = Number(d.leadSecs);
+  if (Number(d.firstSecondsOnDemand) !== c.firstSecondsOnDemand) out.firstSecondsOnDemand = Number(d.firstSecondsOnDemand);
+  if (Number(d.cacheGb) !== c.cacheGb) out.cacheGb = Number(d.cacheGb);
+  if (d.cachePath.trim() !== c.cachePath) out.cachePath = d.cachePath.trim();
+  const budget = d.budgetUsd.trim() === '' ? null : Number(d.budgetUsd);
+  if (budget !== c.budgetUsd) out.budgetUsd = budget;
+  const pre: Record<string, unknown> = {};
+  if (d.preDubEnabled !== c.preDub.enabled) pre.enabled = d.preDubEnabled;
+  if (Number(d.popularCount) !== c.preDub.popularCount) pre.popularCount = Number(d.popularCount);
+  if (d.schedule.trim() !== c.preDub.schedule) pre.schedule = d.schedule.trim();
+  if (Object.keys(pre).length) out.preDub = pre;
+  return out;
+}
+
 /** The body of PUT /admin/ai/config: only what changed. A key is sent only when one was typed. */
 export function buildUpdate(d: AiDraft, c: AiConfig): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   if (d.killSwitch !== c.killSwitch) out.killSwitch = d.killSwitch;
-  const section = (name: 'llm' | 'stt' | 'posterLlm', cur: AiConfig['llm'] | AiConfig['stt'] | AiConfig['posterLlm'], now: AiDraft['llm'] | AiDraft['stt'] | AiDraft['posterLlm']) => {
+  const section = (name: 'llm' | 'stt' | 'posterLlm' | 'tts', cur: AiConfig['llm'] | AiConfig['stt'] | AiConfig['posterLlm'] | AiConfig['tts'], now: AiDraft['llm'] | AiDraft['stt'] | AiDraft['posterLlm'] | AiDraft['tts']) => {
     const s: Record<string, unknown> = {};
     if (now.provider !== (cur.provider ?? '')) s.provider = now.provider;
     if (now.baseUrl.trim() !== cur.baseUrl) s.baseUrl = now.baseUrl.trim();
     if (now.model.trim() !== cur.model) s.model = now.model.trim();
-    if ('language' in now && 'language' in cur && now.language.trim() !== cur.language) s.language = now.language.trim();
+    const nowText = now as unknown as Record<string, string | undefined>;
+    const curText = cur as unknown as Record<string, string | undefined>;
+    for (const k of ['language', 'voice', 'region']) {
+      if (nowText[k] !== undefined && curText[k] !== undefined && nowText[k]!.trim() !== curText[k]) s[k] = nowText[k]!.trim();
+    }
     if (now.clearKey) s.clearKey = true;
     else if (now.apiKey.trim()) s.apiKey = now.apiKey.trim();
     if (Object.keys(s).length) out[name] = s;
@@ -150,6 +267,9 @@ export function buildUpdate(d: AiDraft, c: AiConfig): Record<string, unknown> {
   section('llm', c.llm, d.llm);
   section('stt', c.stt, d.stt);
   section('posterLlm', c.posterLlm, d.posterLlm);
+  section('tts', c.tts, d.tts);
+  const dubbing = dubbingUpdate(d.dubbing, c.dubbing);
+  if (Object.keys(dubbing).length) out.dubbing = dubbing;
   if (Number(d.timeoutSecs) !== c.timeoutSecs) out.timeoutSecs = Number(d.timeoutSecs);
   if (Number(d.retries) !== c.retries) out.retries = Number(d.retries);
   const features: Record<string, boolean> = {};
@@ -178,7 +298,18 @@ export interface AiTestResult {
   llm?: { ok: boolean; ms: number; model?: string; reply?: string; error?: string };
   stt?: { ok: boolean; ms: number; error?: string };
   posters?: { ok: boolean; ms: number; model?: string; reply?: string; error?: string };
+  /** `audio` is the spoken phrase, base64. */
+  tts?: { ok: boolean; ms: number; mime?: string; bytes?: number; audio?: string; error?: string };
 }
+
+export interface DubCacheInfo { files: number; bytes: number; limitGb: number }
+export interface DubVoice { id: string; name: string; lang: string; gender: string | null }
+
+export const useDubCache = () => useQuery({ queryKey: ['admin', 'ai', 'dub-cache'], queryFn: ({ signal }) => api.get<DubCacheInfo>('/admin/ai/dub/cache', undefined, signal), staleTime: 10_000, retry: false });
+export const usePurgeDubCache = () =>
+  useAct(() => api.del<{ files: number; bytes: number }>('/admin/ai/dub/cache'), [['admin', 'ai']], (r) => `Dubbing cache emptied: ${r.files} ${r.files === 1 ? 'file' : 'files'} removed.`);
+export const useDubVoices = (lang: string, enabled: boolean) =>
+  useQuery({ queryKey: ['admin', 'ai', 'dub-voices', lang], enabled, retry: false, staleTime: 60_000, queryFn: ({ signal }) => api.get<{ voices: DubVoice[] }>('/admin/ai/dub/voices', { lang }, signal) });
 
 /** The match assistant's progress, for the line on Review. */
 export interface ReviewerStatus {

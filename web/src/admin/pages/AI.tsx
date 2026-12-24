@@ -3,20 +3,21 @@ import { Link } from 'react-router-dom';
 import { usePageTitle } from '../../lib/usePageTitle';
 import { budgetPercent, formatUsage } from '../../lib/ai';
 import {
-  AI_FEATURES, LLM_PROVIDERS, STT_PROVIDERS, buildUpdate, draftErrors, draftFromConfig, useAiConfig, useSaveAiConfig, useTestAi,
+  AI_FEATURES, LLM_PROVIDERS, STT_PROVIDERS, TTS_PROVIDERS, buildUpdate, draftErrors, draftFromConfig, useAiConfig, useSaveAiConfig, useTestAi,
   type AiConfigResponse, type AiDraft, type AiTestResult,
 } from '../ai';
 import { Async, Card, Field, Meter, PageHeader, Pill, Toggle } from '../ui';
+import { DubbingCard } from '../DubbingCard';
 
-type Section = 'llm' | 'stt' | 'posterLlm';
-type Target = 'llm' | 'stt' | 'posters';
+type Section = 'llm' | 'stt' | 'posterLlm' | 'tts';
+type Target = 'llm' | 'stt' | 'posters' | 'tts';
 
 function Provider({ section, d, setD, errors, hasKey }: { section: Section; d: AiDraft; setD: (f: (x: AiDraft) => AiDraft) => void; errors: Record<string, string>; hasKey: boolean }) {
   const cur = d[section];
   const set = (k: string, v: string | boolean) => setD((x) => ({ ...x, [section]: { ...x[section], [k]: v } }));
-  const providers = section === 'stt' ? STT_PROVIDERS : LLM_PROVIDERS;
+  const providers = section === 'stt' ? STT_PROVIDERS : section === 'tts' ? TTS_PROVIDERS : LLM_PROVIDERS;
   const hint = providers.find((p) => p.id === cur.provider)?.hint;
-  const compat = cur.provider.endsWith('compatible') || cur.provider === 'whisper-cpp';
+  const compat = cur.provider.endsWith('compatible') || cur.provider === 'whisper-cpp' || cur.provider === 'piper';
   return (
     <div className="ai-grid">
       <Field label="Provider" hint={hint ?? 'Off until you pick one.'}>
@@ -25,7 +26,7 @@ function Provider({ section, d, setD, errors, hasKey }: { section: Section; d: A
           {providers.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
         </select>
       </Field>
-      <Field label="Model" hint={section === 'stt' ? 'For example whisper-1' : section === 'posterLlm' ? 'One that can see pictures, for example claude-haiku-5-5 or gpt-4o-mini' : 'For example claude-sonnet-4-5 or gpt-4o-mini'}>
+      <Field label="Model" hint={section === 'tts' ? 'For example tts-1 or kokoro. Some providers need none.' : section === 'stt' ? 'For example whisper-1' : section === 'posterLlm' ? 'One that can see pictures, for example claude-haiku-5-5 or gpt-4o-mini' : 'For example claude-sonnet-4-5 or gpt-4o-mini'}>
         <input className="ad-input" value={cur.model} onChange={(e) => set('model', e.target.value)} autoComplete="off" spellCheck={false} />
       </Field>
       <Field label="Base URL" hint={compat ? 'Required for this provider.' : 'Leave empty for the official endpoint.'} error={errors[`${section}.baseUrl`]}>
@@ -46,6 +47,18 @@ function Provider({ section, d, setD, errors, hasKey }: { section: Section; d: A
           spellCheck={false}
         />
       </Field>
+      {section === 'tts' && (
+        <>
+          <Field label="Default voice" hint="Used for a language that has no voice chosen below.">
+            <input className="ad-input" value={d.tts.voice} onChange={(e) => set('voice', e.target.value)} autoComplete="off" spellCheck={false} />
+          </Field>
+          {d.tts.provider === 'azure' && (
+            <Field label="Region" hint="For example westeurope. Not needed when a base URL is set.">
+              <input className="ad-input" value={d.tts.region} onChange={(e) => set('region', e.target.value)} autoComplete="off" spellCheck={false} />
+            </Field>
+          )}
+        </>
+      )}
       {section === 'stt' && (
         <Field label="Spoken language" hint="Optional ISO code such as en. Empty lets the model detect it.">
           <input className="ad-input" value={d.stt.language} onChange={(e) => set('language', e.target.value)} maxLength={8} />
@@ -61,7 +74,21 @@ function Provider({ section, d, setD, errors, hasKey }: { section: Section; d: A
   );
 }
 
-const TEST_NAMES: Record<Target, string> = { llm: 'Model', stt: 'Speech-to-text', posters: 'Posters model' };
+const TEST_NAMES: Record<Target, string> = { llm: 'Model', stt: 'Speech-to-text', posters: 'Posters model', tts: 'Text-to-speech' };
+
+/** The spoken test phrase, with a player. */
+function TtsResult({ r }: { r: AiTestResult }) {
+  const t = r.tts;
+  if (!t) return null;
+  return (
+    <div className="ai-test-tts">
+      <p className={`ai-test ${t.ok ? 'is-ok' : 'is-bad'}`} role="status">
+        {t.ok ? `Text-to-speech answered in ${t.ms} ms.` : `Text-to-speech failed: ${t.error ?? 'no answer'}`}
+      </p>
+      {t.ok && t.audio && <audio controls autoPlay src={`data:${t.mime ?? 'audio/wav'};base64,${t.audio}`} />}
+    </div>
+  );
+}
 
 function TestResult({ r, which }: { r: AiTestResult; which: Target }) {
   const t = r[which];
@@ -86,7 +113,15 @@ function Form({ data }: { data: AiConfigResponse }) {
   const dirty = Object.keys(update).length > 0;
   const valid = Object.keys(errors).length === 0;
   const runTest = (target: Target) =>
-    test.mutate({ ...update, target, ...(target === 'stt' ? { llm: undefined, posterLlm: undefined } : { stt: undefined }) }, { onSuccess: (r) => setResult((p) => ({ ...p, ...r })) });
+    test.mutate(
+      {
+        ...update,
+        target,
+        ...(target === 'stt' ? { llm: undefined, posterLlm: undefined } : { stt: undefined }),
+        ...(target === 'tts' ? { lang: d.dubbing.languages[0] ?? '', voice: d.dubbing.voices[d.dubbing.languages[0] ?? ''] ?? '' } : {}),
+      },
+      { onSuccess: (r) => setResult((p) => ({ ...p, ...r })) },
+    );
   const setFeature = (k: (typeof AI_FEATURES)[number]['key'], v: boolean) => setD((x) => ({ ...x, features: { ...x.features, [k]: v } }));
 
   return (
@@ -109,6 +144,17 @@ function Form({ data }: { data: AiConfigResponse }) {
         <Provider section="stt" d={d} setD={setD} errors={errors} hasKey={c.stt.hasKey} />
         <TestResult r={result} which="stt" />
       </Card>
+
+      <Card
+        title="Text to speech"
+        actions={<button type="button" className="btn btn-sm focusable" disabled={test.isPending || !valid} onClick={() => runTest('tts')}>{test.isPending && test.variables?.target === 'tts' ? 'Speaking...' : 'Say a test phrase'}</button>}
+      >
+        <p className="ad-hint">AI dubbing speaks the translation with this. A cloud service, or a model on this server or another machine of yours behind an OpenAI-compatible address. Keys and addresses stay on the server.</p>
+        <Provider section="tts" d={d} setD={setD} errors={errors} hasKey={c.tts.hasKey} />
+        <TtsResult r={result} />
+      </Card>
+
+      <DubbingCard data={data} d={d} setD={setD} errors={errors} />
 
       <Card title="Posters model" actions={<button type="button" className="btn btn-sm focusable" disabled={test.isPending || !valid} onClick={() => runTest('posters')}>{test.isPending && test.variables?.target === 'posters' ? 'Testing...' : 'Test connection'}</button>}>
         <p className="ad-hint">

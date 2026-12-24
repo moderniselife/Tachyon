@@ -285,15 +285,17 @@ impl AiService {
                  WHERE f.state = 'available' AND coalesce(f.release->>'title', '') <> ''
                    AND {in_library}
                    AND similarity(lower(f.release->>'title'), lower(CASE t.kind WHEN 'movie' THEN t.name WHEN 'episode' THEN sh.name END)) < 0.3
-                   AND NOT EXISTS (SELECT 1 FROM ai_proposals p WHERE p.file_id = f.id)
+                   AND NOT f.release ? 'course' AND NOT EXISTS (SELECT 1 FROM ai_proposals p WHERE p.file_id = f.id)
+                   AND NOT EXISTS (SELECT 1 FROM ai_organise_failures x WHERE x.file_id = f.id AND x.tries >= 2)
                  ORDER BY f.added_at DESC LIMIT $1",
         );
         let queries: [(&str, &str); 3] = [
             (
                 "unmatched",
                 "SELECT f.id, f.source_id, s.name AS source, f.path, f.release, f.title_id, NULL::text AS library FROM files f JOIN sources s ON s.id = f.source_id
-                 WHERE f.title_id IS NULL AND f.state = 'available' AND coalesce(f.release->>'kind', '') <> 'Extra' AND NOT f.release ? 'course'
-                   AND NOT EXISTS (SELECT 1 FROM ai_proposals p WHERE p.file_id = f.id)
+                 WHERE f.title_id IS NULL AND f.state = 'available' AND coalesce(f.release->>'kind', '') <> 'Extra'
+                   AND NOT f.release ? 'course' AND NOT EXISTS (SELECT 1 FROM ai_proposals p WHERE p.file_id = f.id)
+                   AND NOT EXISTS (SELECT 1 FROM ai_organise_failures x WHERE x.file_id = f.id AND x.tries >= 2)
                  ORDER BY f.added_at DESC LIMIT $1",
             ),
             (
@@ -301,7 +303,8 @@ impl AiService {
                 "SELECT f.id, f.source_id, s.name AS source, f.path, f.release, f.title_id, l.name AS library FROM files f JOIN sources s ON s.id = f.source_id
                  JOIN titles t ON t.id = f.title_id JOIN libraries l ON l.id = t.library_id
                  WHERE f.state = 'available' AND ((t.kind = 'episode' AND l.kind = 'movies') OR (t.kind = 'movie' AND l.kind IN ('shows', 'anime')))
-                   AND NOT EXISTS (SELECT 1 FROM ai_proposals p WHERE p.file_id = f.id)
+                   AND NOT f.release ? 'course' AND NOT EXISTS (SELECT 1 FROM ai_proposals p WHERE p.file_id = f.id)
+                   AND NOT EXISTS (SELECT 1 FROM ai_organise_failures x WHERE x.file_id = f.id AND x.tries >= 2)
                  ORDER BY f.added_at DESC LIMIT $1",
             ),
             (
@@ -451,6 +454,12 @@ impl AiService {
                 Ok(p) => p,
                 Err(AiError::Invalid(m)) => {
                     tracing::info!(path = %f.path, "organisation proposal rejected: {m}");
+                    // asked twice it is left alone, instead of again in every scan
+                    sqlx::query("INSERT INTO ai_organise_failures (file_id, reason) VALUES ($1, $2) ON CONFLICT (file_id) DO UPDATE SET tries = ai_organise_failures.tries + 1, reason = EXCLUDED.reason, last_at = now()")
+                        .bind(f.file_id)
+                        .bind(&m)
+                        .execute(&self.pool)
+                        .await?;
                     failed += 1;
                     continue;
                 }

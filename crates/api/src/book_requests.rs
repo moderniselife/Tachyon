@@ -490,7 +490,7 @@ async fn list(
         "requests": rows.into_iter().map(|r| json!({
             "progress": if r.kind == "artist" { None } else {
                 crate::progress::describe(
-                    &crate::progress::Input { kind: &r.kind, status: &r.status, detail: r.detail.as_deref(), tried: &r.tried, episodes: None },
+                    &crate::progress::Input { kind: &r.kind, status: &r.status, detail: r.detail.as_deref(), tried: &r.tried, episodes: None, hidden: None },
                     torrents.as_deref().map(|v| v.as_slice()),
                 )
             },

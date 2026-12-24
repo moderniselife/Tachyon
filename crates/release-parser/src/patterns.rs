@@ -86,6 +86,12 @@ re!(RE_VER, r"(?i)(?:s\d{1,3})?(?:e|ep)?\d{1,4}v(\d)");
 re!(RE_AIR_YMD, r"((?:19|20)\d{2})[ ._\-](\d{2})[ ._\-](\d{2})");
 re!(RE_AIR_DMY, r"(\d{2})[ ._\-](\d{2})[ ._\-]((?:19|20)\d{2})");
 
+// A race: "F1.2025.R13.Belgian.Grand.Prix", "MotoGP 2024 Round 05 French Grand Prix".
+re!(
+    RE_GRAND_PRIX,
+    r"(?i)(?:^|[/ ._])(F[123]|Formula[ ._][123E]|Moto(?:GP|2|3))[ ._]((?:19|20)\d\d)[ ._](?:R|Round)[ ._]?\d{1,2}[ ._]([^/]{2,40}?[ ._]Grand[ ._]Prix)[^/]*$"
+);
+
 // ----- structure -----
 
 re!(RE_LEAD_GROUP, r"^\[([^\]]{1,60})\]\s*");

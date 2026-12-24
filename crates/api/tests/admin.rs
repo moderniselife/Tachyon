@@ -1665,6 +1665,44 @@ async fn now_playing_and_history() {
         (a["positionMs"].as_i64(), a["state"].as_str()),
         (Some(90_000), Some("paused"))
     );
+    // left paused: after half an hour nobody is watching any more, although the player still
+    // reports, and its reports leave no trace; pressing Play brings it back
+    let report = |ms: i64, paused: bool| {
+        let (t, path, viewer) = (&t, format!("/sessions/{sid}/progress"), &viewer);
+        async move {
+            let b = json!({"positionMs": ms, "paused": paused});
+            t.send("POST", &path, Some(b), Some(viewer), &[]).await.0
+        }
+    };
+    let watching = || async {
+        t.get("/admin/sessions").await["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["id"] == sid.as_str())
+    };
+    let saved = || async {
+        sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>(
+            "SELECT max(updated_at) FROM watch_state",
+        )
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap()
+    };
+    t.state
+        .paused_longer(std::time::Duration::from_secs(20 * 60));
+    assert_eq!(report(90_000, true).await, StatusCode::NO_CONTENT);
+    assert!(watching().await, "20 minutes is a break");
+    t.state
+        .paused_longer(std::time::Duration::from_secs(11 * 60));
+    let before = saved().await;
+    for _ in 0..2 {
+        assert_eq!(report(90_000, true).await, StatusCode::NO_CONTENT);
+    }
+    assert!(!watching().await);
+    assert_eq!(saved().await, before);
+    assert_eq!(report(90_000, false).await, StatusCode::NO_CONTENT);
+    assert!(watching().await);
     let (s, _) = t
         .send(
             "POST",

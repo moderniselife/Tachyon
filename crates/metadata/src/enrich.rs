@@ -608,17 +608,16 @@ impl Enricher {
         }
         // 2. a missing year on an unmatched title
         let rows: Vec<(i64, i64)> = sqlx::query_as(
-            "SELECT t.id, (SELECT min(o.id) FROM titles o WHERE o.kind = t.kind AND o.id <> t.id AND lower(o.name) = lower(t.name)
-                              AND o.year IS NOT NULL AND o.tmdb_id IS NULL
-                              AND (t.library_id IS NULL OR o.library_id IS NULL OR t.library_id = o.library_id)
-                              AND coalesce(o.match_key, '') NOT LIKE 'split:%')
-             FROM titles t
-             WHERE t.kind IN ('movie', 'show') AND t.tmdb_id IS NULL AND t.year IS NULL
-               AND coalesce(t.match_key, '') NOT LIKE 'split:%'
-               AND (SELECT count(*) FROM titles o WHERE o.kind = t.kind AND o.id <> t.id AND lower(o.name) = lower(t.name)
-                      AND o.year IS NOT NULL AND o.tmdb_id IS NULL
-                      AND (t.library_id IS NULL OR o.library_id IS NULL OR t.library_id = o.library_id)
-                      AND coalesce(o.match_key, '') NOT LIKE 'split:%') = 1
+            // both sides are read once and joined: looking each title up took minutes on a big library
+            "WITH loose AS MATERIALIZED (
+                 SELECT id, kind, lower(name) AS n, library_id, year FROM titles
+                 WHERE kind IN ('movie', 'show') AND tmdb_id IS NULL AND coalesce(match_key, '') NOT LIKE 'split:%'
+             )
+             SELECT t.id, min(o.id) FROM loose t
+             JOIN loose o ON o.kind = t.kind AND o.n = t.n AND o.id <> t.id AND o.year IS NOT NULL
+              AND (t.library_id IS NULL OR o.library_id IS NULL OR t.library_id = o.library_id)
+             WHERE t.year IS NULL
+             GROUP BY t.id HAVING count(*) = 1
              ORDER BY t.id LIMIT $1",
         )
         .bind(limit)

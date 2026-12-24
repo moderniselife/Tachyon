@@ -103,6 +103,8 @@ pub(crate) struct Input<'a> {
     pub tried: &'a Value,
     /// A series: episodes of the request that the library has, and how many it asked for.
     pub episodes: Option<(usize, usize)>,
+    /// It is in the library, but only in these languages, which the server hides.
+    pub hidden: Option<String>,
 }
 
 fn key(s: &str) -> String {
@@ -220,6 +222,14 @@ pub(crate) fn describe(i: &Input, feed: Option<&[Torrent]>) -> Option<Value> {
         "sent" => sent(i, feed),
         _ => return None,
     };
+    if let Some(langs) = i.hidden.as_deref() {
+        // Whatever else is still queued: this is what someone waiting for it needs to know
+        p = base(
+            "waiting",
+            &format!("Here, but only in {langs}, so it's hidden"),
+            None,
+        );
+    }
     if i.kind == "tv" {
         if let Some((done, total)) = i.episodes.filter(|(_, t)| *t > 0) {
             p["episodes"] = json!({ "done": done, "total": total });
@@ -450,7 +460,20 @@ mod tests {
             detail: Some(detail),
             tried,
             episodes: None,
+            hidden: None,
         }
+    }
+
+    #[test]
+    fn one_that_is_here_but_hidden_says_so_whatever_is_still_queued() {
+        let tried = json!(["Drunken.Master.1978.1080p"]);
+        let feed = vec![t("Drunken.Master.1978.1080p", "queued", 0.0, 1e9, 0.0)];
+        let mut i = sent_input("movie", &tried, "Sent Drunken.Master.1978.1080p");
+        assert_eq!(describe(&i, Some(&feed)).unwrap()["state"], "queued");
+        i.hidden = Some("Chinese".into());
+        let p = describe(&i, Some(&feed)).unwrap();
+        assert_eq!(p["label"], "Here, but only in Chinese, so it's hidden");
+        assert!(p["canSkipQueue"].is_null());
     }
 
     #[test]
@@ -462,6 +485,7 @@ mod tests {
             detail: None,
             tried: &tried,
             episodes: None,
+            hidden: None,
         };
         assert_eq!(
             describe(&i("pending"), None).unwrap()["label"],
@@ -652,6 +676,7 @@ mod tests {
             detail: Some("Sent Show.S01.1080p"),
             tried: &tried,
             episodes: Some((3, 10)),
+            hidden: None,
         };
         let p = describe(&i, Some(&feed)).unwrap();
         // the older 720p release was not the one sent
@@ -674,6 +699,7 @@ mod tests {
             detail: None,
             tried: &tried,
             episodes: None,
+            hidden: None,
         };
         assert_eq!(describe(&i, Some(&feed)).unwrap()["percent"], 25.0);
         let feed = vec![t("Album.A.FLAC", "failed", 10.0, 1e9, 0.0)];

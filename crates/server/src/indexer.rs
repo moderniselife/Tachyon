@@ -509,7 +509,7 @@ impl Indexer {
         Ok(())
     }
 
-    async fn feed(&self) -> anyhow::Result<()> {
+    async fn feed(self: &Arc<Self>) -> anyhow::Result<()> {
         // 1. Next up: for every show with activity in the last 60 days, the next twelve episodes from
         //    the latest one watched on. Each gets its index and its first seconds, so Play starts at
         //    once whether or not there is a local copy, and intro detection can read it.
@@ -539,6 +539,29 @@ impl Indexer {
         .await?;
         for (id, s, p) in &next {
             self.push(Priority::NextUp, *id, s, p);
+        }
+        // What else people are likely to press Play on: watchlists, each profile's top picks and
+        // new episodes of what they follow. Unprepared, a slow source makes them wait for seconds.
+        match tachyon_api::copy_cache::candidates(
+            self.catalog.pool(),
+            chrono::Utc::now(),
+            &tachyon_api::copy_cache::Options {
+                recommended_per_profile: 30,
+                ..Default::default()
+            },
+        )
+        .await
+        {
+            Ok(likely) => {
+                let ids: Vec<i64> = likely
+                    .iter()
+                    .filter(|c| !c.already_local)
+                    .take(500)
+                    .map(|c| c.title_id)
+                    .collect();
+                self.want_titles(&ids, Priority::NextUp).await;
+            }
+            Err(e) => tracing::warn!("what to prepare next: {}", e.message),
         }
         // 2. New arrivals.
         let new: Vec<(i64, String, String)> = sqlx::query_as(

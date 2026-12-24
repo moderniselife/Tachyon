@@ -60,6 +60,26 @@ impl Settings {
     fn native(&self) -> bool {
         self.mode == "native"
     }
+    /// Every question to SchroDrive carries its key, when it has one (0.24).
+    fn share_key(&self) {
+        let ix = (self.indexer.kind == "schrodrive")
+            .then_some((&self.indexer.url, &self.indexer.api_key));
+        let cl =
+            (self.client.kind == "schrodrive").then_some((&self.client.url, &self.client.password));
+        for (url, own) in [cl, ix].into_iter().flatten() {
+            // the same one twice needs its key only once
+            let same = |o: Option<(&String, &String)>| {
+                o.filter(|(u, k)| {
+                    !k.is_empty() && u.trim_end_matches('/') == url.trim_end_matches('/')
+                })
+                .map(|(_, k)| k.clone())
+            };
+            let key = same(Some((url, own)))
+                .or_else(|| same(ix))
+                .or_else(|| same(cl));
+            crate::torrents::set_key(url, key);
+        }
+    }
 }
 
 async fn settings(pool: &PgPool) -> Result<Settings, ApiError> {
@@ -71,6 +91,7 @@ async fn settings(pool: &PgPool) -> Result<Settings, ApiError> {
         .and_then(|v| serde_json::from_value(v).ok())
         .unwrap_or_default();
     s.share_trackers();
+    s.share_key();
     Ok(s)
 }
 
@@ -1067,6 +1088,25 @@ struct Row {
     decline_reason: Option<String>,
     tried: Value,
     decided_by_name: Option<String>,
+    /// It is in the library, but hidden because of the languages it is in.
+    hidden_id: Option<i64>,
+    hidden_langs: Option<Vec<String>>,
+}
+
+/// "Chinese", "Chinese and Thai".
+fn language_names(codes: &[String]) -> String {
+    let names: Vec<String> = codes
+        .iter()
+        .map(|c| {
+            tachyon_playback::subs::language_info(c)
+                .map_or_else(|| c.to_uppercase(), |l| l.2.to_owned())
+        })
+        .collect();
+    match names.split_last() {
+        None => "another language".into(),
+        Some((one, [])) => one.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+    }
 }
 
 /// Does a request belong to the caller's profile (any of the account's, when `scope` is None)?
@@ -1112,8 +1152,10 @@ async fn list(
     let scope = crate::reqperm::profile_scope(pool, &a).await?;
     let mut rows: Vec<Row> = sqlx::query_as(
         "SELECT r.id, u.name AS user_name, r.media_type, r.tmdb_id, r.title, r.year, r.poster_path, r.seasons, r.episodes, r.fulfilled, r.seerr_request_id, r.status, r.created_at, r.backend, r.detail, r.user_id, r.profile_id, r.decline_reason, r.tried, (SELECT d.name FROM users d WHERE d.id = r.decided_by) AS decided_by_name,
-                (SELECT t.id FROM titles t WHERE t.tmdb_id = r.tmdb_id AND t.kind = CASE r.media_type WHEN 'movie' THEN 'movie' ELSE 'show' END AND t.playable AND NOT t.lang_hidden LIMIT 1) AS title_id
+                (SELECT t.id FROM titles t WHERE t.tmdb_id = r.tmdb_id AND t.kind = CASE r.media_type WHEN 'movie' THEN 'movie' ELSE 'show' END AND t.playable AND NOT t.lang_hidden LIMIT 1) AS title_id,
+                h.id AS hidden_id, h.lang_found AS hidden_langs
          FROM media_requests r JOIN users u ON u.id = r.user_id
+         LEFT JOIN titles h ON r.status NOT IN ('available', 'declined', 'pending') AND h.tmdb_id = r.tmdb_id AND h.kind = CASE r.media_type WHEN 'movie' THEN 'movie' ELSE 'show' END AND h.playable AND h.lang_hidden
          WHERE ($1 OR (r.user_id = $2 AND r.profile_id IS NOT NULL AND ($4::bigint IS NULL OR r.profile_id = $4))) AND ($3::text IS NULL OR r.status = $3) ORDER BY (r.status = 'pending') DESC, r.created_at DESC LIMIT 200",
     )
     .bind(all)
@@ -1211,6 +1253,9 @@ async fn list(
                 detail: r.detail.as_deref(),
                 tried: &r.tried,
                 episodes,
+                hidden: r
+                    .hidden_id
+                    .map(|_| language_names(r.hidden_langs.as_deref().unwrap_or_default())),
             },
             torrents.as_deref().map(|v| v.as_slice()),
         ));
@@ -1221,6 +1266,7 @@ async fn list(
         .map(|(r, progress)| {
             json!({
                 "progress": progress,
+                "hiddenTitleId": r.hidden_id.map(|t| t.to_string()),
                 "id": r.id.to_string(), "user": r.user_name, "mediaType": r.media_type, "tmdbId": r.tmdb_id, "title": r.title, "year": r.year,
                 "poster": r.poster_path.as_ref().map(|p| format!("{TMDB_IMG}{p}")), "seasons": r.seasons, "episodes": r.episodes, "fulfilled": r.fulfilled, "status": r.status,
                 "createdAt": r.created_at, "titleId": r.title_id.map(|t| t.to_string()), "backend": r.backend, "detail": r.detail,
@@ -1469,6 +1515,7 @@ async fn admin_test(
     Json(b): Json<Value>,
 ) -> Result<Json<Value>, ApiError> {
     let s = merged(&settings(state.catalog.pool()).await?, &b)?;
+    s.share_key(); // the one just typed in
     match b.get("target").and_then(Value::as_str) {
         Some("indexer") => {
             return Ok(Json(match crate::fulfil::test_indexer(&s.indexer).await {
@@ -2358,7 +2405,10 @@ async fn try_notify_request(
             r.push(owner);
             (
                 format!("Couldn't get {shown}"),
-                format!("Nothing could be downloaded for {what} yet."),
+                match reason {
+                    Some(r) => r.to_owned(),
+                    None => format!("Nothing could be downloaded for {what} yet."),
+                },
                 r,
                 "/requests".to_string(),
             )
@@ -2418,6 +2468,13 @@ pub(crate) fn channel_sentence(kind: &str, who: &str, what: &str, reason: Option
             )
         }
         "request_available" => format!("{} (asked for by {who}) is ready to watch.", capital(what)),
+        "request_failed" if reason.is_some() => {
+            format!(
+                "{} (asked for by {who}): {}",
+                capital(what),
+                reason.unwrap_or_default()
+            )
+        }
         "request_failed" => {
             format!("Nothing could be downloaded for {what} (asked for by {who}) yet.")
         }
@@ -2456,6 +2513,8 @@ fn describe(media_type: &str, seasons: Option<&[i32]>, eps: &[Ep]) -> String {
 
 /// How long a sent release gets to show up before another is tried.
 const ARRIVAL_HOURS: i64 = 12;
+/// Releases tried for a film that is here but hidden for its language.
+const HIDDEN_TRIES: usize = 3;
 /// The `detail` of a request whose show isn't out yet.
 const AIRING: &str = "Waiting for it to air";
 /// Gives up (until an admin retries) after this many tries.
@@ -2588,6 +2647,23 @@ pub async fn tick(
         } else {
             None
         };
+        // It is here in another language and three releases didn't change that: tell whoever asked,
+        // and look for an English one again next week instead of downloading more of the same.
+        if let Some(langs) = hidden.as_ref().filter(|_| tried.len() >= HIDDEN_TRIES) {
+            let why = format!(
+                "It's in the library, but only in {}, and the server's language setting hides that. An English copy is looked for every week.",
+                language_names(langs)
+            );
+            if job.detail.as_deref() != Some(why.as_str()) {
+                sqlx::query("UPDATE media_requests SET status = 'failed', detail = $2, next_try_at = now() + interval '7 days', updated_at = now() WHERE id = $1")
+                    .bind(job.id)
+                    .bind(&why)
+                    .execute(pool)
+                    .await?;
+                notify_request(pool, job.id, "request_failed", None, Some(&why)).await;
+                continue;
+            }
+        }
         let outcome = fulfil_one(
             &s,
             tmdb,

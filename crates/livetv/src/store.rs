@@ -339,7 +339,7 @@ impl Store {
 
     pub async fn channels(&self, profile: i64, only_enabled: bool) -> Result<Vec<Channel>> {
         let w = if only_enabled {
-            format!(" WHERE c.enabled AND t.enabled AND {NOT_DOWN}")
+            format!(" WHERE c.enabled AND t.enabled AND NOT c.never_worked AND {NOT_DOWN}")
         } else {
             String::new()
         };
@@ -466,7 +466,7 @@ impl Store {
     ) -> Result<Vec<Programme>> {
         if channels.is_empty() {
             sqlx::query_as(&format!(
-                "SELECT {PROG_COLS} FROM {PROG_FROM} JOIN tv_channels c ON c.id = p.channel_id WHERE c.enabled AND {NOT_DOWN} AND p.start_at < $2 AND p.stop_at > $1 ORDER BY p.channel_id, p.start_at"
+                "SELECT {PROG_COLS} FROM {PROG_FROM} JOIN tv_channels c ON c.id = p.channel_id WHERE c.enabled AND NOT c.never_worked AND {NOT_DOWN} AND p.start_at < $2 AND p.stop_at > $1 ORDER BY p.channel_id, p.start_at"
             ))
             .bind(start)
             .bind(end)
@@ -495,7 +495,7 @@ impl Store {
 
     /// What is on at `at` and what follows, for every enabled channel (or just `channels`).
     pub async fn now_next(&self, at: DateTime<Utc>, channels: &[i64]) -> Result<Vec<NowNext>> {
-        let not_down = format!("c.enabled AND {NOT_DOWN}");
+        let not_down = format!("c.enabled AND NOT c.never_worked AND {NOT_DOWN}");
         let filter = if channels.is_empty() {
             not_down.as_str()
         } else {
@@ -550,7 +550,7 @@ impl Store {
             "SELECT p.id AS programme_id, p.channel_id, c.tuner_id, c.name AS channel_name, p.title, p.subtitle, p.description, p.episode_num, p.season, p.episode,
                     p.categories, p.icon, p.is_new, p.is_premiere, p.start_at, p.stop_at
              FROM tv_programmes p JOIN tv_channels c ON c.id = p.channel_id JOIN tv_tuners t ON t.id = c.tuner_id
-             WHERE c.enabled AND t.enabled AND p.stop_at > $1 AND p.start_at < $2 ORDER BY p.start_at",
+             WHERE c.enabled AND NOT c.never_worked AND t.enabled AND p.stop_at > $1 AND p.start_at < $2 ORDER BY p.start_at",
         )
         .bind(from)
         .bind(to)

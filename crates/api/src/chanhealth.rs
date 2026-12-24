@@ -50,6 +50,31 @@ pub fn next_score(old: Option<f32>, ok: bool, source: Source) -> f32 {
 /// Upstream failures in a row before a channel is marked down.
 pub const DOWN_AFTER: i32 = 3;
 
+/// Tries a channel gets before it counts as one that never worked (checks are 6 hours apart, so
+/// one bad evening doesn't hide it).
+const NEVER_AFTER: i32 = 5;
+
+/// Hides the channels that never worked, or shows them all again when the setting is off.
+/// Returns how many changed. The built-in channels always stay.
+pub async fn sweep(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    let on: Option<Value> =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = 'hide_dead_channels'")
+            .fetch_optional(pool)
+            .await?;
+    let on = on != Some(json!(false));
+    Ok(sqlx::query(
+        "UPDATE tv_channels c SET never_worked = n.dead
+         FROM (SELECT c.id, $1 AND t.kind <> 'virtual' AND coalesce(h.ok = 0 AND h.fail >= $2, false) AS dead
+               FROM tv_channels c JOIN tv_tuners t ON t.id = c.tuner_id LEFT JOIN tv_channel_health h ON h.channel_id = c.id) n
+         WHERE n.id = c.id AND c.never_worked <> n.dead",
+    )
+    .bind(on)
+    .bind(NEVER_AFTER)
+    .execute(pool)
+    .await?
+    .rows_affected())
+}
+
 /// Records an outcome (best effort). Only real channels (not virtual ones) are tracked.
 pub async fn record(pool: &PgPool, channel: i64, ok: bool, source: Source, error: Option<&str>) {
     let old: Option<f32> =
@@ -101,6 +126,14 @@ pub async fn record(pool: &PgPool, channel: i64, ok: bool, source: Source, error
     .await;
     if let Err(e) = r {
         tracing::debug!("channel health: {e}");
+    }
+    if ok {
+        let _ = sqlx::query(
+            "UPDATE tv_channels SET never_worked = false WHERE id = $1 AND never_worked",
+        )
+        .bind(channel)
+        .execute(pool)
+        .await;
     }
 }
 
@@ -298,21 +331,28 @@ pub fn spawn_worker(pool: PgPool) {
         loop {
             let started = std::time::Instant::now();
             // channels that are down first (every hour), then never checked, then failing ones every 6
-            // hours, working ones once a day
+            // hours, working ones once a day, and ones that never worked once a week
             let due: Vec<(i64, String)> = sqlx::query_as(
                 "SELECT c.id, c.stream_url FROM tv_channels c JOIN tv_tuners t ON t.id = c.tuner_id
                  LEFT JOIN tv_channel_health h ON h.channel_id = c.id
                  WHERE t.kind = 'm3u' AND c.enabled AND NOT c.drm
                    AND (h.checked_at IS NULL
-                        OR h.checked_at < now() - CASE WHEN h.score > 0.6 THEN interval '24 hours' ELSE interval '6 hours' END
-                        OR (h.down_until IS NOT NULL AND h.checked_at < now() - interval '1 hour'))
-                 ORDER BY (h.down_until IS NOT NULL) DESC, h.checked_at NULLS FIRST, random() LIMIT $1",
+                        OR h.checked_at < now() - CASE WHEN c.never_worked THEN interval '7 days' WHEN h.score > 0.6 THEN interval '24 hours' ELSE interval '6 hours' END
+                        OR (h.down_until IS NOT NULL AND NOT c.never_worked AND h.checked_at < now() - interval '1 hour'))
+                 ORDER BY (h.down_until IS NOT NULL AND NOT c.never_worked) DESC, h.checked_at NULLS FIRST, random() LIMIT $1",
             )
             .bind(PER_HOUR / 6)
             .fetch_all(&pool)
             .await
             .unwrap_or_default();
             check_all(&pool, due).await;
+            match sweep(&pool).await {
+                Ok(0) => {}
+                Ok(n) => {
+                    tracing::info!("live TV: {n} channels hidden or shown again (never worked)")
+                }
+                Err(e) => tracing::warn!("hiding channels that never worked: {e}"),
+            }
             // six rounds an hour
             let left = Duration::from_secs(600).saturating_sub(started.elapsed());
             tokio::time::sleep(left.max(Duration::from_secs(30))).await;

@@ -499,7 +499,7 @@ pub async fn preview_entries(
 /// The background task: plans three days ahead at `run_at` (04:30 local) each day, and every
 /// 30 minutes rebuilds provisional days while the library is changing. Spawn it once; it
 /// never returns (abort the task to stop it).
-pub async fn run_daily(pool: PgPool) {
+pub async fn run_daily(pool: PgPool, report: impl Fn(Result<RunReport, String>) + Send) {
     let mut last_daily: Option<NaiveDate> = None;
     let mut last_check: Option<DateTime<Utc>> = None;
     loop {
@@ -514,13 +514,19 @@ pub async fn run_daily(pool: PgPool) {
             last_check.is_none_or(|t| now - t >= Duration::minutes(REBUILD_EVERY_MINUTES));
         if due_daily || due_check {
             match run_once(&pool, now, &RunOptions::default()).await {
-                Ok(r) => tracing::info!(
-                    "channels: planned {} channels, {} days{}",
-                    r.channels_planned,
-                    r.days_planned,
-                    if r.provisional { " (provisional)" } else { "" }
-                ),
-                Err(e) => tracing::warn!("channels: planning failed: {e}"),
+                Ok(r) => {
+                    tracing::info!(
+                        "channels: planned {} channels, {} days{}",
+                        r.channels_planned,
+                        r.days_planned,
+                        if r.provisional { " (provisional)" } else { "" }
+                    );
+                    report(Ok(r));
+                }
+                Err(e) => {
+                    tracing::warn!("channels: planning failed: {e}");
+                    report(Err(e.to_string()));
+                }
             }
             last_check = Some(now);
             if due_daily

@@ -125,3 +125,16 @@ main:focus { outline: none; }
 .shell-tv .menu-heading, .shell-tv .menu-section { font-size: 1.4rem; }
 .shell-tv .libs-pop { width: 44rem; max-height: 70vh; }
 .shell-tv .menu-icon svg { width: 2.4rem; height: 2.4rem; }
+
+/* Narrow windows: the bar gives up air before it reaches the bell and the profile. */
+@media (max-width: 1080px) {
+  [data-mode='desktop'] .topnav-link { padding: 0 11px; font-size: 14px; }
+  [data-mode='desktop'] .brand span { display: none; }
+}
+@media (max-width: 860px) {
+  [data-mode='desktop'] { --gutter: 20px; }
+  [data-mode='desktop'] .topnav-wrap { gap: 8px; }
+  [data-mode='desktop'] .topnav { gap: 0; padding: 0 4px; }
+  [data-mode='desktop'] .topnav-link { padding: 0 8px; font-size: 13px; }
+  [data-mode='desktop'] .topnav-right { gap: 6px; }
+}

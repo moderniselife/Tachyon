@@ -174,6 +174,27 @@ fn obscure_name(file: &str, folder: &str) -> bool {
 }
 
 pub fn parse(path: &str) -> Release {
+    let mut r = parse_name(path);
+    // "09.F1.2025.R13.Belgian.Grand.Prix.Race.mkv" is that race, not the film "F1" from 2025
+    if let Some(c) = RE_GRAND_PRIX.captures(path) {
+        let words = |i: usize| {
+            c.get(i)
+                .map_or("", |m| m.as_str())
+                .split(['.', '_', ' '])
+                .filter(|w| !w.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        r.kind = Kind::Movie;
+        r.title = format!("{} {} {}", words(1), words(2), words(3));
+        r.year = words(2).parse().ok();
+        r.season = None;
+        r.episodes = Vec::new();
+    }
+    r
+}
+
+fn parse_name(path: &str) -> Release {
     let norm = path.replace('\\', "/");
     // Some debrid services keep a torrent's name percent-encoded ("Scrubs%20S01E02%20My%20Mentor"):
     // read those names as the words they encode.
@@ -1692,4 +1713,30 @@ pub fn strip_site_prefix(name: &str) -> Option<&str> {
     let m = RE_LEAD_SITE.find(s)?;
     let rest = s[m.end()..].trim();
     rest.chars().any(char::is_alphabetic).then_some(rest)
+}
+
+#[cfg(test)]
+mod race_tests {
+    use super::*;
+
+    #[test]
+    fn a_race_is_not_the_film_named_after_the_sport() {
+        let r = parse(
+            "movies/F1 (2025)/09.F1.2025.R13.Belgian.Grand.Prix.Race.Sky.Sports.F1.UHD.2160p.mkv",
+        );
+        assert_eq!(
+            (r.kind, r.title.as_str(), r.year),
+            (Kind::Movie, "F1 2025 Belgian Grand Prix", Some(2025))
+        );
+        for film in [
+            "movies/F1 (2025)/F1 The Movie 2025.mkv",
+            "movies/F1 (2025)/F1 (2025) (1080p BluRay x265).mkv",
+        ] {
+            assert!(!parse(film).title.contains("Grand Prix"), "{film}");
+        }
+        assert_eq!(
+            parse("movies/Grand Prix (1966)/Grand.Prix.1966.1080p.mkv").title,
+            "Grand Prix"
+        );
+    }
 }

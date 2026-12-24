@@ -331,7 +331,7 @@ export type SettingValue = string | number | boolean | null;
 export interface SettingItem {
   key: string;
   label: string;
-  group: 'general' | 'playback' | 'remote' | 'streaming' | 'analysis' | 'livetv' | 'library' | 'health' | 'keys';
+  group: 'general' | 'playback' | 'remote' | 'streaming' | 'analysis' | 'livetv' | 'library' | 'health' | 'keys' | 'backups';
   type: 'string' | 'bool' | 'int' | 'number' | 'select' | 'secret';
   description: string;
   value: SettingValue;

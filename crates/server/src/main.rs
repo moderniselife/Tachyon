@@ -315,6 +315,12 @@ enum Cmd {
         #[arg(long, default_value = "diagnostics")]
         name: String,
     },
+    /// Put a database backup back (Settings, Backups). Stop the server first: everything in the
+    /// database is replaced by what the backup holds.
+    RestoreBackup {
+        /// A `tachyon-….sql.gz` file.
+        file: PathBuf,
+    },
     /// Run a stateless transcode worker for a Tachyon server (see docs: "Transcode workers").
     Worker(worker::WorkerArgs),
     /// Build and store the open index of one file, and print what it cost.
@@ -1981,6 +1987,11 @@ async fn main() -> anyhow::Result<()> {
                 }
             );
         }
+        Cmd::RestoreBackup { file } => {
+            let (catalog, _) = open_catalog(&cli.config).await?;
+            let n = tachyon_api::backup::restore(catalog.pool(), &file).await?;
+            println!("{n} tables put back from {}", file.display());
+        }
         Cmd::Serve => {
             let mut cfg: Config = toml::from_str::<Config>(&std::fs::read_to_string(&cli.config)?)?
                 .with_recordings_source();
@@ -2151,10 +2162,6 @@ async fn main() -> anyhow::Result<()> {
                 });
                 admin.install();
                 admin.spawn_health_loop();
-                // The built-in TV channels' schedules: planned three days ahead every morning and
-                // rebuilt while the library changes. Without this the schedule only ever grew when
-                // an admin pressed "Plan again", ran out, and the channels played a slate.
-                tokio::spawn(tachyon_channels::run_daily(catalog.pool().clone()));
                 {
                     // Someone is watching: a file read for playback lately, or a live channel running.
                     let (watch_app, live_dir) = (
@@ -2396,6 +2403,16 @@ async fn main() -> anyhow::Result<()> {
                 );
                 tachyon_api::languages::spawn_worker(catalog.pool().clone());
                 tachyon_api::chanhealth::spawn_worker(catalog.pool().clone());
+                livetv::spawn_channel_plans(
+                    catalog.pool().clone(),
+                    livetv.clone(),
+                    admin_tasks.clone(),
+                );
+                admin_hooks::spawn_backups(
+                    catalog.clone(),
+                    cfg.cache_dir.clone(),
+                    admin_tasks.clone(),
+                );
                 tachyon_api::langhide::spawn_worker(catalog.pool().clone());
                 course_ai::spawn(
                     ai.clone(),

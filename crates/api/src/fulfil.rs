@@ -11,6 +11,16 @@ use serde_json::{json, Value};
 use crate::releases::{magnet_from_hash, query, Release, Want};
 use crate::trackers::{self, Tracker};
 
+trait Sign {
+    fn sign(self, base: &str) -> Self;
+}
+impl Sign for reqwest::RequestBuilder {
+    /// With SchroDrive's API key, when it has one.
+    fn sign(self, base: &str) -> Self {
+        crate::torrents::signed(self, base)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Indexer {
@@ -270,7 +280,9 @@ async fn search_one(ix: &Indexer, q: &str, cats: &[&str], ids: &Ids) -> Result<A
                 .into_iter()
                 .filter_map(|(k, v)| Some((k, v.as_deref()?))),
             );
-            c.get(format!("{base}/api/search")).query(&params)
+            c.get(format!("{base}/api/search"))
+                .sign(base)
+                .query(&params)
         }
         "prowlarr" => {
             params.extend([("query", q), ("type", "search"), ("limit", "100")]);
@@ -375,6 +387,7 @@ pub async fn real_seeders(ix: &Indexer, rs: &[&Release]) -> Result<Vec<Option<u3
     }
     let res = http()?
         .post(format!("{base}/api/seeders"))
+        .sign(&base)
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(json!({ "links": links }).to_string())
         .send()
@@ -445,6 +458,7 @@ pub async fn send_as(cl: &Client, r: &Release, category: Option<&str>) -> Result
         // An older SchroDrive would ignore the choice and use the disk after all
         let res = c
             .get(format!("{base}/api/status"))
+            .sign(base)
             .send()
             .await
             .map_err(|e| format!("SchroDrive unreachable: {}", e.without_url()))?;
@@ -475,6 +489,7 @@ pub async fn send_as(cl: &Client, r: &Release, category: Option<&str>) -> Result
                 .ok_or("no magnet or link")?;
             let res = c
                 .post(format!("{base}/api/add"))
+                .sign(base)
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
                 .body({
                     let mut b = json!({ "magnet": magnet, "name": r.title });
@@ -551,6 +566,7 @@ async fn send_private(
             // Asked first: a download from the tracker shouldn't be spent on nothing
             let res = c
                 .get(format!("{base}/api/local-torrents"))
+                .sign(base)
                 .send()
                 .await
                 .map_err(|e| format!("SchroDrive unreachable: {}", e.without_url()))?;
@@ -569,6 +585,7 @@ async fn send_private(
             let file = trackers::fetch(t, r).await?;
             let res = c
                 .post(format!("{base}/api/local-torrents"))
+                .sign(base)
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
                 .body(trackers::for_schrodrive(t, r, &file, category).to_string())
                 .send()
@@ -675,10 +692,13 @@ pub async fn test_client(cl: &Client) -> Result<String, String> {
         "schrodrive" => {
             let res = c
                 .get(format!("{base}/api/status"))
+                .sign(base)
                 .send()
                 .await
                 .map_err(|e| format!("SchroDrive unreachable: {}", e.without_url()))?;
-            if res.status().is_success() {
+            if res.status().as_u16() == 401 {
+                Err(crate::torrents::NEEDS_KEY.into())
+            } else if res.status().is_success() {
                 Ok("SchroDrive answered".into())
             } else {
                 Err(format!("SchroDrive answered {}", res.status()))

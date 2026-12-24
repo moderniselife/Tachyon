@@ -721,7 +721,7 @@ impl ApiState {
         let s = self.sessions.lock().expect("sessions lock");
         let mut out: Vec<(DateTime<Utc>, Value)> = s
             .iter()
-            .filter(|(_, s)| s.last_seen.elapsed() < Duration::from_secs(150))
+            .filter(|(_, s)| !s.gone && s.last_seen.elapsed() < Duration::from_secs(150))
             .map(|(id, s)| {
                 let m = &s.meta;
                 (
@@ -834,6 +834,7 @@ fn defs() -> Vec<Def> {
             ..d("transcode_hw_accel", "Hardware acceleration", "playback", Ty::Select, json!("auto"), false, "Encoder to prefer; auto picks what ffmpeg finds.")
         },
         Def { min: Some(0.0), max: Some(64.0), ..d("transcode_threads", "Software encoder threads", "playback", Ty::Int, json!(0), false, "Threads for software encodes (0 = let ffmpeg decide).") },
+        Def { min: Some(0.0), max: Some(1440.0), ..d("pause_limit_minutes", "End what is left paused after (minutes)", "playback", Ty::Int, json!(30), false, "A film paused for this long no longer counts as being watched, so updates and background work go ahead. Its place is kept, and Play carries on (0 = never).") },
         d("cast_app_id", "Chromecast receiver app ID", "playback", Ty::String, json!(""), false, "The 8-character app ID of Tachyon's own Chromecast receiver, from the Google Cast SDK Developer Console (register <your server>/cast/receiver.html). Empty: Google's Default Media Receiver."),
         Def { min: Some(0.0), max: Some(200_000.0), ..d("remote_max_bitrate_kbps", "Remote bitrate cap (kbps)", "remote", Ty::Int, json!(0), false, "Most a client outside your local network may pull (0 = no cap). Files above it are transcoded when transcoding is on.") },
         d("update_check_enabled", "Check for updates", "general", Ty::Bool, json!(true), false, "Ask GitHub once every 12 hours whether a newer release exists, and show a notice on the dashboard."),
@@ -855,6 +856,11 @@ fn defs() -> Vec<Def> {
         Def { min: Some(0.0), max: Some(7200.0), ..d("dvr_pad_before_secs", "Start recordings early (seconds)", "livetv", Ty::Int, json!(60), true, "Extra time recorded before a programme starts, unless a recording says otherwise.") },
         Def { min: Some(0.0), max: Some(7200.0), ..d("dvr_pad_after_secs", "Keep recording after the end (seconds)", "livetv", Ty::Int, json!(180), true, "Extra time recorded after a programme ends.") },
         Def { options: &["mkv", "ts"], ..d("recording_container", "Recording format", "livetv", Ty::Select, json!("mkv"), true, "mkv is tidier and seekable; ts keeps the broadcast stream untouched.") },
+        d("hide_dead_channels", "Hide channels that never worked", "livetv", Ty::Bool, json!(true), false, "Channels that have never once played, after at least five tries, are left out of every list, the guide and the apps. They are still tried once a week and come back by themselves when they work."),
+        d("tidy_versions", "Tidy up a title's versions", "library", Ty::Bool, json!(true), false, "Copies that look the same as a better one (same resolution and HDR, about the same size) move under More ways to watch, so the version list only shows real choices. Nothing is deleted, and they are still used when another copy fails."),
+        d("backups_enabled", "Back up the database every day", "backups", Ty::Bool, json!(true), false, "Users, watch history, requests, matches and settings. Not the films and shows themselves."),
+        Def { min: Some(1.0), max: Some(365.0), ..d("backups_keep", "Backups to keep", "backups", Ty::Int, json!(7), false, "The oldest is removed when there are more.") },
+        d("backups_dir", "Backup folder", "backups", Ty::String, json!(""), false, "Best on another disk than the database. Empty: a folder named backups in Tachyon's data folder."),
         d("media_enabled", "Read music, photo and book tags", "library", Ty::Bool, json!(true), true, "Read tags and covers of music, photo and book libraries in the background."),
         Def { min: Some(1.0), max: Some(32.0), ..d("media_tag_workers", "Files tagged at once", "library", Ty::Int, json!(2), true, "How many music, photo and book files are read at the same time.") },
         Def { min: Some(0.0), max: Some(100_000.0), ..d("media_files_per_minute", "Files tagged per minute", "library", Ty::Int, json!(1200), true, "Cap on tagging speed (0 = no cap). Each file read is a request to its source.") },
@@ -1098,6 +1104,7 @@ pub fn router() -> Router<ApiState> {
         .merge(crate::copy::admin_router())
         .merge(crate::edit::admin_router())
         .merge(crate::ops::admin_router())
+        .merge(crate::backup::admin_router())
         .merge(crate::canary::admin_router())
         .merge(crate::playback_errors::admin_router())
         .merge(crate::accounts::admin_router())

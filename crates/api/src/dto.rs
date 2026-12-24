@@ -322,11 +322,31 @@ impl VersionDto {
 
     /// A title's versions split for the API: `(visible, hidden)`. The visible ones are what
     /// `versions` carries (best first, default flagged, local copies marked `copiedLocally`); the
-    /// hidden remote copies go in `moreVersions`. `all` is every available version.
-    pub fn split(all: &[tachyon_catalog::Version]) -> (Vec<Self>, Vec<Self>) {
+    /// hidden remote copies go in `moreVersions`. `all` is every available version. With `tidy`,
+    /// copies much like a better one go there too: same picture, about the same size.
+    pub fn split(all: &[tachyon_catalog::Version], tidy: bool) -> (Vec<Self>, Vec<Self>) {
         // A friend's copy is another way to watch a title you have; when it is the only copy it is the version.
         let has_own = all.iter().any(|v| !v.hidden() && !v.on_friend);
-        let more = |v: &tachyon_catalog::Version| v.hidden() || (v.on_friend && has_own);
+        let spare: std::collections::HashSet<i64> = if tidy {
+            let of = |id: i64| all.iter().find(|v| v.file_id == id);
+            tachyon_catalog::redundant(all)
+                .into_iter()
+                // A smaller or plainer copy is a real choice (a slow connection, a screen
+                // without HDR): only ones that look the same are spare
+                .filter(|(a, b)| match (of(*a), of(*b)) {
+                    (Some(a), Some(b)) => {
+                        a.tier == b.tier && a.hdr == b.hdr && a.size >= b.size / 3 * 2
+                    }
+                    _ => false,
+                })
+                .map(|(id, _)| id)
+                .collect()
+        } else {
+            Default::default()
+        };
+        let more = |v: &tachyon_catalog::Version| {
+            v.hidden() || (v.on_friend && has_own) || spare.contains(&v.file_id)
+        };
         let visible: Vec<&tachyon_catalog::Version> = all.iter().filter(|v| !more(v)).collect();
         let first = tachyon_catalog::pick(all, |_| true).map(|v| v.file_id);
         let local = |id: i64| all.iter().any(|h| h.shadowed_by == Some(id));

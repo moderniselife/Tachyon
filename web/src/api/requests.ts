@@ -101,6 +101,8 @@ export interface MediaRequest {
   missedParts?: string[];
   /** Where its download is (older servers send none). */
   progress?: RequestProgress | null;
+  /** The title in the library, when it is there but hidden because of its language. */
+  hiddenTitleId?: string | null;
 }
 
 export const rkeys = {

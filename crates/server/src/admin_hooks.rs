@@ -236,6 +236,15 @@ fn backlog_of(
     })
 }
 
+/// The daily database backup, with its result among the scheduled tasks.
+pub fn spawn_backups(catalog: Catalog, data: PathBuf, tasks: Arc<Tasks>) {
+    tasks.register("backup", "Database backup", "Copies users, watch history, requests, matches and settings into one file a day. See Settings, Backups.", "interval", Some(Duration::from_secs(24 * 3600)), false);
+    tachyon_api::backup::spawn(catalog, data, move |r| {
+        tasks.start("backup");
+        tasks.finish("backup", r);
+    });
+}
+
 // ---- the hooks ----------------------------------------------------------------------------
 
 pub struct ServerAdmin {

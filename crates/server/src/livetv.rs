@@ -471,6 +471,49 @@ pub async fn start(
     Ok(Arc::new(tv))
 }
 
+/// Keeps the built-in channels' schedules ahead: planned at the time set for it, checked through
+/// the day, and shown in the guide straight away.
+pub fn spawn_channel_plans(
+    pool: sqlx::PgPool,
+    tv: Arc<LiveTv>,
+    tasks: Arc<crate::admin_hooks::Tasks>,
+) {
+    tasks.register(
+        "channel-plans",
+        "Channel schedules",
+        "Plans what your own TV channels play over the next days and puts it in the guide.",
+        "continuous",
+        None,
+        false,
+    );
+    let (tx, mut planned) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(tachyon_channels::run_daily(pool, move |r| {
+        let _ = tx.send(r);
+    }));
+    tokio::spawn(async move {
+        while let Some(r) = planned.recv().await {
+            tasks.start("channel-plans");
+            let said = match r {
+                Ok(r) => {
+                    if r.days_planned > 0 {
+                        tv.refresh_virtual().await;
+                    }
+                    let mut said = format!(
+                        "{} channels, {} days planned",
+                        r.channels_planned, r.days_planned
+                    );
+                    if !r.channels_skipped.is_empty() {
+                        said += &format!("; nothing to play for {}", r.channels_skipped.join(", "));
+                    }
+                    said
+                }
+                Err(e) => format!("failed: {e}"),
+            };
+            tasks.finish("channel-plans", said);
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -263,7 +263,7 @@ fun CategoryPickerRow(app: AppContainer, kind: String, selected: List<String>, p
             item(key = "match-all") { Chip("Match all", !matchAny) { onMatchAny(false) } }
             item(key = "match-any") { Chip("Match any", matchAny) { onMatchAny(true) } }
         }
-        if (selected.size > 1) item(key = "clear") { Chip("Clear", false, onClear) }
+        if (selected.size > 1) item(key = "clear") { Chip("Clear", false, onClick = onClear) }
     }
     if (open) CategorySheet(app, onPick = onToggle, onDismiss = { open = false }, selected = selected, startKind = kind)
 }

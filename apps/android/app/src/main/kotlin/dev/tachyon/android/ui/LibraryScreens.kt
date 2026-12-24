@@ -60,7 +60,7 @@ fun LibraryScreen(vm: LibraryVm, libraries: List<Library>, libraryId: String, on
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (libraries.size > 1) {
                     LazyRow(Modifier.holdSides(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = FocusRoom, horizontal = FocusRoom)) {
-                        items(libraries, key = { it.id }) { l -> Chip(l.name + if (l.countLabel.isNotBlank()) "  ${l.countLabel}" else "", l.id == libraryId) { onSwitch(l.id) } }
+                        items(libraries, key = { it.id }) { l -> Chip(l.name + if (l.countLabel.isNotBlank()) "  ${l.countLabel}" else "", l.id == libraryId, TIcons.forLibraryKind(l.kind)) { onSwitch(l.id) } }
                     }
                 } else Text(vm.name ?: "Library", style = androidx.compose.material3.MaterialTheme.typography.headlineMedium)
                 LazyRow(Modifier.holdSides(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = FocusRoom, horizontal = FocusRoom)) {

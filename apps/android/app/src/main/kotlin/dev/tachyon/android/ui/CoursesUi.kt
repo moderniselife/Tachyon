@@ -116,7 +116,7 @@ fun CoursesScreen(vm: CoursesVm, libraries: List<Library>, libraryId: String, on
                 val courseLibs = libraries.filter { it.kind == "courses" }
                 if (courseLibs.size > 1) {
                     LazyRow(Modifier.holdSides(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = FocusRoom, horizontal = FocusRoom)) {
-                        items(courseLibs, key = { it.id }) { l -> Chip(l.name, l.id == libraryId) { onSwitch(l.id) } }
+                        items(courseLibs, key = { it.id }) { l -> Chip(l.name, l.id == libraryId, TIcons.forLibraryKind(l.kind)) { onSwitch(l.id) } }
                     }
                 } else ScreenTitle(vm.name ?: "Courses")
                 LazyRow(Modifier.holdSides(), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = FocusRoom, horizontal = FocusRoom)) {

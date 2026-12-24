@@ -41,6 +41,8 @@ namespace Tachyon.XboxNative.Player
         readonly CancellationTokenSource life = new CancellationTokenSource();
 
         PlaybackEngine engine;
+        Action onPlayerChanged;
+        Action<string> onSubtitleText;
         ApiClient api;
         PlayerArgs args;
         bool gone;
@@ -198,22 +200,81 @@ namespace Tachyon.XboxNative.Player
             api.PlaybackToken = settings.Token;
             api.PlaybackProfileId = settings.ProfileId ?? (settings.Profile == null ? null : settings.Profile.Id);
 
-            engine = new PlaybackEngine(api);
-            engine.PlayerChanged += () => Video.SetMediaPlayer(engine == null ? null : engine.MediaPlayer);
+            // coming back from the mini player (Windows PC): the same engine, still playing, is handed back; nothing restarts
+            var returning = MiniVideo.Adopt(args);
+            engine = returning ?? new PlaybackEngine(api);
+            onPlayerChanged = () => Video.SetMediaPlayer(engine == null ? null : engine.MediaPlayer);
+            onSubtitleText = t => subtitles.SetText(t);
+            engine.PlayerChanged += onPlayerChanged;
             engine.SessionOpened += OnSessionOpened;
             engine.StateChanged += OnStateChanged;
             engine.PositionChanged += OnPositionChanged;
             engine.SkipChanged += OnSkipChanged;
-            engine.SubtitleTextChanged += t => subtitles.SetText(t);
+            engine.SubtitleTextChanged += onSubtitleText;
             engine.Ended += OnEnded;
             engine.UserCommanded += OnUserCommanded;
 
             controls.Poke(clock.ElapsedMilliseconds);
+            if (returning != null)
+            {
+                Video.SetMediaPlayer(engine.MediaPlayer);
+                if (engine.Session != null) OnSessionOpened(engine.Session);
+                OnStateChanged(engine.State);
+                OnPositionChanged(engine.PositionMs, engine.DurationMs);
+                ApplyControls();
+                tick.Start();
+                var _r = ResumeAfterMiniAsync();
+                return;
+            }
             ApplyControls();
             spinner.Visibility = Visibility.Visible;
             waitingSinceMs = clock.ElapsedMilliseconds;
             tick.Start();
             var _ = StartAsync();
+        }
+
+        /// <summary>The part of StartAsync that is not opening the video: whether Find subtitles is on offer.</summary>
+        async Task ResumeAfterMiniAsync()
+        {
+            try
+            {
+                subtitleSearchOn = await api.SubtitleSearchEnabledAsync(life.Token);
+                var prefs = await api.PreferencesAsync();
+                if (prefs != null) preferredSubtitleLanguage = prefs.SubtitleLanguage;
+                if (!gone) RefreshChips();
+            }
+            catch (Exception) { /* Find subtitles just stays hidden */ }
+        }
+
+        // ---- the mini player (Windows PC only) ----
+
+        /// <summary>Offered on a PC for a film, an episode, YouTube or a channel: not for a download, a watch party or an audiobook (see MiniVideoLogic).</summary>
+        bool CanMinimise { get { return !gone && engine != null && engine.Session != null && engine.State != PlayerState.Failed && MiniVideo.CanMinimise(IsOffline, party != null, IsBook); } }
+
+        /// <summary>Hands the playing engine to the floating mini player and goes back to the page behind: the play carries on, nothing restarts.</summary>
+        void Minimise()
+        {
+            if (!CanMinimise) return;
+            var eng = engine;
+            var title = lastItem == null ? null : PlayerHeading.Heading(lastItem);
+            // let go of the engine (the page must not stop it as it leaves) and of the picture, then give it to the mini player
+            engine = null;
+            Detach(eng);
+            Video.SetMediaPlayer(null);
+            MiniVideo.Minimise(eng, args, title);
+            Leave();
+        }
+
+        void Detach(PlaybackEngine eng)
+        {
+            eng.PlayerChanged -= onPlayerChanged;
+            eng.SessionOpened -= OnSessionOpened;
+            eng.StateChanged -= OnStateChanged;
+            eng.PositionChanged -= OnPositionChanged;
+            eng.SkipChanged -= OnSkipChanged;
+            eng.SubtitleTextChanged -= onSubtitleText;
+            eng.Ended -= OnEnded;
+            eng.UserCommanded -= OnUserCommanded;
         }
 
         protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -230,6 +291,7 @@ namespace Tachyon.XboxNative.Player
             engine = null;
             Video.SetMediaPlayer(null);
             if (eng != null) { var _ = TearDownAsync(eng); }
+            else if (open == 0) RunMarker.Running();   // handed to the mini player: the screen is gone, the app is just running
         }
 
         static int open;   // player screens alive: leaving one while the next opens must not wipe the next one's trail
@@ -689,6 +751,9 @@ namespace Tachyon.XboxNative.Player
                 case VirtualKey.F:
                 case VirtualKey.F11:
                     ToggleFullScreen(); e.Handled = true; return;
+                case VirtualKey.M:   // PC: shrink to the mini player (CanMinimise is false on a console)
+                    if (CanMinimise && !PcInput.IsTextEntryFocused()) { Minimise(); e.Handled = true; }
+                    return;
             }
 
             // winding: after a Left/Right skip, every further Left/Right (tapped or held) keeps skipping while the bar
@@ -767,7 +832,9 @@ namespace Tachyon.XboxNative.Player
         {
             chrome.TopChips.Children.Clear();
             var s = engine == null ? null : engine.Session;
-            if (s == null || IsLive) return; // a channel has no tracks to choose, chapters or versions (Live TV has its own party later)
+            if (s == null) return;
+            if (CanMinimise) AddChip("Minimise", Minimise);
+            if (IsLive) return; // a channel has no tracks to choose, chapters or versions (Live TV has its own party later)
             if (IsYouTube)
             {
                 // a video's channel (Android's YouTube player has the same chip)

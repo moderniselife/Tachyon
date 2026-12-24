@@ -25,11 +25,18 @@ final class PlaybackController {
         case playing
         case unsupported(String)
         case failed(String)
+        /// The title can't be played at all (it's gone from the library): the words from the server, and only Close.
+        case unavailable(String)
+        /// An admin stopped this stream: their message (or the default words), and Close back to the title page.
+        case stopped(String)
         /// The server went away (a restart or an update): playback carries on from here when it's back.
         case restarting(atMs: Int)
     }
 
     var phase: Phase = .loading
+    /// Nothing has started playing 10 s after asking: "The source is slow, still trying…" shows with the spinner.
+    var slowSource = false
+    @ObservationIgnored private var slowTask: Task<Void, Never>?
     var session: PlaySession?
     var title = ""
     var subtitle = ""
@@ -132,6 +139,7 @@ final class PlaybackController {
         configureAudioSession()
         let stopsBefore = stopCount
         armStartWatchdog(for: titleId)
+        armSlowNotice(for: titleId)
         do {
             // Always send the Apple capability profile: AVPlayer cannot open MKV, so the server must
             // answer with an HLS remux (hlsUrl) for those files.
@@ -156,7 +164,39 @@ final class PlaybackController {
                 return
             }
             app.handle(error)
+            slowTask?.cancel()
+            slowSource = false
+            if let e = error as? ApiError {
+                switch e.playbackKind {
+                case .titleMissing(let text), .channelUnavailable(let text): phase = .unavailable(text); return
+                case .streamStopped(let text): phase = .stopped(text); return
+                case .other: break
+                }
+            }
             phase = .failed(error.localizedDescription)
+        }
+    }
+
+    /// 10 s after asking, with nothing playing yet: say the source is slow (the spinner stays and it keeps trying).
+    private func armSlowNotice(for titleId: String) {
+        slowTask?.cancel()
+        slowSource = false
+        slowTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(PlaybackErrorText.slowSourceSeconds * 1_000_000_000))
+            while !Task.isCancelled {
+                guard let self, self.currentTitleId == titleId else { return }
+                switch self.phase {
+                case .loading:
+                    self.slowSource = true
+                case .playing where self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate:
+                    // the stream is open but no picture has arrived yet
+                    self.slowSource = true
+                default:
+                    self.slowSource = false
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
         }
     }
 
@@ -223,6 +263,8 @@ final class PlaybackController {
 
     private func resetForNewItem() {
         phase = .loading
+        slowTask?.cancel()
+        slowSource = false
         session = nil
         currentSeconds = 0
         durationSeconds = 0
@@ -696,7 +738,33 @@ final class PlaybackController {
 
     private func reportProgress() async {
         guard let client, let id = session?.id, phase == .playing else { return }
-        try? await client.progress(sessionId: id, positionMs: positionMs, paused: !isPlaying)
+        do {
+            try await client.progress(sessionId: id, positionMs: positionMs, paused: !isPlaying)
+        } catch let e as ApiError where e.isStreamStopped {
+            // An admin ended this stream: show their message and let go (the session is already over on the server).
+            if case .streamStopped(let text) = e.playbackKind { streamWasStopped(text) }
+        } catch {}
+    }
+
+    private func streamWasStopped(_ text: String) {
+        guard session != nil else { return }
+        session = nil
+        stopCount += 1
+        startWatchdog?.cancel()
+        waitTask?.cancel()
+        stallTask?.cancel()
+        resumeTask?.cancel()
+        teardownPlayback()
+        slowTask?.cancel()
+        slowSource = false
+        PlaybackDiagnostics.shared.stopSampling(owner: self)
+        #if os(iOS)
+        if nowPlayingInstalled {
+            NowPlayingCenter.clear()
+            nowPlayingInstalled = false
+        }
+        #endif
+        phase = .stopped(text)
     }
 
     private func teardownPlayback() {

@@ -390,7 +390,7 @@ final class CarPlayback {
         NowWatching.shared.retitle(c.player, c.title)
         var problem: String?
         switch c.phase {
-        case .failed(let m), .unsupported(let m):
+        case .failed(let m), .unsupported(let m), .unavailable(let m), .stopped(let m):
             CarPlayLog.add("Failed (video \(video ? "on" : "off")): \(Self.describe(c.player, m))")
             problem = "Couldn't play this: \(m)"
         default:

@@ -50,12 +50,18 @@ struct PlayerScreen: View {
                 PlayerStatusView(
                     phase: controller.phase,
                     title: controller.title,
+                    slowSource: controller.slowSource,
                     onRetry: { Task { await controller.retry(app: app, fallbackTitleId: titleId, queue: queue, fileId: fileId) } },
                     onClose: { app.playbackEnded() }
                 )
             }
         }
         .overlay(alignment: .top) { RestartNoticeBanner() }
+        .overlay(alignment: .bottom) {
+            if controller.phase == .playing, controller.slowSource {
+                SlowSourceNote().padding(.bottom, 80).allowsHitTesting(false)
+            }
+        }
         .overlay(alignment: .top) { EpisodeNoteBanner(controller: controller) }
         .task { await controller.start(titleId: titleId, app: app, queue: queue, fileId: fileId) }
         .onDisappear { controller.stop() }

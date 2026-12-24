@@ -18,6 +18,8 @@ final class YouTubeController {
         case loading
         case playing
         case failed(String)
+        /// An admin stopped this stream: their message, and a way back.
+        case stopped(String)
         /// The server went away (a restart or an update): the video carries on by itself.
         case restarting
     }
@@ -70,7 +72,7 @@ final class YouTubeController {
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] status in
                     Task { @MainActor in
-                        if status == .failed { self?.failedOrRestarting(item.error?.localizedDescription ?? "The video could not be played.") }
+                        if status == .failed { self?.failedOrRestarting(item.error?.localizedDescription ?? "The video could not be played.", streamURL: url) }
                     }
                 }
                 .store(in: &cancellables)
@@ -108,11 +110,12 @@ final class YouTubeController {
     }
 
     /// Something failed: a restart if the server isn't answering, otherwise a real failure.
-    private func failedOrRestarting(_ reason: String) {
+    private func failedOrRestarting(_ reason: String, streamURL: URL? = nil) {
         let t = player.currentTime().seconds
         if t.isFinite, t > 0, !wasLive { lastSeconds = t }
         guard let client else { phase = .failed(reason); return }
         Task { @MainActor in
+            if let streamURL, let text = await client.stoppedMessage(forStream: streamURL) { self.stoppedByAdmin(text); return }
             if await client.serverUp() { self.phase = .failed(reason) } else { self.serverGone() }
         }
     }
@@ -161,7 +164,26 @@ final class YouTubeController {
         lastReport = Date()
         let duration = p.durationMs.map { Double($0) / 1000 }
         let pos = ended ? (duration ?? t) : t
-        Task.detached { try? await client.youtubeProgress(p.video.id, positionS: pos, durationS: duration) }
+        Task { [weak self] in
+            do {
+                try await client.youtubeProgress(p.video.id, positionS: pos, durationS: duration)
+            } catch let e as ApiError where e.isStreamStopped {
+                if case .streamStopped(let text) = e.playbackKind { await MainActor.run { self?.stoppedByAdmin(text) } }
+            } catch {}
+        }
+    }
+
+    /// An admin ended this stream: show their message and let go of the player.
+    private func stoppedByAdmin(_ text: String) {
+        if case .stopped = phase { return }
+        waitTask?.cancel()
+        if let o = timeObserver { player.removeTimeObserver(o) }
+        timeObserver = nil
+        cancellables.removeAll()
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        play = nil
+        phase = .stopped(text)
     }
 
     func stop() {
@@ -224,6 +246,15 @@ struct YouTubePlayerScreen: View {
                 }
             case .restarting:
                 ServerRestartingCard(live: controller.wasLive, atMs: Int(controller.lastSeconds * 1000), title: controller.title) { app.youtubePlaying = nil }
+            case .stopped(let message):
+                VStack(spacing: Metrics.pick(18, tv: 32)) {
+                    Image(systemName: "stop.circle").font(.system(size: Metrics.pick(32, tv: 56))).foregroundStyle(Palette.muted)
+                    Text("Stream stopped").display(Metrics.pick(20, tv: 38), weight: 600).foregroundStyle(Palette.text)
+                    Text(message).bodyText(Metrics.pick(15, tv: 26)).foregroundStyle(Palette.soft).multilineTextAlignment(.center)
+                    Button("Close") { app.youtubePlaying = nil }
+                        .buttonStyle(PrimaryButtonStyle())
+                }
+                .padding(32)
             case .failed(let message):
                 VStack(spacing: Metrics.pick(18, tv: 32)) {
                     Image(systemName: "exclamationmark.triangle").font(.system(size: Metrics.pick(32, tv: 56))).foregroundStyle(Palette.muted)

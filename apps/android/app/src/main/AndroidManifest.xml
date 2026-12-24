@@ -41,13 +41,16 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
-            <!-- Links from the web app's "Open in app" button: tachyon://party/CODE and tachyon://live/ID -->
+            <!-- Links from the web app's "Open in app" button: tachyon://party/CODE and tachyon://live/ID, and shared titles: tachyon://title/ID?s=<server> (also album, book) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="tachyon" android:host="party" />
                 <data android:scheme="tachyon" android:host="live" />
+                <data android:scheme="tachyon" android:host="title" />
+                <data android:scheme="tachyon" android:host="album" />
+                <data android:scheme="tachyon" android:host="book" />
                 <data android:scheme="tachyon" android:host="join" />
                 <data android:scheme="tachyon" android:host="pair" />
                 <data android:scheme="tachyon" android:host="signin" />

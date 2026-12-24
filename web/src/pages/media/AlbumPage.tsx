@@ -2,6 +2,7 @@ import { Fragment } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAlbum } from '../../api/media';
 import { Art } from '../../components/Art';
+import { ShareButton } from '../../components/ShareButton';
 import { IconBack, IconPlay, IconPlus, IconShuffle } from '../../components/Icons';
 import { fmtClock, fmtDuration } from '../../lib/format';
 import { useMusicPlayer } from '../../lib/musicPlayer';
@@ -41,6 +42,7 @@ export default function AlbumPage() {
             <button type="button" className="btn btn-primary focusable" onClick={() => void player.play({ albumId: album.id })}><IconPlay size={16} />Play</button>
             <button type="button" className="btn focusable" onClick={() => void player.play({ albumId: album.id, shuffle: true })}><IconShuffle size={16} />Shuffle</button>
             <button type="button" className="btn focusable" onClick={() => void player.addToQueue({ albumId: album.id }, 'last')}><IconPlus size={16} />Add to queue</button>
+            <ShareButton kind="album" id={album.id} name={album.title} iconOnly={false} />
             <AddToPlaylistButton trackIds={album.tracks.map((t) => t.id)} />
           </div>
         </div>

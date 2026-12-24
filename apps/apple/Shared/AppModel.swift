@@ -121,6 +121,8 @@ final class AppModel {
     /// A `tachyon://` link (top shelf, watch party, live channel) waiting for the main screen:
     /// opened once the person is signed in.
     var pendingLink: TopShelfLink?
+    /// A plain sentence when a link can't be opened (it belongs to another server); shown as an alert.
+    var linkNotice: String?
     /// A watch party someone was sent a link to: the join sheet shows it, filled in.
     var partyInvite: PartyInvite?
     /// The art behind every page (the ambient backdrop): what was last played or opened, kept

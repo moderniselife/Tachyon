@@ -2,6 +2,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useBook } from '../../api/media';
 import { mediaUrl } from '../../api/client';
 import { Art } from '../../components/Art';
+import { ShareButton } from '../../components/ShareButton';
 import { RichText } from '../../components/RichText';
 import { IconBack, IconBook, IconHeadphones } from '../../components/Icons';
 import { fmtClock, fmtDuration } from '../../lib/format';
@@ -47,6 +48,7 @@ export default function BookPage() {
             ) : (
               <Link to={`/read/${book.id}`} className="btn btn-primary focusable"><IconBook size={16} />{started ? `Continue (${pct}%)` : 'Read'}</Link>
             )}
+            <ShareButton kind={audio ? 'audiobook' : 'book'} id={book.id} name={book.title} iconOnly={false} />
             {book.finished && <span className="tag">Finished</span>}
             {started && !audio && <span className="tag">{pct}% read</span>}
           </div>

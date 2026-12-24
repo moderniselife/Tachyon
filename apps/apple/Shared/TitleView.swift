@@ -454,6 +454,16 @@ struct TitleView: View {
                 .buttonStyle(SecondaryButtonStyle())
             }
 
+            #if !os(tvOS)
+            if let url = app.client?.shareLink(.title, id: d.id) {
+                ShareLink(item: url, subject: Text(d.card.title), message: Text("\(d.card.title) on Tachyon")) {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .buttonStyle(IconButtonStyle())
+                .accessibilityLabel("Share \(d.card.title)")
+            }
+            #endif
+
             let inList = model.watchlistOverride ?? d.inWatchlist
             Button {
                 Task { await model.toggleWatchlist(id: d.id, app: app) }

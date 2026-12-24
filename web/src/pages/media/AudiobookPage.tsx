@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { mediaUrl } from '../../api/client';
 import { useBook, useSaveProgress } from '../../api/media';
 import { Art } from '../../components/Art';
+import { ShareButton } from '../../components/ShareButton';
 import { IconBack, IconNext, IconPause, IconPlay, IconPrev } from '../../components/Icons';
 import { chapterAt, partAt, totalMs } from '../../lib/audiobook';
 import { fmtClock } from '../../lib/format';
@@ -120,6 +121,7 @@ export default function AudiobookPage() {
         <div className="book-info">
           <h1>{book.title}</h1>
           <p className="album-sub">{book.author}</p>
+          <div className="tp-actions"><ShareButton kind="audiobook" id={book.id} name={book.title} iconOnly={false} /></div>
           <div className="abp" role="region" aria-label="Audiobook player">
             <div className="abp-now"><strong>{chapter?.title ?? book.title}</strong><span>{fmtClock(pos)} of {fmtClock(total)}</span></div>
             <div className="mp-seek">

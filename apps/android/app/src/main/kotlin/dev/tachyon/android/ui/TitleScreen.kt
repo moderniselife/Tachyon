@@ -258,6 +258,11 @@ internal fun TitleBody(
                         else TButton(if (watched) "All watched" else "Mark all watched", { onToggleWatched(d.id, !watched) }, selected = watched, leading = tick)
                         if (onTrailer != null && (d.kind == "movie" || d.kind == "show")) TButton("Watch trailer", { onTrailer() })
                         val onList = inWatchlist == true
+                        if (!tv) {
+                            val context = androidx.compose.ui.platform.LocalContext.current
+                            val server = LocalMedia.current.base
+                            TIconButton(TIcon.Share, "Share ${d.title}", { dev.tachyon.android.data.ShareLink.share(context, server, "title", d.id, d.title) })
+                        }
                         TIconButton(if (onList) TIcon.Check else TIcon.Plus, if (onList) "Remove from watchlist" else "Add to watchlist", { onToggleWatchlist() }, selected = onList)
                         TIconButton(if (favorite == true) TIcon.HeartFilled else TIcon.Heart, if (favorite == true) "Loved. Remove the heart" else "Love this", { onToggleFavorite() }, selected = favorite == true)
                         if (isMovie || d.kind == "show") {

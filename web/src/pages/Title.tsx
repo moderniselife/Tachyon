@@ -9,6 +9,7 @@ import { Art } from '../components/Art';
 import { useAmbient } from '../components/Ambient';
 import { DownloadButton } from '../components/DownloadButton';
 import { Badge } from '../components/Badge';
+import { ShareButton } from '../components/ShareButton';
 import { IconBack, IconCheck, IconHeart, IconList, IconPlay, IconPlus, IconShuffle, IconStar, IconThumbDown } from '../components/Icons';
 import { Menu } from '../components/Menu';
 import { MoreWays } from '../components/MoreWays';
@@ -387,6 +388,7 @@ export default function Title() {
               <IconPlay size={20} />{trailerLoading ? 'Finding trailer…' : trailerMissing ? 'No trailer found' : 'Trailer'}
             </button>
           )}
+          <ShareButton kind="title" id={t.id} name={t.title} />
           <button type="button" className="btn btn-icon focusable" aria-pressed={!!t.inWatchlist} aria-label={t.inWatchlist ? 'On your watchlist' : 'Add to watchlist'} title={t.inWatchlist ? 'On your watchlist' : 'Watchlist'} onClick={() => watchlistMut.mutate({ id, on: !t.inWatchlist })}>
             {t.inWatchlist ? <IconCheck size={20} /> : <IconPlus size={20} />}
           </button>

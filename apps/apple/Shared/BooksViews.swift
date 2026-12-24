@@ -256,6 +256,21 @@ struct BookView: View {
 
     @ViewBuilder
     private func actions(_ d: BookDetail) -> some View {
+        HStack(spacing: Metrics.pick(10, tv: 18)) {
+            primaryAction(d)
+            #if !os(tvOS)
+            if let url = app.client?.shareLink(.book, id: d.id, audiobook: d.card.kind == .audiobook) {
+                ShareLink(item: url, subject: Text(d.card.title), message: Text("\(d.card.title) on Tachyon")) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(SecondaryButtonStyle())
+            }
+            #endif
+        }
+    }
+
+    @ViewBuilder
+    private func primaryAction(_ d: BookDetail) -> some View {
         switch d.card.kind {
         case .audiobook:
             Button {

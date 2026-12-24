@@ -19,7 +19,7 @@ use crate::error::{AiError, Result};
 use crate::provider::LlmRequest;
 use crate::service::AiService;
 use crate::stt::{SttClient, Transcript};
-use crate::tts::Audio;
+use crate::tts::{Audio, CloneVoice, TtsClient};
 
 /// A play session that offers a dub.
 #[derive(Debug)]
@@ -166,6 +166,17 @@ impl DubManager {
         Some(p)
     }
 
+    /// A play that offers a dub: make the first seconds now, before the viewer picks the track,
+    /// so that picking it starts at once. `pos` is where the player starts.
+    pub fn warm(self: &Arc<Self>, session: &str, pos: f64) {
+        let Some(ds) = self.session(session) else {
+            return;
+        };
+        if let Some(p) = self.pipeline(&ds) {
+            p.warm(session, pos.max(0.0));
+        }
+    }
+
     pub fn status(self: &Arc<Self>, session: &str) -> Option<DubStatus> {
         let ds = self.session(session)?;
         let key = super::cache::dub_key(&ds.file_key(), ds.audio_stream, &ds.lang, &ds.voice);
@@ -211,6 +222,48 @@ pub fn media_playlist(total_secs: f64) -> String {
     }
     s += "#EXT-X-ENDLIST\n";
     s
+}
+
+/// Pre-dubbing runs through the same pipeline a viewer's dub uses, without a viewer.
+#[async_trait::async_trait]
+impl super::predub::PreDubRunner for DubManager {
+    async fn dub(
+        &self,
+        file: &super::predub::PopularFile,
+        lang: &str,
+        voice: &str,
+        busy: &(dyn Fn() -> bool + Send + Sync),
+        progress: &(dyn Fn(usize, usize) + Send + Sync),
+    ) -> Result<super::PreDubOutcome> {
+        let (Some(ai), Some(pb)) = (self.ai.upgrade(), self.pb.upgrade()) else {
+            return Err(AiError::Other("the server is shutting down".into()));
+        };
+        let s = ai.settings();
+        let input = DubInput {
+            ffmpeg: pb.config().ffmpeg.path.clone(),
+            url: pb.loopback_url(&file.source, &file.path),
+            audio_stream: None,
+            total_secs: file.duration_ms as f64 / 1000.0,
+            source_lang: file.audio_lang.clone(),
+            file_key: file.file_key(),
+        };
+        let io: Arc<dyn DubIo> = ai.clone();
+        // its own pipeline, not one a viewer can join: a viewer starting must not wait for it
+        let p = Pipeline::new(
+            io,
+            input,
+            DubParams {
+                lang: lang.to_owned(),
+                voice: voice.to_owned(),
+                lead_secs: s.dubbing.lead_secs,
+                first_secs: s.dubbing.first_seconds_on_demand,
+            },
+            ai.dub_cache_dir(),
+        );
+        // a live viewer of any dub also means "busy"
+        let live = || !self.pipelines.lock().unwrap().is_empty();
+        p.pre_dub(&|| busy() || live(), progress).await
+    }
 }
 
 /// What the playback crate talks to.
@@ -353,12 +406,35 @@ impl DubIo for AiService {
         self.synthesize(text, voice, lang, 1.0).await
     }
 
+    fn can_clone(&self) -> bool {
+        let s = self.settings();
+        s.dubbing.voice_cloning
+            && TtsClient::new(self.http.clone(), &s)
+                .map(|c| c.can_clone())
+                .unwrap_or(false)
+    }
+
+    async fn clone_voice(&self, name: &str, sample: Vec<u8>) -> Result<String> {
+        let s = self.gate(Feature::Dubbing)?;
+        let c = TtsClient::new(self.http.clone(), &s)?;
+        c.clone_voice(name, &[sample]).await
+    }
+
     async fn index_put(&self, key: &str, kind: &str, idx: i32, path: &str, bytes: i64) {
         self.dub_index_put(key, kind, idx, path, bytes).await;
     }
 
     async fn index_touch(&self, key: &str, kind: &str, idx: i32) {
         self.dub_index_touch(key, kind, idx).await;
+    }
+
+    async fn index_forget(&self, key: &str, kind: &str, idx: i32) {
+        let _ = sqlx::query("DELETE FROM ai_dub_chunks WHERE key = $1 AND kind = $2 AND idx = $3")
+            .bind(key)
+            .bind(kind)
+            .bind(idx)
+            .execute(&self.pool)
+            .await;
     }
 }
 

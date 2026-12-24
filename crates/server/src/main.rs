@@ -27,6 +27,7 @@ mod nats;
 mod pacing;
 mod playback;
 mod posters;
+mod predub;
 mod prefetch;
 mod readahead;
 mod worker;
@@ -2236,6 +2237,7 @@ async fn main() -> anyhow::Result<()> {
                     ai.enable_dubbing(pb);
                 }
                 ai_tasks::spawn(ai.clone(), admin.tasks.clone());
+                predub::spawn(ai.clone(), app.viewers.clone(), admin.tasks.clone());
                 let admin_tasks = admin.tasks.clone();
                 analysis::spawn(
                     app.clone(),

@@ -302,7 +302,35 @@ export interface AiTestResult {
   tts?: { ok: boolean; ms: number; mime?: string; bytes?: number; audio?: string; error?: string };
 }
 
-export interface DubCacheInfo { files: number; bytes: number; limitGb: number }
+export interface DubCacheInfo { files: number; bytes: number; limitGb: number; clonedVoices: number }
+/** Where pre-dubbing is. `state`: off, waiting, working, paused, budget, done or failed. */
+export interface PreDubInfo {
+  enabled: boolean;
+  popularCount: number;
+  schedule: string;
+  /** Dubs ready ahead of time in the cache. */
+  readyDubs: number;
+  progress: { state: string; current: string | null; chunksDone: number; chunksTotal: number; dubbed: number; cached: number; wanted: number; message: string };
+}
+
+/** The plain words for the pre-dub line under the schedule. */
+export function preDubLine(p: PreDubInfo): string {
+  const g = p.progress;
+  const ready = `${p.readyDubs.toLocaleString('en-US')} ${p.readyDubs === 1 ? 'dub' : 'dubs'} ready ahead of time`;
+  switch (g.state) {
+    case 'working':
+      return `Working on ${g.current ?? 'the next title'}${g.chunksTotal ? ` (${Math.round((g.chunksDone / g.chunksTotal) * 100)}%)` : ''}. ${ready}.`;
+    case 'paused': return `Paused: someone is watching. ${ready}.`;
+    case 'budget': return `Stopped for the month: the share of the budget kept for pre-dubbing is used up. ${ready}.`;
+    case 'done': return `Every popular title is dubbed. ${ready}.`;
+    case 'failed': return `Stopped: ${g.message.replace(/^stopped: /, '') || 'a provider failed'}. ${ready}.`;
+    case 'waiting': return `Waiting for the time window (${p.schedule}). ${ready}.`;
+    default: return p.enabled ? `Waiting for the first run. ${ready}.` : `Off. ${ready}.`;
+  }
+}
+
+export const useDubPreDub = (enabled: boolean) =>
+  useQuery({ queryKey: ['admin', 'ai', 'dub-predub'], enabled, retry: false, refetchInterval: 15_000, queryFn: ({ signal }) => api.get<PreDubInfo>('/admin/ai/dub/predub', undefined, signal) });
 export interface DubVoice { id: string; name: string; lang: string; gender: string | null }
 
 export const useDubCache = () => useQuery({ queryKey: ['admin', 'ai', 'dub-cache'], queryFn: ({ signal }) => api.get<DubCacheInfo>('/admin/ai/dub/cache', undefined, signal), staleTime: 10_000, retry: false });

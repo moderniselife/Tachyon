@@ -1251,8 +1251,9 @@ unlimited, `0` blocks the feature. A feature over budget answers 429 `budget` an
 | `GET /admin/ai/config` | `{config, usage, proposals}` |
 | `PUT /admin/ai/config` | partial update, see below; answers like GET. An empty or missing `apiKey` keeps the saved key |
 | `POST /admin/ai/test` | `{target: "llm"\|"stt"\|"tts"\|"all", ...same fields as PUT}` (tries unsaved values) → `{llm?: {ok, ms, model?, reply?, error?}, stt?: {ok, ms, error?}, tts?: {ok, ms, mime?, bytes?, audio? (base64), error?}}`; for `tts` the optional `text`, `voice` and `lang` say the phrase |
-| `GET /admin/ai/dub/cache` | `{files, bytes, limitGb}`: what dubbing keeps |
-| `DELETE /admin/ai/dub/cache` | deletes every dubbed chunk (files and index rows) → `{files, bytes}` removed |
+| `GET /admin/ai/dub/cache` | `{files, bytes, limitGb, clonedVoices}`: what dubbing keeps, and how many voices cloned from films' audio exist at the provider |
+| `GET /admin/ai/dub/predub` | `{enabled, popularCount, schedule, readyDubs, progress: {state: "off" \| "waiting" \| "working" \| "paused" \| "budget" \| "done" \| "failed", current, chunksDone, chunksTotal, dubbed, cached, wanted, message}}`: pre-dubbing of popular titles (the `ai-predub` task): the title in hand, how many dubs are ready ahead of time, and the last pass |
+| `DELETE /admin/ai/dub/cache` | deletes every dubbed chunk (files and index rows) and the voices cloned for films at the provider → `{files, bytes}` removed |
 | `GET /admin/ai/dub/voices?lang=ar-EG` | `{voices: [{id, name, lang, gender}]}` from the text-to-speech provider |
 | `GET /admin/ai/proposals?status=&limit=&offset=` | `{items: Proposal[], counts}`; status is `pending`, `accepted`, `rejected`, `undone` or `all`; pending first, most confident first |
 | `POST /admin/ai/proposals/{id}/accept` | applies it (relinks the file, creating titles if needed), writes the audit log |
@@ -1309,7 +1310,7 @@ the confidence is at least `threshold`. Every accept, auto-apply and undo is in 
 | `GET /ai/subtitles/{session}/{file}` | WebVTT (the session id is the credential, as for `/subtitles`) |
 
 **AI subtitles.** When the subtitles feature is available and the file has no track in the viewer's language,
-A profile with a `dubLanguage` (and dubbing on, the language on the owner's list, and not a children's profile the owner keeps dubbing from) is played over HLS even when the file could be played as it is, and `PlaySession.tracks` gains two audio tracks `{index: 5000 | 5001, type: "audio", codec: "aac", language, title: "Arabic (Egyptian) (dub)" | "... (dub, voice only)", generated: "ai-dub", state}`. They are renditions of the master playlist's audio group (see HLS above): a player that lists audio tracks from the playlist (AVPlayer, hls.js, ExoPlayer) shows them with no extra request; `POST /ai/dub/start` warms the dub up and `GET /ai/dub/{session}/status` says how far it is.
+A profile with a `dubLanguage` (and dubbing on, the language on the owner's list, and not a children's profile the owner keeps dubbing from) is played over HLS even when the file could be played as it is, and `PlaySession.tracks` gains two audio tracks `{index: 5000 | 5001, type: "audio", codec: "aac", language, title: "Arabic (Egyptian) (dub)" | "... (dub, voice only)", generated: "ai-dub", state}`. They are renditions of the master playlist's audio group (see HLS above): a player that lists audio tracks from the playlist (AVPlayer, hls.js, ExoPlayer) shows them with no extra request; `POST /ai/dub/start` warms the dub up and `GET /ai/dub/{session}/status` says how far it is. A play of a profile with a dub language also starts making the first `firstSecondsOnDemand` seconds at once (before any `start`), so the status is `preparing` or `ready` straight after the play, not `idle`.
 
 `PlaySession.subtitles` gains `{index: 2000, external: true, generated: "ai-transcription", state}`. Fetching its
 URL starts transcription: the audio is extracted with ffmpeg in chunks (60 s, then 120 s, then 300 s), each chunk

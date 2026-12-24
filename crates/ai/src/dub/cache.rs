@@ -10,7 +10,9 @@ use sha2::{Digest, Sha256};
 use crate::error::Result;
 use crate::service::AiService;
 
-pub const KINDS_OLDEST_FIRST: [&str; 4] = ["seg", "tts", "tx", "stt"];
+/// What goes first when the cache is over its limit. (`voice` and `predub` rows are tiny
+/// records, not files to trim: voices are removed by a purge, markers with their dub.)
+pub const KINDS_OLDEST_FIRST: [&str; 5] = ["ref", "seg", "tts", "tx", "stt"];
 
 pub fn hash_hex(parts: &[&str], bytes: usize) -> String {
     let mut h = Sha256::new();
@@ -96,6 +98,37 @@ impl AiService {
             .await;
     }
 
+    /// Delete every voice this server made at the text-to-speech provider (cloned from a
+    /// film's own audio), as listed by the `voice` rows of the index. `dir` is the dub folder.
+    pub(crate) async fn delete_cloned_voices(&self, dir: &Path) {
+        let rows: Vec<(String,)> =
+            sqlx::query_as("SELECT path FROM ai_dub_chunks WHERE kind = 'voice'")
+                .fetch_all(&self.pool)
+                .await
+                .unwrap_or_default();
+        if rows.is_empty() {
+            return;
+        }
+        let s = self.settings();
+        let client = crate::tts::TtsClient::new(self.http.clone(), &s).ok();
+        for (path,) in rows {
+            if path.contains("..") || path.starts_with('/') {
+                continue;
+            }
+            let id = tokio::fs::read(dir.join(&path))
+                .await
+                .ok()
+                .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+                .and_then(|v| v["voiceId"].as_str().map(str::to_owned));
+            let (Some(id), Some(c)) = (id, &client) else {
+                continue;
+            };
+            if let Err(e) = crate::tts::CloneVoice::delete_voice(c, &id).await {
+                tracing::warn!("could not delete a cloned voice at the provider: {e}");
+            }
+        }
+    }
+
     /// Remove the least recently used cached files until the cache is within `cacheGb`:
     /// finished segments first (cheap to make again), then speech, translations and last the
     /// speech-to-text transcripts (the most expensive to redo). Returns `(files, bytes)` removed.
@@ -131,6 +164,10 @@ impl AiService {
                     .bind(idx)
                     .execute(&self.pool)
                     .await?;
+                    // a dub that lost its speech or text is no longer fully pre-dubbed
+                    if kind == "tts" || kind == "tx" {
+                        self.forget_pre_dub(&key).await;
+                    }
                     total -= bytes;
                     freed += bytes;
                     files += 1;

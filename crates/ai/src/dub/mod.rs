@@ -13,6 +13,8 @@ pub mod hook;
 pub mod mixer;
 pub mod pipeline;
 pub mod plan;
+pub mod predub;
+pub mod speakers;
 
 use std::sync::Arc;
 
@@ -23,7 +25,7 @@ use crate::error::Result;
 use crate::stt::Transcript;
 use crate::tts::Audio;
 
-pub use pipeline::Pipeline;
+pub use pipeline::{Pipeline, PreDubOutcome};
 
 /// How the dub is mixed with the original sound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -95,8 +97,20 @@ pub trait DubIo: Send + Sync {
     async fn stt(&self, wav: &[u8], lang: Option<&str>, secs: f64) -> Result<Transcript>;
     async fn llm(&self, system: &str, user: &str, max_tokens: u32) -> Result<String>;
     async fn tts(&self, text: &str, voice: &str, lang: &str) -> Result<Audio>;
+    /// Whether a voice can be cloned from a sample now (switched on, and the provider can).
+    fn can_clone(&self) -> bool {
+        false
+    }
+    /// Make a voice from a WAV sample and return its id.
+    async fn clone_voice(&self, _name: &str, _sample: Vec<u8>) -> Result<String> {
+        Err(crate::error::AiError::Other(
+            "voice cloning is not available".into(),
+        ))
+    }
     async fn index_put(&self, key: &str, kind: &str, idx: i32, path: &str, bytes: i64);
     async fn index_touch(&self, key: &str, kind: &str, idx: i32);
+    /// Drop an index row (the file is removed by the caller).
+    async fn index_forget(&self, _key: &str, _kind: &str, _idx: i32) {}
 }
 
 /// How a viewer's dub is going, for `GET /ai/dub/:session/status`.

@@ -222,7 +222,19 @@ export function handleAi(method: string, path: string, q: URLSearchParams, body:
     if (b.target !== 'llm') out.stt = cfg.stt.provider ? { ok: true, ms: 310 } : { ok: false, ms: 1, error: 'no provider is configured' };
     return ok(out);
   }
-  if (method === 'GET' && p === '/dub/cache') return ok({ ...dubCache, limitGb: cfg.dubbing.cacheGb });
+  if (method === 'GET' && p === '/dub/cache') return ok({ ...dubCache, limitGb: cfg.dubbing.cacheGb, clonedVoices: cfg.dubbing.voiceCloning ? 4 : 0 });
+  if (method === 'GET' && p === '/dub/predub') {
+    const pd = cfg.dubbing.preDub;
+    return ok({
+      enabled: pd.enabled,
+      popularCount: pd.popularCount,
+      schedule: pd.schedule,
+      readyDubs: pd.enabled ? 12 : 0,
+      progress: pd.enabled
+        ? { state: 'working', current: 'Dune (es)', chunksDone: 310, chunksTotal: 880, dubbed: 12, cached: 3, wanted: 40, message: '' }
+        : { state: 'off', current: null, chunksDone: 0, chunksTotal: 0, dubbed: 0, cached: 0, wanted: 0, message: '' },
+    });
+  }
   if (method === 'DELETE' && p === '/dub/cache') {
     const gone = dubCache;
     dubCache = { files: 0, bytes: 0 };

@@ -8,7 +8,8 @@ import { ServerRestarting } from '../player/ServerRestarting';
 import { serverUp, waitForServer } from '../lib/serverUp';
 import { RestartNotice, useRestartNotice } from '../player/RestartNotice';
 import { PartyStrip, WatchTogether } from '../player/WatchTogether';
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { usePlayDock } from '../player/dockContext';
 import { api, getToken, mediaUrl } from '../api/client';
 import { useAiStatus, usePreferences } from '../api/ai';
 import { useSubtitlesStatus, type SubtitleDownload } from '../api/subtitles';
@@ -20,7 +21,7 @@ import { Resources } from './Course';
 import { Art } from '../components/Art';
 import { CastButtons } from '../components/CastButton';
 import { PipButton, togglePictureInPicture } from '../components/PipButton';
-import { IconAudio, IconBack, IconFullscreen, IconInfo, IconPause, IconPlay, IconSeekBack, IconSeekFwd, IconSubtitles, IconMute, IconVolume, IconQueue, IconDownload } from '../components/Icons';
+import { IconAudio, IconBack, IconFullscreen, IconMinimize, IconClose, IconInfo, IconPause, IconPlay, IconSeekBack, IconSeekFwd, IconSubtitles, IconMute, IconVolume, IconQueue, IconDownload } from '../components/Icons';
 import { FindSubtitles } from '../components/FindSubtitles';
 import { Menu, type MenuItem } from '../components/Menu';
 import { Scrub } from '../components/Scrub';
@@ -144,18 +145,21 @@ function NextCard({ next, countdown, onPlay, onCancel }: { next: EpisodeCard; co
   );
 }
 
-function PlayerInner({ id }: { id: string }) {
+export function PlayerInner({ id }: { id: string }) {
+  const dock = usePlayDock();
+  const mini = dock.mini;
   const { mode, levelVolume } = useSettings();
   // The volume the viewer chose; the element plays it times the levelling factor.
   const userVol = useRef(1);
   const navigate = useNavigate();
   const location = useLocation();
-  const [search, setSearch] = useSearchParams();
+  const search = useMemo(() => new URLSearchParams(dock.target.search), [dock.target.search]);
+  const navState = dock.target.state;
   const queueId = search.get('queue');
   const fileParam = search.get('file');
   const mobile = mode === 'mobile';
   const t0 = useMemo(() => {
-    const s = (location.state as { t0?: number } | null)?.t0;
+    const s = (navState as { t0?: number } | null)?.t0;
     const now = performance.now();
     return typeof s === 'number' && s <= now ? s : now;
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -163,7 +167,7 @@ function PlayerInner({ id }: { id: string }) {
   const [session, setSession] = useState<PlaySession | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(() => (location.state as { note?: string } | null)?.note ?? null);
+  const [notice, setNotice] = useState<string | null>(() => (navState as { note?: string } | null)?.note ?? null);
   // Versions that already failed in this visit, so failover never loops.
   const failedVersions = useRef<Set<string>>(new Set());
   const [pos, setPos] = useState(0);
@@ -310,13 +314,13 @@ function PlayerInner({ id }: { id: string }) {
 
   // Another version of the same title: same position, new session.
   const switchVersion = useCallback((fileId: string) => {
-    setSearch((p) => {
+    dock.updateSearch((p) => {
       const n = new URLSearchParams(p);
       n.set('file', fileId);
       return n;
-    }, { replace: true });
+    });
     switchTo(wanted.current.audio, wanted.current.sub);
-  }, [switchTo, setSearch]);
+  }, [switchTo, dock]);
 
   // A stream that dies mid-play switches to another release of the same title at the same
   // position (same edition first), instead of stopping.
@@ -790,11 +794,22 @@ function PlayerInner({ id }: { id: string }) {
     else navigate(s && isEpisode(s.title as EpisodeCard) ? `/title/${(s.title as EpisodeCard).showId}` : s ? `/title/${s.title.id}` : '/');
   }, [location.key, navigate]);
   goBackRef.current = goBack;
+  // Shrink to a small window over the page behind: the same video carries on, nothing restarts.
+  const minimize = useCallback(() => {
+    dock.minimize();
+    goBack();
+  }, [dock, goBack]);
+  // A message the small window has no room for: show it full size.
+  const needsRoom = !!error || restarting !== null;
+  useEffect(() => {
+    if (mini && needsRoom) dock.expand();
+  }, [mini, needsRoom, dock]);
   // An admin stopped the stream: end the session here, go to the title page and show their message there.
   stoppedRef.current = (message: string) => {
     if (stoppedHandled.current) return;
     stoppedHandled.current = true;
     stopped.current = true;
+    dock.close();
     videoRef.current?.pause();
     const s = sessionRef.current;
     const t = s?.title as EpisodeCard | undefined;
@@ -835,13 +850,13 @@ function PlayerInner({ id }: { id: string }) {
   const playNext = useCallback(() => {
     if (queueId) {
       void api.post<QueueStep>(`/queues/${queueId}/next`).then((step) => {
-        if (step.item) navigate(`/play/${step.item.id}?queue=${queueId}`, { replace: true, state: { t0: performance.now(), note: (step.item as EpisodeCard).note ?? undefined } });
+        if (step.item) dock.replace(step.item.id, `?queue=${queueId}`, { t0: performance.now(), note: (step.item as EpisodeCard).note ?? undefined });
       });
       return;
     }
     const n = sessionRef.current?.next;
-    if (n) navigate(`/play/${n.id}`, { replace: true, state: { t0: performance.now(), note: n.note ?? undefined } });
-  }, [navigate, queueId]);
+    if (n) dock.replace(n.id, '', { t0: performance.now(), note: n.note ?? undefined });
+  }, [dock, queueId]);
 
   // A lesson is an episode of a course: its speed is remembered per course, and its files are listed.
   const lessonShowId = session && isEpisode(session.title as EpisodeCard) ? (session.title as EpisodeCard).showId : null;
@@ -875,6 +890,7 @@ function PlayerInner({ id }: { id: string }) {
   // ---- keyboard ----
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (mini) return; // a small window beside other pages must not take their keys
       if (e.altKey || e.ctrlKey || e.metaKey) return;
       const tgt = e.target as HTMLElement;
       if (tgt.closest('input, select, textarea')) return;
@@ -945,7 +961,7 @@ function PlayerInner({ id }: { id: string }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [wake, toggle, seekBy, toggleFs, goBack, toggleMute, nudgeVolume]);
+  }, [mini, wake, toggle, seekBy, toggleFs, goBack, toggleMute, nudgeVolume]);
 
   // ---- video events ----
   const syncBuffered = () => {
@@ -1138,6 +1154,18 @@ function PlayerInner({ id }: { id: string }) {
     </div>
   );
 
+  const miniControls = mini && (
+    <div className="vdock-bar">
+      <span className="vdock-title">{ep?.showTitle ?? title?.title ?? ' '}</span>
+      <button type="button" className="vdock-btn focusable" aria-label={playLabel} onClick={toggle} disabled={noMedia}>
+        {paused ? <IconPlay size={18} /> : <IconPause size={18} />}
+      </button>
+      <button type="button" className="vdock-btn focusable" aria-label="Back to the full player" onClick={dock.expand}><IconFullscreen size={18} /></button>
+      <button type="button" className="vdock-btn focusable" aria-label="Close the player" onClick={dock.close}><IconClose size={18} /></button>
+    </div>
+  );
+  const canMinimize = !HOSTED && !noMedia;
+
   const video = (
     <>
       <RestartNotice secondsLeft={restartIn} />
@@ -1295,13 +1323,14 @@ function PlayerInner({ id }: { id: string }) {
         {ended && nextItem && countdown !== null && (
           <div className="pm-countdown" role="status">Playing next {course ? 'lesson' : 'episode'} in {countdown} s <button type="button" className="focusable" onClick={() => setNextDismissed(true)}>Cancel</button></div>
         )}
+        {miniControls}
       </div>
     );
   }
 
   return (
     <div
-      className={`player ${controlsOn ? 'is-active' : 'is-idle'} ${fs ? 'is-fs' : ''}`}
+      className={`player ${controlsOn ? 'is-active' : 'is-idle'} ${fs ? 'is-fs' : ''} ${mini ? 'is-mini' : ''}`}
       ref={stageRef}
       tabIndex={-1}
       onPointerMove={wake}
@@ -1354,16 +1383,20 @@ function PlayerInner({ id }: { id: string }) {
           {!casting && <WatchTogether party={party.party} code={party.code} ended={party.ended} start={party.start} leave={party.leave} />}
           <CastButtons media={videoRef} dep={session?.id} />
           <PipButton video={videoRef} dep={session?.id} />
+          {canMinimize && <button type="button" className="pl-btn focusable" aria-label="Minimise the player" onClick={minimize}><IconMinimize size={22} /></button>}
           <button type="button" className="pl-btn focusable" aria-label="Playback info" aria-pressed={info} onClick={() => setInfo((x) => !x)}><IconInfo size={22} /></button>
           <button type="button" className="pl-btn focusable" aria-label={fs ? 'Exit fullscreen' : 'Fullscreen'} onClick={toggleFs}><IconFullscreen size={22} /></button>
         </div>
       </div>
+      {miniControls}
     </div>
   );
 }
 
+/**
+ * The /play/:id route. The player itself is drawn by PlayerHost (above the routes) so it can keep
+ * playing when it is shrunk; the route only says which title and when it is full size.
+ */
 export default function Player() {
-  const { id = '' } = useParams();
-  // Remount per title so autoplaying the next episode starts a fresh session.
-  return <PlayerInner key={id} id={id} />;
+  return null;
 }

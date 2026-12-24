@@ -15,6 +15,7 @@ import Pair from './pages/Pair';
 import ConfirmEmail from './pages/ConfirmEmail';
 import EmailSignIn from './pages/EmailSignIn';
 import Player from './pages/Player';
+import { PlayerHost } from './player/PlayerHost';
 import Playlist from './pages/Playlist';
 import Playlists from './pages/Playlists';
 import Profiles from './pages/Profiles';
@@ -67,6 +68,7 @@ function RequireAuth() {
 
 export default function App() {
   return (
+    <>
     <Routes>
       <Route path="/login" element={<Login />} />
       <Route path="/setup" element={<Suspense fallback={null}><Setup /></Suspense>} />
@@ -120,5 +122,7 @@ export default function App() {
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    <PlayerHost />
+    </>
   );
 }

@@ -58,12 +58,21 @@ struct RootView: View {
                 .environment(\.accent, app.accentColor)
                 .preferredColorScheme(.dark)
         }
+        #if os(tvOS)
         .coverScreen(item: $bindable.playing, onDismiss: { app.refreshToken += 1; app.syncTopShelf() }) { target in
             PlayerScreen(titleId: target.titleId, queue: target.queue, fileId: target.fileId)
                 .environment(app)
                 .environment(\.accent, app.accentColor)
                 .preferredColorScheme(.dark)
         }
+        #else
+        // iPhone, iPad and Mac: the player is a view over the app, not a cover, so it can shrink to a
+        // small window and carry on while you browse (the same player, never restarted).
+        .overlay { PlayerHost() }
+        .onChange(of: app.playing) { _, p in
+            if p == nil { app.refreshToken += 1; app.syncTopShelf() }
+        }
+        #endif
         .sheet(item: $bindable.partyInvite) { invite in
             JoinPartySheet(code: invite.code)
                 .environment(app)

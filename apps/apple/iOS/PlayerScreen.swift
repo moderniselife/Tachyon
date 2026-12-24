@@ -33,19 +33,25 @@ struct PlayerScreen: View {
         _controller = State(initialValue: preview ?? PlaybackController())
     }
 
+    /// Shrunk to the small window over the app (see `PlayerHost`): the same player, same stream.
+    private var mini: Bool { app.playerMinimized }
+
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             switch controller.phase {
-            case .playing where posture == .tabletop:
+            case .playing where posture == .tabletop && !mini:
                 tabletop
             case .playing:
                 PlayerLayerView(player: controller.player, pip: pip)
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
-                    .onTapGesture { toggleControls() }
+                    .onTapGesture { if mini { expand() } else { toggleControls() } }
                     .accessibilityHidden(true)
-                if let cue = controller.currentCue {
+                if mini {
+                    MiniPlayerControls(controller: controller, onExpand: expand, onClose: { app.playbackEnded() })
+                }
+                if let cue = controller.currentCue, !mini {
                     subtitleOverlay(cue)
                 }
                 if controller.isBuffering {
@@ -54,14 +60,17 @@ struct PlayerScreen: View {
                         if let n = controller.startNotice { SlowSourceNote(text: n) }
                     }
                 }
-                if controlsVisible { controls.transition(.opacity) }
-                if controller.skipAction != nil, controller.countdown == nil {
+                if controlsVisible, !mini { controls.transition(.opacity) }
+                if controller.skipAction != nil, controller.countdown == nil, !mini {
                     skipButton
                 }
-                if controller.countdown != nil {
+                if controller.countdown != nil, !mini {
                     NextUpView(controller: controller)
                 }
             default:
+                if mini {
+                    MiniPlayerStatus(phase: controller.phase, onExpand: expand, onClose: { app.playbackEnded() })
+                } else {
                 PlayerStatusView(
                     phase: controller.phase,
                     title: controller.title,
@@ -69,11 +78,12 @@ struct PlayerScreen: View {
                     onRetry: { Task { await controller.retry(app: app, fallbackTitleId: titleId, queue: queue, fileId: fileId) } },
                     onClose: { app.playbackEnded() }
                 )
+                }
             }
         }
-        .overlay(alignment: .top) { RestartNoticeBanner() }
-        .overlay(alignment: .top) { EpisodeNoteBanner(controller: controller) }
-        .hideSystemOverlays()
+        .overlay(alignment: .top) { if !mini { RestartNoticeBanner() } }
+        .overlay(alignment: .top) { if !mini { EpisodeNoteBanner(controller: controller) } }
+        .hideSystemOverlays(!mini)
         #if os(macOS)
         // Mouse and keyboard: moving the pointer shows the controls; Space plays or pauses,
         // the arrow keys skip 10 seconds, Escape closes the player.
@@ -207,9 +217,16 @@ struct PlayerScreen: View {
     private var topBar: some View {
         HStack(alignment: .top, spacing: 8) {
             HStack(spacing: 4) {
-            Button { app.playbackEnded() } label: {
+            Button { minimise() } label: {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 20, weight: .semibold))
+                    .frame(width: 44, height: 44)
+                    .foregroundStyle(.white)
+            }
+            .accessibilityLabel("Minimise player")
+            Button { app.playbackEnded() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 18, weight: .semibold))
                     .frame(width: 44, height: 44)
                     .foregroundStyle(.white)
             }
@@ -555,6 +572,15 @@ struct PlayerScreen: View {
     private func toggleControls() {
         holdControls = false
         if controlsVisible { withAnimation { controlsVisible = false } } else { showControls() }
+    }
+
+    /// Shrinks the player to the small window; the video carries on and you can browse.
+    private func minimise() {
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { app.playerMinimized = true }
+    }
+
+    private func expand() {
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { app.playerMinimized = false }
     }
 
     private func holdOpen() {

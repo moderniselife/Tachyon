@@ -98,9 +98,9 @@ extension View {
 
     /// Players: no status bar or home indicator on iPhone.
     @ViewBuilder
-    func hideSystemOverlays() -> some View {
+    func hideSystemOverlays(_ hide: Bool = true) -> some View {
         #if os(iOS)
-        statusBarHidden(true).persistentSystemOverlays(.hidden)
+        statusBarHidden(hide).persistentSystemOverlays(hide ? .hidden : .automatic)
         #else
         self
         #endif

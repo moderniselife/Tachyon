@@ -20,8 +20,8 @@ final class LiveController {
     }
 
     var phase: Phase = .loading
-    /// Nothing has started after 10 s: "The source is slow, still trying…" shows under the spinner.
-    var slowSource = false
+    /// Nothing has started after 5 s (then 20 s): `StartNotice`'s words show under the spinner.
+    var startNotice: String?
     var session: LivePlaySession?
     /// The channel's name, kept through a restart for the "Tachyon is restarting" card.
     var channelName: String?
@@ -54,18 +54,18 @@ final class LiveController {
         self.channelId = channelId
         if ActiveParty.code != nil, ActiveParty.live, partyTask == nil { partyLoop() }
         phase = .loading
-        slowSource = false
+        startNotice = nil
         attempt += 1
         let mine = attempt
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(PlaybackErrorText.slowSourceSeconds))
+            let began = Date()
             while let self, self.attempt == mine {
                 switch self.phase {
-                case .loading: self.slowSource = true
-                case .playing where self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate: self.slowSource = true
-                default: self.slowSource = false; return
+                case .loading, .playing where self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate:
+                    self.startNotice = StartNotice.message(elapsed: Date().timeIntervalSince(began), heavy: false)
+                default: self.startNotice = nil; return
                 }
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(for: .milliseconds(500))
             }
         }
         PlatformAudio.activate(movie: true)
@@ -127,7 +127,7 @@ final class LiveController {
             if attempt != mine { return }
             if Task.isCancelled { return }
             app.handle(error)
-            slowSource = false
+            startNotice = nil
             if let e = error as? ApiError, case .channelUnavailable(let text) = e.playbackKind {
                 phase = .failed(text)
             } else if let e = error as? ApiError, e.code == "tuner_busy" || e.status == 409 {
@@ -345,8 +345,8 @@ struct LivePlayerScreen: View {
                 VStack(spacing: Metrics.pick(18, tv: 32)) {
                     ProgressView().controlSize(Metrics.isTV ? .large : .regular).tint(.white)
                     Text("Tuning in").bodyText(Metrics.pick(15, tv: 24)).foregroundStyle(Palette.soft)
-                    if controller.slowSource {
-                        SlowSourceNote()
+                    if let notice = controller.startNotice {
+                        SlowSourceNote(text: notice)
                     } else {
                         Text("Some channels take up to 45 seconds to start.")
                             .bodyText(Metrics.pick(13, tv: 20)).foregroundStyle(Palette.muted)

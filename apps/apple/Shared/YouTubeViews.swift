@@ -14,6 +14,8 @@ import UIKit
 @MainActor
 @Observable
 final class YouTubeController {
+    /// Nothing has started after 5 s (then 20 s): `StartNotice`'s words show under the spinner.
+    var startNotice: String?
     enum Phase: Equatable {
         case loading
         case playing
@@ -46,6 +48,15 @@ final class YouTubeController {
         self.app = app
         self.videoId = videoId
         phase = .loading
+        startNotice = nil
+        let began = Date()
+        Task { [weak self] in
+            while let self, self.videoId == videoId, self.phase == .loading {
+                self.startNotice = StartNotice.message(elapsed: Date().timeIntervalSince(began), heavy: false)
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+            self?.startNotice = nil
+        }
         PlatformAudio.activate(movie: true)
         // after a server restart: carry on from where it was
         let from = (!wasLive && lastSeconds > 0) ? lastSeconds : nil
@@ -243,6 +254,7 @@ struct YouTubePlayerScreen: View {
                 VStack(spacing: Metrics.pick(18, tv: 32)) {
                     ProgressView().controlSize(Metrics.isTV ? .large : .regular).tint(.white)
                     Text("Getting the video from YouTube").bodyText(Metrics.pick(15, tv: 24)).foregroundStyle(Palette.soft)
+                    if let notice = controller.startNotice { SlowSourceNote(text: notice) }
                 }
             case .restarting:
                 ServerRestartingCard(live: controller.wasLive, atMs: Int(controller.lastSeconds * 1000), title: controller.title) { app.youtubePlaying = nil }

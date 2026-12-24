@@ -27,8 +27,9 @@ final class PlaybackErrorsTests: XCTestCase {
         XCTAssertTrue(error("stream_stopped", "", status: 410).isStreamStopped)
     }
 
-    func testTheSlowSourceWordsMatchTheDocs() {
-        XCTAssertEqual(PlaybackErrorText.slowSource, "The source is slow, still trying\u{2026}")
-        XCTAssertEqual(PlaybackErrorText.slowSourceSeconds, 10)
+    func testTheSlowStartWordsMatchTheDocs() {
+        XCTAssertEqual(StartNotice.first, "Still starting. This can take up to a minute on a slow connection.")
+        XCTAssertEqual(StartNotice.firstAfter, 5)
+        XCTAssertEqual(StartNotice.secondAfter, 20)
     }
 }

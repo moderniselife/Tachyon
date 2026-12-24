@@ -7,9 +7,7 @@ public enum PlaybackErrorText {
     public static let channelUnavailable = "This channel isn't available right now"
     public static let titleMissing = "This title isn't in the library any more"
     public static let streamStopped = "This stream was stopped by the server"
-    /// Shown (with the spinner) when nothing has started playing after `slowSourceSeconds`.
-    public static let slowSource = "The source is slow, still trying\u{2026}"
-    public static let slowSourceSeconds: Double = 10
+    /// The notices shown with the spinner while a start is slow live in `StartNotice`.
 
     /// The "Playback failed" text: plain words first, then a blank line and the technical code (shown small and grey).
     public static func streamFailed(domain: String?, code: Int?) -> String {

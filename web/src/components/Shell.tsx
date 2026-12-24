@@ -13,7 +13,7 @@ import { useSettings } from '../lib/settings';
 import { clockTime } from '../lib/format';
 import { useSpatialNav } from '../lib/useSpatialNav';
 import { useRestoreOnBack } from '../lib/restoreOnBack';
-import { IconBolt, IconBook, IconChevronDown, IconFilm, IconHome, IconImage, IconMusic, IconPlay, IconRadio, IconSearch, IconTv, IconUser, Logo } from './Icons';
+import { IconBolt, IconBook, IconChevronDown, IconCourse, IconFilm, IconHome, IconImage, IconMusic, IconPlay, IconRadio, IconSearch, IconTv, IconUser, Logo } from './Icons';
 import { MiniPlayer } from './MiniPlayer';
 import { useMusicPlayer } from '../lib/musicPlayer';
 import { Menu, type MenuItem } from './Menu';
@@ -54,7 +54,7 @@ function AccountMenu({ tab = false }: { tab?: boolean }) {
   );
 }
 
-const KIND_ICON: Record<string, (p: { size?: number }) => ReactNode> = { movies: IconFilm, shows: IconTv, anime: IconTv, music: IconMusic, photos: IconImage, books: IconBook, live: IconRadio };
+const KIND_ICON: Record<string, (p: { size?: number }) => ReactNode> = { movies: IconFilm, shows: IconTv, anime: IconTv, music: IconMusic, photos: IconImage, books: IconBook, courses: IconCourse, live: IconRadio };
 
 /** YouTube shows in the navigation when the server has it (even before signing in, to find it). */
 function useYouTubeOn(): boolean {

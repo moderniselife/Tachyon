@@ -2328,7 +2328,13 @@ async fn main() -> anyhow::Result<()> {
                     app.sources.clone(),
                     art.clone(),
                 );
-                course_covers::spawn(catalog.clone(), app.sources.clone(), art.clone());
+                course_covers::spawn(
+                    app.clone(),
+                    catalog.clone(),
+                    art.clone(),
+                    port,
+                    cfg.playback.ffmpeg_path.clone(),
+                );
                 copy::spawn(app.clone(), catalog.clone(), admin.tasks.clone());
                 let server_name = cfg.server_name.clone().unwrap_or_else(|| "tachyon".into());
                 let server_id = tachyon_jellyfin_server::ids::server_id(

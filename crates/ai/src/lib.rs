@@ -2,7 +2,7 @@
 //! provider (Anthropic, OpenAI, or any compatible endpoint) and turns features on.
 //!
 //! - [`config`]: settings, kill switch, budgets, redaction. API keys are never shown.
-//! - [`provider`] and [`stt`]: language models and speech-to-text over HTTP, with retries.
+//! - [`provider`], [`stt`] and [`tts`]: language models, speech-to-text and text-to-speech over HTTP, with retries.
 //! - [`subtitles`], [`transcribe`], [`translate`], [`vtt`]: AI subtitles and translation.
 //! - [`organise`]: the review queue for matches and fixes.
 //! - [`nl`]: natural-language rules and recaps.
@@ -23,6 +23,7 @@ pub mod stt;
 pub mod subtitles;
 pub mod transcribe;
 pub mod translate;
+pub mod tts;
 pub mod vtt;
 
 pub use config::{Feature, FileConfig, Settings, FEATURES};

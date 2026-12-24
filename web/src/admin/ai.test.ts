@@ -7,6 +7,13 @@ const base: AiConfig = {
   sttConfigured: false,
   llm: { provider: null, baseUrl: '', model: '', hasKey: false },
   stt: { provider: null, baseUrl: '', model: '', hasKey: false, language: '' },
+  ttsConfigured: false,
+  tts: { provider: null, baseUrl: '', model: '', hasKey: false, voice: '', region: '' },
+  dubbing: {
+    enabled: false, languages: ['en', 'ar-EG'], voices: {}, voiceCloning: false, leadSecs: 30,
+    preDub: { enabled: false, popularCount: 20, schedule: '02:00-06:00' }, firstSecondsOnDemand: 30, kidsProfiles: false,
+    cacheGb: 20, cachePath: '', budgetUsd: 50, knownLanguages: [{ code: 'en', name: 'English' }],
+  },
   posterLlm: { provider: null, baseUrl: '', model: '', hasKey: false, configured: false },
   timeoutSecs: 90,
   sttTimeoutSecs: 300,
@@ -20,6 +27,44 @@ const base: AiConfig = {
 };
 
 describe('AI settings draft', () => {
+  it('sends the dubbing settings and the speech section only when they change', () => {
+    const d = draftFromConfig(base);
+    expect(buildUpdate(d, base)).toEqual({});
+    d.tts.provider = 'azure';
+    d.tts.region = 'westeurope';
+    d.tts.apiKey = ' k ';
+    d.dubbing.enabled = true;
+    d.dubbing.languages = ['en', 'ar-EG', 'es'];
+    d.dubbing.voices = { 'ar-EG': ' ar-EG-SalmaNeural ', es: '', fr: 'dropped' };
+    d.dubbing.voiceCloning = true;
+    d.dubbing.preDubEnabled = true;
+    d.dubbing.popularCount = '10';
+    d.dubbing.cacheGb = '200';
+    d.dubbing.budgetUsd = '';
+    expect(buildUpdate(d, base)).toEqual({
+      tts: { provider: 'azure', region: 'westeurope', apiKey: 'k' },
+      dubbing: {
+        enabled: true, languages: ['en', 'ar-EG', 'es'], voices: { 'ar-EG': 'ar-EG-SalmaNeural' }, voiceCloning: true,
+        cacheGb: 200, budgetUsd: null, preDub: { enabled: true, popularCount: 10 },
+      },
+    });
+  });
+
+  it('checks the dubbing fields', () => {
+    const d = draftFromConfig(base);
+    expect(draftErrors(d)).toEqual({});
+    d.dubbing.leadSecs = '5';
+    d.dubbing.schedule = 'late';
+    d.dubbing.cachePath = 'relative';
+    d.dubbing.cacheGb = '0';
+    d.dubbing.budgetUsd = 'lots';
+    d.tts.baseUrl = 'ftp://x';
+    expect(Object.keys(draftErrors(d)).sort()).toEqual(['dubbing.budgetUsd', 'dubbing.cacheGb', 'dubbing.cachePath', 'dubbing.leadSecs', 'dubbing.schedule', 'tts.baseUrl']);
+    d.dubbing = { ...draftFromConfig(base).dubbing, schedule: 'anytime', cachePath: '/mnt/big/dubbing' };
+    d.tts.baseUrl = '';
+    expect(draftErrors(d)).toEqual({});
+  });
+
   it('sends the spending cap and the match assistant settings only when they change', () => {
     const d = draftFromConfig(base);
     d.spendCap = '25.50';

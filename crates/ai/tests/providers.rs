@@ -6,12 +6,13 @@ use std::sync::{Arc, Mutex};
 
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 use tachyon_ai::config::{apply_update, FileConfig, Settings};
 use tachyon_ai::provider::{LlmClient, LlmRequest};
 use tachyon_ai::stt::SttClient;
+use tachyon_ai::tts::{CloneVoice, TtsClient};
 use tachyon_ai::AiError;
 
 #[derive(Default)]
@@ -332,4 +333,303 @@ async fn speech_to_text_retries() {
         .unwrap();
     assert_eq!(t.segments[0].text, "hello");
     assert_eq!(m.calls.load(Ordering::SeqCst), 2);
+}
+
+// ---- text-to-speech ----------------------------------------------------------------------------
+
+fn wav() -> Vec<u8> {
+    let mut v = b"RIFF\x24\x00\x00\x00WAVEfmt ".to_vec();
+    v.extend_from_slice(&[0u8; 32]);
+    v
+}
+
+/// A fake speech server for every wire format; records what it was sent and answers like the
+/// real ones do.
+async fn serve_tts(script: Vec<u16>) -> (String, Mock) {
+    use axum::response::IntoResponse;
+    let m = Mock {
+        seen: Default::default(),
+        calls: Default::default(),
+        script: Arc::new(script.into_iter().map(|c| (c, json!(null))).collect()),
+    };
+    async fn record(
+        m: &Mock,
+        uri: &axum::http::Uri,
+        headers: HeaderMap,
+        body: axum::body::Bytes,
+    ) -> u16 {
+        let n = m.calls.fetch_add(1, Ordering::SeqCst);
+        let mut s = m.seen.lock().unwrap();
+        s.headers.push(headers);
+        s.bodies.push(
+            format!("{uri}\n")
+                .into_bytes()
+                .into_iter()
+                .chain(body.to_vec())
+                .collect(),
+        );
+        drop(s);
+        m.script
+            .get(n)
+            .or(m.script.last())
+            .map(|x| x.0)
+            .unwrap_or(200)
+    }
+    macro_rules! audio {
+        ($body:expr) => {{
+            |State(m): State<Mock>, uri: axum::http::Uri, h: HeaderMap, b: axum::body::Bytes| async move {
+                let code = record(&m, &uri, h, b).await;
+                if code != 200 {
+                    return (StatusCode::from_u16(code).unwrap(), Json(json!({"error": {"message": "nope"}}))).into_response();
+                }
+                (StatusCode::OK, $body).into_response()
+            }
+        }};
+    }
+    let app = Router::new()
+        .route("/v1/audio/speech", post(audio!(wav())))
+        .route("/v1/text-to-speech/:voice", post(audio!(b"ID3mp3data".to_vec())))
+        .route("/cognitiveservices/v1", post(audio!(wav())))
+        .route(
+            "/v1/text:synthesize",
+            post(audio!(Json(json!({"audioContent": base64::Engine::encode(&base64::engine::general_purpose::STANDARD, wav())})))),
+        )
+        .route("/piper", post(audio!(wav())))
+        .route("/v1/audio/voices", get(|| async { Json(json!({"voices": ["af_bella", "bm_george"]})) }))
+        .route("/v1/voices", get(|| async {
+            Json(json!({"voices": [
+                {"voice_id": "v1", "name": "Rachel", "labels": {"gender": "female"}},
+                {"name": "en-US-Standard-A", "languageCodes": ["en-US"], "ssmlGender": "FEMALE"},
+                {"name": "ar-XA-Standard-A", "languageCodes": ["ar-XA"], "ssmlGender": "FEMALE"}]}))
+        }))
+        .route("/cognitiveservices/voices/list", get(|| async {
+            Json(json!([
+                {"ShortName": "ar-EG-SalmaNeural", "Locale": "ar-EG", "Gender": "Female", "LocalName": "Salma"},
+                {"ShortName": "de-DE-KatjaNeural", "Locale": "de-DE", "Gender": "Female", "LocalName": "Katja"}]))
+        }))
+        .route("/piper/voices", get(|| async { Json(json!({"en_US-lessac-medium": {}, "ar_JO-kareem-medium": {}})) }))
+        .route("/v1/voices/add", post(|State(m): State<Mock>, uri: axum::http::Uri, h: HeaderMap, b: axum::body::Bytes| async move {
+            record(&m, &uri, h, b).await;
+            Json(json!({"voice_id": "cloned-1"}))
+        }))
+        .with_state(m.clone());
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    (format!("http://{addr}"), m)
+}
+
+fn tts(s: &Settings) -> TtsClient {
+    TtsClient::new(reqwest::Client::new(), s).unwrap()
+}
+
+fn last_request(m: &Mock) -> (String, Value, HeaderMap) {
+    let s = m.seen.lock().unwrap();
+    let raw = String::from_utf8_lossy(s.bodies.last().unwrap()).into_owned();
+    let (uri, body) = raw.split_once('\n').unwrap();
+    (
+        uri.to_owned(),
+        serde_json::from_str(body).unwrap_or(Value::String(body.to_owned())),
+        s.headers.last().unwrap().clone(),
+    )
+}
+
+#[tokio::test]
+async fn text_to_speech_openai_compatible_covers_openai_kokoro_and_gateways() {
+    let (base, m) = serve_tts(vec![200]).await;
+    let s = fast(settings(
+        json!({"tts": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "model": "kokoro", "apiKey": "tts-key"}}),
+    ));
+    let a = tts(&s)
+        .synthesize("Bonjour", "ff_siwis", "fr", 1.1)
+        .await
+        .unwrap();
+    assert_eq!((a.mime, a.ext), ("audio/wav", "wav"));
+    assert!(a.bytes.starts_with(b"RIFF"));
+    let (uri, body, h) = last_request(&m);
+    assert_eq!(uri, "/v1/audio/speech");
+    assert_eq!(h["authorization"], "Bearer tts-key");
+    assert_eq!(body["model"], "kokoro");
+    assert_eq!(body["input"], "Bonjour");
+    assert_eq!(body["voice"], "ff_siwis");
+    assert_eq!(body["response_format"], "wav");
+    assert!((body["speed"].as_f64().unwrap() - 1.1).abs() < 1e-6);
+    // no key and a bare base address (a local server)
+    let s = fast(settings(
+        json!({"tts": {"provider": "openai-compatible", "baseUrl": base}}),
+    ));
+    tts(&s).synthesize("Hi", "", "en", 1.0).await.unwrap();
+    let (uri, body, h) = last_request(&m);
+    assert_eq!(uri, "/v1/audio/speech");
+    assert!(h.get("authorization").is_none());
+    assert_eq!(body["voice"], "alloy");
+    // voices come from the server's list
+    let v = tts(&s).voices("en").await.unwrap();
+    assert_eq!(v.len(), 2);
+}
+
+#[tokio::test]
+async fn text_to_speech_elevenlabs() {
+    let (base, m) = serve_tts(vec![200]).await;
+    let s = fast(settings(
+        json!({"tts": {"provider": "elevenlabs", "baseUrl": base, "apiKey": "xi-key"}}),
+    ));
+    let a = tts(&s)
+        .synthesize("Marhaba", "voice123", "ar-EG", 1.0)
+        .await
+        .unwrap();
+    assert_eq!((a.mime, a.ext), ("audio/mpeg", "mp3"));
+    let (uri, body, h) = last_request(&m);
+    assert!(
+        uri.starts_with("/v1/text-to-speech/voice123?output_format=mp3"),
+        "{uri}"
+    );
+    assert_eq!(h["xi-api-key"], "xi-key");
+    assert_eq!(body["text"], "Marhaba");
+    assert_eq!(body["language_code"], "ar");
+    assert_eq!(body["model_id"], "eleven_multilingual_v2");
+    let v = tts(&s).voices("ar-EG").await.unwrap();
+    assert_eq!(v[0].name, "Rachel");
+}
+
+#[tokio::test]
+async fn text_to_speech_azure_sends_ssml_with_the_dialect() {
+    let (base, m) = serve_tts(vec![200]).await;
+    let s = fast(settings(
+        json!({"tts": {"provider": "azure", "baseUrl": base, "apiKey": "az-key"}}),
+    ));
+    tts(&s)
+        .synthesize("a < b & c", "ar-EG-SalmaNeural", "ar-EG", 1.25)
+        .await
+        .unwrap();
+    let (uri, body, h) = last_request(&m);
+    assert_eq!(uri, "/cognitiveservices/v1");
+    assert_eq!(h["ocp-apim-subscription-key"], "az-key");
+    assert_eq!(h["content-type"], "application/ssml+xml");
+    assert!(h["x-microsoft-outputformat"]
+        .to_str()
+        .unwrap()
+        .starts_with("riff-"));
+    let ssml = body.as_str().unwrap();
+    for needle in [
+        "xml:lang=\"ar-EG\"",
+        "voice name=\"ar-EG-SalmaNeural\"",
+        "rate=\"+25%\"",
+        "a &lt; b &amp; c",
+    ] {
+        assert!(ssml.contains(needle), "{needle} in {ssml}");
+    }
+    let v = tts(&s).voices("ar-EG").await.unwrap();
+    assert_eq!(v.len(), 1);
+    assert_eq!(v[0].id, "ar-EG-SalmaNeural");
+    // the region builds the address when there is no base URL
+    let s = settings(json!({"tts": {"provider": "azure", "region": "westeurope", "apiKey": "k"}}));
+    let p = tts(&s).prepare("x", "v", "en-US", 1.0);
+    assert_eq!(
+        p.url,
+        "https://westeurope.tts.speech.microsoft.com/cognitiveservices/v1"
+    );
+}
+
+#[tokio::test]
+async fn text_to_speech_google_decodes_base64_audio() {
+    let (base, m) = serve_tts(vec![200]).await;
+    let s = fast(settings(
+        json!({"tts": {"provider": "google", "baseUrl": base, "apiKey": "g-key"}}),
+    ));
+    let a = tts(&s)
+        .synthesize("Hallo", "de-DE-Standard-A", "de-DE", 0.9)
+        .await
+        .unwrap();
+    assert!(a.bytes.starts_with(b"RIFF") && a.ext == "wav");
+    let (uri, body, h) = last_request(&m);
+    assert_eq!(uri, "/v1/text:synthesize");
+    assert_eq!(h["x-goog-api-key"], "g-key");
+    assert_eq!(body["input"]["text"], "Hallo");
+    assert_eq!(body["voice"]["languageCode"], "de-DE");
+    assert_eq!(body["voice"]["name"], "de-DE-Standard-A");
+    assert_eq!(body["audioConfig"]["audioEncoding"], "LINEAR16");
+    let v = tts(&s).voices("ar").await.unwrap();
+    assert_eq!(v.len(), 1);
+    assert_eq!(v[0].id, "ar-XA-Standard-A");
+}
+
+#[tokio::test]
+async fn text_to_speech_piper() {
+    let (base, m) = serve_tts(vec![200]).await;
+    let s = fast(settings(
+        json!({"tts": {"provider": "piper", "baseUrl": format!("{base}/piper")}}),
+    ));
+    let a = tts(&s)
+        .synthesize("Hello", "en_US-lessac-medium", "en", 1.0)
+        .await
+        .unwrap();
+    assert!(a.bytes.starts_with(b"RIFF"));
+    let (uri, body, _) = last_request(&m);
+    assert_eq!(uri, "/piper");
+    assert_eq!(body["text"], "Hello");
+    assert_eq!(body["voice"], "en_US-lessac-medium");
+    let v = tts(&s).voices("ar-JO").await.unwrap();
+    assert_eq!(v.len(), 1);
+    assert_eq!(v[0].lang, "ar-JO");
+}
+
+#[tokio::test]
+async fn text_to_speech_retries_and_hides_the_key() {
+    let (base, m) = serve_tts(vec![503, 200]).await;
+    let s = fast(settings(
+        json!({"tts": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "apiKey": "tts-key"}}),
+    ));
+    tts(&s).synthesize("x", "", "en", 1.0).await.unwrap();
+    assert_eq!(m.calls.load(Ordering::SeqCst), 2);
+    // a client error is not retried and does not leak the key
+    let (base, m) = serve_tts(vec![401]).await;
+    let s = fast(settings(
+        json!({"tts": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "apiKey": "tts-key"}}),
+    ));
+    let e = tts(&s).synthesize("x", "", "en", 1.0).await.unwrap_err();
+    assert!(matches!(e, AiError::Http { status: 401, .. }), "{e}");
+    assert!(!e.to_string().contains("tts-key"));
+    assert_eq!(m.calls.load(Ordering::SeqCst), 1);
+    // an empty phrase is refused before any request
+    assert!(tts(&s).synthesize("  ", "", "en", 1.0).await.is_err());
+    assert_eq!(m.calls.load(Ordering::SeqCst), 1);
+    // an unreachable server
+    let s = fast(settings(
+        json!({"tts": {"provider": "piper", "baseUrl": "http://127.0.0.1:1"}}),
+    ));
+    assert!(tts(&s).synthesize("x", "", "en", 1.0).await.is_err());
+}
+
+#[tokio::test]
+async fn voice_cloning_is_elevenlabs_only_and_off_unless_allowed() {
+    let (base, m) = serve_tts(vec![200]).await;
+    let eleven = |cloning: bool| {
+        fast(settings(
+            json!({"tts": {"provider": "elevenlabs", "baseUrl": base, "apiKey": "xi-key"}, "dubbing": {"voiceCloning": cloning}}),
+        ))
+    };
+    let samples = vec![b"sample-audio".to_vec()];
+    let e = tts(&eleven(false))
+        .clone_voice("Actor", &samples)
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("switched off"), "{e}");
+    assert_eq!(m.calls.load(Ordering::SeqCst), 0);
+    let id = tts(&eleven(true))
+        .clone_voice("Actor", &samples)
+        .await
+        .unwrap();
+    assert_eq!(id, "cloned-1");
+    let (uri, body, h) = last_request(&m);
+    assert_eq!(uri, "/v1/voices/add");
+    assert_eq!(h["xi-api-key"], "xi-key");
+    let body = body.as_str().unwrap().to_owned();
+    assert!(body.contains("name=\"name\"\r\n\r\nActor") && body.contains("sample-audio"));
+    // other providers say so
+    let s = fast(settings(
+        json!({"tts": {"provider": "piper", "baseUrl": base}, "dubbing": {"voiceCloning": true}}),
+    ));
+    let e = tts(&s).clone_voice("Actor", &samples).await.unwrap_err();
+    assert!(e.to_string().contains("not supported"), "{e}");
 }

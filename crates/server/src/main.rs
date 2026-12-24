@@ -180,7 +180,8 @@ struct Config {
     jellyfin_public_url: Option<String>,
     /// Bring-your-own-LLM defaults (`[ai]`: `provider`, `base_url`, `model`, `api_key`,
     /// `stt_provider`, `stt_base_url`, `stt_model`, `stt_api_key`, `stt_language`,
-    /// `timeout_secs`, `retries`). Everything stays off until features are turned on in the
+    /// `tts_provider`, `tts_base_url`, `tts_model`, `tts_api_key`, `tts_voice`, `tts_region`,
+    /// `dubbing_cache_path`, `timeout_secs`, `retries`). Everything stays off until features are turned on in the
     /// admin panel, which also overrides these.
     #[serde(default)]
     ai: tachyon_ai::FileConfig,

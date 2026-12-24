@@ -1,7 +1,7 @@
 //! AI settings: what is stored (the `ai` row of the settings table, plus optional config-file
 //! keys), what the API may show (never the keys), and how an admin's update is validated.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -59,15 +59,18 @@ pub enum Feature {
     Recap,
     /// Generated posters: picking frames and layout, writing the tagline.
     Posters,
+    /// AI dubbing: speech-to-text, translation and text-to-speech into an extra audio track.
+    Dubbing,
 }
 
-pub const FEATURES: [Feature; 6] = [
+pub const FEATURES: [Feature; 7] = [
     Feature::Subtitles,
     Feature::Translation,
     Feature::Organise,
     Feature::Search,
     Feature::Recap,
     Feature::Posters,
+    Feature::Dubbing,
 ];
 
 impl Feature {
@@ -79,6 +82,7 @@ impl Feature {
             Feature::Search => "search",
             Feature::Recap => "recap",
             Feature::Posters => "posters",
+            Feature::Dubbing => "dubbing",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
@@ -97,6 +101,8 @@ impl Feature {
             Feature::Recap => 500_000,
             // a contact sheet of 12 frames is about 1,600 tokens in, 150 out
             Feature::Posters => 400_000,
+            // dubbing is limited in dollars (`DubSettings::budget_usd`), not by a count
+            Feature::Dubbing => 0,
         }
     }
 }
@@ -161,6 +167,208 @@ impl SttKind {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TtsKind {
+    OpenAi,
+    /// OpenAI's `/audio/speech` shape: OpenRouter-style gateways, Kokoro-FastAPI, LocalAI,
+    /// openedai-speech, or a separate local stack.
+    OpenAiCompatible,
+    ElevenLabs,
+    Azure,
+    Google,
+    Piper,
+}
+
+impl TtsKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TtsKind::OpenAi => "openai",
+            TtsKind::OpenAiCompatible => "openai-compatible",
+            TtsKind::ElevenLabs => "elevenlabs",
+            TtsKind::Azure => "azure",
+            TtsKind::Google => "google",
+            TtsKind::Piper => "piper",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "openai" => TtsKind::OpenAi,
+            "openai-compatible" => TtsKind::OpenAiCompatible,
+            "elevenlabs" => TtsKind::ElevenLabs,
+            "azure" => TtsKind::Azure,
+            "google" => TtsKind::Google,
+            "piper" => TtsKind::Piper,
+            _ => return None,
+        })
+    }
+}
+
+pub const TTS_KINDS: [&str; 6] = [
+    "openai",
+    "openai-compatible",
+    "elevenlabs",
+    "azure",
+    "google",
+    "piper",
+];
+
+#[derive(Debug, Clone, Default)]
+pub struct TtsSettings {
+    pub kind: Option<TtsKind>,
+    pub base_url: String,
+    pub model: String,
+    pub api_key: Secret,
+    /// The voice used when a language has none chosen.
+    pub voice: String,
+    /// Azure's region (`westeurope`), when no base URL is given.
+    pub region: String,
+}
+
+/// When popular titles are dubbed ahead of time.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreDub {
+    pub enabled: bool,
+    /// How many of the most played titles to keep dubbed.
+    pub popular_count: u32,
+    /// `HH:MM-HH:MM` (server time, may cross midnight) or `anytime`.
+    pub schedule: String,
+}
+
+/// The `dubbing` settings. Whether dubbing is on at all is the `dubbing` feature switch.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DubSettings {
+    /// Languages people may dub into (BCP 47: `es`, `ar-EG`).
+    pub languages: Vec<String>,
+    /// Voice per language (a language tag, or its base language, to a provider voice id).
+    pub voices: BTreeMap<String, String>,
+    /// Voices that sound like the actors. Off unless the owner switches it on.
+    pub voice_cloning: bool,
+    /// How far ahead of the playhead the dub is kept ready, in seconds.
+    pub lead_secs: u64,
+    pub pre_dub: PreDub,
+    /// On demand, how many seconds are made first so playback starts quickly.
+    pub first_seconds_on_demand: u64,
+    /// Whether kids' profiles may use dubbing.
+    pub kids_profiles: bool,
+    pub cache_gb: u64,
+    /// Where dubbed audio is kept (a `dub` folder is made inside); empty = beside the AI cache.
+    pub cache_path: String,
+    /// What dubbing may cost in a calendar month, in US dollars; `None` = no limit of its own.
+    pub budget_usd: Option<f64>,
+}
+
+pub const DEFAULT_DUB_BUDGET_USD: f64 = 50.0;
+
+/// Languages offered in the admin list, as `(tag, name)`. Dialects are first-class: a voice,
+/// the translation prompt and the speech-to-text language all use the full tag.
+pub const DUB_LANGUAGES: &[(&str, &str)] = &[
+    ("en", "English"),
+    ("en-GB", "English (UK)"),
+    ("es", "Spanish"),
+    ("es-MX", "Spanish (Mexico)"),
+    ("fr", "French"),
+    ("de", "German"),
+    ("it", "Italian"),
+    ("pt", "Portuguese"),
+    ("pt-BR", "Portuguese (Brazil)"),
+    ("nl", "Dutch"),
+    ("sv", "Swedish"),
+    ("da", "Danish"),
+    ("nb", "Norwegian"),
+    ("fi", "Finnish"),
+    ("pl", "Polish"),
+    ("cs", "Czech"),
+    ("ro", "Romanian"),
+    ("hu", "Hungarian"),
+    ("el", "Greek"),
+    ("tr", "Turkish"),
+    ("ru", "Russian"),
+    ("uk", "Ukrainian"),
+    ("ar", "Arabic (Modern Standard)"),
+    ("ar-EG", "Arabic (Egyptian)"),
+    ("ar-SA", "Arabic (Saudi)"),
+    ("ar-AE", "Arabic (Gulf, UAE)"),
+    ("ar-LB", "Arabic (Levantine, Lebanon)"),
+    ("ar-MA", "Arabic (Moroccan)"),
+    ("he", "Hebrew"),
+    ("fa", "Persian"),
+    ("hi", "Hindi"),
+    ("bn", "Bengali"),
+    ("ur", "Urdu"),
+    ("ta", "Tamil"),
+    ("id", "Indonesian"),
+    ("ms", "Malay"),
+    ("th", "Thai"),
+    ("vi", "Vietnamese"),
+    ("zh", "Chinese (Mandarin)"),
+    ("zh-TW", "Chinese (Traditional, Taiwan)"),
+    ("yue", "Cantonese"),
+    ("ja", "Japanese"),
+    ("ko", "Korean"),
+    ("sw", "Swahili"),
+];
+
+impl Default for DubSettings {
+    fn default() -> Self {
+        Self {
+            languages: ["en", "es", "fr", "de", "it", "pt", "ar-EG", "ar"]
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
+            voices: BTreeMap::new(),
+            voice_cloning: false,
+            lead_secs: 30,
+            pre_dub: PreDub {
+                enabled: false,
+                popular_count: 20,
+                schedule: "02:00-06:00".into(),
+            },
+            first_seconds_on_demand: 30,
+            kids_profiles: false,
+            cache_gb: 20,
+            cache_path: String::new(),
+            budget_usd: Some(DEFAULT_DUB_BUDGET_USD),
+        }
+    }
+}
+
+impl DubSettings {
+    /// The voice chosen for `lang`: the exact tag first, then its base language.
+    pub fn voice_for(&self, lang: &str) -> Option<&str> {
+        self.voices
+            .get(lang)
+            .or_else(|| self.voices.get(&crate::tts::base_lang(lang)))
+            .map(String::as_str)
+            .filter(|v| !v.is_empty())
+    }
+}
+
+/// A language tag: letters, digits and dashes, starting with 2 or 3 letters.
+pub fn valid_lang_tag(t: &str) -> bool {
+    let t = t.replace('_', "-");
+    let t = t.as_str();
+    let mut parts = t.split('-');
+    let first = parts.next().unwrap_or("");
+    (2..=3).contains(&first.len())
+        && first.chars().all(|c| c.is_ascii_alphabetic())
+        && parts.all(|p| (2..=8).contains(&p.len()) && p.chars().all(|c| c.is_ascii_alphanumeric()))
+        && t.len() <= 20
+}
+
+fn valid_schedule(s: &str) -> bool {
+    if s == "anytime" {
+        return true;
+    }
+    let ok = |t: &str| {
+        let Some((h, m)) = t.split_once(':') else {
+            return false;
+        };
+        matches!((h.parse::<u32>(), m.parse::<u32>()), (Ok(h), Ok(m)) if h < 24 && m < 60)
+            && t.len() == 5
+    };
+    s.split_once('-').is_some_and(|(a, b)| ok(a) && ok(b))
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct LlmSettings {
     pub kind: Option<LlmKind>,
@@ -192,6 +400,14 @@ pub struct FileConfig {
     pub stt_model: Option<String>,
     pub stt_api_key: Option<String>,
     pub stt_language: Option<String>,
+    pub tts_provider: Option<String>,
+    pub tts_base_url: Option<String>,
+    pub tts_model: Option<String>,
+    pub tts_api_key: Option<String>,
+    pub tts_voice: Option<String>,
+    pub tts_region: Option<String>,
+    /// Where dubbed audio is kept (a `dub` folder is made inside).
+    pub dubbing_cache_path: Option<String>,
     pub timeout_secs: Option<u64>,
     pub retries: Option<u32>,
 }
@@ -207,6 +423,10 @@ impl fmt::Debug for FileConfig {
             .field("stt_base_url", &self.stt_base_url)
             .field("stt_model", &self.stt_model)
             .field("stt_api_key", &self.stt_api_key.as_ref().map(|_| "****"))
+            .field("tts_provider", &self.tts_provider)
+            .field("tts_base_url", &self.tts_base_url)
+            .field("tts_model", &self.tts_model)
+            .field("tts_api_key", &self.tts_api_key.as_ref().map(|_| "****"))
             .finish()
     }
 }
@@ -217,6 +437,8 @@ pub struct Settings {
     pub kill_switch: bool,
     pub llm: LlmSettings,
     pub stt: SttSettings,
+    pub tts: TtsSettings,
+    pub dubbing: DubSettings,
     pub timeout_secs: u64,
     pub stt_timeout_secs: u64,
     pub retries: u32,
@@ -244,12 +466,14 @@ impl Default for Settings {
     fn default() -> Self {
         let mut budgets = [None; FEATURES.len()];
         for f in FEATURES {
-            budgets[f.idx()] = Some(f.default_budget());
+            budgets[f.idx()] = (f != Feature::Dubbing).then(|| f.default_budget());
         }
         Self {
             kill_switch: false,
             llm: LlmSettings::default(),
             stt: SttSettings::default(),
+            tts: TtsSettings::default(),
+            dubbing: DubSettings::default(),
             timeout_secs: 90,
             stt_timeout_secs: 300,
             retries: 2,
@@ -318,6 +542,13 @@ impl Settings {
         me.stt.model = pick(s(stt, "model"), &file.stt_model);
         me.stt.api_key = Secret::new(pick(s(stt, "apiKey"), &file.stt_api_key));
         me.stt.language = pick(s(stt, "language"), &file.stt_language);
+        let tts = st.get("tts").unwrap_or(&empty);
+        me.tts.kind = TtsKind::parse(&pick(s(tts, "provider"), &file.tts_provider));
+        me.tts.base_url = pick(s(tts, "baseUrl"), &file.tts_base_url);
+        me.tts.model = pick(s(tts, "model"), &file.tts_model);
+        me.tts.api_key = Secret::new(pick(s(tts, "apiKey"), &file.tts_api_key));
+        me.tts.voice = pick(s(tts, "voice"), &file.tts_voice);
+        me.tts.region = pick(s(tts, "region"), &file.tts_region);
         me.kill_switch = st
             .get("killSwitch")
             .and_then(Value::as_bool)
@@ -376,6 +607,80 @@ impl Settings {
                 .and_then(Value::as_f64)
                 .unwrap_or(me.reviewer_threshold);
         }
+        me.dubbing.cache_path = file
+            .dubbing_cache_path
+            .clone()
+            .map(|p| p.trim().to_owned())
+            .unwrap_or_default();
+        if let Some(d) = st.get("dubbing") {
+            let dub = &mut me.dubbing;
+            if let Some(l) = d.get("languages").and_then(Value::as_array) {
+                dub.languages = l
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|t| valid_lang_tag(t))
+                    .map(crate::tts::normalise_lang)
+                    .collect();
+            }
+            if let Some(v) = d.get("voices").and_then(Value::as_object) {
+                dub.voices = v
+                    .iter()
+                    .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+                    .collect();
+            }
+            dub.voice_cloning = d
+                .get("voiceCloning")
+                .and_then(Value::as_bool)
+                .unwrap_or(dub.voice_cloning);
+            dub.lead_secs = d
+                .get("leadSecs")
+                .and_then(Value::as_u64)
+                .unwrap_or(dub.lead_secs)
+                .clamp(12, 90);
+            if let Some(p) = d.get("preDub") {
+                dub.pre_dub.enabled = p
+                    .get("enabled")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(dub.pre_dub.enabled);
+                dub.pre_dub.popular_count = p
+                    .get("popularCount")
+                    .and_then(Value::as_u64)
+                    .map(|n| n.min(500) as u32)
+                    .unwrap_or(dub.pre_dub.popular_count);
+                if let Some(sc) = p.get("schedule").and_then(Value::as_str) {
+                    if valid_schedule(sc) {
+                        dub.pre_dub.schedule = sc.to_owned();
+                    }
+                }
+            }
+            dub.first_seconds_on_demand = d
+                .get("firstSecondsOnDemand")
+                .and_then(Value::as_u64)
+                .unwrap_or(dub.first_seconds_on_demand)
+                .clamp(8, 120);
+            dub.kids_profiles = d
+                .get("kidsProfiles")
+                .and_then(Value::as_bool)
+                .unwrap_or(dub.kids_profiles);
+            dub.cache_gb = d
+                .get("cacheGb")
+                .and_then(Value::as_u64)
+                .unwrap_or(dub.cache_gb);
+            if let Some(p) = d.get("cachePath").and_then(Value::as_str) {
+                if !p.trim().is_empty() {
+                    dub.cache_path = p.trim().to_owned();
+                }
+            }
+            match d.get("budgetUsd") {
+                Some(Value::Null) => dub.budget_usd = None,
+                Some(v) => {
+                    if let Some(n) = v.as_f64() {
+                        dub.budget_usd = Some(n)
+                    }
+                }
+                None => {}
+            }
+        }
         if let Some(a) = st.get("autoApply") {
             me.auto_apply = a.get("enabled").and_then(Value::as_bool).unwrap_or(false);
             me.auto_apply_threshold = a
@@ -418,6 +723,40 @@ impl Settings {
         }
     }
 
+    /// The key used for text-to-speech: its own, else the OpenAI LLM key when both are OpenAI.
+    pub fn tts_key(&self) -> Secret {
+        if self.tts.api_key.is_set() {
+            self.tts.api_key.clone()
+        } else if self.tts.kind == Some(TtsKind::OpenAi) && self.llm.kind == Some(LlmKind::OpenAi) {
+            self.llm.api_key.clone()
+        } else {
+            Secret::default()
+        }
+    }
+
+    pub fn tts_configured(&self) -> bool {
+        match self.tts.kind {
+            None => false,
+            Some(TtsKind::OpenAi | TtsKind::ElevenLabs | TtsKind::Google) => {
+                self.tts_key().is_set()
+            }
+            Some(TtsKind::Azure) => {
+                self.tts_key().is_set()
+                    && (!self.tts.region.is_empty() || !self.tts.base_url.is_empty())
+            }
+            Some(TtsKind::OpenAiCompatible | TtsKind::Piper) => !self.tts.base_url.is_empty(),
+        }
+    }
+
+    /// The folder dubbed audio is kept in: `dub` inside the chosen path, else inside `ai_cache`.
+    pub fn dub_cache_dir(&self, ai_cache: &std::path::Path) -> std::path::PathBuf {
+        if self.dubbing.cache_path.is_empty() {
+            ai_cache.join("dub")
+        } else {
+            std::path::Path::new(&self.dubbing.cache_path).join("dub")
+        }
+    }
+
     pub fn stt_configured(&self) -> bool {
         match self.stt.kind {
             None => false,
@@ -439,6 +778,9 @@ impl Settings {
         match f {
             Feature::Subtitles => self.stt_configured(),
             Feature::Posters => self.poster_llm_effective().is_some(),
+            Feature::Dubbing => {
+                self.stt_configured() && self.llm_configured() && self.tts_configured()
+            }
             _ => self.llm_configured(),
         }
     }
@@ -461,6 +803,7 @@ impl Settings {
             "killSwitch": self.kill_switch,
             "configured": self.llm_configured(),
             "sttConfigured": self.stt_configured(),
+            "ttsConfigured": self.tts_configured(),
             "llm": {
                 "provider": self.llm.kind.map(LlmKind::as_str),
                 "baseUrl": self.llm.base_url,
@@ -473,6 +816,32 @@ impl Settings {
                 "model": self.stt.model,
                 "hasKey": self.stt_key().is_set(),
                 "language": self.stt.language,
+            },
+            "tts": {
+                "provider": self.tts.kind.map(TtsKind::as_str),
+                "baseUrl": self.tts.base_url,
+                "model": self.tts.model,
+                "hasKey": self.tts_key().is_set(),
+                "voice": self.tts.voice,
+                "region": self.tts.region,
+            },
+            "dubbing": {
+                "enabled": self.features[Feature::Dubbing.idx()],
+                "languages": self.dubbing.languages,
+                "knownLanguages": DUB_LANGUAGES.iter().map(|(c, n)| json!({"code": c, "name": n})).collect::<Vec<_>>(),
+                "voices": self.dubbing.voices,
+                "voiceCloning": self.dubbing.voice_cloning,
+                "leadSecs": self.dubbing.lead_secs,
+                "preDub": {
+                    "enabled": self.dubbing.pre_dub.enabled,
+                    "popularCount": self.dubbing.pre_dub.popular_count,
+                    "schedule": self.dubbing.pre_dub.schedule,
+                },
+                "firstSecondsOnDemand": self.dubbing.first_seconds_on_demand,
+                "kidsProfiles": self.dubbing.kids_profiles,
+                "cacheGb": self.dubbing.cache_gb,
+                "cachePath": self.dubbing.cache_path,
+                "budgetUsd": self.dubbing.budget_usd,
             },
             "posterLlm": {
                 "provider": self.poster_llm.kind.map(LlmKind::as_str),
@@ -549,6 +918,7 @@ pub fn apply_update(stored: Option<&Value>, body: &Value) -> Result<Value, Strin
             ][..],
         ),
         ("stt", &["openai", "openai-compatible", "whisper-cpp"][..]),
+        ("tts", &TTS_KINDS[..]),
     ] {
         let Some(sec) = b.get(name) else { continue };
         let sec = sec
@@ -574,7 +944,10 @@ pub fn apply_update(stored: Option<&Value>, body: &Value) -> Result<Value, Strin
             check_url(u)?;
             cur.insert("baseUrl".into(), json!(u));
         }
-        for k in ["model", "language"] {
+        for k in ["model", "language", "voice", "region"] {
+            if matches!(k, "voice" | "region") && name != "tts" {
+                continue;
+            }
             if let Some(v) = sec.get(k) {
                 let t = v
                     .as_str()
@@ -604,6 +977,137 @@ pub fn apply_update(stored: Option<&Value>, body: &Value) -> Result<Value, Strin
             cur.insert("apiKey".into(), json!(k));
         }
         out.insert(name.into(), Value::Object(cur));
+    }
+    if let Some(d) = b.get("dubbing") {
+        let d = d.as_object().ok_or("dubbing must be an object")?;
+        let mut cur = section(&mut out, "dubbing");
+        if let Some(v) = d.get("enabled") {
+            let on = v.as_bool().ok_or("dubbing.enabled must be true or false")?;
+            let mut f = section(&mut out, "features");
+            f.insert("dubbing".into(), json!(on));
+            out.insert("features".into(), Value::Object(f));
+        }
+        if let Some(v) = d.get("languages") {
+            let l = v.as_array().ok_or("dubbing.languages must be a list")?;
+            let mut tags: Vec<String> = vec![];
+            for t in l {
+                let t = t.as_str().ok_or("dubbing.languages must be text")?.trim();
+                if !valid_lang_tag(t) {
+                    return Err(format!("{t} is not a language code such as es or ar-EG"));
+                }
+                let t = crate::tts::normalise_lang(t);
+                if !tags.contains(&t) {
+                    tags.push(t);
+                }
+            }
+            if tags.len() > 80 {
+                return Err("dubbing.languages has too many entries".into());
+            }
+            cur.insert("languages".into(), json!(tags));
+        }
+        if let Some(v) = d.get("voices") {
+            let m = v.as_object().ok_or("dubbing.voices must be an object")?;
+            let mut voices = Map::new();
+            for (k, v) in m {
+                if !valid_lang_tag(k) {
+                    return Err(format!("{k} is not a language code such as es or ar-EG"));
+                }
+                let t = v.as_str().ok_or("a voice must be text")?.trim();
+                if t.len() > 120 {
+                    return Err("a voice name is too long".into());
+                }
+                if !t.is_empty() {
+                    voices.insert(crate::tts::normalise_lang(k), json!(t));
+                }
+            }
+            cur.insert("voices".into(), Value::Object(voices));
+        }
+        for k in ["voiceCloning", "kidsProfiles"] {
+            if let Some(v) = d.get(k) {
+                cur.insert(
+                    k.into(),
+                    json!(v
+                        .as_bool()
+                        .ok_or_else(|| format!("dubbing.{k} must be true or false"))?),
+                );
+            }
+        }
+        for (k, lo, hi) in [
+            ("leadSecs", 12u64, 90u64),
+            ("firstSecondsOnDemand", 8, 120),
+            ("cacheGb", 1, 100_000),
+        ] {
+            if let Some(v) = d.get(k) {
+                let n = v
+                    .as_u64()
+                    .ok_or_else(|| format!("dubbing.{k} must be a whole number"))?;
+                if !(lo..=hi).contains(&n) {
+                    return Err(format!("dubbing.{k} must be between {lo} and {hi}"));
+                }
+                cur.insert(k.into(), json!(n));
+            }
+        }
+        if let Some(v) = d.get("cachePath") {
+            let p = v.as_str().ok_or("dubbing.cachePath must be text")?.trim();
+            if p.len() > 300 || p.contains("..") || p.contains('\0') {
+                return Err("dubbing.cachePath is not a usable folder".into());
+            }
+            if !p.is_empty() && !p.starts_with('/') && !p.contains(":\\") {
+                return Err("dubbing.cachePath must be a full path".into());
+            }
+            cur.insert("cachePath".into(), json!(p));
+        }
+        if let Some(v) = d.get("budgetUsd") {
+            match v {
+                Value::Null => cur.insert("budgetUsd".into(), Value::Null),
+                v => {
+                    let n = v
+                        .as_f64()
+                        .filter(|n| n.is_finite() && (0.0..=1_000_000.0).contains(n))
+                        .ok_or(
+                            "dubbing.budgetUsd must be an amount of dollars, or null for no limit",
+                        )?;
+                    cur.insert("budgetUsd".into(), json!((n * 100.0).round() / 100.0))
+                }
+            };
+        }
+        if let Some(p) = d.get("preDub") {
+            let p = p.as_object().ok_or("dubbing.preDub must be an object")?;
+            let mut pd = cur
+                .get("preDub")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            if let Some(v) = p.get("enabled") {
+                pd.insert(
+                    "enabled".into(),
+                    json!(v
+                        .as_bool()
+                        .ok_or("dubbing.preDub.enabled must be true or false")?),
+                );
+            }
+            if let Some(v) = p.get("popularCount") {
+                let n = v
+                    .as_u64()
+                    .filter(|n| *n <= 500)
+                    .ok_or("dubbing.preDub.popularCount must be between 0 and 500")?;
+                pd.insert("popularCount".into(), json!(n));
+            }
+            if let Some(v) = p.get("schedule") {
+                let t = v
+                    .as_str()
+                    .ok_or("dubbing.preDub.schedule must be text")?
+                    .trim();
+                if !valid_schedule(t) {
+                    return Err(
+                        "dubbing.preDub.schedule must look like 02:00-06:00, or be anytime".into(),
+                    );
+                }
+                pd.insert("schedule".into(), json!(t));
+            }
+            cur.insert("preDub".into(), Value::Object(pd));
+        }
+        out.insert("dubbing".into(), Value::Object(cur));
     }
     for (k, lo, hi) in [
         ("timeoutSecs", 5u64, 600u64),
@@ -723,7 +1227,7 @@ impl Usage {
     /// What is counted against a feature's budget: tokens, or minutes of audio for subtitles.
     pub fn counted(&self, f: Feature) -> u64 {
         match f {
-            Feature::Subtitles => (self.audio_seconds / 60).max(0) as u64,
+            Feature::Subtitles | Feature::Dubbing => (self.audio_seconds / 60).max(0) as u64,
             _ => (self.input_tokens + self.output_tokens).max(0) as u64,
         }
     }
@@ -789,6 +1293,134 @@ mod tests {
         );
         s.kill_switch = true;
         assert!(!s.feature_on(Feature::Search));
+    }
+
+    fn dub_ready() -> Value {
+        json!({
+            "llm": {"provider": "openai-compatible", "baseUrl": "http://x/v1", "model": "m"},
+            "stt": {"provider": "whisper-cpp", "baseUrl": "http://x"},
+            "tts": {"provider": "openai-compatible", "baseUrl": "http://x/v1", "apiKey": "tts-secret"},
+        })
+    }
+
+    #[test]
+    fn dubbing_is_off_by_default_and_needs_all_three_models() {
+        let s = Settings::build(&FileConfig::default(), None);
+        assert!(!s.feature_flag(Feature::Dubbing));
+        assert!(!s.dubbing.voice_cloning && !s.dubbing.pre_dub.enabled);
+        assert_eq!(
+            (s.dubbing.cache_gb, s.dubbing.first_seconds_on_demand),
+            (20, 30)
+        );
+        assert_eq!(s.dubbing.budget_usd, Some(50.0));
+        assert_eq!(s.budget(Feature::Dubbing), None);
+        // everything set up but the admin switch still off
+        let v = apply_update(None, &dub_ready()).unwrap();
+        let s = Settings::build(&FileConfig::default(), Some(&v));
+        assert!(s.tts_configured() && !s.feature_on(Feature::Dubbing));
+        // switch on through `dubbing.enabled`
+        let v = apply_update(Some(&v), &json!({"dubbing": {"enabled": true}})).unwrap();
+        let s = Settings::build(&FileConfig::default(), Some(&v));
+        assert!(s.feature_on(Feature::Dubbing));
+        assert_eq!(s.public()["dubbing"]["enabled"], true);
+        assert_eq!(s.public()["available"]["dubbing"], true);
+        // without text-to-speech it cannot run
+        let v = apply_update(Some(&v), &json!({"tts": {"provider": ""}})).unwrap();
+        assert!(!Settings::build(&FileConfig::default(), Some(&v)).feature_on(Feature::Dubbing));
+        // without speech-to-text neither
+        let mut ready = dub_ready();
+        ready["stt"] = json!({"provider": ""});
+        ready["dubbing"] = json!({"enabled": true});
+        let v = apply_update(None, &ready).unwrap();
+        assert!(!Settings::build(&FileConfig::default(), Some(&v)).feature_on(Feature::Dubbing));
+    }
+
+    #[test]
+    fn dubbing_settings_validate_and_round_trip() {
+        let v = apply_update(
+            None,
+            &json!({"dubbing": {
+            "languages": ["ar_eg", "es", "es"], "voices": {"ar-eg": "ar-EG-SalmaNeural"},
+            "voiceCloning": true, "leadSecs": 40, "firstSecondsOnDemand": 20, "kidsProfiles": true,
+            "cacheGb": 200, "cachePath": "/data/dubbing", "budgetUsd": 12.5,
+            "preDub": {"enabled": true, "popularCount": 10, "schedule": "23:00-05:30"}}}),
+        )
+        .unwrap();
+        let s = Settings::build(&FileConfig::default(), Some(&v));
+        assert_eq!(s.dubbing.languages, ["ar-EG", "es"]);
+        assert_eq!(s.dubbing.voice_for("ar-EG"), Some("ar-EG-SalmaNeural"));
+        assert_eq!(s.dubbing.voice_for("es"), None);
+        assert!(s.dubbing.voice_cloning && s.dubbing.kids_profiles && s.dubbing.pre_dub.enabled);
+        assert_eq!((s.dubbing.lead_secs, s.dubbing.cache_gb), (40, 200));
+        assert_eq!(s.dubbing.budget_usd, Some(12.5));
+        assert_eq!(
+            s.dub_cache_dir(std::path::Path::new("/c/ai")),
+            std::path::PathBuf::from("/data/dubbing/dub")
+        );
+        // partial updates keep the rest
+        let v2 = apply_update(
+            Some(&v),
+            &json!({"dubbing": {"preDub": {"popularCount": 5}}}),
+        )
+        .unwrap();
+        let s2 = Settings::build(&FileConfig::default(), Some(&v2));
+        assert_eq!(s2.dubbing.pre_dub.schedule, "23:00-05:30");
+        assert_eq!(s2.dubbing.pre_dub.popular_count, 5);
+        assert_eq!(s2.dubbing.languages, ["ar-EG", "es"]);
+        let off = apply_update(Some(&v2), &json!({"dubbing": {"budgetUsd": null}})).unwrap();
+        assert_eq!(
+            Settings::build(&FileConfig::default(), Some(&off))
+                .dubbing
+                .budget_usd,
+            None
+        );
+        for bad in [
+            json!({"dubbing": {"languages": ["not a language"]}}),
+            json!({"dubbing": {"leadSecs": 1}}),
+            json!({"dubbing": {"cacheGb": 0}}),
+            json!({"dubbing": {"cachePath": "../x"}}),
+            json!({"dubbing": {"cachePath": "relative/dir"}}),
+            json!({"dubbing": {"preDub": {"schedule": "late"}}}),
+            json!({"dubbing": {"voiceCloning": "yes"}}),
+            json!({"tts": {"provider": "robot"}}),
+        ] {
+            assert!(apply_update(None, &bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn tts_keys_never_show_and_each_kind_needs_its_own_things() {
+        let v = apply_update(None, &dub_ready()).unwrap();
+        let s = Settings::build(&FileConfig::default(), Some(&v));
+        let shown = s.public().to_string();
+        assert!(
+            !shown.contains("tts-secret") && shown.contains("\"hasKey\":true"),
+            "{shown}"
+        );
+        assert!(!format!("{s:?}").contains("tts-secret"));
+        let cfg = |body: Value| {
+            Settings::build(
+                &FileConfig::default(),
+                Some(&apply_update(None, &body).unwrap()),
+            )
+            .tts_configured()
+        };
+        assert!(!cfg(json!({"tts": {"provider": "elevenlabs"}})));
+        assert!(cfg(
+            json!({"tts": {"provider": "elevenlabs", "apiKey": "k"}})
+        ));
+        assert!(!cfg(json!({"tts": {"provider": "azure", "apiKey": "k"}})));
+        assert!(cfg(
+            json!({"tts": {"provider": "azure", "apiKey": "k", "region": "westeurope"}})
+        ));
+        assert!(!cfg(json!({"tts": {"provider": "piper"}})));
+        assert!(cfg(
+            json!({"tts": {"provider": "piper", "baseUrl": "http://localhost:5000"}})
+        ));
+        // OpenAI text-to-speech may use the OpenAI language-model key
+        assert!(cfg(
+            json!({"llm": {"provider": "openai", "apiKey": "k", "model": "m"}, "tts": {"provider": "openai"}})
+        ));
     }
 
     #[test]

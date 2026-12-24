@@ -67,3 +67,9 @@
 .pick-preview { width: 56px; height: 56px; font-size: 24px; }
 [data-mode='tv'] .pick-swatch { width: 4.4rem; height: 4.4rem; }
 [data-mode='tv'] .pick-icon { width: 5rem; height: 5rem; font-size: 2.8rem; }
+.ai-sub { margin: 22px 0 6px; font-size: 15px; }
+.ai-langs { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px 16px; margin: 10px 0 14px; }
+.ai-lang { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.ai-voice { display: flex; gap: 8px; align-items: center; }
+.ai-voice .ad-input { flex: 1; min-width: 0; }
+.ai-test-tts audio { margin-top: 8px; width: 100%; max-width: 420px; }

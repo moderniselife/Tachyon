@@ -17,11 +17,34 @@ const LANGS = [
 
 let preferred: string | null = null;
 
+interface Dub {
+  languages: string[];
+  voices: Record<string, string>;
+  voiceCloning: boolean;
+  leadSecs: number;
+  preDub: { enabled: boolean; popularCount: number; schedule: string };
+  firstSecondsOnDemand: number;
+  kidsProfiles: boolean;
+  cacheGb: number;
+  cachePath: string;
+  budgetUsd: number | null;
+}
+
+const KNOWN_LANGUAGES = [
+  { code: 'en', name: 'English' }, { code: 'es', name: 'Spanish' }, { code: 'fr', name: 'French' }, { code: 'de', name: 'German' },
+  { code: 'it', name: 'Italian' }, { code: 'pt', name: 'Portuguese' }, { code: 'ar', name: 'Arabic (Modern Standard)' },
+  { code: 'ar-EG', name: 'Arabic (Egyptian)' }, { code: 'ja', name: 'Japanese' }, { code: 'ko', name: 'Korean' },
+];
+
+let dubCache = { files: 214, bytes: 3_400_000_000 };
+
 interface Config {
   killSwitch: boolean;
   llm: { provider: string | null; baseUrl: string; model: string; hasKey: boolean };
   stt: { provider: string | null; baseUrl: string; model: string; hasKey: boolean; language: string };
   posterLlm: { provider: string | null; baseUrl: string; model: string; hasKey: boolean };
+  tts: { provider: string | null; baseUrl: string; model: string; hasKey: boolean; voice: string; region: string };
+  dubbing: Dub;
   timeoutSecs: number;
   sttTimeoutSecs: number;
   retries: number;
@@ -37,16 +60,29 @@ let cfg: Config = {
   llm: { provider: 'anthropic', baseUrl: '', model: 'claude-sonnet-4-5', hasKey: true },
   stt: { provider: 'openai-compatible', baseUrl: 'http://localhost:8080', model: 'whisper-1', hasKey: false, language: '' },
   posterLlm: { provider: null, baseUrl: '', model: '', hasKey: false },
+  tts: { provider: 'openai-compatible', baseUrl: 'http://localhost:8880', model: 'kokoro', hasKey: false, voice: 'af_bella', region: '' },
+  dubbing: {
+    languages: ['en', 'es', 'fr', 'de', 'it', 'pt', 'ar-EG', 'ar'],
+    voices: { 'ar-EG': 'ar-EG-SalmaNeural' },
+    voiceCloning: false,
+    leadSecs: 30,
+    preDub: { enabled: false, popularCount: 20, schedule: '02:00-06:00' },
+    firstSecondsOnDemand: 30,
+    kidsProfiles: false,
+    cacheGb: 20,
+    cachePath: '',
+    budgetUsd: 50,
+  },
   timeoutSecs: 90,
   sttTimeoutSecs: 300,
   retries: 2,
-  features: { subtitles: true, translation: true, organise: true, search: true, recap: true, posters: false },
+  features: { subtitles: true, translation: true, organise: true, search: true, recap: true, posters: false, dubbing: false },
   budgets: { subtitles: 1200, translation: 3_000_000, organise: 500_000, search: 500_000, recap: 500_000, posters: 400_000 },
   autoApply: { enabled: false, threshold: 0.95 },
   spendCapUsd: 10,
   reviewer: { enabled: true, threshold: 0.85 },
 };
-const USED: Record<string, number> = { subtitles: 212, translation: 640_000, organise: 120_500, search: 18_200, recap: 9_400, posters: 0 };
+const USED: Record<string, number> = { dubbing: 0, subtitles: 212, translation: 640_000, organise: 120_500, search: 18_200, recap: 9_400, posters: 0 };
 
 function view() {
   const llmOn = !cfg.killSwitch && !!cfg.llm.provider;
@@ -54,11 +90,11 @@ function view() {
   const available: Record<string, boolean> = {};
   const usage: Record<string, unknown> = {};
   for (const f of Object.keys(cfg.features)) {
-    available[f] = cfg.features[f] && (f === 'subtitles' ? sttOn : llmOn);
+    available[f] = cfg.features[f] && (f === 'subtitles' ? sttOn : f === 'dubbing' ? sttOn && llmOn && !!cfg.tts.provider : llmOn);
     usage[f] = { inputTokens: 0, outputTokens: 0, audioSeconds: 0, requests: 12, used: USED[f], budget: cfg.budgets[f], unit: f === 'subtitles' ? 'audio minutes' : 'tokens' };
   }
   return {
-    config: { ...cfg, posterLlm: { ...cfg.posterLlm, configured: !!cfg.posterLlm.provider && !!cfg.posterLlm.model }, configured: llmOn, sttConfigured: sttOn, available },
+    config: { ...cfg, ttsConfigured: !!cfg.tts.provider, dubbing: { ...cfg.dubbing, enabled: cfg.features.dubbing, knownLanguages: KNOWN_LANGUAGES }, posterLlm: { ...cfg.posterLlm, configured: !!cfg.posterLlm.provider && !!cfg.posterLlm.model }, configured: llmOn, sttConfigured: sttOn, available },
     usage: { month: new Date().toISOString().slice(0, 7), features: usage, spend: { usd: 3.42, capUsd: cfg.spendCapUsd, capReached: cfg.spendCapUsd !== null && cfg.spendCapUsd <= 3.42, priced: true } },
     proposals: { pending: proposals.filter((p) => p.status === 'pending').length, accepted: proposals.filter((p) => p.status === 'accepted').length, rejected: proposals.filter((p) => p.status === 'rejected').length, undone: proposals.filter((p) => p.status === 'undone').length },
   };
@@ -148,15 +184,21 @@ export function handleAi(method: string, path: string, q: URLSearchParams, body:
   if (method === 'PUT' && p === '/config') {
     const next = structuredClone(cfg);
     if (typeof b.killSwitch === 'boolean') next.killSwitch = b.killSwitch;
-    for (const s of ['llm', 'stt', 'posterLlm'] as const) {
+    for (const s of ['llm', 'stt', 'posterLlm', 'tts'] as const) {
       const u = b[s];
       if (!u) continue;
       if ('provider' in u) next[s].provider = u.provider || null;
-      for (const k of ['baseUrl', 'model', 'language']) if (k in u && k in next[s]) (next[s] as Record<string, unknown>)[k] = u[k];
+      for (const k of ['baseUrl', 'model', 'language', 'voice', 'region']) if (k in u && k in next[s]) (next[s] as Record<string, unknown>)[k] = u[k];
       if (u.clearKey) next[s].hasKey = false;
       else if (u.apiKey) next[s].hasKey = true;
     }
     for (const k of ['timeoutSecs', 'retries'] as const) if (typeof b[k] === 'number') next[k] = b[k];
+    if (b.dubbing) {
+      const { enabled, preDub, ...rest } = b.dubbing;
+      if (typeof enabled === 'boolean') next.features.dubbing = enabled;
+      Object.assign(next.dubbing, rest);
+      Object.assign(next.dubbing.preDub, preDub ?? {});
+    }
     Object.assign(next.features, b.features ?? {});
     Object.assign(next.budgets, b.budgets ?? {});
     Object.assign(next.autoApply, b.autoApply ?? {});
@@ -172,10 +214,21 @@ export function handleAi(method: string, path: string, q: URLSearchParams, body:
       out.posters = m.provider ? { ok: true, ms: 510, model: m.model, reply: 'ok' } : { ok: false, ms: 1, error: 'no language model is set up for posters' };
       return ok(out);
     }
+    if (b.target === 'tts') {
+      out.tts = cfg.tts.provider ? { ok: true, ms: 640, mime: 'audio/wav', bytes: 44, audio: 'UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=' } : { ok: false, ms: 1, error: 'choose a text-to-speech provider and fill in what it needs' };
+      return ok(out);
+    }
     if (b.target !== 'stt') out.llm = cfg.llm.provider ? { ok: true, ms: 420, model: cfg.llm.model, reply: 'ok' } : { ok: false, ms: 1, error: 'no provider is configured' };
     if (b.target !== 'llm') out.stt = cfg.stt.provider ? { ok: true, ms: 310 } : { ok: false, ms: 1, error: 'no provider is configured' };
     return ok(out);
   }
+  if (method === 'GET' && p === '/dub/cache') return ok({ ...dubCache, limitGb: cfg.dubbing.cacheGb });
+  if (method === 'DELETE' && p === '/dub/cache') {
+    const gone = dubCache;
+    dubCache = { files: 0, bytes: 0 };
+    return ok(gone);
+  }
+  if (method === 'GET' && p === '/dub/voices') return ok({ voices: [{ id: 'af_bella', name: 'Bella', lang: 'en-US', gender: 'female' }, { id: 'ar-EG-SalmaNeural', name: 'Salma', lang: 'ar-EG', gender: 'Female' }] });
   if (method === 'GET' && p === '/proposals') {
     const want = q.get('status');
     const items = proposals.filter((x) => !want || want === 'all' || x.status === want);

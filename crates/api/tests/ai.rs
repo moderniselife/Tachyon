@@ -2255,7 +2255,7 @@ async fn setting_up_a_model_switches_its_features_on() {
     // Posters cost per title with no poster, so they wait to be asked for.
     assert_eq!(
         f,
-        json!({"organise": true, "search": true, "recap": true, "translation": true, "subtitles": false, "posters": false}),
+        json!({"organise": true, "search": true, "recap": true, "translation": true, "subtitles": false, "posters": false, "dubbing": false}),
         "{f}"
     );
     // Posters use the main model until they have their own; their own key is never shown.
@@ -2303,4 +2303,222 @@ async fn setting_up_a_model_switches_its_features_on() {
         t.ok("GET", "/admin/ai/config", None).await["config"]["features"]["recap"],
         false
     );
+}
+
+// ---- AI dubbing: settings, the speech test, its cost and budget, the cache index ---------------
+
+/// A speech server: answers every `/v1/audio/speech` with a tiny WAV and counts the calls.
+async fn speech_server() -> (String, Arc<AtomicUsize>) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let c = calls.clone();
+    let app = Router::new().route(
+        "/v1/audio/speech",
+        post(move || {
+            let c = c.clone();
+            async move {
+                c.fetch_add(1, Ordering::SeqCst);
+                let mut v = b"RIFF\x24\x00\x00\x00WAVEfmt ".to_vec();
+                v.extend_from_slice(&[0u8; 32]);
+                v
+            }
+        }),
+    );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    (format!("http://{addr}"), calls)
+}
+
+#[tokio::test]
+async fn dubbing_needs_all_three_models_and_stays_inside_its_budget() {
+    let t = t!();
+    let (llm, _) = mock(|_| "ok".into()).await;
+    let (speech, speech_calls) = speech_server().await;
+    // off in the code defaults, and the owner's switch alone is not enough
+    let v = t.ok("GET", "/admin/ai/config", None).await;
+    assert_eq!(v["config"]["dubbing"]["enabled"], false);
+    assert_eq!(v["config"]["dubbing"]["voiceCloning"], false);
+    assert_eq!(v["config"]["dubbing"]["cacheGb"], 20);
+    assert_eq!(v["config"]["dubbing"]["budgetUsd"], 50.0);
+    t.configure(&llm, json!({})).await;
+    t.ok(
+        "PUT",
+        "/admin/ai/config",
+        Some(json!({"dubbing": {"enabled": true}})),
+    )
+    .await;
+    let v = t.ok("GET", "/admin/ai/config", None).await;
+    assert_eq!(v["config"]["available"]["dubbing"], false, "{v}");
+    assert!(t.ai.synthesize("Hello", "", "en", 1.0).await.is_err());
+    // the speech test works before anything is saved, and returns the audio to play
+    let body = json!({"target": "tts", "tts": {"provider": "openai-compatible", "baseUrl": format!("{speech}/v1"), "model": "tts-1", "apiKey": "sk-TTSSECRET"}, "text": "Hello there", "voice": "nova", "lang": "en"});
+    let r = t.ok("POST", "/admin/ai/test", Some(body)).await;
+    assert_eq!(r["tts"]["ok"], true, "{r}");
+    assert_eq!(r["tts"]["mime"], "audio/wav");
+    assert!(!r["tts"]["audio"].as_str().unwrap().is_empty());
+    assert_eq!(speech_calls.load(Ordering::SeqCst), 1);
+    // set up speech-to-text and text-to-speech: now it can run, and the key stays hidden
+    let (raw_status, _, raw) = t
+        .raw("PUT", "/admin/ai/config", Some(json!({
+            "stt": {"provider": "whisper-cpp", "baseUrl": llm},
+            "tts": {"provider": "openai-compatible", "baseUrl": format!("{speech}/v1"), "model": "tts-1", "apiKey": "sk-TTSSECRET"},
+            "dubbing": {"languages": ["ar-EG", "es"], "voices": {"ar-EG": "nova"}}})), true)
+        .await;
+    assert!(raw_status.is_success(), "{raw}");
+    assert!(!raw.contains("sk-TTSSECRET"), "{raw}");
+    let v: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(v["config"]["available"]["dubbing"], true, "{v}");
+    assert_eq!(v["config"]["tts"]["hasKey"], true);
+    assert_eq!(v["config"]["dubbing"]["languages"], json!(["ar-EG", "es"]));
+    // speaking is counted in characters and priced (tts-1 is $15 per million characters)
+    t.ai.synthesize("Hello there, friend", "nova", "en", 1.0)
+        .await
+        .unwrap();
+    let v = t.ok("GET", "/admin/ai/config", None).await;
+    let d = &v["usage"]["features"]["dubbing"];
+    assert_eq!(d["inputTokens"], 19, "{v}");
+    assert_eq!(d["requests"], 1);
+    assert_eq!(d["costUsd"], 0.000285, "{v}");
+    assert_eq!(v["usage"]["spend"]["usd"], 0.000285);
+    // dubbing's own budget (dollars) stops it, while other features are not touched
+    t.ok(
+        "PUT",
+        "/admin/ai/config",
+        Some(json!({"dubbing": {"budgetUsd": 0.0002}})),
+    )
+    .await;
+    let e =
+        t.ai.synthesize("More", "nova", "en", 1.0)
+            .await
+            .unwrap_err();
+    assert!(matches!(e, tachyon_ai::AiError::Budget("dubbing")), "{e}");
+    // the overall spending cap covers it too
+    t.ok(
+        "PUT",
+        "/admin/ai/config",
+        Some(json!({"dubbing": {"budgetUsd": null}, "spendCapUsd": 0.0002})),
+    )
+    .await;
+    let e =
+        t.ai.synthesize("More", "nova", "en", 1.0)
+            .await
+            .unwrap_err();
+    assert!(matches!(e, tachyon_ai::AiError::SpendCap(_)), "{e}");
+    t.ok(
+        "PUT",
+        "/admin/ai/config",
+        Some(json!({"spendCapUsd": null})),
+    )
+    .await;
+    t.ai.synthesize("More", "nova", "en", 1.0).await.unwrap();
+    // the kill switch stops it
+    t.ok("PUT", "/admin/ai/config", Some(json!({"killSwitch": true})))
+        .await;
+    assert!(t.ai.synthesize("More", "", "en", 1.0).await.is_err());
+    assert_eq!(speech_calls.load(Ordering::SeqCst), 3);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn dubbing_cache_index_counts_and_purges_files_and_rows() {
+    let t = t!();
+    let dir = t.ai.dub_cache_dir();
+    std::fs::create_dir_all(dir.join("abc/tts")).unwrap();
+    std::fs::write(dir.join("abc/tts/0.wav"), vec![0u8; 100]).unwrap();
+    std::fs::write(dir.join("abc/tts/1.wav"), vec![0u8; 50]).unwrap();
+    for (kind, idx, path, bytes) in [
+        ("tts", 0, "abc/tts/0.wav", 100i64),
+        ("tts", 1, "abc/tts/1.wav", 50),
+    ] {
+        sqlx::query("INSERT INTO ai_dub_chunks (key, kind, idx, path, bytes) VALUES ('abc', $1, $2, $3, $4)")
+            .bind(kind)
+            .bind(idx)
+            .bind(path)
+            .bind(bytes)
+            .execute(t.cat.pool())
+            .await
+            .unwrap();
+    }
+    // the same chunk twice is refused: one row per (dub, kind, chunk)
+    assert!(sqlx::query(
+        "INSERT INTO ai_dub_chunks (key, kind, idx, path) VALUES ('abc', 'tts', 0, 'x')"
+    )
+    .execute(t.cat.pool())
+    .await
+    .is_err());
+    let v = t.ok("GET", "/admin/ai/dub/cache", None).await;
+    assert_eq!(
+        (v["files"].clone(), v["bytes"].clone(), v["limitGb"].clone()),
+        (json!(2), json!(150), json!(20))
+    );
+    // the oldest chunk is the one used longest ago
+    sqlx::query("UPDATE ai_dub_chunks SET last_used_at = now() - interval '2 days' WHERE idx = 1")
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    let oldest: i32 =
+        sqlx::query_scalar("SELECT idx FROM ai_dub_chunks ORDER BY last_used_at LIMIT 1")
+            .fetch_one(t.cat.pool())
+            .await
+            .unwrap();
+    assert_eq!(oldest, 1);
+    // only an admin may purge
+    let user = t.cat.create_user("guest", "x", &json!({})).await.unwrap();
+    let profile = t.cat.upsert_profile(user, "guest").await.unwrap();
+    let guest = Tokens::new(b"test-key".to_vec(), 3600).issue(
+        user.0,
+        profile.0,
+        chrono::Utc::now().timestamp(),
+    );
+    let admin = t.token.clone();
+    let mut t = t;
+    t.token = Some(guest);
+    assert_eq!(
+        t.call("DELETE", "/admin/ai/dub/cache", None).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert!(dir.join("abc/tts/0.wav").exists());
+    t.token = admin;
+    let v = t.ok("DELETE", "/admin/ai/dub/cache", None).await;
+    assert_eq!(
+        (v["files"].clone(), v["bytes"].clone()),
+        (json!(2), json!(150))
+    );
+    assert!(!dir.join("abc").exists() && dir.exists());
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM ai_dub_chunks")
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
+    let v = t.ok("GET", "/admin/ai/dub/cache", None).await;
+    assert_eq!(v["files"], 0);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn a_profile_has_a_dub_language_and_mix() {
+    let t = t!();
+    let user = t.cat.create_user("viewer", "x", &json!({})).await.unwrap();
+    let profile = t.cat.upsert_profile(user, "viewer").await.unwrap();
+    let (lang, mix): (Option<String>, String) =
+        sqlx::query_as("SELECT dub_language, dub_mix FROM profiles WHERE id = $1")
+            .bind(profile.0)
+            .fetch_one(t.cat.pool())
+            .await
+            .unwrap();
+    assert_eq!((lang, mix.as_str()), (None, "duck"));
+    let (lang, mix): (Option<String>, String) = sqlx::query_as("UPDATE profiles SET dub_language = 'ar-EG', dub_mix = 'voice' WHERE id = $1 RETURNING dub_language, dub_mix")
+        .bind(profile.0)
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+    assert_eq!((lang.as_deref(), mix.as_str()), (Some("ar-EG"), "voice"));
+    assert!(
+        sqlx::query("UPDATE profiles SET dub_mix = 'loud' WHERE id = $1")
+            .bind(profile.0)
+            .execute(t.cat.pool())
+            .await
+            .is_err()
+    );
+    t.finish().await;
 }

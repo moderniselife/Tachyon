@@ -1545,6 +1545,8 @@ impl Q<'_> {
                 language: s.3.clone(),
                 title: None,
                 default: s.7,
+                generated: None,
+                state: None,
             })
             .collect();
         let ext = file

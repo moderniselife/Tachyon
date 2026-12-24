@@ -314,6 +314,8 @@ pub struct PlaybackService {
     probes: Mutex<HashMap<(String, String), (u64, u64)>>,
     /// Sessions whose first segment is still to come, for the "start timeline" log.
     timelines: Mutex<HashMap<String, Timeline>>,
+    /// AI dubbing: the audio renditions a session offers besides its own.
+    dub: std::sync::OnceLock<Arc<dyn crate::dub::DubHook>>,
 }
 
 /// What a play start costs, logged once its first segment is out.
@@ -433,6 +435,7 @@ impl PlaybackService {
             hub,
             probes: Default::default(),
             timelines: Default::default(),
+            dub: Default::default(),
         });
         let weak: Weak<Self> = Arc::downgrade(&svc);
         tokio::spawn(async move {
@@ -522,12 +525,30 @@ impl PlaybackService {
         self.session(id).map(|s| (s.source.clone(), s.path.clone()))
     }
 
+    /// Stream index of the audio track a session plays.
+    pub fn session_audio_index(&self, id: &str) -> Option<i32> {
+        self.session(id).and_then(|s| s.decision.audio_index)
+    }
+
     /// The player's progress report: whether it is paused. Not activity (a paused player fetches
     /// nothing), but it keeps the session and its ffmpeg from being dropped as abandoned.
     pub fn note_paused(&self, id: &str, paused: bool) {
         if let Some(s) = self.session(id) {
             *s.paused_report.lock().unwrap() = paused.then(Instant::now);
         }
+        if let Some(h) = self.dub.get() {
+            h.paused(id, paused);
+        }
+    }
+
+    /// Plug in AI dubbing (once): the master playlist then lists a session's dubs and the
+    /// `dub/...` files are answered by `hook`.
+    pub fn set_dub_hook(&self, hook: Arc<dyn crate::dub::DubHook>) {
+        let _ = self.dub.set(hook);
+    }
+
+    pub fn dub_hook(&self) -> Option<&Arc<dyn crate::dub::DubHook>> {
+        self.dub.get()
     }
 
     pub fn has_session(&self, id: &str) -> bool {
@@ -664,6 +685,7 @@ impl PlaybackService {
             audio_index: req.request.audio_index,
             subtitle_index: req.request.subtitle_index,
             no_video_copy: None,
+            force_hls: req.request.force_hls,
         };
         let mut decision = match &req.request.profile {
             Some(p) => decide(&req.media, p, &sel),
@@ -912,8 +934,31 @@ impl PlaybackService {
     }
 
     pub fn master_playlist(&self, id: &str) -> Result<String, FetchError> {
+        self.master_playlist_with(id, false)
+    }
+
+    /// The master playlist; `separate_original` asks for the original sound as a rendition of its
+    /// own when the session offers a dub (for a player that mishandles the default).
+    pub fn master_playlist_with(
+        &self,
+        id: &str,
+        separate_original: bool,
+    ) -> Result<String, FetchError> {
         let s = self.hls_session(id)?;
+        if let Some(mut offer) = self.dub.get().and_then(|h| h.offer(id)) {
+            offer.separate_original |= separate_original;
+            return Ok(hls::master_playlist_with_audio(
+                &s.rendition,
+                "index.m3u8",
+                &offer,
+            ));
+        }
         Ok(hls::master_playlist(&s.rendition, "index.m3u8"))
+    }
+
+    /// Whether `id` is a session with an HLS playlist (dub files are only served for those).
+    pub fn is_hls_session(&self, id: &str) -> bool {
+        self.hls_session(id).is_ok()
     }
 
     pub fn media_playlist(&self, id: &str) -> Result<String, FetchError> {
@@ -1360,6 +1405,9 @@ impl PlaybackService {
             return Err(FetchError::NotFound);
         }
         s.last_segment.store(n, Ordering::Relaxed);
+        if let (Some(h), Some(seg)) = (self.dub.get(), s.plan.segments.get(n)) {
+            h.video_position(id, seg.start);
+        }
         let gen = s.want_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let deadline = Instant::now() + Duration::from_secs(self.cfg.wait_secs);
         let mut mark = (progress_mark(&s.dir), Instant::now());

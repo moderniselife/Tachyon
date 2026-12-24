@@ -13,6 +13,7 @@
 
 pub mod decision;
 pub mod download;
+pub mod dub;
 pub mod failover;
 pub mod ffmpeg;
 pub mod fmp4;

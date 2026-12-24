@@ -384,6 +384,13 @@ pub struct Track {
     pub language: Option<String>,
     pub title: Option<String>,
     pub default: bool,
+    /// Set for tracks Tachyon makes (`ai-dub`: dubbed audio, played from the HLS master playlist's
+    /// audio group).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generated: Option<String>,
+    /// For generated tracks: `pending` or `ready`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

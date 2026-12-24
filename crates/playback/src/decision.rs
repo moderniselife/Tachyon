@@ -48,6 +48,9 @@ pub struct Selection {
     /// Set when the video can't be copied for a reason the profile doesn't show (no keyframe
     /// index to cut HLS segments at): a remux becomes a transcode, with this as the reason.
     pub no_video_copy: Option<&'static str>,
+    /// The session must be HLS even when the file could be played as it is (an AI dub is offered
+    /// as an extra audio rendition, which only HLS can carry).
+    pub force_hls: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -248,6 +251,10 @@ pub fn decide(media: &MediaInfo, profile: &ClientProfile, sel: &Selection) -> De
                 burn = Some(i);
             }
         }
+    }
+
+    if sel.force_hls && profile.hls {
+        remux.push("an AI dub is offered, which needs HLS".into());
     }
 
     // Remuxing needs a video codec fMP4 can hold
@@ -700,6 +707,30 @@ mod tests {
                 no_video_copy: Some("x"),
                 ..Default::default()
             },
+        );
+        assert_eq!(d.method, Method::Direct);
+    }
+
+    #[test]
+    fn a_dub_forces_hls_for_a_file_that_would_play_as_it_is() {
+        let m = file("mp4", "h264", 1080, "aac", 2);
+        let d = decide(&m, &browser(), &Selection::default());
+        assert_eq!(d.method, Method::Direct);
+        let sel = Selection {
+            force_hls: true,
+            ..Default::default()
+        };
+        let d = decide(&m, &browser(), &sel);
+        assert_eq!(d.method, Method::Remux);
+        assert!(d.reasons[0].contains("dub"));
+        // a client that does not play HLS still gets the file as it is
+        let d = decide(
+            &m,
+            &ClientProfile {
+                hls: false,
+                ..browser()
+            },
+            &sel,
         );
         assert_eq!(d.method, Method::Direct);
     }

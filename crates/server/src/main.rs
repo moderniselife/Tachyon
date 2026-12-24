@@ -2232,6 +2232,9 @@ async fn main() -> anyhow::Result<()> {
                     cfg.ai.clone(),
                 );
                 ai.load().await;
+                if let Some(pb) = &playback_service {
+                    ai.enable_dubbing(pb);
+                }
                 ai_tasks::spawn(ai.clone(), admin.tasks.clone());
                 let admin_tasks = admin.tasks.clone();
                 analysis::spawn(

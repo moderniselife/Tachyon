@@ -523,6 +523,7 @@ where
     let hub = svc.workers().cloned();
     let r = Router::new()
         .route("/hls/:session/:file", get(hls_file))
+        .route("/hls/:session/dub/:mix/:file", get(dub_file))
         .route("/subtitles/:session/:file", get(subtitle_file))
         .with_state(svc);
     match hub {
@@ -540,9 +541,62 @@ pub(crate) fn fetch_err(e: FetchError) -> ApiError {
     }
 }
 
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct HlsQ {
+    /// `separate`: list the original sound as an audio rendition of its own (the fallback for a
+    /// player that mishandles the default entry without a URI), when the session offers a dub.
+    original_audio: Option<String>,
+}
+
+/// `/hls/{session}/dub/{mix}/...`: the dubbed audio renditions (`index.m3u8`, `init.mp4`, `N.m4s`).
+async fn dub_file(
+    State(svc): State<Arc<PlaybackService>>,
+    Path((session, mix, file)): Path<(String, String, String)>,
+) -> Result<axum::response::Response, ApiError> {
+    use axum::http::header;
+    use axum::response::IntoResponse;
+    let hook = svc
+        .dub_hook()
+        .filter(|_| svc.is_hls_session(&session))
+        .ok_or_else(|| ApiError::not_found("no such session or file"))?
+        .clone();
+    let media = |body: bytes::Bytes| {
+        (
+            [
+                (header::CONTENT_TYPE, "audio/mp4"),
+                (header::CACHE_CONTROL, "private, max-age=3600"),
+            ],
+            body,
+        )
+            .into_response()
+    };
+    match file.as_str() {
+        "index.m3u8" => Ok((
+            [
+                (header::CONTENT_TYPE, "application/vnd.apple.mpegurl"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            hook.playlist(&session, &mix).await.map_err(fetch_err)?,
+        )
+            .into_response()),
+        "init.mp4" => Ok(media(hook.init(&session, &mix).await.map_err(fetch_err)?)),
+        f => {
+            let n: usize = f
+                .strip_suffix(".m4s")
+                .and_then(|n| n.parse().ok())
+                .ok_or_else(|| ApiError::not_found("no such file"))?;
+            Ok(media(
+                hook.segment(&session, &mix, n).await.map_err(fetch_err)?,
+            ))
+        }
+    }
+}
+
 async fn hls_file(
     State(svc): State<Arc<PlaybackService>>,
     Path((session, file)): Path<(String, String)>,
+    Query(q): Query<HlsQ>,
 ) -> Result<axum::response::Response, ApiError> {
     use axum::http::header;
     use axum::response::IntoResponse;
@@ -567,7 +621,10 @@ async fn hls_file(
             .into_response()
     };
     match file.as_str() {
-        "master.m3u8" => Ok(playlist(svc.master_playlist(&session).map_err(fetch_err)?)),
+        "master.m3u8" => Ok(playlist(
+            svc.master_playlist_with(&session, q.original_audio.as_deref() == Some("separate"))
+                .map_err(fetch_err)?,
+        )),
         "index.m3u8" => Ok(playlist(svc.media_playlist(&session).map_err(fetch_err)?)),
         "init.mp4" => Ok(segment(
             svc.init_segment(&session).await.map_err(fetch_err)?,
@@ -1323,6 +1380,15 @@ async fn play_title(
                 .map_err(|e| ApiError::bad_request(&format!("bad play request: {e}")))?,
         )
     };
+    // A profile that wants a dub gets HLS (the dub is an extra audio rendition of the stream).
+    let dub = match &req {
+        Some(r) if r.profile.as_ref().is_some_and(|p| p.hls) => ai::dub_for(&state, &a, None).await,
+        _ => None,
+    };
+    let req = req.map(|mut r| {
+        r.force_hls = dub.is_some();
+        r
+    });
     // People outside the local network get the remote bitrate cap, if one is set.
     let req = if ci.lan {
         req
@@ -1394,6 +1460,9 @@ async fn play_title(
         }
     }
     ai::add_tracks(&state, a.profile, &session_id, &mut play).await;
+    if let Some(want) = &dub {
+        ai::add_dub_tracks(&state, want, &session_id, &mut play).await;
+    }
     let upcoming = state.q().following_n(target, 3).await.unwrap_or_default();
     // The health canary plays real files but must not make the indexer read the next episodes too.
     if ci.client != canary::CANARY_CLIENT {

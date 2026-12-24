@@ -2522,3 +2522,636 @@ async fn a_profile_has_a_dub_language_and_mix() {
     );
     t.finish().await;
 }
+
+// ---- AI dubbing through the API: sessions, HLS renditions, routes, budget, kids, eviction -------------------------
+
+/// A 16-bit mono WAV of a sine tone, what the fake speech server answers.
+fn dub_tone(secs: f64) -> Vec<u8> {
+    let rate = 24_000u32;
+    let pcm: Vec<u8> = (0..(secs * rate as f64) as usize)
+        .flat_map(|i| {
+            let v = (f64::sin(2.0 * std::f64::consts::PI * 440.0 * i as f64 / rate as f64)
+                * 12_000.0) as i16;
+            v.to_le_bytes()
+        })
+        .collect();
+    let mut h = b"RIFF".to_vec();
+    h.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
+    h.extend_from_slice(b"WAVEfmt ");
+    for part in [
+        16u32.to_le_bytes().to_vec(),
+        1u16.to_le_bytes().to_vec(),
+        1u16.to_le_bytes().to_vec(),
+        rate.to_le_bytes().to_vec(),
+        (rate * 2).to_le_bytes().to_vec(),
+        2u16.to_le_bytes().to_vec(),
+        16u16.to_le_bytes().to_vec(),
+    ] {
+        h.extend_from_slice(&part);
+    }
+    h.extend_from_slice(b"data");
+    h.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+    h.extend_from_slice(&pcm);
+    h
+}
+
+/// Fake speech-to-text, language model and text-to-speech on one address.
+async fn dub_models() -> String {
+    let app = Router::new()
+        .route(
+            "/v1/audio/transcriptions",
+            post(|| async {
+                axum::Json(json!({"language": "english", "segments": [
+                    {"start": 0.5, "end": 2.0, "text": " Hello there."},
+                    {"start": 4.0, "end": 6.5, "text": " How are you today?"}]}))
+            }),
+        )
+        .route(
+            "/v1/chat/completions",
+            post(|axum::Json(b): axum::Json<Value>| async move {
+                let user = user_of(&b);
+                let v: Value = serde_json::from_str(user.split("\n\n").next().unwrap()).unwrap();
+                let out: Vec<Value> = v["lines"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(
+                        |l| json!({"n": l["n"], "t": format!("[ar] {}", l["t"].as_str().unwrap())}),
+                    )
+                    .collect();
+                axum::Json(
+                    json!({"choices": [{"message": {"content": Value::Array(out).to_string()}}],
+                                  "usage": {"prompt_tokens": 100, "completion_tokens": 20}}),
+                )
+            }),
+        )
+        .route(
+            "/v1/audio/speech",
+            post(|| async { ([("content-type", "audio/wav")], dub_tone(1.2)) }),
+        );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    format!("http://{addr}")
+}
+
+/// The server with a 20 s mp4 (a client that plays mp4/h264/aac would get it as it is), a
+/// playback service, the three models and dubbing set up for `ar-EG` and `es`. None when there
+/// is no Postgres or no ffmpeg.
+async fn dub_world() -> Option<(T, i64)> {
+    if std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .is_err()
+        || std::process::Command::new("ffprobe")
+            .arg("-version")
+            .output()
+            .is_err()
+    {
+        eprintln!("SKIP: ffmpeg is not installed");
+        return None;
+    }
+    let media = tempfile::tempdir().unwrap();
+    let ok = std::process::Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=64x48:rate=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=220:sample_rate=48000",
+            "-t",
+            "20",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-preset",
+            "ultrafast",
+            "-c:a",
+            "aac",
+            "-ac",
+            "2",
+        ])
+        .arg(media.path().join("film.mp4"))
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !ok {
+        eprintln!("SKIP: could not make a test video");
+        return None;
+    }
+    let cfg = tachyon_playback::PlaybackConfig::new(
+        tachyon_playback::ffmpeg::FfmpegConfig::software("ffmpeg"),
+        "ffprobe".into(),
+        media.path().join("t"),
+    );
+    let pb = tachyon_playback::PlaybackService::new(
+        cfg,
+        Arc::new(LocalBackend(media.path().to_owned())),
+    );
+    let t = T::with(Some(pb.clone())).await?;
+    // keep the folder alive as long as the test: it lives in a leaked directory handle
+    std::mem::forget(media);
+    t.ai.enable_dubbing(&pb);
+    let base = dub_models().await;
+    t.ok(
+        "PUT",
+        "/admin/ai/config",
+        Some(json!({
+            "llm": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "model": "m", "apiKey": "k"},
+            "stt": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "model": "whisper-1", "apiKey": "k"},
+            "tts": {"provider": "openai-compatible", "baseUrl": format!("{base}/v1"), "model": "kokoro", "apiKey": "k"},
+            "retries": 0,
+            "dubbing": {"enabled": true, "languages": ["ar-EG", "es"], "voices": {"ar-EG": "v2", "es": "v1"}, "leadSecs": 12, "firstSecondsOnDemand": 8, "kidsProfiles": false},
+        })),
+    )
+    .await;
+    let src = t
+        .cat
+        .upsert_source("local", SourceKind::Local, &json!({}))
+        .await
+        .unwrap();
+    let lib = t
+        .cat
+        .upsert_library("Movies", LibraryKind::Movies, &json!({}))
+        .await
+        .unwrap();
+    let movie = t
+        .cat
+        .upsert_movie(&NewTitle {
+            library_id: Some(lib),
+            ..NewTitle::new("Tone")
+        })
+        .await
+        .unwrap();
+    let f = t
+        .cat
+        .upsert_file(src, "film.mp4", 1000, None, None, &json!({}))
+        .await
+        .unwrap();
+    t.cat.attach_file_to_title(f, movie).await.unwrap();
+    Some((t, movie.0))
+}
+
+const DUB_PROFILE: &str = r#"{"profile": {"containers": ["mp4"], "videoCodecs": ["h264"], "audioCodecs": ["aac"], "hdr": false, "subtitles": ["vtt"], "hls": true}}"#;
+
+#[tokio::test]
+async fn profile_dub_preferences_validate_and_round_trip() {
+    let t = t!();
+    let p = t.ok("GET", "/preferences", None).await;
+    assert_eq!(
+        (p["dubLanguage"].clone(), p["dubMix"].clone()),
+        (Value::Null, json!("duck"))
+    );
+    let p = t
+        .ok(
+            "PUT",
+            "/preferences",
+            Some(json!({"dubLanguage": "ar-eg", "dubMix": "voice"})),
+        )
+        .await;
+    assert_eq!(
+        (p["dubLanguage"].clone(), p["dubMix"].clone()),
+        (json!("ar-EG"), json!("voice"))
+    );
+    assert_eq!(
+        t.call("PUT", "/preferences", Some(json!({"dubMix": "loud"})))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        t.call(
+            "PUT",
+            "/preferences",
+            Some(json!({"dubLanguage": "not a language!"}))
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        t.call("PUT", "/preferences", Some(json!({"dubLanguage": 3})))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    // nothing was changed by the refused ones, and null clears
+    let p = t.ok("GET", "/preferences", None).await;
+    assert_eq!(p["dubLanguage"], "ar-EG");
+    let p = t
+        .ok("PUT", "/preferences", Some(json!({"dubLanguage": null})))
+        .await;
+    assert_eq!(p["dubLanguage"], Value::Null);
+    // no playback on this server: nothing to offer, and the route says so plainly
+    let l = t.ok("GET", "/ai/dub/languages", None).await;
+    assert_eq!(
+        (l["enabled"].clone(), l["languages"].clone()),
+        (json!(false), json!([]))
+    );
+    let st = t.ok("GET", "/ai/status", None).await;
+    assert_eq!(st["features"]["dubbing"], false);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn dubbing_is_offered_in_the_master_playlist_and_served_through_the_api() {
+    let Some((t, movie)) = dub_world().await else {
+        return;
+    };
+    // the languages this profile can pick, with the owner's voices
+    let l = t.ok("GET", "/ai/dub/languages", None).await;
+    assert_eq!(l["enabled"], true, "{l}");
+    let codes: Vec<&str> = l["languages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(codes, ["ar-EG", "es"]);
+    assert_eq!(l["languages"][0]["name"], "Arabic (Egyptian)");
+    assert_eq!(l["languages"][0]["voice"], "v2");
+    let st = t.ok("GET", "/ai/status", None).await;
+    assert_eq!(st["features"]["dubbing"], true, "{st}");
+
+    // without a dub language the file plays as it is, and no dub is listed
+    let profile: Value = serde_json::from_str(DUB_PROFILE).unwrap();
+    let play = t
+        .ok(
+            "POST",
+            &format!("/titles/{movie}/play"),
+            Some(profile.clone()),
+        )
+        .await;
+    assert_eq!(play["method"], "direct", "{play}");
+    assert!(play["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|x| x["generated"].is_null()));
+
+    // with one, the same file is played over HLS so the dub can ride along
+    t.ok(
+        "PUT",
+        "/preferences",
+        Some(json!({"dubLanguage": "ar-EG", "dubMix": "voice"})),
+    )
+    .await;
+    let play = t
+        .ok(
+            "POST",
+            &format!("/titles/{movie}/play"),
+            Some(profile.clone()),
+        )
+        .await;
+    assert_ne!(play["method"], "direct", "{play}");
+    let session = play["id"].as_str().unwrap().to_owned();
+    let dubs: Vec<&Value> = play["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|x| x["generated"] == "ai-dub")
+        .collect();
+    assert_eq!(dubs.len(), 2, "{play}");
+    assert_eq!(dubs[0]["type"], "audio");
+    assert_eq!(dubs[0]["language"], "ar-EG");
+    assert_eq!(dubs[0]["title"], "Arabic (Egyptian) (dub)");
+    assert_eq!(dubs[1]["title"], "Arabic (Egyptian) (dub, voice only)");
+    assert_eq!(dubs[0]["state"], "pending");
+    // the master playlist: the original as the muxed default, a rendition per mix
+    let (code, _, master) = t
+        .raw("GET", &format!("/hls/{session}/master.m3u8"), None, false)
+        .await;
+    assert_eq!(code, StatusCode::OK, "{master}");
+    assert!(master.contains("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"dub\",NAME=\"Original\",DEFAULT=YES,AUTOSELECT=YES\n"), "{master}");
+    assert!(
+        master.contains("NAME=\"Arabic (Egyptian) (dub, voice only)\",LANGUAGE=\"ar-EG\""),
+        "{master}"
+    );
+    assert!(
+        master.contains("URI=\"dub/duck/index.m3u8\"")
+            && master.contains("URI=\"dub/voice/index.m3u8\"")
+    );
+    assert!(master.contains(",AUDIO=\"dub\"\nindex.m3u8"));
+    let (_, _, fallback) = t
+        .raw(
+            "GET",
+            &format!("/hls/{session}/master.m3u8?originalAudio=separate"),
+            None,
+            false,
+        )
+        .await;
+    assert!(fallback.contains("NAME=\"Original\",DEFAULT=YES,AUTOSELECT=YES,CHANNELS=\"2\",URI=\"dub/original/index.m3u8\""), "{fallback}");
+    // a stranger's session id gets nothing
+    assert_eq!(
+        t.raw(
+            "GET",
+            "/hls/ffffffffffffffffffffffff/dub/duck/index.m3u8",
+            None,
+            false
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+
+    // the dub's playlist lists the whole film on its own grid (20 s = 5 segments of 4.096 s)
+    let (code, h, list) = t
+        .raw(
+            "GET",
+            &format!("/hls/{session}/dub/voice/index.m3u8"),
+            None,
+            false,
+        )
+        .await;
+    assert_eq!(code, StatusCode::OK, "{list}");
+    assert_eq!(h["content-type"], "application/vnd.apple.mpegurl");
+    assert!(list.contains("#EXT-X-MAP:URI=\"init.mp4\"") && list.ends_with("#EXT-X-ENDLIST\n"));
+    assert_eq!(list.matches("#EXTINF:4.096,").count(), 4, "{list}");
+    assert!(list.contains("#EXTINF:3.616,\n4.m4s"), "{list}");
+    assert_eq!(
+        t.raw(
+            "GET",
+            &format!("/hls/{session}/dub/loud/index.m3u8"),
+            None,
+            false
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+
+    // start it, and fetch audio
+    let start = t
+        .ok(
+            "POST",
+            "/ai/dub/start",
+            Some(json!({"session": session, "language": "ar-EG"})),
+        )
+        .await;
+    assert_eq!(start["language"], "ar-EG");
+    assert_eq!(start["mix"], "voice");
+    assert_eq!(start["reloadPlaylist"], false);
+    assert_eq!(
+        t.call(
+            "POST",
+            "/ai/dub/start",
+            Some(json!({"session": session, "language": "xx"}))
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    let (code, h, init) = t
+        .raw(
+            "GET",
+            &format!("/hls/{session}/dub/voice/init.mp4"),
+            None,
+            false,
+        )
+        .await;
+    assert_eq!(code, StatusCode::OK);
+    assert!(init.contains("ftyp") && h["content-type"] == "audio/mp4");
+    let (code, _, seg0) = t
+        .raw(
+            "GET",
+            &format!("/hls/{session}/dub/voice/0.m4s"),
+            None,
+            false,
+        )
+        .await;
+    assert_eq!(code, StatusCode::OK);
+    assert!(seg0.len() > 1000);
+    assert_eq!(
+        t.raw(
+            "GET",
+            &format!("/hls/{session}/dub/duck/9.m4s"),
+            None,
+            false
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    let (code, _, _) = t
+        .raw(
+            "GET",
+            &format!("/hls/{session}/dub/duck/1.m4s"),
+            None,
+            false,
+        )
+        .await;
+    assert_eq!(code, StatusCode::OK);
+    let st = t
+        .ok("GET", &format!("/ai/dub/{session}/status"), None)
+        .await;
+    assert!(
+        matches!(st["state"].as_str().unwrap(), "ready" | "preparing"),
+        "{st}"
+    );
+    assert_eq!(st["language"], "ar-EG");
+
+    // what was made is in the index, and counted against dubbing
+    let kinds: Vec<String> =
+        sqlx::query_scalar("SELECT DISTINCT kind FROM ai_dub_chunks ORDER BY kind")
+            .fetch_all(t.cat.pool())
+            .await
+            .unwrap();
+    assert_eq!(kinds, ["seg", "stt", "tts", "tx"]);
+    let usage = t.ai.usage_report().await.unwrap();
+    assert!(
+        usage["features"]["dubbing"]["requests"].as_i64().unwrap() >= 3,
+        "{usage}"
+    );
+    // the cached segment is served again without any model (and touches its index row)
+    let before: i64 = sqlx::query_scalar("SELECT requests FROM ai_usage WHERE feature = 'dubbing'")
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+    let (_, _, again) = t
+        .raw(
+            "GET",
+            &format!("/hls/{session}/dub/voice/0.m4s"),
+            None,
+            false,
+        )
+        .await;
+    assert_eq!(again, seg0);
+    let after: i64 = sqlx::query_scalar("SELECT requests FROM ai_usage WHERE feature = 'dubbing'")
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+    assert_eq!(before, after);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn dubbing_stops_at_its_budget_but_cached_audio_still_plays() {
+    let Some((t, movie)) = dub_world().await else {
+        return;
+    };
+    t.ok(
+        "PUT",
+        "/preferences",
+        Some(json!({"dubLanguage": "es", "dubMix": "duck"})),
+    )
+    .await;
+    let profile: Value = serde_json::from_str(DUB_PROFILE).unwrap();
+    let play = t
+        .ok("POST", &format!("/titles/{movie}/play"), Some(profile))
+        .await;
+    let session = play["id"].as_str().unwrap().to_owned();
+    let (code, _, seg0) = t
+        .raw(
+            "GET",
+            &format!("/hls/{session}/dub/duck/0.m4s"),
+            None,
+            false,
+        )
+        .await;
+    assert_eq!(code, StatusCode::OK);
+    // the month's dubbing money is spent
+    sqlx::query("UPDATE ai_usage SET cost_micro = 60000000 WHERE feature = 'dubbing'")
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    // an uncached stretch of the film: the original sound comes instead, quickly, with a status
+    let started = std::time::Instant::now();
+    let (code, _, orig) = t
+        .raw(
+            "GET",
+            &format!("/hls/{session}/dub/duck/4.m4s"),
+            None,
+            false,
+        )
+        .await;
+    assert_eq!(code, StatusCode::OK);
+    assert!(orig.len() > 500);
+    assert!(started.elapsed() < std::time::Duration::from_secs(8));
+    let st = t
+        .ok("GET", &format!("/ai/dub/{session}/status"), None)
+        .await;
+    assert_eq!(st["state"], "stopped", "{st}");
+    // the server's overall spending cap (default $10) is checked before dubbing's own budget, and
+    // the 60 dollars put in the usage row pass both: either message says the money is used up
+    let why = st["error"].as_str().unwrap();
+    assert!(
+        why.contains("budget") || why.contains("spending cap"),
+        "{st}"
+    );
+    // what was already made still plays
+    let (code, _, again) = t
+        .raw(
+            "GET",
+            &format!("/hls/{session}/dub/duck/0.m4s"),
+            None,
+            false,
+        )
+        .await;
+    assert_eq!((code, again), (StatusCode::OK, seg0));
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn children_profiles_follow_the_owners_dubbing_setting() {
+    let Some((t, movie)) = dub_world().await else {
+        return;
+    };
+    t.ok("PUT", "/preferences", Some(json!({"dubLanguage": "es"})))
+        .await;
+    let profile: Value = serde_json::from_str(DUB_PROFILE).unwrap();
+    let play = t
+        .ok("POST", &format!("/titles/{movie}/play"), Some(profile))
+        .await;
+    let session = play["id"].as_str().unwrap().to_owned();
+    // this profile gets a rating limit: it is a children's profile now
+    sqlx::query("UPDATE profiles SET max_rating = 'PG'")
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    let l = t.ok("GET", "/ai/dub/languages", None).await;
+    assert_eq!(
+        (l["enabled"].clone(), l["kidsBlocked"].clone()),
+        (json!(false), json!(true)),
+        "{l}"
+    );
+    let (code, v) = t
+        .call(
+            "POST",
+            "/ai/dub/start",
+            Some(json!({"session": session, "language": "es"})),
+        )
+        .await;
+    assert_eq!(code, StatusCode::FORBIDDEN, "{v}");
+    // the owner allows it
+    t.ok(
+        "PUT",
+        "/admin/ai/config",
+        Some(json!({"dubbing": {"kidsProfiles": true}})),
+    )
+    .await;
+    let l = t.ok("GET", "/ai/dub/languages", None).await;
+    assert_eq!(l["enabled"], true, "{l}");
+    let (code, v) = t
+        .call(
+            "POST",
+            "/ai/dub/start",
+            Some(json!({"session": session, "language": "es"})),
+        )
+        .await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn the_dub_cache_is_trimmed_oldest_first_and_segments_before_transcripts() {
+    let t = t!();
+    t.ok(
+        "PUT",
+        "/admin/ai/config",
+        Some(json!({"dubbing": {"cacheGb": 1}})),
+    )
+    .await;
+    let dir = t.ai.dub_cache_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    // 2 GB in the index (400 MB each): two segments (one older), speech, translations, a transcript
+    let rows = [
+        ("seg", 0, "3 days"),
+        ("seg", 1, "1 day"),
+        ("tts", 0, "2 days"),
+        ("tx", 0, "5 days"),
+        ("stt", 0, "9 days"),
+    ];
+    for (kind, idx, age) in rows {
+        let path = format!("k/{kind}{idx}.bin");
+        std::fs::create_dir_all(dir.join("k")).unwrap();
+        std::fs::write(dir.join(&path), b"x").unwrap();
+        sqlx::query(&format!("INSERT INTO ai_dub_chunks (key, kind, idx, path, bytes, last_used_at) VALUES ('k', $1, $2, $3, 400000000, now() - interval '{age}')"))
+            .bind(kind)
+            .bind(idx)
+            .bind(&path)
+            .execute(t.cat.pool())
+            .await
+            .unwrap();
+    }
+    let (files, freed) = t.ai.evict_dub_cache().await.unwrap();
+    assert_eq!((files, freed), (3, 1_200_000_000));
+    let left: Vec<(String, i32)> =
+        sqlx::query_as("SELECT kind, idx FROM ai_dub_chunks ORDER BY kind, idx")
+            .fetch_all(t.cat.pool())
+            .await
+            .unwrap();
+    // both segments and the speech went (oldest segment first); the older-but-costlier transcript and translation stay
+    assert_eq!(left, [("stt".to_string(), 0), ("tx".to_string(), 0)]);
+    assert!(!dir.join("k/seg0.bin").exists() && !dir.join("k/tts0.bin").exists());
+    assert!(dir.join("k/stt0.bin").exists() && dir.join("k/tx0.bin").exists());
+    // within the limit: nothing more is removed
+    assert_eq!(t.ai.evict_dub_cache().await.unwrap(), (0, 0));
+    t.finish().await;
+}

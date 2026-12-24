@@ -361,6 +361,7 @@ async fn transcode_url(
         audio_index,
         subtitle_index,
         no_video_copy: None,
+        force_hls: false,
     };
     // Not probed yet: let the session start probe it; probed and direct-playable: nothing to do.
     if info.video.is_some() && decide(&info, &profile, &sel).method == Method::Direct {
@@ -377,6 +378,7 @@ async fn transcode_url(
         subtitle_index,
         start_ms: Some(start_ms),
         file_id: None,
+        force_hls: false,
     };
     match pb
         .start(StartRequest {

@@ -8,10 +8,6 @@ object PlaybackErrors {
     const val CHANNEL_UNAVAILABLE = "This channel isn't available right now"
     const val TITLE_MISSING = "This title isn't in the library any more"
     const val STREAM_STOPPED = "This stream was stopped by the server"
-    const val SLOW_SOURCE = "The source is slow, still trying…"
-
-    /** A title or channel that has not started playing after this long gets [SLOW_SOURCE]. */
-    const val SLOW_AFTER_MS = 10_000L
 
     /** The words for [code] when the server sent none; null for a code with no wording of its own. */
     fun defaultFor(code: String): String? = when (code) {

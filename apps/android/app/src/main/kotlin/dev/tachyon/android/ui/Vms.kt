@@ -659,6 +659,8 @@ class PlayerVm(
     /** That course's saved speed ([CourseCard.speed]). */
     courseSpeed: Float = 1f,
 ) : ViewModel() {
+    /** Times how long this play attempt has waited, for the slow-start notices. */
+    val slowClock = dev.tachyon.android.util.SlowStartClock()
     /** Playback speed (voices keep their pitch); kept when the stream restarts. */
     var speed by mutableFloatStateOf(if (courseId != null) courseSpeed else 1f)
 

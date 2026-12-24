@@ -54,6 +54,18 @@ namespace Tachyon.Core
         /// <summary>Where this feed is for ("Brazil"), when its playlist says.</summary>
         public string Region { get; set; }
         public ChannelHealth Health { get; set; }
+        /// <summary>The network it belongs to (Seven, Pluto TV, IPTV.org); its colour tints the channel's card.</summary>
+        public ChannelNetwork Network { get; set; }
+        /// <summary>What its playlist group says it is ("News", "Kids").</summary>
+        public List<string> Categories { get; set; } = new List<string>();
+    }
+
+    public sealed class ChannelNetwork
+    {
+        public string Id { get; set; } = "";
+        public string Name { get; set; } = "";
+        /// <summary>"#rrggbb"; null means the viewer's accent colour.</summary>
+        public string Colour { get; set; }
     }
 
     public sealed class ChannelList
@@ -69,6 +81,43 @@ namespace Tachyon.Core
         public string Id { get; set; } = "";
         public string Name { get; set; } = "";
         public int ChannelCount { get; set; }
+        public int OnNowCount { get; set; }
+        /// <summary>"#rrggbb"; null means the viewer's accent colour.</summary>
+        public string Colour { get; set; }
+        /// <summary>The lead channel's logo; use it with <see cref="LogoChannelId"/>.</summary>
+        public string Logo { get; set; }
+        public string LogoChannelId { get; set; }
+        /// <summary>A shelf's worth of its channels (on now with a picture first), when the list was asked for with a preview.</summary>
+        public List<Channel> Preview { get; set; } = new List<Channel>();
+    }
+
+    public sealed class LiveCategoryCount
+    {
+        public string Name { get; set; } = "";
+        public int Count { get; set; }
+    }
+
+    /// <summary>GET /livetv/networks/{id}: one network and a page of its channels with what is on now and next.</summary>
+    public sealed class LiveNetworkDetail
+    {
+        public string Id { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string Colour { get; set; }
+        public string Logo { get; set; }
+        public string LogoChannelId { get; set; }
+        public int ChannelCount { get; set; }
+        public int OnNowCount { get; set; }
+        public List<Channel> Channels { get; set; } = new List<Channel>();
+        /// <summary>How many channels match the filter (more pages than came when bigger).</summary>
+        public int? Total { get; set; }
+        public List<LiveCategoryCount> Categories { get; set; } = new List<LiveCategoryCount>();
+    }
+
+    /// <summary>What the Networks page features on its billboard: a channel and the programme it is airing now.</summary>
+    public sealed class LiveFeatured
+    {
+        public Channel Channel { get; set; }
+        public Programme Programme { get; set; }
     }
 
     public sealed class LiveNetworkList

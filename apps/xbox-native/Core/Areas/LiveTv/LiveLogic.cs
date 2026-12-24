@@ -65,6 +65,73 @@ namespace Tachyon.Core
             return string.IsNullOrWhiteSpace(c.Number) ? c.Name : c.Number + "  " + c.Name;
         }
 
+        /// <summary>What a channel is airing at <paramref name="nowMs"/> (the guide's "now" can lag a refresh behind), or null.</summary>
+        public static Programme Airing(Channel c, long nowMs) => c != null && LiveTime.Airing(c.Now, nowMs) ? c.Now : null;
+
+        static bool Has(Programme p, string pattern) =>
+            p.Categories != null && p.Categories.Any(x => x != null && x.IndexOf(pattern, StringComparison.OrdinalIgnoreCase) >= 0);
+
+        /// <summary>
+        /// The airing for the billboard (pickFeatured on the web): live sport, or a film, that has a picture (one well under way but not
+        /// nearly over first; sport before films), else what a favourite channel is showing, else anything with a picture, else anything on.
+        /// </summary>
+        public static LiveFeatured PickFeatured(IEnumerable<Channel> channels, long nowMs)
+        {
+            var live = (channels ?? Enumerable.Empty<Channel>())
+                .Select(c => new LiveFeatured { Channel = c, Programme = Airing(c, nowMs) })
+                .Where(f => f.Programme != null).ToList();
+            Func<LiveFeatured, int> art = f => string.IsNullOrWhiteSpace(f.Programme.Icon) ? 1 : 0;
+            Func<LiveFeatured, bool> sport = f => Has(f.Programme, "sport");
+            Func<LiveFeatured, int> sweet = f => { var x = LiveTime.Progress(f.Programme, nowMs); return x >= 0.1 && x <= 0.85 ? 0 : 1; };
+            // OrderBy is stable: channels keep their order within a rank
+            var headline = live.Where(f => art(f) == 0 && (sport(f) || Has(f.Programme, "movie") || Has(f.Programme, "film")))
+                .OrderBy(f => sweet(f) * 2 + (sport(f) ? 0 : 1)).FirstOrDefault();
+            if (headline != null) return headline;
+            var fav = live.Where(f => f.Channel.Favourite).OrderBy(art).FirstOrDefault();
+            return fav ?? live.OrderBy(art).FirstOrDefault();
+        }
+
+        /// <summary>"5 channels" / "1 channel", with thousands separated.</summary>
+        public static string ChannelCountLabel(int n) => n.ToString("N0", CultureInfo.CurrentCulture) + (n == 1 ? " channel" : " channels");
+
+        /// <summary>"5 channels · 4 on now".</summary>
+        public static string NetworkCounts(int channelCount, int onNowCount) => ChannelCountLabel(channelCount) + " · " + onNowCount.ToString("N0", CultureInfo.CurrentCulture) + " on now";
+
+        /// <summary>The line under "Live TV" on the Networks tab.</summary>
+        public static string NetworksSubtitle(IReadOnlyCollection<LiveNetwork> networks)
+        {
+            var n = networks.Count;
+            var channels = networks.Sum(x => x.ChannelCount);
+            return n.ToString("N0", CultureInfo.CurrentCulture) + (n == 1 ? " network" : " networks") + " · " + ChannelCountLabel(channels)
+                + " · on now across free-to-air and your own channels";
+        }
+
+        /// <summary>The path of a network's logo on the server: the lead channel's logo (the server fetches and keeps tuner logos), else the stored picture.</summary>
+        public static string NetworkLogoPath(string logo, string logoChannelId)
+        {
+            if (string.IsNullOrWhiteSpace(logo)) return null;
+            var remote = logo.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || logo.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+            if (remote && !string.IsNullOrWhiteSpace(logoChannelId)) return "/api/v1/livetv/channels/" + Uri.EscapeDataString(logoChannelId) + "/logo";
+            return logo;
+        }
+
+        /// <summary>"Sports · started 9:57 PM · until 10:57 PM. Then News at 10:57 PM." (the clock is passed in so this stays testable).</summary>
+        public static string AiringLine(Programme p, Channel c, Func<long, string> clock)
+        {
+            var parts = new List<string>();
+            var cat = p.Categories == null ? null : p.Categories.FirstOrDefault(x => !string.IsNullOrWhiteSpace(x));
+            if (cat != null) parts.Add(cat);
+            var s = LiveTime.Parse(p.Start);
+            var e = LiveTime.Parse(p.Stop);
+            if (s.HasValue) parts.Add("started " + clock(s.Value));
+            if (e.HasValue) parts.Add("until " + clock(e.Value));
+            var line = string.Join(" · ", parts);
+            var next = c == null ? null : c.Next;
+            var nextAt = next == null ? null : LiveTime.Parse(next.Start);
+            if (next != null && nextAt.HasValue) return line + ". Then " + next.Title + " at " + clock(nextAt.Value) + ".";
+            return line + ".";
+        }
+
         /// <summary>The line under a channel's name: "HD", the region and the tuner, joined with dots.</summary>
         public static string ChannelDetail(Channel c)
         {

@@ -75,13 +75,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-fun PlayerScreen(vm: PlayerVm, onExit: () -> Unit) {
+fun PlayerScreen(vm: PlayerVm, onExit: () -> Unit, onMinimise: (() -> Unit)? = null) {
     // Over video there is no ambient art to blur, so glass uses its darker fallback fill.
-    CompositionLocalProvider(LocalHaze provides null) { PlayerBody(vm, onExit) }
+    CompositionLocalProvider(LocalHaze provides null) { PlayerBody(vm, onExit, onMinimise) }
 }
 
 @Composable
-private fun PlayerBody(vm: PlayerVm, onExit: () -> Unit) {
+private fun PlayerBody(vm: PlayerVm, onExit: () -> Unit, onMinimise: (() -> Unit)?) {
     vm.stoppedMessage?.let { msg -> StreamStopped(msg, onLeave = onExit); return }
     vm.restartingAt?.let { at -> ServerRestarting(at, onLeave = { vm.stayAway(); onExit() }); return }
     when (val s = vm.session) {
@@ -95,7 +95,7 @@ private fun PlayerBody(vm: PlayerVm, onExit: () -> Unit) {
                 }
             }
         }
-        is Load.Ok -> key(s.value.id) { PlayerContent(vm, s.value, onExit) }
+        is Load.Ok -> key(s.value.id) { PlayerContent(vm, s.value, onExit, onMinimise) }
     }
 }
 
@@ -106,7 +106,7 @@ private enum class Skip { None, Intro, Credits }
 internal enum class Menu { None, Audio, Subs, Version, Chapters, Cast, Find, Party }
 
 @Composable
-private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit) {
+private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit, onMinimise: (() -> Unit)?) {
     val context = LocalContext.current
     val view = LocalView.current
     val media = LocalMedia.current
@@ -151,6 +151,8 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         }.build()
     }
     val player = remember {
+      // the window kept it playing: the same player (and its session) carries on
+      vm.hold.playerFor(session.id) {
         // A TV sends Dolby audio as-is to the TV or soundbar (passthrough), and passthrough can't
         // change speed: at any speed but normal, decode it here instead so faster / slower works.
         val decodeAudio = tv && vm.speed != 1f
@@ -171,6 +173,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             playWhenReady = true
             prepare()
         }
+      }
     }
 
     // Subtitles out of step with the picture. For our own WebVTT tracks the cues are read once and
@@ -275,10 +278,10 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     }
     val inPip = LocalInPip.current
 
-    var position by remember { mutableLongStateOf(0L) }
+    var position by remember { mutableLongStateOf(player.currentPosition) }
     var duration by remember { mutableLongStateOf(session.durationMs ?: 0L) }
-    var playing by remember { mutableStateOf(false) }
-    var buffering by remember { mutableStateOf(true) }
+    var playing by remember { mutableStateOf(player.isPlaying) }
+    var buffering by remember { mutableStateOf(player.playbackState != Player.STATE_READY && player.playbackState != Player.STATE_ENDED) }
     val errScope = androidx.compose.runtime.rememberCoroutineScope()
     // stuck loading mid-play for a while: if the server has gone, that's why
     LaunchedEffect(buffering) {
@@ -313,11 +316,11 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             }
         }
     }
-    var ended by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var ended by remember { mutableStateOf(player.playbackState == Player.STATE_ENDED) }
+    var error by remember { mutableStateOf(player.playerError?.let { it.localizedMessage ?: "Playback failed (${it.errorCodeName})" }) }
     // true once a picture has played: after that, buffering is a stall, not a slow start
-    var started by remember { mutableStateOf(false) }
-    var tracks by remember { mutableStateOf(Tracks.EMPTY) }
+    var started by remember { mutableStateOf(player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED) }
+    var tracks by remember { mutableStateOf(player.currentTracks) }
     var controls by remember { mutableStateOf(true) }
     var lastInteraction by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var seekBurstAt by remember { mutableLongStateOf(0L) } // last Left/Right skip on a TV remote; 0 = not winding
@@ -384,6 +387,8 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         }
         vm.party.resume()
         onDispose {
+            // minimised: the window keeps this player going (and the party, session and progress with it)
+            if (vm.hold.parked && vm.hold.player === player) { player.removeListener(l); return@onDispose }
             vm.party.player = null
             // Final position goes to the server even when the screen is torn down.
             val cs = castSession
@@ -391,6 +396,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             vm.stop(session.id, if (cs != null) lastCastPos else player.currentPosition)
             player.removeListener(l)
             player.release()
+            vm.hold.released(player)
         }
     }
 
@@ -504,11 +510,20 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         poke()
     }
 
+    // On a phone or tablet, leaving the player (Back) shrinks it into the floating window instead of stopping it.
+    val canMinimise = !tv && onMinimise != null && !casting && error == null
+    fun minimise() {
+        // moved subtitles are this screen's own; hand the player's own back so the window shows the right ones
+        if (shifted != null) { dropShift(); player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build() }
+        vm.hold.park()
+        onMinimise?.invoke()
+    }
+    fun back() { if (canMinimise) minimise() else stopAndLeave(onExit) }
     BackHandler {
         when {
             menu != Menu.None -> menu = Menu.None
             tv && controls && playing -> controls = false
-            else -> stopAndLeave(onExit)
+            else -> back()
         }
     }
 
@@ -592,7 +607,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
           PlayerControls(
             tv, heading, subheading, session, castEnabled, casting, cast.deviceName, vm.hasPrevious, next != null,
             playing, position, duration, accent, playFocus,
-            onBack = { stopAndLeave(onExit) }, onMenu = { menu = it; poke() }, onPrevious = { stopAndLeave { vm.back() } },
+            onBack = { back() }, onMenu = { menu = it; poke() }, onPrevious = { stopAndLeave { vm.back() } },
             onSeekBy = { seekBy(it) }, onSeekTo = { seekTo(it); poke() }, onTogglePlay = { togglePlay() }, onNext = { playNext() },
             partyLabel = vm.party.party?.let { p -> if (p.members.size > 1) "Together · ${p.members.size}" else "Party ${p.code}" } ?: "Watch together",
           )

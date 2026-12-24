@@ -187,6 +187,8 @@ private fun MainNav(app: AppContainer, settings: Settings) {
     val scope = rememberCoroutineScope()
     // Everything is keyed to the active profile so lists and progress reload when it changes.
     key(settings.profileId) {
+        // another profile, or signing out: a minimised video ends
+        DisposableEffect(Unit) { onDispose { app.videoHold.close() } }
         val featuresVm: FeaturesVm = viewModel(key = "features-${settings.profileId}", factory = VmFactory { FeaturesVm(app) })
         val libs = (featuresVm.libraries as? Load.Ok)?.value.orEmpty()
         val features = Features(libs, featuresVm.liveEnabled, featuresVm.requestsEnabled, featuresVm.youtubeEnabled)
@@ -268,6 +270,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
         // With no network the app opens on what is on the device.
         val start = remember { if (app.offline.network.currentlyOnline()) Routes.HOME else Routes.DOWNLOADS }
         CompositionLocalProvider(LocalOpenMusicPlaylist provides { nav.navigate(Routes.musicPlaylist(it)) }, LocalMusicToRequest provides MusicToRequestNav({ nav.navigate(Routes.musicArtistReq(it)) }, { nav.navigate(Routes.musicAlbumReq(it)) })) {
+        Box(Modifier.fillMaxSize()) {
         NavHost(nav, startDestination = start, modifier = Modifier.fillMaxSize()) {
             composable(Routes.MUSIC_ARTIST_REQ, idArg) { e ->
                 val id = e.arg("id")
@@ -585,9 +588,26 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                 val file = e.arguments?.getString("file")
                 val course = e.arguments?.getString("course")
                 val courseSpeed = dev.tachyon.android.data.CourseLogic.speedOf(e.arguments?.getString("speed")?.toDoubleOrNull())
-                val vm: PlayerVm = viewModel(key = "play-$id-$queue-$file", factory = VmFactory { PlayerVm(app, id, queue, file, course, courseSpeed) })
-                PlayerScreen(vm, onExit = { nav.popBackStack() })
+                // The player and its session live in the holder, so Back can shrink it into a window that plays on.
+                val hold = app.videoHold
+                val key = "play-$id-$queue-$file"
+                val route = Routes.player(id, queue, file, course, e.arguments?.getString("speed")?.toFloatOrNull())
+                val vm = remember(key) { hold.vmFor(key, route) { PlayerVm(app, id, queue, file, course, courseSpeed) } }
+                LaunchedEffect(key) { hold.expanded() }
+                DisposableEffect(key) { onDispose { hold.forget(key) } }
+                val tv = LocalIsTv.current
+                PlayerScreen(vm, onExit = { nav.popBackStack() }, onMinimise = if (tv) null else ({ nav.popBackStack() }))
             }
+        }
+        // The small video window over every other screen while a video is minimised (phones and tablets).
+        if (!LocalIsTv.current) {
+            val route = nav.currentBackStackEntryAsState().value?.destination?.route.orEmpty()
+            // another player takes over: the minimised video ends. The full player itself shows the picture instead of the window.
+            LaunchedEffect(route) { if (route.startsWith("liveplay") || route.startsWith("ytplay") || route.startsWith("offlineplay")) app.videoHold.close() }
+            if (!route.startsWith("player") && !route.startsWith("liveplay") && !route.startsWith("ytplay") && !route.startsWith("offlineplay")) {
+                VideoMiniPlayer(app.videoHold, onExpand = { nav.navigate(it) })
+            }
+        }
         }
         }
     }

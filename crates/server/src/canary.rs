@@ -179,6 +179,11 @@ fn io_pressure_avg60(s: &str) -> Option<f64> {
         .ok()
 }
 
+/// The server's answer to a play request for a title that is gone (`title_missing`).
+fn is_title_missing(err: &str) -> bool {
+    err.starts_with("HTTP 404") && err.contains("isn't in the library any more")
+}
+
 fn snippet(b: &[u8]) -> String {
     let s = String::from_utf8_lossy(b);
     let v: Option<Value> = serde_json::from_str(&s).ok();
@@ -366,6 +371,28 @@ impl Canary {
             .iter()
             .filter(|p| p.status == Status::Skipped)
             .count();
+        // What failed goes on the admin's Playback errors page too (a play the server itself
+        // refused is already there from the play route).
+        for p in probes.iter().filter(|p| p.status == Status::Fail) {
+            let err = p.error.clone().unwrap_or_default();
+            if err.contains("could not start") || err.contains("could not tune") {
+                continue;
+            }
+            let (subject, text) = match err.split_once(": ") {
+                Some((a, b)) if a.len() <= 80 => (a.to_owned(), b.to_owned()),
+                _ => (p.name.clone(), err.clone()),
+            };
+            tachyon_api::playback_errors::record(
+                pool,
+                "health",
+                None,
+                &subject,
+                CANARY_CLIENT,
+                "health_check",
+                &text,
+            )
+            .await;
+        }
         let results = json!({ "probes": probes, "sources": self.source_stats(), "host": self.host_stats(), "titles": run.titles });
         canary::record(pool, started.elapsed().as_millis() as u64, ok, &results)
             .await
@@ -624,61 +651,87 @@ impl Canary {
     async fn play_probe(&self, kind: &str, label: &str, token: &str, run: &mut Run) -> Vec<Probe> {
         let (sid, kid) = (format!("{kind}_start"), format!("{kind}_seek"));
         let (sname, kname) = (format!("{label} start"), format!("{label} seek to 40%"));
-        let (title, tname, source, _size, file) = match self.pick(kind, run).await {
-            Ok(p) => p,
-            Err(why) => {
+        // A title that was merged or removed since the library was read (the server says
+        // `title_missing`) says nothing about playback: take another, and don't count it.
+        let mut gone = 0;
+        let (tname, source, t0, play, _opening) = loop {
+            let (title, tname, source, _size, file) = match self.pick(kind, run).await {
+                Ok(p) => p,
+                Err(why) => {
+                    let why = if gone > 0 {
+                        format!("skipped: {gone} picked titles were no longer in the library")
+                    } else {
+                        why
+                    };
+                    return vec![
+                        Probe::skipped(&sid, &sname, &why),
+                        Probe::skipped(&kid, &kname, &why),
+                    ];
+                }
+            };
+            if run.budget < 2 {
+                let why = "skipped: this run's source request budget is used";
+                return vec![
+                    Probe::skipped(&sid, &sname, why),
+                    Probe::skipped(&kid, &kname, why),
+                ];
+            }
+            run.titles.push(title);
+            // Pressing Play may read the file too (a first look at what is in it): not a viewer either.
+            let path: Option<String> = sqlx::query_scalar("SELECT path FROM files WHERE id = $1")
+                .bind(file)
+                .fetch_optional(self.catalog.pool())
+                .await
+                .ok()
+                .flatten();
+            let opening = path.as_ref().map(|p| self.files.mark(&source, p));
+            let t0 = Instant::now();
+            let at = format!("/api/v1/titles/{title}/play");
+            let start = self.post(
+                &at,
+                token,
+                json!({ "profile": chrome_profile(), "fileId": file }),
+            );
+            let Some(started) = self.unless_watched(&source, start).await else {
+                let why = format!("stopped: someone started watching from it ({source})");
                 return vec![
                     Probe::skipped(&sid, &sname, &why),
                     Probe::skipped(&kid, &kname, &why),
-                ]
+                ];
+            };
+            match started {
+                Ok(p) => break (tname, source, t0, p, opening),
+                Err(e) if is_title_missing(&e) && gone < 3 => {
+                    gone += 1;
+                    run.skip_titles.push(title);
+                    continue;
+                }
+                Err(e) if is_title_missing(&e) => {
+                    let why = "skipped: the picked titles were no longer in the library";
+                    return vec![
+                        Probe::skipped(&sid, &sname, why),
+                        Probe::skipped(&kid, &kname, why),
+                    ];
+                }
+                Err(e) => {
+                    return vec![
+                        Probe::failed(
+                            &sid,
+                            &sname,
+                            Some(t0.elapsed().as_millis() as u64),
+                            format!("{tname}: could not start: {e}"),
+                        ),
+                        Probe::skipped(&kid, &kname, "start failed"),
+                    ]
+                }
             }
         };
-        if run.budget < 2 {
-            let why = "skipped: this run's source request budget is used";
-            return vec![
-                Probe::skipped(&sid, &sname, why),
-                Probe::skipped(&kid, &kname, why),
-            ];
-        }
-        run.titles.push(title);
-        // Pressing Play may read the file too (a first look at what is in it): not a viewer either.
-        let path: Option<String> = sqlx::query_scalar("SELECT path FROM files WHERE id = $1")
-            .bind(file)
-            .fetch_optional(self.catalog.pool())
-            .await
-            .ok()
-            .flatten();
-        let _opening = path.as_ref().map(|p| self.files.mark(&source, p));
         let gave_way = || {
             let why = format!("stopped: someone started watching from it ({source})");
             vec![
                 Probe::skipped(&sid, &sname, &why),
                 Probe::skipped(&kid, &kname, &why),
             ]
-        };
-        let t0 = Instant::now();
-        let at = format!("/api/v1/titles/{title}/play");
-        let start = self.post(
-            &at,
-            token,
-            json!({ "profile": chrome_profile(), "fileId": file }),
-        );
-        let Some(started) = self.unless_watched(&source, start).await else {
-            return gave_way();
-        };
-        let play = match started {
-            Ok(p) => p,
-            Err(e) => {
-                return vec![
-                    Probe::failed(
-                        &sid,
-                        &sname,
-                        Some(t0.elapsed().as_millis() as u64),
-                        format!("{tname}: could not start: {e}"),
-                    ),
-                    Probe::skipped(&kid, &kname, "start failed"),
-                ]
-            }
         };
         let session = play
             .get("id")
@@ -1084,6 +1137,25 @@ impl Canary {
         Ok(None)
     }
 
+    /// Whether the channel has nothing on now and nothing next (its schedule is empty).
+    async fn nothing_scheduled(&self, cid: &str, token: &str) -> bool {
+        match self
+            .fetch(
+                &format!("/api/v1/livetv/channels/{cid}"),
+                token,
+                None,
+                None,
+                true,
+            )
+            .await
+        {
+            Ok(f) => serde_json::from_slice::<Value>(&f.body).is_ok_and(|v| {
+                v.get("now").is_none_or(Value::is_null) && v.get("next").is_none_or(Value::is_null)
+            }),
+            Err(_) => false,
+        }
+    }
+
     /// `follow` (an admin token): a built-in channel whose programme is waited for after the slate.
     async fn live_one(
         &self,
@@ -1161,11 +1233,22 @@ impl Canary {
                 json!({}),
             )
             .await;
+        // Nothing on the schedule is not a playback fault, and the words should say so.
+        let unscheduled = match (&result, &programme) {
+            (Ok(_), Some(Ok(None))) => self.nothing_scheduled(cid, token).await,
+            _ => false,
+        };
         match (result, programme) {
             (Ok(_), Some(Err(()))) => Probe::skipped(
                 id,
                 name,
                 "stopped: someone started watching from the library",
+            ),
+            (Ok(_), Some(Ok(None))) if unscheduled => Probe::failed(
+                id,
+                name,
+                Some(t0.elapsed().as_millis() as u64),
+                format!("{cname}: nothing is scheduled on this channel, so only the slate plays (its schedule has not been planned)"),
             ),
             (Ok(_), Some(Ok(None))) => Probe::failed(
                 id,
@@ -1290,6 +1373,15 @@ mod tests {
         let p = "some avg10=0.50 avg60=1.25 avg300=0.10 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n";
         assert_eq!(io_pressure_avg60(p), Some(1.25));
         assert_eq!(io_pressure_avg60(""), None);
+    }
+
+    #[test]
+    fn a_missing_title_is_told_from_other_failures() {
+        let body = br#"{"error":{"code":"title_missing","message":"This title isn't in the library any more","data":{"reason":"no such title"}}}"#;
+        let e = format!("HTTP 404: {}", snippet(body));
+        assert!(is_title_missing(&e));
+        assert!(!is_title_missing("HTTP 404: no such session"));
+        assert!(!is_title_missing("HTTP 502: source down"));
     }
 
     #[test]

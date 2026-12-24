@@ -23,9 +23,9 @@ pub const CANARY_CLIENT: &str = "Tachyon health canary";
 pub const CANARY_USER: &str = "__canary";
 /// Runs are kept this long.
 pub const KEEP_DAYS: i64 = 30;
-/// A start slower than this is "slow"; slower than [`FAIL_MS`] (or failing) is a failure.
+/// A start slower than this is "slow". Slow is never "failed": a check fails only when it didn't
+/// play (an error, or no answer at all).
 pub const SLOW_MS: u64 = 6_000;
-pub const FAIL_MS: u64 = 15_000;
 
 /// How one probe went.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,11 +38,9 @@ pub enum Status {
 }
 
 impl Status {
-    /// Grades a timing: over 15 s fails, over 6 s is slow.
+    /// Grades a timing that played: over 6 s is slow, however long it took.
     pub fn of_ms(ms: u64) -> Self {
-        if ms > FAIL_MS {
-            Status::Fail
-        } else if ms > SLOW_MS {
+        if ms > SLOW_MS {
             Status::Slow
         } else {
             Status::Ok
@@ -67,21 +65,13 @@ pub struct Probe {
 
 impl Probe {
     pub fn timed(id: &str, name: &str, ms: u64, detail: Option<String>) -> Self {
-        let status = Status::of_ms(ms);
-        let error = (status == Status::Fail).then(|| {
-            format!(
-                "took {:.1} s (over {} s)",
-                ms as f64 / 1000.0,
-                FAIL_MS / 1000
-            )
-        });
         Self {
             id: id.into(),
             name: name.into(),
-            status,
+            status: Status::of_ms(ms),
             ms: Some(ms),
             detail,
-            error,
+            error: None,
         }
     }
     pub fn failed(id: &str, name: &str, ms: Option<u64>, error: impl Into<String>) -> Self {
@@ -341,7 +331,6 @@ async fn canary(
     v["intervalMinutes"] = json!(interval);
     v["running"] = json!(st.admin.hooks.canary_running());
     v["slowMs"] = json!(SLOW_MS);
-    v["failMs"] = json!(FAIL_MS);
     Ok(Json(v))
 }
 
@@ -385,7 +374,13 @@ mod tests {
         assert_eq!(Status::of_ms(900), Status::Ok);
         assert_eq!(Status::of_ms(6_000), Status::Ok);
         assert_eq!(Status::of_ms(6_001), Status::Slow);
-        assert_eq!(Status::of_ms(15_001), Status::Fail);
+        // however slow, a start that played is slow, not failed
+        assert_eq!(Status::of_ms(15_001), Status::Slow);
+        assert_eq!(Status::of_ms(120_000), Status::Slow);
+        let p = Probe::timed("movie_start", "Movie start", 18_000, None);
+        assert_eq!(p.status, Status::Slow);
+        assert!(p.error.is_none());
+        assert!(run_ok(&[p]));
     }
 
     #[test]

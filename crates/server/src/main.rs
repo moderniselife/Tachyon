@@ -2151,6 +2151,10 @@ async fn main() -> anyhow::Result<()> {
                 });
                 admin.install();
                 admin.spawn_health_loop();
+                // The built-in TV channels' schedules: planned three days ahead every morning and
+                // rebuilt while the library changes. Without this the schedule only ever grew when
+                // an admin pressed "Plan again", ran out, and the channels played a slate.
+                tokio::spawn(tachyon_channels::run_daily(catalog.pool().clone()));
                 {
                     // Someone is watching: a file read for playback lately, or a live channel running.
                     let (watch_app, live_dir) = (

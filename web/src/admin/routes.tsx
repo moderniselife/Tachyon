@@ -33,6 +33,7 @@ const LiveTvAdmin = lazy(() => import('./pages/LiveTv'));
 const Channels = lazy(() => import('./pages/Channels'));
 const ChannelEditor = lazy(() => import('./pages/ChannelEdit'));
 const Health = lazy(() => import('./pages/Health'));
+const PlaybackErrors = lazy(() => import('./pages/PlaybackErrors'));
 const Remote = lazy(() => import('./pages/Remote'));
 const About = lazy(() => import('./pages/About'));
 
@@ -72,6 +73,7 @@ export default function AdminRoutes() {
         <Route path="channels" element={<Channels />} />
         <Route path="channels/:id" element={<ChannelEditor />} />
         <Route path="health" element={<Health />} />
+        <Route path="playback-errors" element={<PlaybackErrors />} />
         <Route path="remote" element={<Remote />} />
         <Route path="about" element={<About />} />
         <Route path="*" element={<Dashboard />} />

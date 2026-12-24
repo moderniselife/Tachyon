@@ -668,6 +668,39 @@ export interface CanarySourceStat {
   maxConnections: number;
 }
 
+/** One group on the Playback errors page: the same error across titles and channels. */
+export interface PlaybackErrorGroup {
+  key: string;
+  class: 'bug' | 'source';
+  classLabel: 'Tachyon bug' | 'Source problem';
+  code: string;
+  message: string;
+  kinds: string[];
+  count: number;
+  subjectCount: number;
+  subjects: { kind: string; id: string | null; name: string; count: number }[];
+  clients: string[];
+  firstAt: string;
+  lastAt: string;
+}
+export interface PlaybackErrorsResponse {
+  days: number;
+  groups: PlaybackErrorGroup[];
+  totals: { bug: number; source: number };
+}
+/** A live channel marked down because its source keeps failing. */
+export interface DownChannel {
+  id: string;
+  name: string;
+  number: string;
+  tuner: string;
+  downUntil: string;
+  failures: number;
+  timesDown: number;
+  lastError: string | null;
+  lastFailAt: string | null;
+}
+
 export interface CanaryLatest {
   id: number;
   at: string;
@@ -684,7 +717,6 @@ export interface CanaryResponse {
   intervalMinutes: number;
   running: boolean;
   slowMs: number;
-  failMs: number;
   runs: CanaryRunInfo[];
   probes: CanaryProbeSummary[];
   latest: CanaryLatest | null;

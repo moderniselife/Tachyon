@@ -1099,6 +1099,7 @@ pub fn router() -> Router<ApiState> {
         .merge(crate::edit::admin_router())
         .merge(crate::ops::admin_router())
         .merge(crate::canary::admin_router())
+        .merge(crate::playback_errors::admin_router())
         .merge(crate::accounts::admin_router())
 }
 

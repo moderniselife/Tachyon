@@ -76,6 +76,10 @@ Admins can rename or recolour a network, or move a channel to another network, t
 
 The web app and Jellyfin apps list channels with a guide. Recording needs `recordings_dir`; recordings appear in a Recordings library. Schedule a single programme or a rule (series, any channel). Padding defaults to 60 s before and 180 s after; change `dvr_pad_before_secs` and `dvr_pad_after_secs`. The container is `mkv` or `ts`.
 
+## Channels that stop working
+
+When a channel's own source keeps failing (it says 403 Forbidden or "channel not found", drops the connection, or doesn't answer), Tachyon marks the channel **down** after three failures in a row. Viewers no longer see it in the channel list or the guide, and apps that try to play it say "This channel isn't available right now". Tachyon looks again later: playlist (internet) channels are checked every hour, and every channel comes back for another try after an hour, then two, four and so on up to a day. As soon as one check or play works the channel is back. **Admin, Playback errors** lists the channels that are down and why. A full tuner or a problem on Tachyon's side never marks a channel down.
+
 ## Limits
 
 Each tuner has a number of tuners (from the device, or `tuner_count`). A recording and a viewer can share a channel. Without a free tuner a new start is refused with a message.

@@ -34,8 +34,32 @@ It goes away when playback starts. Other errors keep their `code` and `message` 
 (`bad_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `internal`, ...). Apps that
 don't know a code show `error.message`.
 
-The admin panel's Playback errors page (`GET /admin/playback-errors`, below) groups these failures
-and says whether each group is a Tachyon bug or a source problem.
+### Admin: Playback errors
+
+`GET /admin/playback-errors?days=7` (1 to 30, admin or the diagnostics account) answers
+`{days, totals: {bug, source}, groups: [...]}`. Every failed `POST /titles/{id}/play` (a server
+error, `title_missing`) and `POST /livetv/channels/{id}/play`, and every health-check failure that
+isn't one of those, is kept for 30 days (web addresses taken out). The same error on different
+titles and channels is one **group**: same `code` and same text once names, addresses, numbers and
+paths are left out (`title_missing` is one group however it came about). A group is
+`{key, class: "bug" | "source", classLabel: "Tachyon bug" | "Source problem", code, message
+(the latest), kinds ("title", "channel", "health"), count, subjectCount, subjects: [{kind, id, name,
+count}] (the five most affected), clients, firstAt, lastAt}`. Tachyon bugs come first, then the
+most frequent.
+
+How a group is classified (the first rule that fits):
+
+1. code `internal` (an unexpected server fault): **Tachyon bug**;
+2. ffmpeg failed to open its **input** ("Error opening input"): **source problem**, even when it
+   also complains about its output;
+3. our own pipeline failing (a filter that would not start, "Output file does not contain any
+   stream", an empty channel schedule, a programme that never started, a database error) or
+   `title_missing`: **Tachyon bug**;
+4. codes that blame an outside service (`channel_unavailable`, `bad_gateway`, `timeout`,
+   `unavailable`), and text that reads like the source's fault (403 Forbidden, "channel not
+   found", I/O errors, timeouts, no answer, nothing playable, "provider pushing back"):
+   **source problem**;
+5. anything else: **Tachyon bug**, so an unknown failure stands out instead of being hidden.
 
 ## Shared shapes
 
@@ -1382,10 +1406,10 @@ interface LivePlaySession {
 | Route | Returns |
 | --- | --- |
 | `GET /livetv/status` | `{enabled, canPlay, canRecord, tuners: [{id, name, tunerCount, inUse, recordings, enabled, channels}]}` |
-| `GET /livetv/channels?nowNext=&favourites=` | `{items: Channel[]}` (enabled channels, in number order) |
+| `GET /livetv/channels?nowNext=&favourites=` | `{items: Channel[]}` (enabled channels, in number order; channels marked down are left out, see `GET /admin/livetv/down-channels`) |
 | `GET /livetv/channels/{id}` | `Channel` with `now` and `next` |
 | `PUT` / `DELETE /livetv/channels/{id}/favourite` | the `Channel`, favourited or not for the active profile |
-| `POST /livetv/channels/{id}/play` | `LivePlaySession`; optional body `PlayRequest` (only `profile` is used). Starts ffmpeg for the channel or joins the one that is running. `409 tuner_busy` when every slot of the tuner is used by other channels; `502` when the stream does not start. |
+| `POST /livetv/channels/{id}/play` | `LivePlaySession`; optional body `PlayRequest` (only `profile` is used). Starts ffmpeg for the channel or joins the one that is running. `409 tuner_busy` when every slot of the tuner is used by other channels; `424 channel_unavailable` when the stream does not start (see "Playback errors"). |
 | `GET /livetv/hls/{session}/{index.m3u8,init.mp4,seg_N.m4s}` | The live HLS fMP4 stream: a sliding-window playlist (about 16 s, no `ENDLIST`), segments of about 2 s. Video is copied when the client plays the stream's codec (the codec is probed once per channel and cached), otherwise encoded to H.264 with the configured hardware path; audio is always AAC stereo. One ffmpeg serves all viewers of a channel with the same client class. |
 | `POST /livetv/sessions/{id}/stop` | 204. A viewer left; the ffmpeg stops about 10 s after the last viewer and its files are deleted. Viewers that fetch nothing for 30 s are dropped. |
 | `GET /livetv/guide?start=&end=&channelIds=` | `{start, end, channels: [{channelId, programmes}]}` for programmes overlapping the window (default: from 1 h ago for 6 h; at most 72 h; `channelIds` comma separated, default all enabled channels). Indexed by channel and start. |
@@ -1418,7 +1442,8 @@ to the catalog through the ingester (library "Recordings", kind shows, created w
 | `PATCH /admin/livetv/tuners/{id}` | `{name?, url?, xmltvUrl?, tunerCount?, enabled?}`. Tuners from the config file only accept `enabled`. |
 | `DELETE /admin/livetv/tuners/{id}` | 204; removes its channels and guide. `409` for a config tuner. |
 | `POST /admin/livetv/tuners/{id}/refresh`, `POST /admin/livetv/refresh` | Refresh lineup and guide now. `202 {started}`; with `?wait=true` it waits and returns `{items: [{tuner, channels, matched, programmes, error}]}`. |
-| `GET /admin/livetv/channels` | All channels including disabled ones. |
+| `GET /admin/livetv/channels` | All channels including disabled ones (and ones marked down). |
+| `GET /admin/livetv/down-channels` | `{items: [{id, name, number, tuner, downUntil, failures, timesDown, lastError, lastFailAt}], downAfter}`: channels marked down. A channel whose source fails `downAfter` (3) times in a row (403, "channel not found", I/O errors, no answer within 30 s, nothing playable; not a full tuner or a Tachyon fault) is left out of `GET /livetv/channels`, the guide (`/livetv/guide`, `/livetv/now`) and the networks until `downUntil`: 1 hour the first time, then 2, 4, 8, 16 and at most 24. Internet (playlist) channels are checked again every hour while down; one check or play that works brings the channel back at once, and every other channel comes back for another try when `downUntil` passes (one more failure puts it down again, for longer). Channels already shown as "Not working" when this shipped start down for an hour. A down channel can still be played by its id. |
 | `PATCH /admin/livetv/channels/{id}` | `{enabled}`. |
 | `GET /admin/livetv/sessions` | Running live ffmpeg processes: channel, tuner, viewers, method, age. |
 

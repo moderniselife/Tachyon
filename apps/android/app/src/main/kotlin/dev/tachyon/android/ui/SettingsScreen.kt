@@ -21,6 +21,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.tachyon.android.BuildConfig
+import dev.tachyon.android.data.DubLogic
+import dev.tachyon.android.data.DubMixInfo
 import dev.tachyon.android.data.ACCENTS
 import dev.tachyon.android.data.Load
 import dev.tachyon.android.data.Profile
@@ -145,6 +147,24 @@ fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings,
                     if (lang.isEmpty()) "Pick a language first." else "On for everything in this language. When a file has none, Tachyon downloads them as it starts.",
                     p?.autoSubtitles == true,
                 ) { if (lang.isNotEmpty()) vm.setAutoSubtitles(it) }
+            }
+        }
+        if (vm.dubLanguages?.enabled == true && vm.dubLanguages?.languages?.isNotEmpty() == true) item {
+            Group("AI dubbing") {
+                val p = vm.prefs
+                val dl = vm.dubLanguages!!
+                val dub = p?.dubLanguage.orEmpty()
+                Text("Dub into", fontWeight = FontWeight.SemiBold)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TButton("Off", { vm.setDubLanguage("") }, selected = dub.isEmpty(), enabled = p != null)
+                    dl.languages.forEach { l -> TButton(l.name.ifBlank { l.code }, { vm.setDubLanguage(l.code) }, selected = DubLogic.sameLanguage(dub, l.code), enabled = p != null) }
+                }
+                Text("How it sounds", fontWeight = FontWeight.SemiBold)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val mixes = dl.mixes.ifEmpty { listOf(DubMixInfo(DubLogic.DUCK, "With the original sound underneath"), DubMixInfo(DubLogic.VOICE, "Voices only")) }
+                    mixes.forEach { m -> TButton(m.name.ifBlank { m.id }, { vm.setDubMix(m.id) }, selected = (p?.dubMix ?: DubLogic.DUCK) == m.id, enabled = p != null && dub.isNotEmpty()) }
+                }
+                Text("The voices are made by AI while you watch, so the first seconds can take a moment. You can switch back to the original sound in the player's Audio panel.", color = TColors.Muted2, fontSize = 13.sp)
             }
         }
         item {

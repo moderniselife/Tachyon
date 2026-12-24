@@ -295,14 +295,22 @@ class ApiClient(
     suspend fun subtitlesStatus() = get("/subtitles/status", SubtitlesStatus.serializer()).enabled
     suspend fun preferences() = get("/preferences", Preferences.serializer())
     /** Changes only what's given: the subtitle language (`""` clears it) and/or always-on subtitles. */
-    suspend fun setPreferences(subtitleLanguage: String? = null, autoSubtitles: Boolean? = null, noKids: Boolean? = null): Preferences {
+    suspend fun setPreferences(subtitleLanguage: String? = null, autoSubtitles: Boolean? = null, noKids: Boolean? = null, dubLanguage: String? = null, dubMix: String? = null): Preferences {
         val body = kotlinx.serialization.json.buildJsonObject {
+            // `dubLanguage = ""` clears the dub language (sent as null)
+            if (dubLanguage != null) put("dubLanguage", if (dubLanguage.isEmpty()) kotlinx.serialization.json.JsonNull else kotlinx.serialization.json.JsonPrimitive(dubLanguage))
+            if (dubMix != null) put("dubMix", kotlinx.serialization.json.JsonPrimitive(dubMix))
             if (noKids != null) put("noKids", kotlinx.serialization.json.JsonPrimitive(noKids))
             if (subtitleLanguage != null) put("subtitleLanguage", kotlinx.serialization.json.JsonPrimitive(subtitleLanguage))
             if (autoSubtitles != null) put("autoSubtitles", kotlinx.serialization.json.JsonPrimitive(autoSubtitles))
         }.toString()
         return call("PUT", "/preferences", emptyMap(), body) { json.decodeFromString(Preferences.serializer(), it) }
     }
+    /** What this profile can be dubbed into; `enabled` false hides every dub control. */
+    suspend fun dubLanguages() = get("/ai/dub/languages", DubLanguages.serializer())
+    suspend fun dubStart(session: String, language: String, mix: String?, positionMs: Long?) =
+        post("/ai/dub/start", DubStatus.serializer(), json.encodeToString(DubStartBody.serializer(), DubStartBody(session, language, mix, positionMs)))
+    suspend fun dubStatus(session: String) = get("/ai/dub/$session/status", DubStatus.serializer())
     suspend fun searchSubtitles(titleId: String, lang: String) =
         get("/titles/$titleId/subtitles/search", SubtitleHits.serializer(), mapOf("lang" to lang)).items
     suspend fun downloadSubtitle(titleId: String, osFileId: Long, language: String, fileId: String?) =

@@ -10,7 +10,8 @@ export interface AdminSession {
   profile: string;
   title: string;
   group: string;
-  kind: 'movie' | 'episode';
+  /** `live` is a Live TV channel and `youtube` a YouTube video: no title page, no position. */
+  kind: 'movie' | 'episode' | 'live' | 'youtube';
   titleId: string;
   state: 'playing' | 'paused';
   method: Method;
@@ -22,6 +23,29 @@ export interface AdminSession {
   startedAt: string;
   lastSeenSecs: number;
   sourceLabel: string;
+}
+
+/** A stream an admin stopped, from the activity log. */
+export interface StreamStop {
+  id: string;
+  stoppedAt: string;
+  /** Who stopped it. */
+  admin: string;
+  kind: AdminSession['kind'];
+  title: string;
+  /** Whose stream it was. */
+  user: string;
+  profile: string;
+  client: string;
+  /** What the viewer was told; empty means the standard wording. */
+  message: string;
+  /** Stopped by "Stop all streams". */
+  all: boolean;
+}
+
+export interface StopResult {
+  stopped: number;
+  streams: { id: string; kind: AdminSession['kind']; title: string; user: string }[];
 }
 
 export interface SystemInfo {

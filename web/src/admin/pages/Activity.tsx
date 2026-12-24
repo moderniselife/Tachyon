@@ -1,11 +1,12 @@
 import { useCallback, useState } from 'react';
 import { usePageTitle } from '../../lib/usePageTitle';
-import { useHistory, useStats } from '../api';
+import { useHistory, useStats, useStreamStops } from '../api';
 import { BarChart, Donut, HBars, SERIES } from '../charts';
 import { fmtCount, fmtDay, fmtDateTime, fmtRelative, fmtWatch, methodLabel, methodTone } from '../format';
 import { useSortable, type SortValue } from '../sort';
 import { Async, Card, DataTable, Empty, Field, PageHeader, Pill, Stat, useDebounced, type Column } from '../ui';
-import type { ActivityStats, HistoryItem, Method } from '../types';
+import type { ActivityStats, HistoryItem, Method, StreamStop } from '../types';
+import { STOP_DEFAULT } from './NowPlaying';
 
 const RANGES = [7, 30, 90] as const;
 const METHOD_COLOR: Record<Method, string> = { direct: '#5EEAD4', remux: '#7C9CFF', transcode: '#F0B35A' };
@@ -56,6 +57,24 @@ function History() {
             )}
           </>
         )}
+      </Async>
+    </Card>
+  );
+}
+
+/** Streams an admin ended from Now Playing: who stopped what, and what the viewer was told. */
+function Stops() {
+  const q = useStreamStops();
+  const columns: Column<StreamStop>[] = [
+    { key: 'when', header: 'When', cell: (r) => <span title={fmtDateTime(r.stoppedAt)}>{fmtRelative(r.stoppedAt)}</span> },
+    { key: 'admin', header: 'Stopped by', cell: (r) => <>{r.admin}{r.all && <> <Pill tone="muted">Stop all</Pill></>}</> },
+    { key: 'stream', header: 'Stream', cell: (r) => <div className="ad-cell-stack"><span className="ad-clip" title={r.title}>{r.title}</span><span>{r.user || 'Unknown viewer'}{r.client ? ` · ${r.client}` : ''}</span></div> },
+    { key: 'message', header: 'Message shown', cell: (r) => (r.message ? r.message : <span className="ad-muted">{STOP_DEFAULT}</span>) },
+  ];
+  return (
+    <Card title="Stopped streams" pad={false}>
+      <Async q={q}>
+        {(rows) => <DataTable columns={columns} rows={rows} rowKey={(r) => r.id} caption="Streams stopped by an admin" empty={<Empty>No stream has been stopped from Now Playing.</Empty>} />}
       </Async>
     </Card>
   );
@@ -115,6 +134,7 @@ export default function Activity() {
             </>
           )}
         </Async>
+        <div className="ad-span-3"><Stops /></div>
         <div className="ad-span-3"><History /></div>
       </div>
     </>

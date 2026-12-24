@@ -1958,6 +1958,42 @@ async fn sent_requests_are_followed_up() {
             .is_some_and(|w| w.starts_with("Only in Chinese so far")),
         "{why:?}"
     );
+    // Three releases later it is told once, and left for a week
+    sqlx::query("UPDATE media_requests SET tried = '[\"a\",\"b\",\"c\"]', status = 'sent', next_try_at = now() WHERE id = $1")
+        .bind(m812)
+        .execute(pool)
+        .await
+        .unwrap();
+    tachyon_api::requests::tick(pool, Some(&t.enricher))
+        .await
+        .unwrap();
+    let (st, why) = now(m812).await;
+    assert_eq!(st, "failed");
+    assert!(
+        why.as_deref()
+            .is_some_and(|w| w.starts_with("It's in the library, but only in Chinese")),
+        "{why:?}"
+    );
+    let week: bool = sqlx::query_scalar(
+        "SELECT next_try_at > now() + interval '6 days' FROM media_requests WHERE id = $1",
+    )
+    .bind(m812)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert!(week);
+    let l = t.ok_as(&t.token, "GET", "/requests?scope=all", None).await;
+    let mine = l["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"].as_str() == Some(&*m812.to_string()))
+        .unwrap();
+    assert_eq!(
+        mine["progress"]["label"],
+        "Here, but only in Chinese, so it's hidden"
+    );
+    assert_eq!(mine["hiddenTitleId"], c.to_string());
     assert_eq!(
         now(m813).await,
         (
@@ -1965,6 +2001,57 @@ async fn sent_requests_are_followed_up() {
             Some("Sent Movie 813 2010 1080p WEB-SLOW".into())
         )
     );
+    t.finish().await;
+}
+
+/// A SchroDrive with an API key gets it with every question, once it is entered.
+#[tokio::test]
+async fn schrodrive_is_asked_with_its_key() {
+    let t = t!();
+    let guard = axum::middleware::from_fn(
+        |req: axum::extract::Request, next: axum::middleware::Next| async move {
+            if req.headers().get("x-api-key").and_then(|v| v.to_str().ok()) == Some("s3cret") {
+                next.run(req).await
+            } else {
+                axum::response::IntoResponse::into_response((
+                    StatusCode::UNAUTHORIZED,
+                    Json(json!({"ok": false, "error": "no key"})),
+                ))
+            }
+        },
+    );
+    let url = serve(
+        Router::new()
+            .route("/api/status", get(|| async { Json(json!({"ok": true, "features": []})) }))
+            .route("/api/search", get(|| async { Json(json!({"ok": true, "results": [{"title": "Movie 1", "size": 1, "seeders": 1, "magnetUrl": "magnet:?a"}]})) }))
+            .layer(guard),
+    )
+    .await;
+    let at = json!({"kind": "schrodrive", "url": url});
+    t.native(json!({"indexer": at, "client": at})).await;
+    let try_it = |target: &'static str| {
+        let t = &t;
+        async move {
+            t.ok_as(
+                &t.token,
+                "POST",
+                "/admin/requests/test",
+                Some(json!({"target": target})),
+            )
+            .await
+        }
+    };
+    let v = try_it("client").await;
+    assert_eq!(v["ok"], false, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("API key"), "{v}");
+    t.native(
+        json!({"indexer": {"kind": "schrodrive", "url": url, "apiKey": "s3cret"}, "client": at}),
+    )
+    .await;
+    for target in ["client", "indexer"] {
+        let v = try_it(target).await;
+        assert_eq!(v["ok"], true, "{target}: {v}");
+    }
     t.finish().await;
 }
 

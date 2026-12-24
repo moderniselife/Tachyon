@@ -62,6 +62,31 @@ async fn ask(base: &str, m: Method, path: &str, body: Option<Value>) -> Result<V
     schrodrive(base, m, &path, body, 20, "0.16").await
 }
 
+/// Said when SchroDrive has a key and ours is missing or wrong.
+pub(crate) const NEEDS_KEY: &str =
+    "SchroDrive needs its API key (its SCHRODRIVE_API_KEY). Enter it under Requests";
+
+static KEYS: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// Remembers the API key of the SchroDrive at `url` (from the requests settings).
+pub(crate) fn set_key(url: &str, key: Option<String>) {
+    let url = url.trim_end_matches('/');
+    let mut k = KEYS.lock().unwrap();
+    k.retain(|(u, _)| u != url);
+    if let Some(key) = key {
+        k.push((url.to_owned(), key));
+    }
+}
+
+/// Signs a question to the SchroDrive at `base`, when it has a key.
+pub(crate) fn signed(req: reqwest::RequestBuilder, base: &str) -> reqwest::RequestBuilder {
+    let k = KEYS.lock().unwrap();
+    match k.iter().find(|(u, _)| u == base.trim_end_matches('/')) {
+        Some((_, key)) => req.header("X-Api-Key", key),
+        None => req,
+    }
+}
+
 /// Asks SchroDrive something. `since` is the first version that knows the answer.
 pub(crate) async fn schrodrive(
     base: &str,
@@ -81,7 +106,7 @@ pub(crate) async fn schrodrive(
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(b.to_string());
     }
-    let res = req.send().await.map_err(|e| {
+    let res = signed(req, base).send().await.map_err(|e| {
         ApiError::outside(&if e.is_timeout() {
             "SchroDrive took too long to answer".to_string()
         } else {
@@ -96,6 +121,7 @@ pub(crate) async fn schrodrive(
     }
     let why = v["error"].as_str();
     Err(match (st.as_u16(), why) {
+        (401, _) => ApiError::outside(NEEDS_KEY),
         (404, None) => ApiError::outside(&format!(
             "This needs SchroDrive {since} or newer. Update SchroDrive first"
         )),

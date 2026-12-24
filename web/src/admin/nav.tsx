@@ -101,7 +101,7 @@ export const NAV: NavGroup[] = [
       { to: '/admin/tasks', label: 'Scheduled Tasks', words: 'jobs indexer run', icon: `${box(4, 5, 16, 15)}M8 3v4M16 3v4M4 10h16` },
       { to: '/admin/logs', label: 'Logs', words: 'errors warnings', icon: `${box(3, 4, 18, 16)}M7 9l3 3-3 3M13 15h4` },
       { to: '/admin/remote', label: 'Remote access', words: 'public address https proxy reachable', icon: `${ring(12, 12, 8.5)}M3.5 12h17M12 3.5c5 5 5 12 0 17M12 3.5c-5 5-5 12 0 17` },
-      { to: '/admin/settings', label: 'Settings', words: 'name keys tmdb storage restart', icon: `${ring(12, 12, 3)}M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8` },
+      { to: '/admin/settings', label: 'Settings', words: 'name keys tmdb storage backup restore restart', icon: `${ring(12, 12, 3)}M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8` },
       { to: '/admin/about', label: 'About', words: 'version update licence', icon: `${ring(12, 12, 8.5)}M12 11v5.5M12 7.5v.1` },
     ],
   },

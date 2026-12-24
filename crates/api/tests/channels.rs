@@ -649,3 +649,135 @@ async fn ai_channel_and_lineup_with_a_mock_model() {
     );
     t.finish().await;
 }
+
+/// A backup holds everything that matters and can be put back, over whatever is there by then.
+#[tokio::test]
+async fn a_backup_puts_everything_back() {
+    let Some(t) = T::new().await else { return };
+    let pool = t.cat.pool();
+    let title: i64 = sqlx::query_scalar("INSERT INTO titles (kind, name, sort_name, metadata) VALUES ('movie', E'Tab\\there \\\\ \"quoted\" \\n line', 'x', '{\"a\": null}') RETURNING id").fetch_one(pool).await.unwrap();
+    for i in 0..500 {
+        sqlx::query("INSERT INTO files (source_id, path, size, title_id) VALUES ($1, $2, 1, $3)")
+            .bind(t.source)
+            .bind(format!("m/{i}.mkv"))
+            .bind(title)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("tachyon-1.sql.gz");
+    let bytes = tachyon_api::backup::write(pool, &file).await.unwrap();
+    assert!(bytes > 0);
+    let list = tachyon_api::backup::list(dir.path());
+    assert_eq!((list.len(), list[0].bytes), (1, bytes));
+    let name: String = sqlx::query_scalar("SELECT name FROM titles WHERE id = $1")
+        .bind(title)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+
+    sqlx::query("DELETE FROM users")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM titles")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO settings (key, value) VALUES ('later', '1')")
+        .execute(pool)
+        .await
+        .unwrap();
+    tachyon_api::backup::restore(pool, &file).await.unwrap();
+    let back: (String, i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT name FROM titles WHERE id = $1), (SELECT count(*) FROM files WHERE title_id = $1), (SELECT count(*) FROM users WHERE name = 'joe'), (SELECT count(*) FROM settings WHERE key = 'later')",
+    )
+    .bind(title)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(back, (name, 500, 1, 0));
+    // new ones don't get numbers that are taken
+    let next: i64 = sqlx::query_scalar(
+        "INSERT INTO titles (kind, name, sort_name) VALUES ('movie', 'New', 'new') RETURNING id",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert!(next > title);
+    // the account still works
+    let (st, v) = t
+        .call(
+            "POST",
+            "/auth/login",
+            Some(json!({"username": "joe", "password": "correct horse"})),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+
+    // cut short: refused, and nothing changes
+    let whole = std::fs::read(&file).unwrap();
+    std::fs::write(&file, &whole[..whole.len() / 2]).unwrap();
+    assert!(tachyon_api::backup::restore(pool, &file).await.is_err());
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM titles")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 2);
+    t.finish().await;
+}
+
+/// Channels that never worked are left out until one does, or the setting is switched off.
+#[tokio::test]
+async fn channels_that_never_worked_are_hidden() {
+    use tachyon_api::chanhealth::{record, sweep, Source};
+    let Some(t) = T::new().await else { return };
+    let pool = t.cat.pool();
+    let tuner: i64 = sqlx::query_scalar(
+        "INSERT INTO tv_tuners (name, kind, url) VALUES ('list', 'm3u', 'http://x/') RETURNING id",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let mut ids = vec![];
+    for n in ["dead", "alive", "new"] {
+        ids.push(sqlx::query_scalar::<_, i64>("INSERT INTO tv_channels (tuner_id, source_key, number, name, stream_url) VALUES ($1, $2, '1', $2, 'http://x/') RETURNING id").bind(tuner).bind(n).fetch_one(pool).await.unwrap());
+    }
+    record(pool, ids[1], true, Source::Check, None).await;
+    for _ in 0..5 {
+        record(pool, ids[0], false, Source::Check, Some("gone")).await;
+        record(pool, ids[1], false, Source::Check, Some("gone")).await;
+    }
+    assert_eq!(sweep(pool).await.unwrap(), 1);
+    let store = tachyon_livetv::store::Store::new(pool.clone());
+    let names = || async {
+        let mut n: Vec<String> = store
+            .channels(0, true)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        n.sort();
+        n
+    };
+    assert_eq!(names().await, ["alive", "new"]);
+    // it works after all
+    record(pool, ids[0], true, Source::Check, None).await;
+    assert_eq!(names().await, ["alive", "dead", "new"]);
+    // off: everything shows
+    sqlx::query("UPDATE tv_channel_health SET ok = 0")
+        .execute(pool)
+        .await
+        .unwrap();
+    sweep(pool).await.unwrap();
+    assert_eq!(names().await, ["new"]);
+    sqlx::query("INSERT INTO settings (key, value) VALUES ('hide_dead_channels', 'false')")
+        .execute(pool)
+        .await
+        .unwrap();
+    sweep(pool).await.unwrap();
+    assert_eq!(names().await.len(), 3);
+    t.finish().await;
+}

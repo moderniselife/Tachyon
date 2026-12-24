@@ -2976,6 +2976,7 @@ dependencies = [
  "bytes",
  "chrono",
  "data-encoding",
+ "flate2",
  "futures",
  "hex",
  "hmac",

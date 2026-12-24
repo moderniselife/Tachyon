@@ -12,6 +12,7 @@ pub mod art;
 pub mod auth;
 pub mod automation;
 pub mod backdrop;
+pub mod backup;
 pub mod badges;
 pub mod book_requests;
 pub mod canary;
@@ -95,7 +96,7 @@ mod workers;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use axum::extract::{FromRef, FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
@@ -202,6 +203,8 @@ struct Session {
     meta: admin::LiveMeta,
     /// The furthest position any report of this session gave.
     furthest_ms: i64,
+    /// Since when every report has said it is paused.
+    paused_since: Option<Instant>,
 }
 
 #[derive(Clone)]
@@ -246,6 +249,14 @@ pub struct ApiState {
 }
 
 impl ApiState {
+    /// Makes every pause look `by` longer, for tests.
+    #[doc(hidden)]
+    pub fn paused_longer(&self, by: Duration) {
+        for s in self.sessions.lock().expect("sessions lock").values_mut() {
+            s.paused_since = s.paused_since.and_then(|t| t.checked_sub(by));
+        }
+    }
+
     pub fn new(catalog: Catalog, tokens: auth::Tokens, hooks: Arc<dyn MediaHooks>) -> Self {
         Self {
             catalog,
@@ -1409,6 +1420,7 @@ async fn play_title(
         gone: false,
         meta,
         furthest_ms: 0,
+        paused_since: None,
     };
     let started = automation::snapshot(&session_id, &session);
     let mut replaced = Vec::new();
@@ -1477,6 +1489,43 @@ fn barely_started(position_ms: i64, furthest_ms: i64) -> bool {
     position_ms.max(furthest_ms) < BARELY_STARTED_MS
 }
 
+/// Whether a session has been paused for longer than `pause_limit_minutes`.
+async fn rests(state: &ApiState, s: &Session) -> bool {
+    // asked every ten seconds by every paused player: the setting is only read once it can matter
+    let Some(paused) = s.paused_since.map(|t| t.elapsed()) else {
+        return false;
+    };
+    if s.gone {
+        return true;
+    }
+    if paused < Duration::from_secs(60) {
+        return false;
+    }
+    let limit = admin::setting(&state.catalog, "pause_limit_minutes")
+        .await
+        .as_u64()
+        .unwrap_or(30);
+    limit > 0 && paused >= Duration::from_secs(limit * 60)
+}
+
+/// Ends a session that was left paused. Its place was saved when it was paused; from here on its
+/// reports count for nothing, so nobody counts as watching, updates and background work go ahead
+/// and nothing is kept running for it. The player isn't told off: its next report that isn't
+/// paused brings the session back (`progress`), so Play just works.
+fn rest(state: &ApiState, id: &str) -> StatusCode {
+    let ended = {
+        let mut sessions = state.sessions.lock().expect("sessions lock");
+        sessions.get_mut(id).filter(|s| !s.gone).map(|s| {
+            s.gone = true;
+            automation::snapshot(id, s)
+        })
+    };
+    if let Some(snap) = ended {
+        state.automation_emit("play.stop", snap, "paused");
+    }
+    StatusCode::NO_CONTENT
+}
+
 async fn progress(
     State(state): State<ApiState>,
     a: Authed,
@@ -1488,6 +1537,9 @@ async fn progress(
         return Err(ApiError::stream_stopped(&m));
     }
     let s = session_for(&state, &a, &id)?;
+    if p.paused && rests(&state, &s).await {
+        return Ok(rest(&state, &id));
+    }
     if let Some(f) = &state.friends {
         f.touch(&id);
     }
@@ -1515,6 +1567,9 @@ async fn progress(
             let (was_paused, was_gone) = (live.meta.paused, live.gone);
             live.meta.position_ms = p.position_ms.max(0);
             live.meta.paused = p.paused;
+            live.paused_since = p
+                .paused
+                .then(|| live.paused_since.unwrap_or_else(Instant::now));
             live.furthest_ms = live.furthest_ms.max(p.position_ms);
             live.gone = false;
             (automation::snapshot(&id, live), was_paused, was_gone)

@@ -44,6 +44,7 @@ tachyon-source = { path = "../source-client" }
 tokio-util = { version = "0.7", features = ["io"] }
 tachyon-ai = { path = "../ai" }
 bytes.workspace = true
+flate2 = "1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 webpki-roots = "1"

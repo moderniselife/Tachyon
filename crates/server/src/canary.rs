@@ -598,7 +598,7 @@ impl Canary {
     /// `Err` is the reason to skip.
     async fn pick(&self, kind: &str, run: &Run) -> Result<(i64, String, String, i64, i64), String> {
         let pool = self.catalog.pool();
-        const COLS: &str = "SELECT t.id, t.name, s.name, f.size, f.id FROM titles t JOIN LATERAL (SELECT f.id, f.size, f.source_id FROM files f WHERE f.title_id = t.id AND f.state = 'available' AND NOT f.suppressed ORDER BY f.size DESC LIMIT 1) f ON true JOIN sources s ON s.id = f.source_id WHERE t.kind = $1";
+        const COLS: &str = "SELECT t.id, t.name, s.name, f.size, f.id FROM titles t JOIN LATERAL (SELECT f.id, f.size, f.source_id FROM files f WHERE f.title_id = t.id AND f.state = 'available' AND NOT f.suppressed ORDER BY f.size DESC LIMIT 1) f ON true JOIN sources s ON s.id = f.source_id WHERE t.kind = $1 AND t.playable AND NOT t.lang_hidden AND NOT EXISTS (SELECT 1 FROM titles se JOIN titles sh ON sh.id = se.parent_id WHERE se.id = t.parent_id AND sh.lang_hidden)";
         let preferred = format!("{COLS} AND (t.added_at > now() - interval '30 days' OR t.id IN (SELECT title_id FROM play_history WHERE title_id IS NOT NULL AND client <> $2 AND started_at > now() - interval '60 days')) ORDER BY random() LIMIT 60");
         // Anywhere in the library: from a random id on, so the query stays cheap on a big catalog.
         let anywhere = format!("{COLS} AND t.id >= (random() * (SELECT coalesce(max(id), 1) FROM titles))::bigint AND $2 <> '' ORDER BY t.id LIMIT 60");
@@ -1084,10 +1084,16 @@ impl Canary {
                 ));
                 continue;
             }
-            out.push(
-                self.live_one(&id, &name, ch, token, admin.filter(|_| built_in))
-                    .await,
-            );
+            let mut probe = self
+                .live_one(&id, &name, ch, token, admin.filter(|_| built_in))
+                .await;
+            // One channel of a playlist being off air says nothing about the rest: only when a
+            // second one fails too is it worth telling anyone
+            if probe.status == Status::Fail && !built_in && mine.len() > 1 {
+                let other = mine[(step + mine.len() / 2) % mine.len()];
+                probe = self.live_one(&id, &name, other, token, None).await;
+            }
+            out.push(probe);
         }
         out
     }

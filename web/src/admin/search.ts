@@ -12,6 +12,7 @@ export const SETTING_PAGE: Record<SettingItem['group'], string> = {
   playback: '/admin/playback',
   analysis: '/admin/playback',
   livetv: '/admin/livetv',
+  backups: '/admin/settings',
 };
 
 export const settingAnchor = (key: string) => `setting-${key}`;

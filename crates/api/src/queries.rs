@@ -952,12 +952,15 @@ impl Q<'_> {
             _ => r.played == Some(true),
         };
         let (versions, more_versions) = if matches!(card.kind, Kind::Movie | Kind::Episode) {
-            VersionDto::split(
-                &tachyon_catalog::versions_with_hidden(self.pool, &[id.0])
-                    .await?
-                    .remove(&id.0)
-                    .unwrap_or_default(),
-            )
+            let all = tachyon_catalog::versions_with_hidden(self.pool, &[id.0])
+                .await?
+                .remove(&id.0)
+                .unwrap_or_default();
+            let tidy: Option<serde_json::Value> =
+                sqlx::query_scalar("SELECT value FROM settings WHERE key = 'tidy_versions'")
+                    .fetch_optional(self.pool)
+                    .await?;
+            VersionDto::split(&all, tidy != Some(serde_json::Value::Bool(false)))
         } else {
             (Vec::new(), Vec::new())
         };

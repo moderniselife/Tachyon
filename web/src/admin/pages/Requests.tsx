@@ -116,6 +116,7 @@ export default function Requests() {
   const save = useAct((b: Record<string, unknown>) => api.put<RequestsConfig>('/admin/requests/config', b), [['admin', 'requests'], ['requests']], 'Requests settings saved.');
   const decide = useAct(({ id, action }: { id: string; action: 'approve' | 'decline' | 'retry' }) => api.post(`/admin/requests/${id}/${action}`, {}), [['requests']], 'Request updated.');
   const first = useAct((id: string) => api.post<{ message: string }>(`/requests/${id}/first`, {}), [['requests']], (v) => `${v.message}.`);
+  const showIt = useAct((id: string) => api.post(`/admin/language-hiding/title/${id}/exempt`), [['requests'], ['admin', 'requests']], 'It is shown now. The request finishes by itself within a minute.');
   const body = () => ({
     enabled,
     mode,
@@ -171,7 +172,7 @@ export default function Requests() {
                       <td>{new Date(r.createdAt).toLocaleDateString()}</td>
                       <td>
                         <Pill tone={tone(r.status)} title={r.detail ?? undefined}>{statusLabel[r.status] ?? r.status}</Pill>
-                        {r.progress && ['sent', 'queued', 'downloading', 'copying'].includes(r.progress.state) ? <RequestProgress progress={r.progress} /> : r.detail && <div className="ad-muted ad-small">{r.detail}</div>}
+                        {r.hiddenTitleId && r.progress ? <div className="ad-small">{r.progress.label}</div> : r.progress && ['sent', 'queued', 'downloading', 'copying'].includes(r.progress.state) ? <RequestProgress progress={r.progress} /> : r.detail && <div className="ad-muted ad-small">{r.detail}</div>}
                       </td>
                       <td className="ad-actions">
                         {r.backend === 'native' && r.status === 'pending' && (
@@ -183,7 +184,10 @@ export default function Requests() {
                         {r.backend === 'native' && (r.status === 'failed' || r.status === 'sent' || r.status === 'declined') && (
                           <button type="button" className="btn btn-sm focusable" onClick={() => decide.mutate({ id: r.id, action: 'retry' })}>{r.status === 'declined' ? 'Approve' : 'Try again'}</button>
                         )}
-                        {skippable(r) && (
+                        {r.hiddenTitleId && (
+                          <button type="button" className="btn btn-sm btn-primary focusable" disabled={showIt.isPending} onClick={() => showIt.mutate(r.hiddenTitleId!)}>Show it anyway</button>
+                        )}
+                        {skippable(r) && !r.hiddenTitleId && (
                           <button type="button" className="btn btn-sm focusable" disabled={first.isPending} onClick={() => first.mutate(r.id)}>Skip the queue</button>
                         )}
                         {r.backend === 'native' && (r.status === 'failed' || r.status === 'sent') && (
@@ -240,7 +244,7 @@ export default function Requests() {
               <h3 className="ad-subhead">Indexer</h3>
               <Field label="Kind">
                 <select className="ad-input" value={ix.kind} onChange={(e) => setIx({ ...ix, kind: e.target.value })}>
-                  <option value="schrodrive">SchroDrive (uses its Jackett or Prowlarr)</option>
+                  <option value="schrodrive">SchroDrive (its own indexers, Prowlarr or Jackett)</option>
                   <option value="prowlarr">Prowlarr</option>
                   <option value="jackett">Jackett</option>
                 </select>
@@ -248,11 +252,9 @@ export default function Requests() {
               <Field label="Address" hint={ix.kind === 'schrodrive' ? 'For example http://192.168.1.124:8978' : ix.kind === 'prowlarr' ? 'For example http://host:9696' : 'For example http://host:9117'}>
                 <input className="ad-input" type="url" value={ix.url} onChange={(e) => setIx({ ...ix, url: e.target.value })} placeholder="http://host:port" />
               </Field>
-              {ix.kind !== 'schrodrive' && (
-                <Field label="API key" hint={cfg.data?.indexer.hasKey ? 'A key is saved. Leave blank to keep it.' : 'Settings → General → API Key'}>
-                  <input className="ad-input" type="password" autoComplete="off" value={ix.apiKey} onChange={(e) => setIx({ ...ix, apiKey: e.target.value })} />
-                </Field>
-              )}
+              <Field label="API key" hint={cfg.data?.indexer.hasKey ? 'A key is saved. Leave blank to keep it.' : ix.kind === 'schrodrive' ? 'Only when SchroDrive has SCHRODRIVE_API_KEY set.' : 'Settings → General → API Key'}>
+                <input className="ad-input" type="password" autoComplete="off" value={ix.apiKey} onChange={(e) => setIx({ ...ix, apiKey: e.target.value })} />
+              </Field>
               <div className="ad-form-actions">
                 <TestButton label="Test indexer" body={() => ({ ...body(), target: 'indexer' })} describe={(r) => `Answered · ${r.results ?? 0} results for a test search`} />
               </div>
@@ -268,6 +270,11 @@ export default function Requests() {
               <Field label="Address">
                 <input className="ad-input" type="url" value={cl.url} onChange={(e) => setCl({ ...cl, url: e.target.value })} placeholder="http://host:port" />
               </Field>
+              {cl.kind === 'schrodrive' && (ix.kind !== 'schrodrive' || ix.url !== cl.url) && (
+                <Field label="API key" hint={cfg.data?.client.hasPassword ? 'A key is saved. Leave blank to keep it.' : 'Only when SchroDrive has SCHRODRIVE_API_KEY set.'}>
+                  <input className="ad-input" type="password" autoComplete="off" value={cl.password} onChange={(e) => setCl({ ...cl, password: e.target.value })} />
+                </Field>
+              )}
               {cl.kind === 'schrodrive' && (
                 <Toggle checked={cl.fallback} onChange={(fallback) => setCl({ ...cl, fallback })} label="Use your own disk when debrid can’t get it" description="On: debrid first, then SchroDrive’s own torrent client. Off: debrid only, so private trackers aren’t used. You can choose differently when you pick a release by hand." />
               )}

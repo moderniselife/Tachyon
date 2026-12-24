@@ -89,6 +89,8 @@ final class AppModel {
     /// when the app starts without its window.
     var lastProfileId: String?
     var playing: PlayTarget?
+    /// The video player is shrunk to a small floating window over the app (iPhone, iPad, Mac), so you can browse while it plays.
+    var playerMinimized = false
     /// iPhone and iPad: the server cannot be reached, so only the downloads on this device are offered.
     var offlineOnly = false
     /// iPhone and iPad: a download being played from the device's own storage.
@@ -630,6 +632,7 @@ final class AppModel {
     // MARK: Playback entry points
 
     func playOffline(_ item: OfflineItem) {
+        if playing != nil { playbackEnded() }
         music.pause()
         audiobook.pause()
         offlinePlaying = item
@@ -732,21 +735,25 @@ final class AppModel {
     }
 
     func play(_ titleId: String, fileId: String? = nil) {
+        playerMinimized = false
         playing = PlayTarget(titleId: titleId, fileId: fileId)
     }
 
     /// Plays a lesson of a course (the player applies and remembers the course's speed).
     func playLesson(_ lessonId: String, course: CourseCard) {
+        playerMinimized = false
         playing = PlayTarget(titleId: lessonId, courseId: course.id, courseSpeed: course.speed)
     }
 
     func playYouTube(_ videoId: String, restart: Bool = false) {
+        if playing != nil { playbackEnded() }
         music.pause()
         audiobook.pause()
         youtubePlaying = YouTubeTarget(videoId: videoId, restart: restart)
     }
 
     func playLive(_ channelId: String) {
+        if playing != nil { playbackEnded() }
         music.pause()
         audiobook.pause()
         livePlaying = LiveTarget(channelId: channelId)
@@ -761,6 +768,7 @@ final class AppModel {
                 notice = "Nothing to play."
                 return
             }
+            playerMinimized = false
             playing = PlayTarget(titleId: q.items[q.index].id, queue: QueueCursor(queue: q))
         } catch {
             handle(error)
@@ -770,6 +778,7 @@ final class AppModel {
 
     func playMusic(_ request: MusicQueueRequest) async {
         guard let client else { return }
+        if playing != nil { playbackEnded() }
         audiobook.stop()
         await music.start(request, client: client)
         if let e = music.errorMessage { notice = e }
@@ -777,12 +786,14 @@ final class AppModel {
 
     func openAudiobook(_ detail: BookDetail) async {
         guard let client else { return }
+        if playing != nil { playbackEnded() }
         music.pause()
         await audiobook.open(detail, client: client)
         showAudiobook = true
     }
 
     func playbackEnded() {
+        playerMinimized = false
         playing = nil
         refreshToken += 1
     }

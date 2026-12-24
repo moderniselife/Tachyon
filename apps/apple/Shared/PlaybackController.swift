@@ -83,14 +83,14 @@ final class PlaybackController {
     @ObservationIgnored private(set) var partyReady = false
     var partyTitleId: String? { currentTitleId }
 
-    @ObservationIgnored private weak var app: AppModel?
-    @ObservationIgnored private var client: TachyonClient?
+    @ObservationIgnored weak var app: AppModel?
+    @ObservationIgnored var client: TachyonClient?
     @ObservationIgnored private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var progressTask: Task<Void, Never>?
     @ObservationIgnored private var countdownTask: Task<Void, Never>?
     @ObservationIgnored private var noteTask: Task<Void, Never>?
-    @ObservationIgnored private var audioGroup: AVMediaSelectionGroup?
+    @ObservationIgnored var audioGroup: AVMediaSelectionGroup?
     @ObservationIgnored private var legibleGroup: AVMediaSelectionGroup?
     @ObservationIgnored private var didSeekToStart = false
     @ObservationIgnored private var requestedAt = Date()
@@ -102,7 +102,7 @@ final class PlaybackController {
     @ObservationIgnored private var startWatchdog: Task<Void, Never>?
     @ObservationIgnored private var cues: [VTTCue] = []
     @ObservationIgnored private var cueTask: Task<Void, Never>?
-    @ObservationIgnored private var currentTitleId: String?
+    @ObservationIgnored var currentTitleId: String?
     @ObservationIgnored private var pendingSubtitleBefore: [Int]?
     @ObservationIgnored private var subtitleSupportLoaded = false
     /// Which versions of this title failed to open, and what to try next (see StreamRecovery).
@@ -114,6 +114,25 @@ final class PlaybackController {
     var subtitlesEnabled = false
     /// The profile's preferred subtitle language (GET /preferences).
     var preferredSubtitleLanguage: String?
+
+    // AI dubbing (see PlaybackDubbing.swift)
+    /// What this profile may be dubbed into; nil until asked, and when the server has dubbing off.
+    var dubOffer: DubLanguages?
+    /// The language being heard from the dub right now; nil while it is the original sound.
+    var dubLanguage: String?
+    var dubMix = "duck"
+    /// The language this profile has saved (the dub that plays by itself).
+    var dubDefault: String?
+    var dubStatus: DubStatus?
+    var dubWasReady = false
+    /// Something the dub picker could not do, in plain words.
+    var dubProblem: String?
+    @ObservationIgnored var dubPoll: Task<Void, Never>?
+    @ObservationIgnored var dubSupportLoaded = false
+    @ObservationIgnored var dubAutoDone = false
+    @ObservationIgnored var dubExpecting = false
+    @ObservationIgnored var dubRunning: (session: String, language: String, mix: String)?
+    @ObservationIgnored var dubSelectionObserver: NSObjectProtocol?
 
     /// All versions of the title when it has more than one.
     var versions: [Version] { session?.versions ?? [] }
@@ -137,6 +156,7 @@ final class PlaybackController {
         partyReady = false
         party.attach(self, client: client)
         loadSubtitleSupport(client: client)
+        loadDubSupport(client: client)
         resetForNewItem()
         self.queue = queue
         requestedAt = Date()
@@ -305,6 +325,7 @@ final class PlaybackController {
         selectedSubtitle = nil
         externalSubtitles = []
         selectedExternal = nil
+        resetDub()
         subtitleOffsetMs = 0
         currentCue = nil
         cues = []
@@ -648,9 +669,10 @@ final class PlaybackController {
             subtitleOptions = g.options.enumerated().map { MediaOption(id: $0.offset, name: $0.element.displayName) }
             selectedSubtitle = selectedIndex(in: g, item: item)
         }
+        dubMediaOptionsLoaded(item: item)
     }
 
-    private func selectedIndex(in group: AVMediaSelectionGroup, item: AVPlayerItem) -> Int? {
+    func selectedIndex(in group: AVMediaSelectionGroup, item: AVPlayerItem) -> Int? {
         guard let selected = item.currentMediaSelection.selectedMediaOption(in: group) else { return nil }
         return group.options.firstIndex { $0 === selected }
     }
@@ -747,7 +769,7 @@ final class PlaybackController {
 
     // MARK: Progress reports and stop
 
-    private var positionMs: Int { Int(currentSeconds * 1000) }
+    var positionMs: Int { Int(currentSeconds * 1000) }
 
     private func startProgressReports() {
         progressTask?.cancel()
@@ -792,6 +814,7 @@ final class PlaybackController {
     }
 
     private func teardownPlayback() {
+        cancelDubWork()
         progressTask?.cancel()
         progressTask = nil
         cueTask?.cancel()

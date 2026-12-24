@@ -45,6 +45,7 @@ struct PlayerScreen: View {
             case .playing:
                 PlayerLayerView(player: controller.player, pip: pip)
                     .ignoresSafeArea()
+                    .overlay(alignment: .top) { DubNoteBanner(controller: controller) }
                     .contentShape(Rectangle())
                     .onTapGesture { if mini { expand() } else { toggleControls() } }
                     .accessibilityHidden(true)
@@ -275,6 +276,7 @@ struct PlayerScreen: View {
                         }
                     }
                 }
+                DubMenuSection(controller: controller)
                 Section("Speed") {
                     ForEach(controller.speedOptions, id: \.self) { r in
                         Button {

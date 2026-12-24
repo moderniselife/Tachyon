@@ -5,6 +5,7 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var app
     @State private var status = Loadable<ServerStatus>()
     @State private var confirmSignOut = false
+    @State private var dubOffer: DubLanguages?
 
     var body: some View {
         ScrollView {
@@ -60,6 +61,10 @@ struct SettingsView: View {
                 group("Streaming") { StreamQualityRow() }
 
                 group("Subtitles") { SubtitleSettingsRows() }
+
+                if let offer = dubOffer, offer.offered {
+                    group("AI dubbing") { DubSettingsRows(offer: offer) }
+                }
 
                 #if os(iOS)
                 group("Downloads") { DownloadSettingsRows() }
@@ -173,6 +178,11 @@ struct SettingsView: View {
         }
         .ambientPage()
         .task { await status.run(app: app) { try await $0.status() } }
+        .task {
+            // hidden unless the server has dubbing on and this profile may use it
+            guard let client = app.client, await client.dubbingOn(), let offer = try? await client.dubLanguages() else { return }
+            dubOffer = offer
+        }
     }
 
     @ViewBuilder
@@ -315,6 +325,66 @@ private struct SubtitleSettingsRows: View {
                 let p = try await client.setSubtitlePreferences(language: language, always: always)
                 self.language = p.subtitleLanguage ?? ""
                 self.always = p.autoSubtitles ?? false
+                error = nil
+            } catch {
+                self.error = "Couldn't save that."
+            }
+        }
+    }
+}
+
+/// The profile's dub language (what plays by itself, when a title isn't already in it) and how the
+/// dub is mixed. Saved on the server, so it follows the profile to every device.
+private struct DubSettingsRows: View {
+    @Environment(AppModel.self) private var app
+    let offer: DubLanguages
+    @State private var language: String
+    @State private var mix: String
+    @State private var error: String?
+
+    init(offer: DubLanguages) {
+        self.offer = offer
+        _language = State(initialValue: offer.preferredLanguage ?? "")
+        _mix = State(initialValue: offer.preferredMix ?? "duck")
+    }
+
+    var body: some View {
+        Group {
+            Picker(selection: Binding(get: { language }, set: { v in language = v; save(language: v) })) {
+                Text("No dub").tag("")
+                ForEach(offer.languages) { l in
+                    Text(l.name).tag(l.code)
+                }
+            } label: {
+                Text("Dub language")
+            }
+            .bodyText(Metrics.pick(14, tv: 26), style: .subheadline)
+            Picker(selection: Binding(get: { mix }, set: { v in mix = v; save(mix: v) })) {
+                ForEach(offer.mixes) { m in
+                    Text(m.name).tag(m.id)
+                }
+            } label: {
+                Text("Dub sound")
+            }
+            .bodyText(Metrics.pick(14, tv: 26), style: .subheadline)
+            Text(language.isEmpty
+                 ? "Pick a language and Tachyon speaks titles in it, made by AI while you watch. You can also pick one from the player's audio menu."
+                 : "Titles play with an AI voice in \(DubLogic.name(of: language, in: offer.languages)) unless they are already in it. In the player, choose Original sound to hear the film as it is. The first seconds can take a little while to prepare.")
+                .bodyText(Metrics.pick(13, tv: 20), style: .footnote)
+                .foregroundStyle(Palette.muted)
+            if let error {
+                Text(error).bodyText(Metrics.pick(13, tv: 20), style: .footnote).foregroundStyle(Palette.wait)
+            }
+        }
+    }
+
+    private func save(language: String? = nil, mix: String? = nil) {
+        guard let client = app.client else { return }
+        Task {
+            do {
+                let p = try await client.setDubPreferences(language: language, mix: mix)
+                self.language = p.dubLanguage ?? ""
+                self.mix = p.dubMix ?? self.mix
                 error = nil
             } catch {
                 self.error = "Couldn't save that."

@@ -222,6 +222,7 @@ struct RouteDestination: View {
         case .category(let id): CategoryView(id: id)
         case .musicArtist(let id): MusicArtistRequestView(mbid: id)
         case .musicAlbum(let id): MusicAlbumRequestView(mbid: id)
+        case .liveNetwork(let id): LiveNetworkView(id: id)
         case .section(let section):
             #if os(iOS)
             SectionContent(section: section)

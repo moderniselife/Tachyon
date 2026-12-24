@@ -30,6 +30,8 @@ enum Route: Hashable {
     /// An artist or album the server doesn't have: songs and albums to request (MusicBrainz ids).
     case musicArtist(String)
     case musicAlbum(String)
+    /// A Live TV network's page: its channels with what is on now and next.
+    case liveNetwork(String)
 }
 
 struct PlayTarget: Identifiable, Hashable {

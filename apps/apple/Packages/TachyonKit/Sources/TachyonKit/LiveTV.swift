@@ -100,9 +100,13 @@ public struct Channel: Decodable, Hashable, Identifiable, Sendable {
     public let region: String?
     /// How reliably it starts, once it has been tried.
     public let health: ChannelHealth?
+    /// The network it belongs to (Seven, Pluto TV, IPTV.org...), when the server sends one.
+    public let network: ChannelNetwork?
+    /// What its playlist group says it is ("News", "Kids").
+    public let categories: [String]
 
     private enum Keys: String, CodingKey {
-        case id, tunerId, tunerName, number, name, logo, hd, groupTitle, enabled, favourite, now, next, region, health
+        case id, tunerId, tunerName, number, name, logo, hd, groupTitle, enabled, favourite, now, next, region, health, network, categories
     }
 
     public init(from decoder: Decoder) throws {
@@ -121,7 +125,17 @@ public struct Channel: Decodable, Hashable, Identifiable, Sendable {
         next = try c.decodeIfPresent(Programme.self, forKey: .next)
         region = try c.decodeIfPresent(String.self, forKey: .region)
         health = try? c.decodeIfPresent(ChannelHealth.self, forKey: .health)
+        network = try? c.decodeIfPresent(ChannelNetwork.self, forKey: .network)
+        categories = (try? c.decodeIfPresent([String].self, forKey: .categories)) ?? []
     }
+}
+
+/// The network a channel is on, as the channel carries it.
+public struct ChannelNetwork: Decodable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+    /// "#rrggbb"; nil means the viewer's accent colour.
+    public let colour: String?
 }
 
 /// How reliably a live channel starts: from people playing it and the server's own checks.
@@ -165,6 +179,47 @@ public struct LiveNetwork: Decodable, Hashable, Identifiable, Sendable {
     public let colour: String?
     public let channelCount: Int
     public let onNowCount: Int
+    /// The logo of its lead channel (`logoChannelId`), when it has one.
+    public let logo: String?
+    public let logoChannelId: String?
+    /// A shelf's worth of its channels with what is on now and next (when asked for with `preview`).
+    public let preview: [Channel]
+    /// Pictures of what is on now.
+    public let thumbs: [String]
+
+    private enum Keys: String, CodingKey {
+        case id, name, colour, channelCount, onNowCount, logo, logoChannelId, preview, thumbs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        colour = try c.decodeIfPresent(String.self, forKey: .colour)
+        channelCount = try c.decodeIfPresent(Int.self, forKey: .channelCount) ?? 0
+        onNowCount = try c.decodeIfPresent(Int.self, forKey: .onNowCount) ?? 0
+        logo = try c.decodeIfPresent(String.self, forKey: .logo)
+        logoChannelId = try c.decodeIfPresent(String.self, forKey: .logoChannelId)
+        preview = (try? c.decodeIfPresent([Channel].self, forKey: .preview)) ?? []
+        thumbs = (try? c.decodeIfPresent([String].self, forKey: .thumbs)) ?? []
+    }
+
+    public init(id: String, name: String, colour: String? = nil, channelCount: Int = 0, onNowCount: Int = 0, logo: String? = nil, logoChannelId: String? = nil, preview: [Channel] = [], thumbs: [String] = []) {
+        self.id = id
+        self.name = name
+        self.colour = colour
+        self.channelCount = channelCount
+        self.onNowCount = onNowCount
+        self.logo = logo
+        self.logoChannelId = logoChannelId
+        self.preview = preview
+        self.thumbs = thumbs
+    }
+
+    /// "5 channels · 4 on now"
+    public var countsLabel: String {
+        "\(channelCount.formatted()) \(channelCount == 1 ? "channel" : "channels") \u{00B7} \(onNowCount.formatted()) on now"
+    }
 }
 
 public struct LiveNetworkList: Decodable, Sendable {
@@ -177,8 +232,79 @@ public struct ChannelCategory: Decodable, Hashable, Sendable {
     public let count: Int
 }
 
+/// One network with a page of its channels (`GET /livetv/networks/{id}`).
 public struct LiveNetworkPage: Decodable, Sendable {
+    public let id: String?
+    public let name: String?
+    public let colour: String?
+    public let logo: String?
+    public let logoChannelId: String?
+    public let channelCount: Int?
+    public let onNowCount: Int?
+    public let channels: [Channel]
+    /// How many match (more pages when bigger than what came).
+    public let total: Int?
     public let categories: [ChannelCategory]?
+
+    private enum Keys: String, CodingKey {
+        case id, name, colour, logo, logoChannelId, channelCount, onNowCount, channels, total, categories
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        colour = try c.decodeIfPresent(String.self, forKey: .colour)
+        logo = try c.decodeIfPresent(String.self, forKey: .logo)
+        logoChannelId = try c.decodeIfPresent(String.self, forKey: .logoChannelId)
+        channelCount = try c.decodeIfPresent(Int.self, forKey: .channelCount)
+        onNowCount = try c.decodeIfPresent(Int.self, forKey: .onNowCount)
+        channels = (try? c.decodeIfPresent([Channel].self, forKey: .channels)) ?? []
+        total = try c.decodeIfPresent(Int.self, forKey: .total)
+        categories = try c.decodeIfPresent([ChannelCategory].self, forKey: .categories)
+    }
+}
+
+/// The programme a channel is airing at `now` (the guide's "now" can lag a refresh behind).
+public extension Channel {
+    func airing(at now: Date) -> Programme? {
+        guard let p = self.now, p.isOnAir(at: now) else { return nil }
+        return p
+    }
+}
+
+/// The airing the "on now" hero shows.
+public struct FeaturedAiring: Hashable, Sendable {
+    public let channel: Channel
+    public let programme: Programme
+
+    /// Live sport or a film that has art (one well under way but not nearly over first), else what
+    /// a favourite channel or network is showing, else anything with art, else anything on. Same
+    /// rule as the web's billboard.
+    public static func pick(from channels: [Channel], now: Date, favouriteNetworks: Set<String> = []) -> FeaturedAiring? {
+        let live = channels.compactMap { c in c.airing(at: now).map { FeaturedAiring(channel: c, programme: $0) } }
+        func art(_ f: FeaturedAiring) -> Bool { !(f.programme.icon ?? "").isEmpty }
+        func has(_ f: FeaturedAiring, _ word: String) -> Bool {
+            f.programme.categories.contains { $0.range(of: word, options: .caseInsensitive) != nil }
+        }
+        func sport(_ f: FeaturedAiring) -> Bool { has(f, "sport") }
+        func movie(_ f: FeaturedAiring) -> Bool { has(f, "movie") || has(f, "film") }
+        func sweet(_ f: FeaturedAiring) -> Int {
+            let x = f.programme.fraction(at: now)
+            return x >= 0.1 && x <= 0.85 ? 0 : 1
+        }
+        func best(_ list: [FeaturedAiring], _ key: (FeaturedAiring) -> Int) -> FeaturedAiring? {
+            // stable: the first of equals stays first
+            list.enumerated().min { a, b in
+                let (ka, kb) = (key(a.element), key(b.element))
+                return ka != kb ? ka < kb : a.offset < b.offset
+            }?.element
+        }
+        let headline = live.filter { art($0) && (sport($0) || movie($0)) }
+        if let p = best(headline, { sweet($0) * 2 + (sport($0) ? 0 : 1) }) { return p }
+        let fav = live.filter { $0.channel.favourite || ($0.channel.network.map { favouriteNetworks.contains($0.id) } ?? false) }
+        return best(fav) { art($0) ? 0 : 1 } ?? best(live) { art($0) ? 0 : 1 }
+    }
 }
 
 /// Which channels: a network, one of its categories, and words in the name.
@@ -443,9 +569,10 @@ public extension TachyonClient {
     }
 
     /// The networks, in order (an older server without them: none).
-    func liveNetworks() async throws -> [LiveNetwork] {
+    /// `preview` also sends that many of each network's channels, for a shelf each.
+    func liveNetworks(preview: Int = 0) async throws -> [LiveNetwork] {
         do {
-            let r: LiveNetworkList = try await get("/livetv/networks")
+            let r: LiveNetworkList = try await get("/livetv/networks", query: ["preview": preview > 0 ? String(preview) : nil])
             return r.items
         } catch let e as ApiError where e.status == 404 {
             return []
@@ -456,6 +583,27 @@ public extension TachyonClient {
     func channelCategories(network: String) async throws -> [ChannelCategory] {
         let r: LiveNetworkPage = try await get("/livetv/networks/\(Self.segment(network))", query: ["limit": "1"])
         return r.categories ?? []
+    }
+
+    /// One network with a page of its channels, optionally one category or words in the name.
+    func liveNetwork(id: String, category: String? = nil, query: String = "", offset: Int = 0, limit: Int = 30) async throws -> LiveNetworkPage {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try await get("/livetv/networks/\(Self.segment(id))", query: [
+            "limit": String(limit),
+            "offset": String(offset),
+            "category": category,
+            "q": q.isEmpty ? nil : q,
+        ])
+    }
+
+    /// A channel's logo. A logo that lives on another address goes through the server (a tuner's
+    /// address is often LAN-only); stored art comes at a logo's size.
+    func channelLogoURL(channelId: String, logo: String?, width: Int = 320) -> URL? {
+        guard let logo, !logo.isEmpty, !channelId.isEmpty else { return nil }
+        if logo.hasPrefix("http://") || logo.hasPrefix("https://") {
+            return mediaURL("/api/v1/livetv/channels/\(Self.segment(channelId))/logo")
+        }
+        return mediaURL(logo, width: width)
     }
 
     func guide(start: Date, end: Date, channelIds: [String] = []) async throws -> Guide {

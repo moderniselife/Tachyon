@@ -11,6 +11,8 @@ import AppKit
 struct CachedImage: View {
     let url: URL?
     @Binding var loaded: Bool
+    /// Show the whole picture (a logo) instead of filling the frame.
+    var fit = false
     @State private var image: UIImage?
 
     var body: some View {
@@ -18,7 +20,7 @@ struct CachedImage: View {
             if let image {
                 Image(uiImage: image)
                     .resizable()
-                    .scaledToFill()
+                    .aspectRatio(contentMode: fit ? .fit : .fill)
                     .transition(.opacity)
             }
         }

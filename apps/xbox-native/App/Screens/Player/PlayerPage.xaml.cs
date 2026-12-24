@@ -74,6 +74,8 @@ namespace Tachyon.XboxNative.Player
         readonly PlayerBanner toast = new PlayerBanner { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 380) };
         readonly StartNotes startNotes = new StartNotes();
         readonly PlayerBanner noteBanner = new PlayerBanner { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 96) };
+        // the dub's state line ("Dub starting, about 20 s"); under the restart banner, over the video
+        readonly PlayerBanner dubBanner = new PlayerBanner { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 110, 0, 0) };
         readonly PlayerBanner restartBanner = new PlayerBanner { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 28, 0, 0) };
         readonly RestartingView restarting = new RestartingView();
         readonly PlayerStatusView status = new PlayerStatusView();
@@ -138,6 +140,7 @@ namespace Tachyon.XboxNative.Player
             Root.Children.Add(toast);
             Root.Children.Add(noteBanner);
             Root.Children.Add(restartBanner);
+            Root.Children.Add(dubBanner);
             Root.Children.Add(restarting);
             Root.Children.Add(status);
             LayoutFloaters();
@@ -201,6 +204,7 @@ namespace Tachyon.XboxNative.Player
             engine = new PlaybackEngine(api);
             engine.PlayerChanged += () => Video.SetMediaPlayer(engine == null ? null : engine.MediaPlayer);
             engine.SessionOpened += OnSessionOpened;
+            engine.DubChanged += OnDubChanged;
             engine.StateChanged += OnStateChanged;
             engine.PositionChanged += OnPositionChanged;
             engine.SkipChanged += OnSkipChanged;
@@ -335,6 +339,15 @@ namespace Tachyon.XboxNative.Player
         // =========================================================================================
         // what the engine tells us
         // =========================================================================================
+
+        /// <summary>The dub's line: kept on screen while it is being made, a few seconds for anything else.</summary>
+        void OnDubChanged()
+        {
+            if (gone || engine == null) return;
+            var line = engine.DubLine;
+            if (string.IsNullOrEmpty(line)) dubBanner.Hide();
+            else dubBanner.Show(line, engine.DubBusy ? 0 : 8000);
+        }
 
         void OnSessionOpened(PlaySession s)
         {
@@ -816,6 +829,17 @@ namespace Tachyon.XboxNative.Player
                 var audio = engine == null ? new List<TrackChoice>() : engine.AudioChoices();
                 for (var i = 0; i < audio.Count; i++)
                     list.Add(new MenuRow { Id = "a:" + audio[i].Index.ToString(CultureInfo.InvariantCulture), Label = audio[i].Label, Selected = audio[i].Selected, Section = i == 0 ? "Audio" : null });
+                // AI dubbing: only when the server has it on for this profile
+                var dub = engine == null ? null : engine.DubMenu();
+                if (dub != null && dub.Languages.Count > 0)
+                {
+                    list.Add(new MenuRow { Id = "d:off", Label = "Original sound", Selected = dub.Active == null, Section = "Dub into (AI voices)" });
+                    foreach (var l in dub.Languages)
+                        list.Add(new MenuRow { Id = "d:" + l.Code, Label = l.Name, Selected = DubLogic.SameLanguage(dub.Active, l.Code) });
+                    list.Add(new MenuRow { Id = "m:" + DubLogic.MixDuck, Label = DubLogic.MixName(DubLogic.MixDuck), Selected = dub.Mix == DubLogic.MixDuck, KeepOpen = true, Section = "Dub sound" });
+                    list.Add(new MenuRow { Id = "m:" + DubLogic.MixVoice, Label = DubLogic.MixName(DubLogic.MixVoice), Selected = dub.Mix == DubLogic.MixVoice, KeepOpen = true });
+                    if (!string.IsNullOrEmpty(dub.Line)) list.Add(new MenuRow { Id = "x:line", Label = dub.Line, KeepOpen = true });
+                }
                 var speeds = MenuRows.Speeds(PlaybackEngine.Speeds, engine == null ? 1.0 : engine.Speed);
                 for (var i = 0; i < speeds.Count; i++)
                 {
@@ -831,9 +855,12 @@ namespace Tachyon.XboxNative.Player
                 {
                     if (row.Id.StartsWith("a:", StringComparison.Ordinal)) await engine.SelectAudioAsync(int.Parse(row.Id.Substring(2), CultureInfo.InvariantCulture));
                     else if (row.Id.StartsWith("s:", StringComparison.Ordinal)) engine.SetSpeed(double.Parse(row.Id.Substring(2), CultureInfo.InvariantCulture));
+                    else if (row.Id == "d:off") await engine.SelectDubAsync(null);
+                    else if (row.Id.StartsWith("d:", StringComparison.Ordinal)) await engine.SelectDubAsync(row.Id.Substring(2));
+                    else if (row.Id.StartsWith("m:", StringComparison.Ordinal)) await engine.SelectDubMixAsync(row.Id.Substring(2));
                 }
                 catch (Exception) { }
-            });
+            }, 760);
         }
 
         void OpenSubtitleMenu()

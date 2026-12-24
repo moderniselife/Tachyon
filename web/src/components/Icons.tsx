@@ -91,6 +91,7 @@ export const IconEdit = (p: P) => <Svg {...p}><path d="M4 20h4L19 9a2.8 2.8 0 00
 export const IconLock = (p: P) => <Svg {...p}><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 018 0v3" /></Svg>;
 export const IconUnlock = (p: P) => <Svg {...p}><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 017.5-2" /></Svg>;
 export const IconBell = (p: P) => <Svg {...p}><path d="M6 17V11a6 6 0 1112 0v6l1.5 2h-15zM10 21h4" /></Svg>;
+export const IconMinimize = (p: P) => <Svg {...p}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M13 15h4v-4M17 15l-5-5" /></Svg>;
 export const IconPip = (p: P) => <Svg {...p}><rect x="3" y="5" width="18" height="14" rx="2" /><rect x="12" y="12" width="7" height="5" rx="1" fill="currentColor" stroke="none" /></Svg>;
 export const IconPeople = (p: P) => <Svg {...p}><circle cx="9" cy="8" r="3.2" /><path d="M3 19.5c.6-3.2 3-5 6-5s5.4 1.8 6 5" /><circle cx="17" cy="9" r="2.5" /><path d="M16.5 14.3c2.4.2 4 1.8 4.5 4.7" /></Svg>;
 export const IconShare = (p: P) => <Svg {...p}><path d="M12 15V4M8 8l4-4 4 4" /><path d="M6 12H5a1 1 0 00-1 1v6a1 1 0 001 1h14a1 1 0 001-1v-6a1 1 0 00-1-1h-1" /></Svg>;

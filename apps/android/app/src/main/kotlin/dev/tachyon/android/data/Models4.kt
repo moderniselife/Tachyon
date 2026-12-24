@@ -91,7 +91,7 @@ data class EpisodeCounts(val done: Int = 0, val total: Int = 0)
 data class RequestProgress(
     /** waiting, searching, failed, sent, queued, downloading, copying, available. */
     val state: String = "sent",
-    /** Ready to show: "Queued at Real-Debrid", "Downloading", "Copying to the drive". */
+    /** Ready to show: "Queued at Real-Debrid", "Downloading", "Ready at Real-Debrid, adding it to the library". */
     val label: String = "",
     /** 0 to 100. */
     val percent: Double? = null,

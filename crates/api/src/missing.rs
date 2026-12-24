@@ -206,23 +206,42 @@ async fn fetch(tmdb: &TmdbClient, id: i64) -> Result<ShowData, ApiError> {
     Ok(ShowData { seasons })
 }
 
-/// `(season, episode)` pairs of a show (by TMDB id) that have an available file.
+/// `(season, episode)` pairs of a show (by TMDB id) that have an available file. One file can hold
+/// several ("S01E01-E02"), and the show can be in the library twice (a second entry that has its
+/// IMDb id but couldn't get the TMDB id, because the first has it): both count.
 pub(crate) async fn present_episodes(
     pool: &PgPool,
     tmdb_id: i64,
 ) -> Result<HashSet<(i32, i32)>, ApiError> {
-    let rows: Vec<(i32, i32)> = sqlx::query_as(
-        "SELECT se.season_number, e.episode_number FROM titles sh
+    let rows: Vec<(i32, i32, Option<Value>)> = sqlx::query_as(
+        "WITH main AS (SELECT id, imdb_id FROM titles WHERE kind = 'show' AND tmdb_id = $1),
+              shows AS (SELECT id FROM main
+                        UNION SELECT t.id FROM titles t JOIN main m ON t.imdb_id = m.imdb_id WHERE t.kind = 'show' AND t.tmdb_id IS NULL)
+         SELECT DISTINCT se.season_number, e.episode_number,
+                CASE WHEN jsonb_typeof(f.release->'episodes') = 'array' THEN f.release->'episodes' END
+         FROM shows sh
          JOIN titles se ON se.parent_id = sh.id AND se.kind = 'season'
          JOIN titles e ON e.parent_id = se.id AND e.kind = 'episode'
-         WHERE sh.tmdb_id = $1 AND sh.kind = 'show' AND se.season_number IS NOT NULL
-           AND EXISTS (SELECT 1 FROM files f WHERE f.title_id = e.id AND f.state = 'available')
-           AND NOT e.lang_hidden",
+         JOIN files f ON f.title_id = e.id AND f.state = 'available'
+         WHERE se.season_number IS NOT NULL AND e.episode_number IS NOT NULL AND NOT e.lang_hidden",
     )
     .bind(tmdb_id)
     .fetch_all(pool)
     .await?;
-    Ok(rows.into_iter().collect())
+    Ok(rows
+        .into_iter()
+        .flat_map(|(season, episode, held)| {
+            in_file(episode, held).into_iter().map(move |e| (season, e))
+        })
+        .collect())
+}
+
+/// The episodes a file filed under `episode` holds. Its name is only believed when it starts with
+/// that same number (anime counts from the start of the show instead).
+fn in_file(episode: i32, held: Option<Value>) -> Vec<i32> {
+    held.and_then(|v| serde_json::from_value::<Vec<i32>>(v).ok())
+        .filter(|h| h.first() == Some(&episode))
+        .unwrap_or_else(|| vec![episode])
 }
 
 /// Episodes the library has files for that are hidden for their language (counted as missing
@@ -426,6 +445,13 @@ pub(crate) async fn report_by_tmdb(state: &ApiState, tmdb_id: i64) -> Result<Val
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_can_hold_two_episodes() {
+        assert_eq!(in_file(1, Some(serde_json::json!([1, 2]))), [1, 2]);
+        assert_eq!(in_file(3, Some(serde_json::json!([28, 29]))), [3]);
+        assert_eq!(in_file(9, None), [9]);
+    }
 
     fn show() -> ShowData {
         let ep = |n, d: &str| CachedEp {

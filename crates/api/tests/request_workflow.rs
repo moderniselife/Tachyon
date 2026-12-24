@@ -1793,3 +1793,177 @@ async fn requests_show_their_download_progress() {
     );
     t.finish().await;
 }
+
+/// Requests that were downloaded again and again although the film or show was already here, and
+/// ones that waited half a day on a release nobody seeds.
+#[tokio::test]
+async fn sent_requests_are_followed_up() {
+    let t = t!();
+    let sent: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = sent.clone();
+    let hit = |n: &str, s: u32| json!({"title": n, "size": 2_000_000_000u64, "seeders": s, "magnetUrl": format!("magnet:?xt=urn:btih:{n}")});
+    let results = json!({"ok": true, "results": [
+        hit("Movie 811 2010 1080p WEB-DEAD", 41), hit("Movie 811 2010 720p WEB-ALIVE", 1), hit("Movie 811 2010 1080p WEB-NOBODY", 0),
+        hit("Movie 812 2010 1080p BluRay-UNTAGGED", 90),
+    ]});
+    let tor = |n: &str, state: &str, seeders: Value| json!({"name": n, "state": state, "providerName": "Real-Debrid", "percent": if state == "finished" { 100 } else { 0 }, "size": 2_000_000_000u64, "speedBps": 0, "etaSecs": null, "seeders": seeders});
+    let feed = json!({"ok": true, "torrents": [
+        tor("Movie 810 (2010) 1080p BluRay GROUP", "finished", Value::Null),
+        tor("Movie 811 2010 1080p WEB-DEAD", "downloading", json!(0)),
+        tor("Movie 812 2010 1080p Chinese-GROUP", "finished", Value::Null),
+        tor("Movie 813 2010 1080p WEB-SLOW", "downloading", json!(2)),
+    ]});
+    let schro = serve(
+        Router::new()
+            .route(
+                "/api/search",
+                get(move || async move { Json(results.clone()) }),
+            )
+            .route(
+                "/api/progress",
+                get(move || async move { Json(feed.clone()) }),
+            )
+            .route(
+                "/api/add",
+                axum::routing::post(move |Json(b): Json<Value>| async move {
+                    log.lock()
+                        .unwrap()
+                        .push(b["name"].as_str().unwrap().to_owned());
+                    Json(json!({"ok": true}))
+                }),
+            ),
+    )
+    .await;
+    let at = json!({"kind": "schrodrive", "url": schro});
+    t.native(json!({"indexer": at, "client": at})).await;
+    let pool = t.cat.pool();
+    sqlx::query("INSERT INTO settings (key, value) VALUES ('languageHiding', '{\"enabled\": true}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value")
+        .execute(pool).await.unwrap();
+    let src = t
+        .cat
+        .upsert_source("far", SourceKind::Local, &json!({}))
+        .await
+        .unwrap();
+    let file = |path: &'static str, title: i64, release: Value| {
+        let cat = &t.cat;
+        async move {
+            let f = cat
+                .upsert_file(src, path, 1_000_000, None, None, &release)
+                .await
+                .unwrap();
+            sqlx::query("UPDATE files SET title_id = $2 WHERE id = $1")
+                .bind(f)
+                .bind(title)
+                .execute(cat.pool())
+                .await
+                .unwrap();
+        }
+    };
+    let title = |kind: &'static str,
+                 name: &'static str,
+                 tmdb: Option<i64>,
+                 imdb: Option<&'static str>,
+                 parent: Option<i64>,
+                 num: Option<i32>,
+                 hidden: bool| async move {
+        sqlx::query_scalar::<_, i64>(
+            "INSERT INTO titles (kind, name, sort_name, year, tmdb_id, imdb_id, parent_id, season_number, episode_number, playable, lang_hidden, lang_found)
+             VALUES ($1, $2, $2, 2010, $3, $4, $5, CASE WHEN $1 = 'season' THEN $6 END, CASE WHEN $1 = 'episode' THEN $6 END, true, $7, CASE WHEN $7 THEN ARRAY['zh'] ELSE ARRAY[]::text[] END) RETURNING id",
+        )
+        .bind(kind).bind(name).bind(tmdb).bind(imdb).bind(parent).bind(num).bind(hidden)
+        .fetch_one(pool).await.unwrap()
+    };
+    // 810: the library knows the film under TMDB's other entry for it
+    let a = title("movie", "Movie 810", Some(99_810), None, None, None, false).await;
+    file(
+        "m/Movie 810 (2010) 1080p BluRay {GROUP}/a.mkv",
+        a,
+        json!({}),
+    )
+    .await;
+    // 812: here, but hidden because it is only in Chinese
+    let c = title("movie", "Movie 812", Some(812), None, None, None, true).await;
+    file("m/Movie 812 2010 1080p Chinese-GROUP/c.mkv", c, json!({})).await;
+    // 90: one file with two episodes. 91: hidden in Chinese, and here again without its TMDB id
+    let s90 = title("show", "Show 90", Some(90), None, None, None, false).await;
+    let n = title("season", "Season 1", None, None, Some(s90), Some(1), false).await;
+    let e = title("episode", "One", None, None, Some(n), Some(1), false).await;
+    file("t/Show 90 S01E01-E02.mkv", e, json!({"episodes": [1, 2]})).await;
+    title("show", "Zh 91", Some(91), Some("tt91"), None, None, true).await;
+    let s91 = title("show", "Show 91", None, Some("tt91"), None, None, false).await;
+    let n = title("season", "Season 1", None, None, Some(s91), Some(1), false).await;
+    let e = title("episode", "One", None, None, Some(n), Some(1), false).await;
+    file("t/Show 91 S01E01.mkv", e, json!({"episodes": [1]})).await;
+
+    let (ann, _) = t.user("ann").await;
+    let ann: i64 = ann.parse().unwrap();
+    let ask = |kind: &'static str, id: i64, episodes: Value, sent: &'static str| async move {
+        sqlx::query_scalar::<_, i64>(
+            "INSERT INTO media_requests (backend, media_type, tmdb_id, title, year, user_id, status, episodes, tried, detail, updated_at, next_try_at)
+             VALUES ('native', $1, $2, $3, 2010, $4, 'sent', NULLIF($5, 'null'::jsonb), jsonb_build_array($6::text), 'Sent ' || $6, now() - interval '40 minutes', now() + interval '11 hours') RETURNING id",
+        )
+        .bind(kind).bind(id).bind(format!("{} {id}", if kind == "tv" { "Show" } else { "Movie" })).bind(ann).bind(episodes).bind(sent)
+        .fetch_one(pool).await.unwrap()
+    };
+    let m810 = ask(
+        "movie",
+        810,
+        Value::Null,
+        "Movie 810 2010 1080p BluRay GROUP",
+    )
+    .await;
+    let m811 = ask("movie", 811, Value::Null, "Movie 811 2010 1080p WEB-DEAD").await;
+    let m812 = ask(
+        "movie",
+        812,
+        Value::Null,
+        "Movie 812 2010 1080p Chinese-GROUP",
+    )
+    .await;
+    let m813 = ask("movie", 813, Value::Null, "Movie 813 2010 1080p WEB-SLOW").await;
+    let t90 = ask(
+        "tv",
+        90,
+        json!([{"season": 1, "episode": 2}]),
+        "Show 90 S01E02 1080p WEB",
+    )
+    .await;
+    let t91 = ask("tv", 91, Value::Null, "Show 91 S01 1080p WEB-GROUP").await;
+    tachyon_api::requests::tick(pool, Some(&t.enricher))
+        .await
+        .unwrap();
+    let now = |id: i64| async move {
+        sqlx::query_as::<_, (String, Option<String>)>(
+            "SELECT status, detail FROM media_requests WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    };
+    for (id, what) in [
+        (m810, "another TMDB entry"),
+        (t90, "two episodes in a file"),
+        (t91, "the show twice"),
+    ] {
+        assert_eq!(now(id).await.0, "available", "{what}");
+    }
+    // The dead one is replaced by the one somebody seeds, although it is only 720p
+    assert_eq!(*sent.lock().unwrap(), ["Movie 811 2010 720p WEB-ALIVE"]);
+    assert_eq!(now(m811).await.0, "sent");
+    let (st, why) = now(m812).await;
+    assert_eq!(st, "failed");
+    assert!(
+        why.as_deref()
+            .is_some_and(|w| w.starts_with("Only in Chinese so far")),
+        "{why:?}"
+    );
+    assert_eq!(
+        now(m813).await,
+        (
+            "sent".into(),
+            Some("Sent Movie 813 2010 1080p WEB-SLOW".into())
+        )
+    );
+    t.finish().await;
+}

@@ -2334,7 +2334,10 @@ pub async fn tick(
         "UPDATE media_requests r SET status = 'available', detail = NULL, next_try_at = NULL, updated_at = now()
          WHERE r.backend = 'native' AND r.status NOT IN ('available', 'declined')
            AND (r.media_type = 'movie' OR (r.seasons IS NULL AND r.episodes IS NULL))
-           AND EXISTS (SELECT 1 FROM titles t WHERE t.tmdb_id = r.tmdb_id AND t.kind = CASE r.media_type WHEN 'movie' THEN 'movie' ELSE 'show' END AND t.playable AND NOT t.lang_hidden)
+           AND (EXISTS (SELECT 1 FROM titles t WHERE t.tmdb_id = r.tmdb_id AND t.kind = CASE r.media_type WHEN 'movie' THEN 'movie' ELSE 'show' END AND t.playable AND NOT t.lang_hidden)
+                -- the same title in the library twice: only one entry can have the TMDB id
+                OR EXISTS (SELECT 1 FROM titles m JOIN titles t ON t.imdb_id = m.imdb_id AND t.kind = m.kind AND t.tmdb_id IS NULL
+                           WHERE m.tmdb_id = r.tmdb_id AND m.kind = CASE r.media_type WHEN 'movie' THEN 'movie' ELSE 'show' END AND t.playable AND NOT t.lang_hidden))
          RETURNING r.id",
     )
     .fetch_all(pool)
@@ -2342,6 +2345,7 @@ pub async fn tick(
     for id in done {
         notify_request(pool, id, "request_available", None, None).await;
     }
+    follow_up(pool).await?;
     mark_part_arrivals(pool, enricher.map(|e| e.tmdb())).await?;
     let s = settings(pool).await?;
     if !s.native() || !ready(&s, enricher.is_some()) {
@@ -2402,7 +2406,21 @@ pub async fn tick(
             Some(audio) => Some(crate::langhide::english_pref(audio)),
             None => crate::langhide::release_pref(pool).await,
         };
-        let outcome = fulfil_one(&s, tmdb, &job, &tried, &present, lang.as_ref()).await;
+        let hidden = if job.media_type == "movie" {
+            hidden_copy(pool, job.tmdb_id).await?
+        } else {
+            None
+        };
+        let outcome = fulfil_one(
+            &s,
+            tmdb,
+            &job,
+            &tried,
+            &present,
+            lang.as_ref(),
+            hidden.as_deref(),
+        )
+        .await;
         match outcome {
             Ok(sent) if !sent.is_empty() => {
                 let detail = format!("Sent {}", sent.join(", "));
@@ -2442,7 +2460,7 @@ pub async fn tick(
                     }
                     _ => why,
                 };
-                let why = if job.status == "sent" {
+                let why = if job.status == "sent" && hidden.is_none() {
                     format!(
                         "{} never arrived; {why}",
                         job.detail
@@ -2474,6 +2492,72 @@ pub async fn tick(
         }
     }
     Ok(())
+}
+
+/// Looks at what SchroDrive made of the releases that were sent, instead of waiting out
+/// `ARRIVAL_HOURS`: ones nobody seeds are replaced soon, and a film that arrived under another
+/// TMDB entry than the one asked for (TMDB has some twice) counts as here.
+async fn follow_up(pool: &PgPool) -> Result<(), ApiError> {
+    use crate::progress::{fate, is_from, patience_mins, Fate};
+    type R = (i64, String, i64, Value, Option<String>, f64);
+    let rows: Vec<R> = sqlx::query_as(
+        "SELECT id, media_type, tmdb_id, tried, detail, (extract(epoch FROM now() - updated_at) / 60)::float8 FROM media_requests
+         WHERE backend = 'native' AND status = 'sent' AND next_try_at > now() AND updated_at < now() - interval '5 minutes'",
+    )
+    .fetch_all(pool)
+    .await?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let Some(feed) = crate::progress::feed(pool).await else {
+        return Ok(());
+    };
+    for (id, media_type, tmdb_id, tried, detail, mins) in rows {
+        let fate = fate(&tried, detail.as_deref(), &feed);
+        if fate == Fate::Coming {
+            continue;
+        }
+        let movie = media_type == "movie";
+        if movie {
+            let paths: Vec<String> = sqlx::query_scalar(
+                "SELECT f.path FROM media_requests r
+                 JOIN titles t ON t.kind = 'movie' AND lower(t.name) = lower(r.title) AND t.playable AND NOT t.lang_hidden
+                   AND (r.year IS NULL OR t.year IS NULL OR abs(t.year - r.year) <= 1)
+                 JOIN files f ON f.title_id = t.id AND f.state = 'available' WHERE r.id = $1",
+            )
+            .bind(id)
+            .fetch_all(pool)
+            .await?;
+            if is_from(&tried, &paths) {
+                mark_available(pool, id).await;
+                continue;
+            }
+        }
+        let again = match fate {
+            Fate::Dead => mins >= patience_mins(&tried, detail.as_deref()),
+            // It came, but hidden for its language: that won't change by waiting
+            _ => movie && mins >= 30.0 && hidden_copy(pool, tmdb_id).await?.is_some(),
+        };
+        if again {
+            sqlx::query(
+                "UPDATE media_requests SET next_try_at = now() WHERE id = $1 AND status = 'sent'",
+            )
+            .bind(id)
+            .execute(pool)
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+/// The languages of a film that is in the library but hidden because of them.
+async fn hidden_copy(pool: &PgPool, tmdb_id: i64) -> Result<Option<Vec<String>>, ApiError> {
+    Ok(sqlx::query_scalar(
+        "SELECT lang_found FROM titles WHERE kind = 'movie' AND tmdb_id = $1 AND playable AND lang_hidden",
+    )
+    .bind(tmdb_id)
+    .fetch_optional(pool)
+    .await?)
 }
 
 /// Whether starting on a request is news: the first look after an approval, not a retry and not
@@ -2508,8 +2592,9 @@ async fn fulfil_one(
     tried: &[String],
     present: &std::collections::HashSet<(i32, i32)>,
     lang: Option<&crate::releases::LangPref>,
+    hidden: Option<&[String]>,
 ) -> Result<Vec<String>, String> {
-    use crate::releases::{pick_healthy, pick_with, Want};
+    use crate::releases::{pick_healthy, pick_with, says_language, Want};
     // With language hiding on, releases in the wrong language are ruled out and ones that say
     // they have a wanted language come first (so a foreign-only title is fetched in English).
     let movie = job.media_type == "movie";
@@ -2538,9 +2623,20 @@ async fn fulfil_one(
                 .and_then(|x| x.get(..4))
                 .and_then(|y| y.parse().ok()),
         };
-        let rs = crate::fulfil::search_for(&s.indexer, &want, imdb.as_deref()).await?;
+        let mut rs = crate::fulfil::search_for(&s.indexer, &want, imdb.as_deref()).await?;
+        // Here already in a language that is hidden: another copy only helps if it says it has the
+        // right one, or the same film is downloaded over and over.
+        let only = hidden.zip(lang).map(|(found, l)| {
+            rs.retain(|r| says_language(r, &want, l));
+            crate::missing::only_in(found)
+        });
         let (best, why) = pick_with(&rs, &want, &s.quality, tried, lang);
-        let r = best.ok_or_else(|| why.unwrap_or_default())?;
+        let r = best.ok_or_else(|| match only {
+            Some(only) => {
+                format!("{only} so far, which your language settings hide. No copy in your language found yet")
+            }
+            None => why.unwrap_or_default(),
+        })?;
         crate::fulfil::send(&s.client, r).await?;
         sent.push(r.title.clone());
         return Ok(sent);

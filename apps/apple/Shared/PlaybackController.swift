@@ -105,6 +105,10 @@ final class PlaybackController {
     @ObservationIgnored private var currentTitleId: String?
     @ObservationIgnored private var pendingSubtitleBefore: [Int]?
     @ObservationIgnored private var subtitleSupportLoaded = false
+    /// Which versions of this title failed to open, and what to try next (see StreamRecovery).
+    @ObservationIgnored private var recovery = StreamRecovery()
+    @ObservationIgnored private var pendingCap: StreamCap?
+    @ObservationIgnored private var lastFailureMs = 0
 
     /// "Find subtitles..." is offered only when the server has OpenSubtitles set up (GET /subtitles/status).
     var subtitlesEnabled = false
@@ -126,7 +130,7 @@ final class PlaybackController {
         self.app = app
         applyCourseContext(app.playing)
         PlaybackDiagnostics.shared.event("player-start")
-        if currentTitleId != titleId { stallReloads = 0 }
+        if currentTitleId != titleId { stallReloads = 0; recovery.reset() }
         currentTitleId = titleId
         guard let client = app.client else { return }
         self.client = client
@@ -143,7 +147,9 @@ final class PlaybackController {
         do {
             // Always send the Apple capability profile: AVPlayer cannot open MKV, so the server must
             // answer with an HLS remux (hlsUrl) for those files.
-            let s = try await client.play(id: titleId, profile: .apple, fileId: fileId, startMs: startMs)
+            let cap = pendingCap ?? StreamQuality.currentCap()
+            pendingCap = nil
+            let s = try await client.play(id: titleId, profile: .apple(cap: cap), fileId: fileId, startMs: startMs)
             if Task.isCancelled || stopsBefore != stopCount {
                 try? await client.stop(sessionId: s.id, positionMs: 0)
                 return
@@ -216,7 +222,16 @@ final class PlaybackController {
     /// Try again after a failure: the episode that is current now (the next one after an autoplay),
     /// not the one the player was first opened on.
     func retry(app: AppModel, fallbackTitleId: String, queue: QueueCursor?, fileId: String?) async {
-        if let id = currentTitleId { await start(titleId: id, app: app, queue: self.queue ?? queue, fileId: nil) }
+        if let id = currentTitleId {
+            // after a failed stream: a lighter version, from where it stopped; never the same one again
+            if recovery.failures > 0 {
+                let p = recovery.plan(versions: versions, failedFileId: currentFileId, userCap: StreamQuality.currentCap())
+                pendingCap = p.cap
+                await start(titleId: id, app: app, queue: self.queue ?? queue, fileId: p.fileId, startMs: lastFailureMs > 0 ? lastFailureMs : nil)
+            } else {
+                await start(titleId: id, app: app, queue: self.queue ?? queue, fileId: nil)
+            }
+        }
         else { await start(titleId: fallbackTitleId, app: app, queue: queue, fileId: fileId) }
     }
 
@@ -252,8 +267,16 @@ final class PlaybackController {
     /// The stream failed: a restart if the server isn't answering, otherwise a real failure.
     private func failedOrRestarting(_ reason: String, atMs: Int) {
         guard let client else { phase = .failed(reason); return }
+        let failedFile = currentFileId
         Task {
-            if await client.serverUp() { phase = .failed(reason) } else { serverGone(atMs: atMs) }
+            guard await client.serverUp() else { serverGone(atMs: atMs); return }
+            lastFailureMs = atMs
+            recovery.recordFailure(fileId: failedFile)
+            // once on its own, with a lighter version and the same position, before showing the failure
+            guard recovery.canRetryAutomatically, let app, let id = currentTitleId else { phase = .failed(reason); return }
+            let p = recovery.plan(versions: versions, failedFileId: failedFile, userCap: StreamQuality.currentCap())
+            pendingCap = p.cap
+            await start(titleId: id, app: app, queue: queue, fileId: p.fileId, startMs: atMs > 0 ? atMs : nil)
         }
     }
 
@@ -479,7 +502,8 @@ final class PlaybackController {
             Task { await loadMediaOptions(item: item) }
             Task { await seekToStartAndPlay() }
         case .failed:
-            let reason = item.error?.localizedDescription ?? "The stream could not be opened."
+            let ns = item.error as NSError?
+            let reason = PlaybackErrorText.streamFailed(domain: ns?.domain, code: ns?.code)
             let at = positionMs
             // let go of the failed stream: nothing for the lock screen, PiP or AirPlay to hold on to
             player.pause()

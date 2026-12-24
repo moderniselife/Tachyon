@@ -20,6 +20,7 @@ import { hasHostPlayer, onHostEvent, sendToHost } from '../lib/hostBridge';
 import { useCast } from '../lib/useCast';
 import { progressAt } from '../lib/guide';
 import { usePageTitle } from '../lib/usePageTitle';
+import { SlowStartNotice } from '../player/SlowStartNotice';
 import { CHANNEL_UNAVAILABLE, SLOW_SOURCE_MS, SOURCE_SLOW, playbackErrorText, probeStopped, stoppedFromResponse, stoppedMessage } from '../lib/playbackErrors';
 
 const HIDE_MS = 3500;
@@ -399,14 +400,15 @@ function LivePlayerInner({ id }: { id: string }) {
         </div>
       )}
       {session && !noMedia && waiting && !casting && !mediaError && <div className="pl-spinner" role="status" aria-label="Buffering" />}
-      {session && !noMedia && waiting && slowBuffer && !casting && !mediaError && <div className="pl-slow" role="status" aria-live="polite">{SOURCE_SLOW}</div>}
+      {session && !noMedia && waiting && slowBuffer && started.current && !casting && !mediaError && <div className="pl-slow" role="status" aria-live="polite">{SOURCE_SLOW}</div>}
       {!session && !error && <div className="pl-spinner" role="status" aria-label="Starting channel" />}
       {!session && !error && (
         <div className="pl-tuning" aria-live="polite">
-          <p>{slowStart ? SOURCE_SLOW : `Tuning${channel ? ` ${channel.name}` : ''}…`}</p>
+          <p>{`Tuning${channel ? ` ${channel.name}` : ''}…`}</p>
           {slowStart && <button type="button" className="btn focusable" onClick={goBack}>Cancel</button>}
         </div>
       )}
+      <SlowStartNotice starting={!error && !mediaError && !casting && !noMedia && (!session || (waiting && !started.current))} />
 
       <div className="pl-top pl-controls" aria-hidden={!active}>
         <Link to="/live" onClick={(e) => { e.preventDefault(); goBack(); }} className="pl-back focusable" aria-label="Back to guide"><IconBack size={24} /></Link>

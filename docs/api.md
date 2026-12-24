@@ -29,7 +29,11 @@ for viewers.
 | `tuner_busy` | 409 | Every tuner is in use (the server's message) | Live TV with no free tuner. |
 
 Not an error code, a client-side text: when a title or channel has not started playing after
-**10 seconds**, apps show "The source is slow, still trying…" (with the spinner) and keep trying.
+**5 seconds**, apps show "Still starting. This can take up to a minute on a slow connection."
+(with the spinner; a 4K or HDR file says so first: "This is a 4K HDR file, so it can take longer to
+start.") and after **20 seconds** "Still working. Large 4K or HDR files take longer, and a slow
+connection makes it worse. You can keep waiting or go back." They keep trying. A stall after
+playback had started still says "The source is slow, still trying…" after 10 seconds.
 It goes away when playback starts. Other errors keep their `code` and `message` as before
 (`bad_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `internal`, ...). Apps that
 don't know a code show `error.message`.

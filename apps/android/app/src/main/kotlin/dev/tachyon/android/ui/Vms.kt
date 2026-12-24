@@ -564,6 +564,8 @@ class SettingsVm(private val app: AppContainer) : ViewModel() {
     var status by mutableStateOf<Load<ServerStatus>>(Load.Loading)
     /** The profile's subtitle language and always-on subtitles (kept on the server). */
     var prefs by mutableStateOf<dev.tachyon.android.data.Preferences?>(null)
+    /** What this profile can be dubbed into; the dub settings show only when `enabled`. */
+    var dubLanguages by mutableStateOf<DubLanguages?>(null)
     /** Every category this profile may hide, and which it has (Settings > Hide categories). */
     var hideRows by mutableStateOf<List<HideRow>>(emptyList())
     var hideSaving by mutableStateOf(false)
@@ -571,6 +573,7 @@ class SettingsVm(private val app: AppContainer) : ViewModel() {
     init {
         viewModelScope.launch { status = loading { app.api.status() } }
         viewModelScope.launch { prefs = runCatching { app.api.preferences() }.getOrNull() }
+        viewModelScope.launch { dubLanguages = runCatching { app.api.dubLanguages() }.getOrNull() }
         viewModelScope.launch { runCatching { hideRows = app.api.hiddenCategories() }.onFailure { hideError = friendly(it) } }
     }
     fun toggleHidden(id: String) = saveHidden(CategoryPills.toggled(hideRows.filter { it.hidden }.map { it.id }, id))
@@ -587,6 +590,9 @@ class SettingsVm(private val app: AppContainer) : ViewModel() {
     }
     fun setSubtitleLanguage(code: String) { viewModelScope.launch { runCatching { app.api.setPreferences(subtitleLanguage = code) }.onSuccess { prefs = it } } }
     fun setAutoSubtitles(on: Boolean) { viewModelScope.launch { runCatching { app.api.setPreferences(autoSubtitles = on) }.onSuccess { prefs = it } } }
+    /** `""` turns the default dub off. */
+    fun setDubLanguage(code: String) { viewModelScope.launch { runCatching { app.api.setPreferences(dubLanguage = code) }.onSuccess { prefs = it } } }
+    fun setDubMix(mix: String) { viewModelScope.launch { runCatching { app.api.setPreferences(dubMix = mix) }.onSuccess { prefs = it } } }
     fun setNoKids(on: Boolean) { viewModelScope.launch { runCatching { app.api.setPreferences(noKids = on) }.onSuccess { prefs = it } } }
     fun setAccent(a: Long) { viewModelScope.launch { app.store.setAccent(a) } }
     fun setEvenOutVolume(on: Boolean) { viewModelScope.launch { app.store.setEvenOutVolume(on) } }
@@ -761,6 +767,51 @@ class PlayerVm(
         load(startId)
         viewModelScope.launch { subtitlesEnabled = runCatching { app.api.subtitlesStatus() }.getOrDefault(false) }
         viewModelScope.launch { preferredSubtitleLanguage = runCatching { app.api.preferences().subtitleLanguage }.getOrNull() }
+        loadDub()
+    }
+
+    // ---- AI dubbing ----
+    /** What this profile can be dubbed into (GET /ai/dub/languages); every dub control is hidden unless `enabled`. */
+    var dubLanguages by mutableStateOf<DubLanguages?>(null); private set
+    /** The profile's saved dub language and mix (GET /preferences). */
+    var dubPrefs by mutableStateOf<Preferences?>(null); private set
+    /** How far the dub of the playing session is; null when none is on. */
+    var dubStatus by mutableStateOf<DubStatus?>(null)
+    /** A plain message about a dub that could not start. */
+    var dubNote by mutableStateOf<String?>(null)
+    /** The play session whose dub the player has already picked (or the viewer turned off), so it is not picked again. */
+    var dubHandled by mutableStateOf<String?>(null)
+    /** A dub was asked for in the audio panel and needs a new play session first: the id of the session it was asked in, until the new one is looked at. */
+    var dubRequestedFrom by mutableStateOf<String?>(null)
+    val dubAvailable: Boolean get() = dubLanguages?.enabled == true && dubLanguages?.languages?.isNotEmpty() == true
+
+    private fun loadDub() {
+        viewModelScope.launch { dubLanguages = runCatching { app.api.dubLanguages() }.getOrNull() }
+        viewModelScope.launch { dubPrefs = runCatching { app.api.preferences() }.getOrNull() }
+    }
+
+    /** Warm the dub of [session] up. The sound is switched by the player; this only tells the server. */
+    fun dubStart(session: String, language: String, mix: String, positionMs: Long) {
+        dubNote = null
+        viewModelScope.launch {
+            runCatching { app.api.dubStart(session, language, mix, positionMs) }
+                .onSuccess { dubStatus = it }
+                .onFailure { dubNote = friendly(it) }
+        }
+    }
+
+    fun refreshDubStatus(session: String) {
+        viewModelScope.launch { runCatching { app.api.dubStatus(session) }.onSuccess { dubStatus = it } }
+    }
+
+    /** Make [language] and [mix] this profile's dub; with [reloadAt] the play session is made again there to list the dub. */
+    fun chooseDub(language: String, mix: String, reloadAt: Long?, fromSession: String? = null) {
+        viewModelScope.launch {
+            runCatching { app.api.setPreferences(dubLanguage = language, dubMix = mix) }
+                .onSuccess { dubPrefs = it }
+                .onFailure { dubNote = friendly(it); return@launch }
+            if (reloadAt != null) { dubRequestedFrom = fromSession; reload(startMs = reloadAt) }
+        }
     }
 
     fun defaultSubtitleLanguage(): String = SubtitleLogic.defaultLanguage(preferredSubtitleLanguage, java.util.Locale.getDefault().language)

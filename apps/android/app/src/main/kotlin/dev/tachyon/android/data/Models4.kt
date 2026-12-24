@@ -40,7 +40,47 @@ data class SubtitleDownloadBody(val osFileId: Long, val language: String, val fi
 data class SubtitleDownload(val saved: JsonElement? = null, val remaining: Int? = null, val resetTime: JsonElement? = null)
 
 @Serializable
-data class Preferences(val subtitleLanguage: String? = null, val autoSubtitles: Boolean = false, val noKids: Boolean = false)
+data class Preferences(
+    val subtitleLanguage: String? = null, val autoSubtitles: Boolean = false, val noKids: Boolean = false,
+    /** AI dub: the language this profile wants (a tag such as "ar-EG"), null for none, and how it is mixed ("duck" or "voice"). */
+    val dubLanguage: String? = null, val dubMix: String = "duck",
+)
+
+// ---- AI dubbing (GET /ai/dub/languages, POST /ai/dub/start, GET /ai/dub/{session}/status) ----
+
+@Serializable
+data class DubLanguage(val code: String, val name: String = "", val voice: String? = null)
+
+@Serializable
+data class DubMixInfo(val id: String, val name: String = "")
+
+@Serializable
+data class DubPreferred(val language: String? = null, val mix: String = "duck")
+
+/** What this profile may be dubbed into. `enabled` is false when dubbing is off, not set up, or a kids profile the owner keeps it from. */
+@Serializable
+data class DubLanguages(
+    val enabled: Boolean = false,
+    val languages: List<DubLanguage> = emptyList(),
+    val mixes: List<DubMixInfo> = emptyList(),
+    val preferred: DubPreferred = DubPreferred(),
+    val kidsBlocked: Boolean = false,
+)
+
+/** `state`: off | idle | preparing | ready | stopped (monthly budget used up) | failed. */
+@Serializable
+data class DubStatus(
+    val state: String = "off",
+    val leadSecs: Double = 0.0,
+    val etaSecs: Double? = null,
+    val error: String? = null,
+    val language: String? = null,
+    val mix: String? = null,
+    val reloadPlaylist: Boolean = false,
+)
+
+@Serializable
+data class DubStartBody(val session: String, val language: String, val mix: String? = null, val positionMs: Long? = null)
 
 // ---- Requests (Seerr) ----
 

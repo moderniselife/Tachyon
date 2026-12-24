@@ -175,6 +175,9 @@ data class PlayTrack(
     val language: String? = null,
     val title: String? = null,
     val default: Boolean = false,
+    /** "ai-dub" for a dubbed sound the server makes while you watch; null for the file's own tracks. */
+    val generated: String? = null,
+    val state: String? = null,
 )
 
 @Serializable

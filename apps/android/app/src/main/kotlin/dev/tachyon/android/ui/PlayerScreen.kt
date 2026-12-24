@@ -106,7 +106,7 @@ private data class MenuOption(val label: String, val selected: Boolean, val keep
 
 private enum class Skip { None, Intro, Credits }
 
-internal enum class Menu { None, Audio, Subs, Version, Chapters, Cast, Find, Party }
+internal enum class Menu { None, Audio, Subs, Version, Chapters, Cast, Find, Party, Dub }
 
 @Composable
 private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit, onMinimise: (() -> Unit)?) {
@@ -443,6 +443,52 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         if (cast.connected && castSession == null) startCast() else if (!cast.connected && castSession != null) endCast()
     }
 
+    // ---- AI dub: switched on the HLS audio group, no reload (a reload only when this play session does not list the dub yet) ----
+    fun pickDub(lang: String, mix: String) {
+        vm.dubHandled = session.id
+        if (DubLogic.offers(session, lang)) {
+            vm.chooseDub(lang, mix, null)
+            if (selectDub(player, tracks, lang, mix)) vm.dubStart(session.id, lang, mix, player.currentPosition)
+            else vm.dubNote = "That dub isn't ready to play yet. Try again in a moment."
+        } else {
+            vm.chooseDub(lang, mix, player.currentPosition, session.id)
+        }
+    }
+    fun dubOff() {
+        vm.dubHandled = session.id
+        vm.dubStatus = null
+        selectOriginalAudio(player)
+    }
+    // the dub the profile wants, picked as soon as the stream lists it
+    LaunchedEffect(tracks, session.id, vm.dubAvailable, vm.dubPrefs) {
+        if (vm.dubHandled == session.id || !vm.dubAvailable) return@LaunchedEffect
+        val prefs = vm.dubPrefs ?: return@LaunchedEffect
+        val lang = prefs.dubLanguage ?: return@LaunchedEffect
+        if (!DubLogic.offers(session, lang)) {
+            val from = vm.dubRequestedFrom
+            if (from != null && from != session.id) {
+                vm.dubNote = "Dubbing isn't available for this video."
+                vm.dubRequestedFrom = null
+                vm.dubHandled = session.id
+            }
+            return@LaunchedEffect
+        }
+        if (selectDub(player, tracks, lang, prefs.dubMix)) {
+            vm.dubHandled = session.id
+            vm.dubRequestedFrom = null
+            vm.dubStart(session.id, lang, prefs.dubMix, player.currentPosition)
+        }
+    }
+    // how far the dub is, while one is playing
+    val dubPlaying = activeDub(tracks) != null
+    LaunchedEffect(dubPlaying, session.id) {
+        if (!dubPlaying) { vm.dubStatus = null; return@LaunchedEffect }
+        while (true) {
+            delay(if (vm.dubStatus?.state == "ready") 10_000 else 2_000)
+            vm.refreshDubStatus(session.id)
+        }
+    }
+
     // a subtitle just downloaded: select it as soon as the restarted session exposes its tracks
     LaunchedEffect(tracks) {
         val want = vm.pendingSubtitle ?: return@LaunchedEffect
@@ -661,13 +707,14 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                 FindSubtitlesPanel(vm, session, position, onClose = { menu = Menu.None })
             }
         } else if (menu != Menu.None) {
-            val opts = remember(tracks, menu, session.id, vm.audioIndex, vm.subtitleIndex, session.fileId, casting, castActive, cast.routes, cast.connected, vm.subtitlesEnabled, subOffset, shifted) {
+            val opts = remember(tracks, menu, session.id, vm.audioIndex, vm.subtitleIndex, session.fileId, casting, castActive, cast.routes, cast.connected, vm.subtitlesEnabled, subOffset, shifted, vm.dubStatus, vm.dubPrefs, vm.dubLanguages, vm.dubNote) {
                 when (menu) {
                     Menu.Subs -> if (casting) castSubtitleOptions(castTracks, castActive, cast) { castActive = it } else subtitleOptions(player, tracks, session, vm, subOffset, ::nudgeSubtitles, onFind = { menu = Menu.Find }, shiftedLang = if (shifted != null) shiftedLang ?: "" else null, onDropShift = ::dropShift)
                     Menu.Version -> versionOptions(session, vm, position)
                     Menu.Chapters -> chapterOptions(session.chapters, position) { seekTo(it) }
                     Menu.Cast -> castOptions(cast)
-                    else -> audioOptions(player, tracks, session, vm, position, tv)
+                    Menu.Dub -> dubOptions(tracks, vm, ::pickDub, ::dubOff)
+                    else -> audioOptions(player, tracks, session, vm, position, tv, onDub = { menu = Menu.Dub })
                 }
             }
             Box(Modifier.fillMaxSize().background(Color(0x99000000)).pointerInput(Unit) { detectTapGestures { menu = Menu.None } }, contentAlignment = Alignment.CenterEnd) {
@@ -676,7 +723,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                         .pointerInput(Unit) { detectTapGestures { } },
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(when (menu) { Menu.Subs -> "Subtitles"; Menu.Version -> "Version"; Menu.Chapters -> "Chapters"; Menu.Cast -> "Cast to"; else -> "Audio" }, style = androidx.compose.material3.MaterialTheme.typography.titleMedium, modifier = Modifier.padding(8.dp))
+                    Text(when (menu) { Menu.Subs -> "Subtitles"; Menu.Version -> "Version"; Menu.Chapters -> "Chapters"; Menu.Cast -> "Cast to"; Menu.Dub -> "Dub into"; else -> "Audio" }, style = androidx.compose.material3.MaterialTheme.typography.titleMedium, modifier = Modifier.padding(8.dp))
                     val first = remember { FocusRequester() }
                     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -697,7 +744,24 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             }
         }
         RestartNoticeBanner(vm::restartNotice)
+        DubStateBanner(vm.dubNote ?: if (dubPlaying) DubLogic.line(vm.dubStatus) else null, vm.dubNote != null) { vm.dubNote = null }
         EpisodeNoteBanner(vm.episodeNote) { vm.episodeNote = null }
+    }
+}
+
+/** The state of the dub in plain words ("Dub starting, about 20 s"), non-focusable, at the top of the picture. A note about a failed start goes away after a few seconds. */
+@Composable
+private fun DubStateBanner(text: String?, isNote: Boolean, onDone: () -> Unit) {
+    val tv = LocalIsTv.current
+    LaunchedEffect(text, isNote) { if (isNote && text != null) { delay(6_000); onDone() } }
+    val t = text ?: return
+    Box(Modifier.fillMaxSize().padding(top = if (tv) 88.dp else 76.dp), contentAlignment = Alignment.TopCenter) {
+        Text(
+            t,
+            color = TColors.Text, fontSize = if (tv) 18.sp else 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.widthIn(max = if (tv) 700.dp else 460.dp).padding(horizontal = 16.dp)
+                .background(Color(0xD10E1018), RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 8.dp),
+        )
     }
 }
 
@@ -960,8 +1024,8 @@ private fun castSubtitleOptions(tracks: List<CastLogic.TextTrack>, active: Int?,
 
 /** Audio: the file's tracks from the server (switching needs a new play call with audioIndex), else ExoPlayer's own. */
 /** The audio tracks, then playback speeds. */
-private fun audioOptions(player: ExoPlayer, tracks: Tracks, session: PlaySession, vm: PlayerVm, position: Long, tv: Boolean): List<MenuOption> =
-    audioTrackOptions(player, tracks, session, vm, position) + (if (vm.courseId != null) CourseLogic.speeds else SPEEDS).map { r ->
+private fun audioOptions(player: ExoPlayer, tracks: Tracks, session: PlaySession, vm: PlayerVm, position: Long, tv: Boolean, onDub: () -> Unit = {}): List<MenuOption> =
+    audioTrackOptions(player, tracks, session, vm, position) + dubEntry(tracks, vm, onDub) + (if (vm.courseId != null) CourseLogic.speeds else SPEEDS).map { r ->
         MenuOption("Speed: " + if (r == 1f) "Normal" else "${if (r % 1f == 0f) r.toInt().toString() else r.toString()}\u00D7", vm.speed == r) {
             val wasNormal = vm.speed == 1f
             vm.speed = r
@@ -975,7 +1039,7 @@ private fun audioOptions(player: ExoPlayer, tracks: Tracks, session: PlaySession
 private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
 
 private fun audioTrackOptions(player: ExoPlayer, tracks: Tracks, session: PlaySession, vm: PlayerVm, position: Long): List<MenuOption> {
-    val audio = session.tracks.filter { it.type == "audio" }
+    val audio = session.tracks.filter { it.type == "audio" && !DubLogic.isDubTrack(it) }
     if (audio.size > 1 || (audio.isNotEmpty() && session.isHls)) {
         val current = vm.audioIndex ?: (audio.firstOrNull { it.default } ?: audio.first()).index
         return audio.mapIndexed { n, t -> MenuOption(trackLabel(t, "Track ${n + 1}"), t.index == current) { if (t.index != current) vm.reload(audioIndex = t.index, startMs = position) } }
@@ -985,10 +1049,74 @@ private fun audioTrackOptions(player: ExoPlayer, tracks: Tracks, session: PlaySe
         for (i in 0 until g.length) {
             if (!g.isTrackSupported(i)) continue
             val f = g.getTrackFormat(i)
+            if (DubLogic.mixOfLabel(f.label) != null) continue // dubs have their own panel
             out += MenuOption(TrackLabels.label(f.language, f.label, f.sampleMimeType, f.channelCount, "Track ${out.size + 1}"), g.isTrackSelected(i)) {
                 player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build()
             }
         }
+    }
+    return out
+}
+
+/** The dub playing now as (language, mix), read from the audio rendition ExoPlayer has selected; null when the original sound is on. */
+private fun activeDub(tracks: Tracks): Pair<String?, String>? {
+    for (g in tracks.groups) {
+        if (g.type != C.TRACK_TYPE_AUDIO) continue
+        for (i in 0 until g.length) {
+            if (!g.isTrackSelected(i)) continue
+            val f = g.getTrackFormat(i)
+            val mix = DubLogic.mixOfLabel(f.label) ?: continue
+            return f.language to mix
+        }
+    }
+    return null
+}
+
+/** Switch to the dub's HLS audio rendition without reloading the stream. False when the stream does not list it. */
+private fun selectDub(player: ExoPlayer, tracks: Tracks, language: String, mix: String): Boolean {
+    for (g in tracks.groups) {
+        if (g.type != C.TRACK_TYPE_AUDIO) continue
+        for (i in 0 until g.length) {
+            val f = g.getTrackFormat(i)
+            if (!g.isTrackSupported(i) || !DubLogic.matches(f.label, f.language, language, mix)) continue
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build()
+            return true
+        }
+    }
+    return false
+}
+
+/** Back to the file's own sound (the HLS group's default), still without a reload. */
+private fun selectOriginalAudio(player: ExoPlayer) {
+    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_AUDIO).build()
+}
+
+/** In the Audio panel: what the dub is doing, and a row that opens the dub panel. Nothing when dubbing is off, not set up, or not for this profile. */
+private fun dubEntry(tracks: Tracks, vm: PlayerVm, onOpen: () -> Unit): List<MenuOption> {
+    if (!vm.dubAvailable) return emptyList()
+    val active = activeDub(tracks)
+    val name = active?.let { a -> vm.dubLanguages?.languages?.firstOrNull { DubLogic.sameLanguage(it.code, a.first) }?.name?.ifBlank { null } ?: a.first }
+    val line = if (active != null) vm.dubNote ?: DubLogic.line(vm.dubStatus) else vm.dubNote
+    return listOfNotNull(
+        line?.let { MenuOption(it, false) { } },
+        MenuOption(DubLogic.entryLabel(name), active != null, keepOpen = true, onSelect = onOpen),
+    )
+}
+
+/** The dub panel: the original sound, every language the owner offers, then how the dub is mixed. */
+private fun dubOptions(tracks: Tracks, vm: PlayerVm, pick: (String, String) -> Unit, off: () -> Unit): List<MenuOption> {
+    val langs = vm.dubLanguages?.languages.orEmpty()
+    val active = activeDub(tracks)
+    val mix = active?.second ?: vm.dubPrefs?.dubMix ?: DubLogic.DUCK
+    val lang = active?.first
+    val out = mutableListOf(MenuOption("Original sound", active == null) { off() })
+    langs.forEach { l -> out += MenuOption(l.name.ifBlank { l.code }, lang != null && DubLogic.sameLanguage(l.code, lang)) { pick(l.code, mix) } }
+    if (lang != null) {
+        val code = langs.firstOrNull { DubLogic.sameLanguage(it.code, lang) }?.code ?: lang
+        val mixes = vm.dubLanguages?.mixes?.takeIf { it.isNotEmpty() } ?: listOf(DubMixInfo(DubLogic.DUCK, "With the original sound underneath"), DubMixInfo(DubLogic.VOICE, "Voices only"))
+        mixes.forEach { m -> out += MenuOption("Mix: ${m.name.ifBlank { m.id }}", m.id == mix) { pick(code, m.id) } }
     }
     return out
 }

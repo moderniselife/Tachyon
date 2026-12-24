@@ -51,7 +51,7 @@ struct PlayerScreen: View {
                 if controller.isBuffering {
                     VStack(spacing: 12) {
                         ProgressView().controlSize(.large).tint(.white)
-                        if controller.slowSource { SlowSourceNote() }
+                        if let n = controller.startNotice { SlowSourceNote(text: n) }
                     }
                 }
                 if controlsVisible { controls.transition(.opacity) }
@@ -65,7 +65,7 @@ struct PlayerScreen: View {
                 PlayerStatusView(
                     phase: controller.phase,
                     title: controller.title,
-                    slowSource: controller.slowSource,
+                    startNotice: controller.startNotice,
                     onRetry: { Task { await controller.retry(app: app, fallbackTitleId: titleId, queue: queue, fileId: fileId) } },
                     onClose: { app.playbackEnded() }
                 )

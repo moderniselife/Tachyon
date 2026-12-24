@@ -34,8 +34,8 @@ final class PlaybackController {
     }
 
     var phase: Phase = .loading
-    /// Nothing has started playing 10 s after asking: "The source is slow, still trying…" shows with the spinner.
-    var slowSource = false
+    /// Nothing has started playing 5 s (then 20 s) after asking: the words from `StartNotice`, shown with the spinner.
+    var startNotice: String?
     @ObservationIgnored private var slowTask: Task<Void, Never>?
     var session: PlaySession?
     var title = ""
@@ -171,7 +171,7 @@ final class PlaybackController {
             }
             app.handle(error)
             slowTask?.cancel()
-            slowSource = false
+            startNotice = nil
             if let e = error as? ApiError {
                 switch e.playbackKind {
                 case .titleMissing(let text), .channelUnavailable(let text): phase = .unavailable(text); return
@@ -183,25 +183,25 @@ final class PlaybackController {
         }
     }
 
-    /// 10 s after asking, with nothing playing yet: say the source is slow (the spinner stays and it keeps trying).
+    /// While nothing is playing yet: after 5 s and again after 20 s say it can take a while (the spinner stays,
+    /// and it keeps trying). The words and timing are `StartNotice`'s.
     private func armSlowNotice(for titleId: String) {
         slowTask?.cancel()
-        slowSource = false
+        startNotice = nil
+        let began = Date()
         slowTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(PlaybackErrorText.slowSourceSeconds * 1_000_000_000))
             while !Task.isCancelled {
                 guard let self, self.currentTitleId == titleId else { return }
                 switch self.phase {
-                case .loading:
-                    self.slowSource = true
-                case .playing where self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate:
-                    // the stream is open but no picture has arrived yet
-                    self.slowSource = true
+                case .loading, .playing where self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate:
+                    // loading, or the stream is open but no picture has arrived yet
+                    let heavy = self.session.map { StartNotice.isHeavy(session: $0) } ?? false
+                    self.startNotice = StartNotice.message(elapsed: Date().timeIntervalSince(began), heavy: heavy)
                 default:
-                    self.slowSource = false
+                    self.startNotice = nil
                     return
                 }
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                try? await Task.sleep(nanoseconds: 500_000_000)
             }
         }
     }
@@ -287,7 +287,7 @@ final class PlaybackController {
     private func resetForNewItem() {
         phase = .loading
         slowTask?.cancel()
-        slowSource = false
+        startNotice = nil
         session = nil
         currentSeconds = 0
         durationSeconds = 0
@@ -780,7 +780,7 @@ final class PlaybackController {
         resumeTask?.cancel()
         teardownPlayback()
         slowTask?.cancel()
-        slowSource = false
+        startNotice = nil
         PlaybackDiagnostics.shared.stopSampling(owner: self)
         #if os(iOS)
         if nowPlayingInstalled {

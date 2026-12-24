@@ -1,0 +1,36 @@
+import Foundation
+
+/// What to tell someone who is looking at a spinner while a video, channel or stream starts.
+/// One decision for every player: the screens only show what `message` returns, and never block or
+/// cancel anything. It goes away by itself when playback starts or an error takes over.
+public enum StartNotice {
+    /// Seconds of waiting before the first and the second notice.
+    public static let firstAfter: Double = 5
+    public static let secondAfter: Double = 20
+
+    public static let first = "Still starting. This can take up to a minute on a slow connection."
+    public static let firstHeavy = "This is a 4K HDR file, so it can take longer to start. It can take up to a minute on a slow connection."
+    public static let second = "Still working. Large 4K or HDR files take longer, and a slow connection makes it worse. You can keep waiting or go back."
+
+    /// The notice for `elapsed` seconds of waiting, or nil while it is too early.
+    /// `heavy`: the file is known to be 4K or HDR / Dolby Vision.
+    public static func message(elapsed: Double, heavy: Bool) -> String? {
+        if elapsed >= secondAfter { return second }
+        if elapsed >= firstAfter { return heavy ? firstHeavy : first }
+        return nil
+    }
+
+    /// 4K (2160 lines or about 3800 wide) or any HDR / Dolby Vision. `hdr` is the server's label
+    /// ("HDR10", "Dolby Vision", ...); empty, "sdr" and "none" mean standard range.
+    public static func isHeavy(width: Int?, height: Int?, hdr: String?) -> Bool {
+        if (height ?? 0) >= 2000 || (width ?? 0) >= 3600 { return true }
+        let h = (hdr ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+        return !(h.isEmpty || h == "sdr" || h == "none")
+    }
+
+    /// Same, from a play session: its video size, and the HDR label of the version being played.
+    public static func isHeavy(session s: PlaySession) -> Bool {
+        let v = s.versions.first { $0.fileId == s.fileId } ?? (s.versions.count == 1 ? s.versions.first : nil)
+        return isHeavy(width: s.video?.width, height: s.video?.height ?? v?.resolution, hdr: v?.hdr)
+    }
+}

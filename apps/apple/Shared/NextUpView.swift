@@ -75,10 +75,11 @@ struct EpisodeNoteBanner: View {
     }
 }
 
-/// "The source is slow, still trying…", shown after 10 s without a picture (same words in every app).
+/// `StartNotice`'s words, shown after 5 s (and 20 s) without a picture (same words in every app).
 struct SlowSourceNote: View {
+    let text: String
     var body: some View {
-        Text(PlaybackErrorText.slowSource)
+        Text(text)
             .bodyText(Metrics.pick(14, tv: 22))
             .foregroundStyle(Palette.muted)
             .multilineTextAlignment(.center)
@@ -90,8 +91,8 @@ struct SlowSourceNote: View {
 struct PlayerStatusView: View {
     let phase: PlaybackController.Phase
     let title: String
-    /// "The source is slow, still trying…" under the spinner.
-    var slowSource = false
+    /// `StartNotice`'s words under the spinner.
+    var startNotice: String?
     let onRetry: () -> Void
     let onClose: () -> Void
 
@@ -101,7 +102,7 @@ struct PlayerStatusView: View {
             case .loading, .playing:
                 ProgressView().controlSize(Metrics.isTV ? .large : .regular).tint(.white)
                 if !title.isEmpty { Text(title).bodyText(Metrics.pick(15, tv: 24)).foregroundStyle(Palette.soft) }
-                if slowSource { SlowSourceNote() }
+                if let startNotice { SlowSourceNote(text: startNotice) }
                 // never a dead end: a way out while it loads
                 if case .loading = phase { Button("Close", action: onClose).buttonStyle(SecondaryButtonStyle()) }
             case .unsupported(let message):

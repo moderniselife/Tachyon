@@ -12,6 +12,8 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { usePlayDock } from '../player/dockContext';
 import { api, getToken, mediaUrl } from '../api/client';
 import { useAiStatus, usePreferences } from '../api/ai';
+import { useDub } from '../player/useDub';
+import { realAudioTracks } from '../lib/dub';
 import { useSubtitlesStatus, type SubtitleDownload } from '../api/subtitles';
 import type { EpisodeCard, PlayRequest, PlaySession, PlaySubtitle, PlayTrack, QueueStep } from '../api/types';
 import { activeSkip } from '../lib/markers';
@@ -222,6 +224,7 @@ export function PlayerInner({ id }: { id: string }) {
   const stallReloads = useRef(0);
   const jsHls = useRef(false);
   const hlsRef = useRef<{ startLoad(position?: number): void } | null>(null);
+  const dubRestart = useRef<() => void>(() => undefined);
   // Casting: a second play session (Chromecast profile) feeds the remote player; the local video stays paused.
   const cast = useCast();
   const castSess = useRef<PlaySession | null>(null);
@@ -1003,13 +1006,15 @@ export function PlayerInner({ id }: { id: string }) {
   }, [speed, session]);
 
   const tracks = session?.tracks ?? [];
-  const audioTracks: MenuItem[] = tracks.filter((t) => t.type === 'audio').map((t) => ({
+  const dub = useDub({ session, videoRef, hlsRef, on: !HOSTED && !!aiStatus.data?.features.dubbing, prefs: prefs.data, restart: () => dubRestart.current() });
+  const audioTracks: MenuItem[] = realAudioTracks(tracks).map((t) => ({
     key: String(t.index), label: trackLabel(t), hint: t.codec.toUpperCase(), selected: t.index === audioIdx,
     onSelect: () => { if (t.index !== audioIdx) switchTo(t.index, burnedRef()); },
   }));
   // Playback speed (the voice keeps its pitch): with the audio tracks, a menu people already open.
   const audioItems: MenuItem[] = [
     ...(audioTracks.length > 0 ? [{ key: 'tracks-h', label: 'Track', section: true }, ...audioTracks] : []),
+    ...dub.items,
     { key: 'speed-h', label: 'Speed', section: true },
     ...(course ? COURSE_SPEEDS : SPEEDS).map((r) => ({ key: `speed-${r}`, label: r === 1 ? 'Normal' : `${r}×`, selected: speed === r, onSelect: () => { setSpeed(r); if (course) saveCourseSpeed.mutate(r); } })),
   ];
@@ -1059,7 +1064,13 @@ export function PlayerInner({ id }: { id: string }) {
     })),
     ...(subsStatus.data?.enabled ? [{ key: 'find-subs', label: 'Find subtitles…', action: true, onSelect: () => setFindOpen(true) }] : []),
   ];
-  const audioNote = <p className="menu-note">Changing the audio track restarts the stream at the current position.</p>;
+  dubRestart.current = () => switchTo(audioIdx, burnedRef());
+  const audioNote = (
+    <>
+      <p className="menu-note">Changing the audio track restarts the stream at the current position.</p>
+      {dub.line && <p className={`menu-note${dub.isError ? ' is-error' : ''}`} role="status">{dub.line}</p>}
+    </>
+  );
   const translating = Object.entries(gen.progress).some(([i, p]) => p.state === 'running' && gen.subtitles.find((t) => t.index === Number(i))?.generated === 'ai-translation');
   const subNote = (
     <>
@@ -1165,6 +1176,7 @@ export function PlayerInner({ id }: { id: string }) {
   const video = (
     <>
       <RestartNotice secondsLeft={restartIn} />
+      {dub.line && <p className={`pl-dub-line${dub.isError ? ' is-error' : ''}`} role="status">{dub.line}</p>}
       {session && !noMedia && (
         <video
           ref={videoRef}

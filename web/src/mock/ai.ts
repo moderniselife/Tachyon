@@ -16,6 +16,10 @@ const LANGS = [
 ];
 
 let preferred: string | null = null;
+let dubLanguage: string | null = null;
+let dubMix: 'duck' | 'voice' = 'duck';
+const DUB_LANGS = [{ code: 'ar-EG', name: 'Arabic (Egyptian)', voice: 'ar-EG-SalmaNeural' }, { code: 'es', name: 'Spanish', voice: 'es-ES-ElviraNeural' }];
+const dubStarted = new Map<string, number>();
 
 interface Dub {
   languages: string[];
@@ -153,10 +157,27 @@ export function handleAi(method: string, path: string, q: URLSearchParams, body:
   let m: RegExpExecArray | null;
 
   if (method === 'GET' && path === '/ai/status') return ok({ enabled: true, features: { ...cfg.features }, languages: LANGS });
-  if (method === 'GET' && path === '/preferences') return ok({ subtitleLanguage: preferred });
+  if (method === 'GET' && path === '/preferences') return ok({ subtitleLanguage: preferred, dubLanguage, dubMix });
   if (method === 'PUT' && path === '/preferences') {
-    preferred = typeof b.subtitleLanguage === 'string' ? b.subtitleLanguage : null;
-    return ok({ subtitleLanguage: preferred });
+    if ('subtitleLanguage' in b) preferred = typeof b.subtitleLanguage === 'string' ? b.subtitleLanguage : null;
+    if ('dubLanguage' in b) dubLanguage = typeof b.dubLanguage === 'string' ? b.dubLanguage : null;
+    if (b.dubMix === 'duck' || b.dubMix === 'voice') dubMix = b.dubMix;
+    return ok({ subtitleLanguage: preferred, dubLanguage, dubMix });
+  }
+  if (method === 'GET' && path === '/ai/dub/languages') {
+    const on = cfg.features.dubbing;
+    return ok({
+      enabled: on, languages: on ? DUB_LANGS : [], preferred: { language: dubLanguage, mix: dubMix },
+      mixes: [{ id: 'duck', name: 'With the original sound underneath' }, { id: 'voice', name: 'Voices only' }],
+    });
+  }
+  if (method === 'POST' && path === '/ai/dub/start') {
+    dubStarted.set(String(b.session), Date.now());
+    return ok({ state: 'preparing', leadSecs: 0, etaSecs: 20, error: null, language: b.language, mix: b.mix ?? dubMix, reloadPlaylist: false });
+  }
+  if (method === 'GET' && (m = /^\/ai\/dub\/([^/]+)\/status$/.exec(path))) {
+    const age = (Date.now() - (dubStarted.get(m[1]) ?? 0)) / 1000;
+    return ok({ state: age > 20 ? 'ready' : 'preparing', leadSecs: age > 20 ? 30 : 0, etaSecs: Math.max(0, Math.round(20 - age)), error: null, language: dubLanguage ?? 'ar-EG', mix: dubMix });
   }
   if (method === 'POST' && path === '/ai/search') {
     const text = String(b.query ?? '');

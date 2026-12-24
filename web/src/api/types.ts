@@ -270,6 +270,9 @@ export interface PlayTrack {
   language: string | null;
   title: string | null;
   default: boolean;
+  /** A track the server made: "ai-dub" is an AI dub (an audio rendition of the HLS stream). */
+  generated?: 'ai-dub';
+  state?: 'pending' | 'ready';
 }
 
 /** What this client can play (the body of POST /titles/{id}/play). */

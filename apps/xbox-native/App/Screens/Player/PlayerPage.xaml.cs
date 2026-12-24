@@ -65,9 +65,10 @@ namespace Tachyon.XboxNative.Player
         readonly Grid surface = new Grid { Background = new SolidColorBrush(Windows.UI.Colors.Transparent) };
         readonly SubtitleOverlay subtitles = new SubtitleOverlay();
         readonly Spinner spinner = new Spinner { Visibility = Visibility.Collapsed };
-        // "The source is slow, still trying…" under the spinner after 10 s of opening or buffering
-        readonly TextBlock slowNotice = Kit.Text(PlaybackErrors.SlowSourceText, 26, "Ink2Brush");
+        // "Still starting…" under the spinner after 5 s, a stronger line after 20 s (SlowStartNotice): one clock per play attempt
+        readonly TextBlock slowNotice = Kit.Text("", 26, "Ink2Brush");
         long waitingSinceMs = -1;
+        bool startedPlaying, heavyFile;
         readonly PlayerChrome chrome = new PlayerChrome();
         readonly Button skipButton = Kit.Primary("Skip intro");
         readonly NextUpCard nextCard = new NextUpCard();
@@ -125,6 +126,9 @@ namespace Tachyon.XboxNative.Player
             slowNotice.HorizontalAlignment = HorizontalAlignment.Center;
             slowNotice.VerticalAlignment = VerticalAlignment.Center;
             slowNotice.Margin = new Thickness(0, 150, 0, 0);
+            slowNotice.TextWrapping = TextWrapping.Wrap;
+            slowNotice.TextAlignment = TextAlignment.Center;
+            slowNotice.MaxWidth = 900;
             slowNotice.IsHitTestVisible = false;
             slowNotice.Visibility = Visibility.Collapsed;
             Root.Children.Add(slowNotice);
@@ -339,6 +343,8 @@ namespace Tachyon.XboxNative.Player
         void OnSessionOpened(PlaySession s)
         {
             if (gone) return;
+            var copy = s.Versions.FirstOrDefault(v => v.FileId == s.FileId);
+            heavyFile = copy != null && SlowStartNotice.IsHeavy(copy.Resolution, copy.Hdr);
             lastTitleId = s.Title.Id;
             nextDismissed = false;
             countdown = -1;
@@ -389,6 +395,8 @@ namespace Tachyon.XboxNative.Player
             chrome.SetPlaying(st == PlayerState.Playing);
             var waiting = st == PlayerState.Opening || st == PlayerState.Buffering;
             spinner.Visibility = waiting ? Visibility.Visible : Visibility.Collapsed;
+            if (st == PlayerState.Opening && waitingSinceMs < 0) { startedPlaying = false; heavyFile = false; }
+            if (st == PlayerState.Playing) startedPlaying = true;
             if (!waiting) { waitingSinceMs = -1; slowNotice.Visibility = Visibility.Collapsed; }
             else if (waitingSinceMs < 0) waitingSinceMs = clock.ElapsedMilliseconds;
             if (st == PlayerState.Failed) { var _ = HandleFailureAsync(); }
@@ -480,8 +488,9 @@ namespace Tachyon.XboxNative.Player
         {
             if (gone || engine == null) return;
             var now = clock.ElapsedMilliseconds;
-            var slow = waitingSinceMs >= 0 && spinner.Visibility == Visibility.Visible && PlaybackErrors.ShowSlowNotice(now - waitingSinceMs);
-            slowNotice.Visibility = slow ? Visibility.Visible : Visibility.Collapsed;
+            var slowText = waitingSinceMs >= 0 && !startedPlaying && spinner.Visibility == Visibility.Visible ? SlowStartNotice.Message(now - waitingSinceMs, heavyFile) : null;
+            if (slowText != null && slowNotice.Text != slowText) slowNotice.Text = slowText;
+            slowNotice.Visibility = slowText != null ? Visibility.Visible : Visibility.Collapsed;
             if (controls.Tick(now, engine.State == PlayerState.Playing, PlayerSheet.IsOpen)) ApplyControls();
 
             if (ended && HasNextPage && !nextDismissed && countdown >= 0)

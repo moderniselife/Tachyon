@@ -29,7 +29,6 @@ namespace Tachyon.Core.Tests.Playback
         {
             Assert.Equal("This channel isn't available right now", PlaybackErrors.Message("channel_unavailable", null));
             Assert.Equal("This title isn't in the library any more", PlaybackErrors.Message("title_missing", null));
-            Assert.Equal("The source is slow, still trying…", PlaybackErrors.SlowSourceText);
         }
 
         [Fact]
@@ -48,13 +47,6 @@ namespace Tachyon.Core.Tests.Playback
             Assert.False(PlaybackErrors.CanRetry("title_missing"));
             Assert.True(PlaybackErrors.CanRetry("channel_unavailable"));
             Assert.True(PlaybackErrors.CanRetry(null));
-        }
-
-        [Fact]
-        public void TheSlowNoticeComesAfterTenSeconds()
-        {
-            Assert.False(PlaybackErrors.ShowSlowNotice(9_999));
-            Assert.True(PlaybackErrors.ShowSlowNotice(10_000));
         }
 
         [Fact]

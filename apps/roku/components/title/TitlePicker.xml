@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- A centred list to choose one thing from (the versions of a film). Set title, options (words) and
+     current (the one in use), then open(). `chosen` is the index picked, or -1 for Back; the picker
+     closes itself first. -->
+<component name="TitlePicker" extends="Group">
+  <script type="text/brightscript" uri="TitlePicker.bs" />
+  <interface>
+    <field id="title" type="string" />
+    <field id="options" type="stringarray" />
+    <field id="current" type="integer" value="0" />
+    <field id="chosen" type="integer" alwaysNotify="true" />
+    <function name="open" />
+  </interface>
+  <children>
+    <Rectangle id="scrim" width="1920" height="1080" />
+    <Poster id="panel" uri="pkg:/images/ui/fill_r12.9.png" />
+    <Label id="titleLabel" wrap="false" />
+    <LabelList id="list" />
+  </children>
+</component>

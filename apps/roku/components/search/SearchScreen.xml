@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Search (route "search", params {q: "optional first words"}). On the left an on-screen keyboard; what is typed
+     is searched for after a short pause. On the right the matching films and shows; Down past the last row reaches
+     "Hidden by you (N)", a folded section for matches in categories the person hid. -->
+<component name="SearchScreen" extends="TScreen">
+  <script type="text/brightscript" uri="SearchScreen.bs" />
+  <children>
+    <Label id="heading" translation="[96,112]" width="560" />
+    <MiniKeyboard id="keyboard" translation="[96,190]" />
+    <ChipBar id="chips" translation="[96,640]" />
+    <CardGrid id="grid" translation="[624,150]" perRow="5" gridWidth="1296" gridHeight="780" />
+    <TButton id="hiddenBtn" translation="[720,960]" kind="text" visible="false" />
+    <TStateView id="state" translation="[312,0]" mode="empty" title="Search Tachyon" body="Type a title to find films and shows." />
+    <Timer id="pause" duration="0.7" repeat="false" />
+  </children>
+</component>

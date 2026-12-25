@@ -1,0 +1,210 @@
+import "pkg:/source/core/Api.bs"
+import "pkg:/source/core/Models.bs"
+
+' What the library browse, My List and Search screens ask the server (GET /libraries, /libraries/{id}/titles,
+' /watchlist, /categories, /search) and how they read the answers. Plain functions, tested with brs.
+' The calls are built with makeCall() from source/core/Api.bs and sent with an ApiTask, like every call.
+
+function libraryPageSize() as integer
+    return 60
+end function
+
+function callLibraries() as object
+    return makeCall("raw", "GET", "/libraries")
+end function
+
+' One page of a library. `categories` is a list of category ids; with two or more, matchAny picks "in at least
+' one" over "in all of them" (the server's own default is all). cursor: the last page's nextCursor, or invalid.
+function callLibraryTitles(libraryId as string, filter as string, sort as string, categories as object, matchAny as boolean, cursor as dynamic) as object
+    query = { limit: libraryPageSize() }
+    if filter <> "" and filter <> "all" then query.filter = filter
+    if sort <> "" and sort <> "added" then query.sort = sort
+    if categories.count() > 0 then
+        query.categories = joinIds(categories)
+        if matchAny and categories.count() > 1 then query.match = "any"
+    end if
+    if isTxt(cursor) and cursor <> "" then query.cursor = cursor
+    return makeCall("raw", "GET", "/libraries/" + pathId(libraryId) + "/titles", query)
+end function
+
+' My List. kind: "movie", "show" or "" for both.
+function callWatchlist(kind as string, cursor as dynamic) as object
+    query = { limit: libraryPageSize() }
+    if kind = "movie" or kind = "show" then query.kind = kind
+    if isTxt(cursor) and cursor <> "" then query.cursor = cursor
+    return makeCall("raw", "GET", "/watchlist", query)
+end function
+
+' kind: "all", "movies" or "shows".
+function callCategories(kind as string) as object
+    query = {}
+    if kind = "movies" or kind = "shows" then query.kind = kind
+    return makeCall("raw", "GET", "/categories", query)
+end function
+
+' Search keeps the whole answer (the core's callSearch only keeps the titles), because `hidden` is in it.
+function callSearchAll(text as string) as object
+    return makeCall("raw", "GET", "/search", { q: text.trim() })
+end function
+
+function joinIds(ids as object) as string
+    out = ""
+    for each id in ids
+        if out <> "" then out = out + ","
+        out = out + id
+    end for
+    return out
+end function
+
+' ---- reading answers ----
+
+' {items: [card], nextCursor: string or invalid}. A cursor given as a number is made text.
+function mapPage(json as dynamic) as object
+    page = { items: [], nextCursor: invalid }
+    if not isObj(json) then return page
+    page.items = mapCards(json.items)
+    c = json.nextCursor
+    if isNbr(c) then c = Int(c).toStr()
+    page.nextCursor = jStrOrInvalid(c)
+    return page
+end function
+
+' GET /libraries: the ones this app can browse (films, shows, anime). Music, photos, books and live TV are
+' not in the Roku app yet.
+function mapLibraries(json as dynamic) as object
+    out = []
+    for each l in jList(json)
+        if isObj(l) then
+            kind = jStr(l.kind)
+            if isBrowsableKind(kind) then
+                out.push({ id: jId(l.id), name: jStr(l.name, "Library"), kind: kind, count: jInt(l.count), countLabel: jStr(l.countLabel) })
+            end if
+        end if
+    end for
+    return out
+end function
+
+function isBrowsableKind(kind as string) as boolean
+    return kind = "movies" or kind = "shows" or kind = "anime"
+end function
+
+' Which library the screen opens: params.libraryId, else the first of params.kind ("movies", "shows", "anime"),
+' else the first one. invalid when there are none.
+function pickLibrary(libs as object, params as dynamic) as dynamic
+    if libs.count() = 0 then return invalid
+    if isObj(params) then
+        wantId = jId(params.libraryId)
+        if wantId <> "" then
+            for each l in libs
+                if l.id = wantId then return l
+            end for
+        end if
+        wantKind = jStr(params.kind)
+        if wantKind <> "" then
+            for each l in libs
+                if l.kind = wantKind then return l
+            end for
+        end if
+    end if
+    return libs[0]
+end function
+
+' The categories endpoint wants "movies" or "shows" (anime is shows).
+function categoryKindFor(libraryKind as string) as string
+    if libraryKind = "movies" then return "movies"
+    return "shows"
+end function
+
+' GET /categories -> [{id, name, group}] in the server's order (genres first, then moods and so on).
+function mapCategories(json as dynamic) as object
+    out = []
+    if not isObj(json) then return out
+    for each g in jList(json.groups)
+        if isObj(g) then
+            for each c in jList(g.items)
+                if isObj(c) and jId(c.id) <> "" then out.push({ id: jId(c.id), name: jStr(c.name), group: jStr(g.name), count: jInt(c.count) })
+            end for
+        end if
+    end for
+    return out
+end function
+
+' GET /search -> {items: [card], hidden: [card]}. `hidden` is only there once the server has the "Hidden by you"
+' section; an older server has no such key and then it is an empty list.
+function mapSearchAll(json as dynamic) as object
+    if not isObj(json) then return { items: [], hidden: [] }
+    return { items: mapCards(json.items), hidden: mapCards(json.hidden) }
+end function
+
+' ---- the controls ----
+
+function libraryFilters(libraryKind as string) as object
+    out = [
+        { id: "all", label: "All" },
+        { id: "unwatched", label: "Unwatched" },
+        { id: "in-progress", label: "In progress" }
+    ]
+    ' Binge ready and Returning describe shows; a film is neither.
+    if libraryKind <> "movies" then
+        out.push({ id: "binge-ready", label: "Binge ready" })
+        out.push({ id: "returning", label: "Returning" })
+    end if
+    return out
+end function
+
+function librarySorts() as object
+    return [
+        { id: "added", label: "Recently added" },
+        { id: "title", label: "Title" },
+        { id: "year", label: "Year" },
+        { id: "released", label: "Released" },
+        { id: "rating", label: "Top rated" },
+        { id: "watched", label: "Most watched" }
+    ]
+end function
+
+function labelFor(options as object, id as string) as string
+    for each o in options
+        if o.id = id then return o.label
+    end for
+    return id
+end function
+
+function categoriesChipLabel(count as integer) as string
+    if count <= 0 then return "Categories"
+    return "Categories (" + count.toStr() + ")"
+end function
+
+function matchChipLabel(matchAny as boolean) as string
+    if matchAny then return "Match: any"
+    return "Match: all"
+end function
+
+' ---- opening things ----
+
+' What the `title` route takes (see components/library/README.md).
+function titleOpenParams(card as object) as object
+    return { id: card.id, kind: card.kind }
+end function
+
+' Hook for cards of titles the library does not have (TMDB results that could only be requested). v1 skips them:
+' the server's /search and the library lists only ever give library titles; a card for something to request
+' would come from /requests/search and is not read here. When it is added, return true for those cards and
+' open the request page instead of `title`.
+function isRequestOnly(card as object) as boolean
+    return card.id = ""
+end function
+
+function searchQueryOk(text as string) as boolean
+    return Len(text.trim()) >= 2
+end function
+
+function noResultsTitle(text as string) as string
+    return "No results for " + chr(34) + text.trim() + chr(34)
+end function
+
+function hiddenChipLabel(count as integer, open as boolean) as string
+    s = "Hidden by you (" + count.toStr() + ")"
+    if open then return s + " - hide"
+    return s + " - show"
+end function

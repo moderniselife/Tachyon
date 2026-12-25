@@ -1,0 +1,174 @@
+import "pkg:/source/library/LibraryLogic.bs"
+import "pkg:/source/library/CardRows.bs"
+import "pkg:/source/core/Models.bs"
+import "pkg:/source/shell/Theme.bs"
+import "pkg:/components/library/Fetch.bs"
+import "pkg:/components/design/UiNodes.bs"
+
+sub init()
+    th = tTheme()
+    m.top.focusId = "keyboard"
+    m.heading = m.top.findNode("heading")
+    m.kb = m.top.findNode("keyboard")
+    m.chips = m.top.findNode("chips")
+    m.grid = m.top.findNode("grid")
+    m.hiddenBtn = m.top.findNode("hiddenBtn")
+    m.state = m.top.findNode("state")
+    m.pause = m.top.findNode("pause")
+    tStyleLabel(m.heading, "pageTitle", "ink")
+    m.heading.text = "Search"
+    m.kb.keyColor = th.color.ink2
+    m.kb.focusedKeyColor = th.color.ink
+    m.chips.items = [{ id: "video", label: "Films & shows", on: true }]
+    m.seq = 0
+    m.pending = ""
+    m.results = invalid
+    m.hiddenOpen = false
+    m.query = ""
+    m.grid.visible = false
+    m.kb.observeField("text", "searchTyped")
+    m.pause.observeField("fire", "searchStart")
+    m.grid.observeField("cardSelected", "searchOpen")
+    m.hiddenBtn.observeField("buttonSelected", "searchToggleHidden")
+    m.state.observeField("actionSelected", "searchStart")
+    m.top.observeField("params", "searchParams")
+end sub
+
+sub searchParams()
+    p = m.top.params
+    if p <> invalid and p.q <> invalid and p.q <> "" then
+        m.kb.text = p.q
+        searchStart()
+    end if
+end sub
+
+' Every key press restarts the pause; the search goes out when the typing stops.
+sub searchTyped()
+    m.pause.control = "stop"
+    if searchQueryOk(m.kb.text) then
+        m.pause.control = "start"
+    else
+        m.seq = m.seq + 1
+        searchClear()
+        searchState("empty", "Search Tachyon", "Type a title to find films and shows.", "")
+    end if
+end sub
+
+sub searchClear()
+    m.results = invalid
+    m.hiddenOpen = false
+    m.grid.callFunc("reset")
+    m.grid.visible = false
+    m.hiddenBtn.visible = false
+end sub
+
+sub searchStart()
+    text = m.kb.text
+    if not searchQueryOk(text) then return
+    m.seq = m.seq + 1
+    m.query = text.trim()
+    m.pending = "find" + m.seq.toStr()
+    searchClear()
+    searchState("loading", "", "", "")
+    m.task = libFetch(callSearchAll(m.query), "searchGot", m.pending)
+end sub
+
+sub searchGot(msg as object)
+    if msg.getRoSGNode().id <> m.pending then return
+    r = msg.getData()
+    if not r.ok then
+        if r.error <> invalid and r.error.signedOut = true then
+            tscreenAsk({ action: "signOut" })
+            return
+        end if
+        text = "Something went wrong."
+        if r.error <> invalid then text = r.error.friendly
+        searchState("error", "Couldn't search", text, "Try again")
+        return
+    end if
+    m.results = mapSearchAll(r.data)
+    searchShow()
+end sub
+
+' Draw the results: the titles, then (once opened) the "Hidden by you" section.
+sub searchShow()
+    res = m.results
+    m.grid.callFunc("reset")
+    m.grid.callFunc("addCards", res.items)
+    if m.hiddenOpen then m.grid.callFunc("addSection", "Hidden by you", res.hidden)
+    hasHidden = res.hidden.count() > 0
+    m.hiddenBtn.visible = hasHidden
+    if hasHidden then m.hiddenBtn.text = hiddenChipLabel(res.hidden.count(), m.hiddenOpen)
+    if res.items.count() = 0 then
+        m.grid.visible = m.hiddenOpen
+        body = "Check the spelling, or try fewer words."
+        if hasHidden then body = "Some matches are in categories you hid. They are folded away below."
+        searchState("empty", noResultsTitle(m.query), body, "")
+    else
+        m.grid.visible = true
+        searchState("hidden", "", "", "")
+    end if
+end sub
+
+sub searchToggleHidden()
+    m.hiddenOpen = not m.hiddenOpen
+    searchShow()
+    m.hiddenBtn.setFocus(true)
+end sub
+
+sub searchState(mode as string, title as string, body as string, action as string)
+    m.state.title = title
+    m.state.body = body
+    m.state.actionText = action
+    m.state.mode = mode
+end sub
+
+sub searchOpen(msg as object)
+    card = msg.getData()
+    tscreenAsk({ action: "open", route: "title", params: titleOpenParams(card.card) })
+end sub
+
+' Right from the keyboard goes to the results, Left or Back from the results returns to the keyboard, Down
+' from the keyboard to the chip. Down from the last row of results reaches "Hidden by you".
+function onKeyEvent(key as string, press as boolean) as boolean
+    if not press then return false
+    if m.kb.isInFocusChain() then
+        if key = "right" and m.grid.visible and m.grid.callFunc("cardCount") > 0 then
+            m.grid.setFocus(true)
+            return true
+        end if
+        if key = "down" then
+            m.chips.callFunc("focusChip", "video")
+            return true
+        end if
+    else if m.chips.isInFocusChain() then
+        if key = "up" then
+            m.kb.setFocus(true)
+            return true
+        end if
+        if key = "right" and m.grid.visible and m.grid.callFunc("cardCount") > 0 then
+            m.grid.setFocus(true)
+            return true
+        end if
+    else if m.grid.isInFocusChain() then
+        if key = "left" or key = "back" then
+            m.kb.setFocus(true)
+            return true
+        end if
+        lastRow = m.grid.callFunc("focusedRow") >= m.grid.callFunc("rowCount") - 1
+        if key = "down" and lastRow and m.hiddenBtn.visible then
+            m.hiddenBtn.setFocus(true)
+            return true
+        end if
+    else if m.hiddenBtn.isInFocusChain() then
+        if key = "up" and m.grid.visible and m.grid.callFunc("cardCount") > 0 then
+            m.grid.setFocus(true)
+            return true
+        end if
+        if key = "left" or key = "back" then
+            m.kb.setFocus(true)
+            return true
+        end if
+    end if
+    return false
+end function

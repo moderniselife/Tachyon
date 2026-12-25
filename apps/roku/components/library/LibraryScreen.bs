@@ -1,0 +1,260 @@
+import "pkg:/source/library/LibraryLogic.bs"
+import "pkg:/source/core/Models.bs"
+import "pkg:/source/core/Friendly.bs"
+import "pkg:/components/library/Fetch.bs"
+import "pkg:/components/design/UiNodes.bs"
+
+sub init()
+    m.top.focusId = "chips"
+    m.heading = m.top.findNode("heading")
+    m.chips = m.top.findNode("chips")
+    m.grid = m.top.findNode("grid")
+    m.state = m.top.findNode("state")
+    m.picker = m.top.findNode("picker")
+    tStyleLabel(m.heading, "pageTitle", "ink")
+    m.libs = []
+    m.lib = invalid
+    m.filter = "all"
+    m.sort = "added"
+    m.cats = []
+    m.matchAny = false
+    m.categoryList = invalid
+    m.cursor = invalid
+    m.done = false
+    m.loading = false
+    m.seq = 0
+    m.pending = ""
+    m.chipId = ""
+    m.top.observeField("params", "libraryParams")
+    m.chips.observeField("chipSelected", "libraryChip")
+    m.grid.observeField("cardSelected", "libraryOpen")
+    m.grid.observeField("needMore", "libraryMore")
+    m.state.observeField("actionSelected", "libraryRetry")
+    m.picker.observeField("chosen", "libraryPicked")
+    m.picker.observeField("closed", "libraryPickerClosed")
+end sub
+
+sub libraryParams()
+    m.heading.text = ""
+    m.grid.visible = false
+    m.chips.visible = false
+    showState("loading", "Loading the library", "", "")
+    m.seq = m.seq + 1
+    m.task = libFetch(callLibraries(), "libraryGotLibraries", "libs" + m.seq.toStr())
+end sub
+
+sub libraryGotLibraries(msg as object)
+    if msg.getRoSGNode().id <> "libs" + m.seq.toStr() then return
+    r = msg.getData()
+    if not r.ok then
+        libraryFailed(r, true)
+        return
+    end if
+    m.libs = mapLibraries(r.data)
+    m.lib = pickLibrary(m.libs, m.top.params)
+    if m.lib = invalid then
+        showState("empty", "No libraries to browse yet", "Films and shows will appear here once the server has some.", "")
+        return
+    end if
+    libraryOpened()
+    m.cattask = libFetch(callCategories(categoryKindFor(m.lib.kind)), "libraryGotCategories", "cats" + m.lib.id)
+end sub
+
+' A library is chosen (the first time, or from the Library chip): reset the choices and load its titles.
+sub libraryOpened()
+    m.filter = "all"
+    m.sort = "added"
+    m.cats = []
+    m.matchAny = false
+    m.heading.text = m.lib.name
+    m.grid.visible = true
+    m.chips.visible = true
+    libraryChipsRefresh()
+    libraryReload()
+    if m.top.isInFocusChain() then m.chips.callFunc("focusChip", "")
+end sub
+
+sub libraryGotCategories(msg as object)
+    r = msg.getData()
+    if r.ok then m.categoryList = mapCategories(r.data)
+end sub
+
+sub libraryChipsRefresh()
+    items = []
+    if m.libs.count() > 1 then items.push({ id: "library", label: "Library: " + m.lib.name, on: false })
+    items.push({ id: "filter", label: "Show: " + labelFor(libraryFilters(m.lib.kind), m.filter), on: m.filter <> "all" })
+    items.push({ id: "sort", label: "Sort: " + labelFor(librarySorts(), m.sort), on: m.sort <> "added" })
+    items.push({ id: "cats", label: categoriesChipLabel(m.cats.count()), on: m.cats.count() > 0 })
+    if m.cats.count() > 1 then items.push({ id: "match", label: matchChipLabel(m.matchAny), on: m.matchAny })
+    m.chips.items = items
+end sub
+
+' ---- loading the titles ----
+
+sub libraryReload()
+    m.seq = m.seq + 1
+    m.cursor = invalid
+    m.done = false
+    m.grid.callFunc("reset")
+    showState("loading", "", "", "")
+    libraryLoadPage()
+end sub
+
+sub libraryLoadPage()
+    m.loading = true
+    m.pending = "page" + m.seq.toStr()
+    call = callLibraryTitles(m.lib.id, m.filter, m.sort, m.cats, m.matchAny, m.cursor)
+    m.pagetask = libFetch(call, "libraryGotPage", m.pending)
+end sub
+
+sub libraryGotPage(msg as object)
+    if msg.getRoSGNode().id <> m.pending then return
+    m.loading = false
+    r = msg.getData()
+    if not r.ok then
+        libraryFailed(r, m.grid.callFunc("cardCount") = 0)
+        return
+    end if
+    page = mapPage(r.data)
+    m.grid.callFunc("addCards", page.items)
+    m.cursor = page.nextCursor
+    m.done = page.nextCursor = invalid or page.items.count() = 0
+    if m.grid.callFunc("cardCount") = 0 then
+        body = "Try a different filter."
+        if m.cats.count() > 0 then body = "Try other categories, or match any of them."
+        showState("empty", "Nothing matches", body, "")
+    else
+        showState("hidden", "", "", "")
+    end if
+end sub
+
+sub libraryMore()
+    if m.loading or m.done or m.lib = invalid then return
+    libraryLoadPage()
+end sub
+
+sub libraryFailed(r as object, whole as boolean)
+    if r.error <> invalid and r.error.signedOut = true then
+        tscreenAsk({ action: "signOut" })
+        return
+    end if
+    text = "Something went wrong."
+    if r.error <> invalid then text = r.error.friendly
+    if whole then
+        showState("error", "Couldn't load this", text, "Try again")
+    else
+        tscreenAsk({ action: "toast", text: text })
+    end if
+end sub
+
+sub libraryRetry()
+    if m.lib = invalid then
+        libraryParams()
+    else
+        libraryReload()
+        m.grid.setFocus(true)
+    end if
+end sub
+
+sub showState(mode as string, title as string, body as string, action as string)
+    m.state.title = title
+    m.state.body = body
+    m.state.actionText = action
+    m.state.mode = mode
+end sub
+
+' ---- chips and the picker ----
+
+sub libraryChip(msg as object)
+    id = msg.getData()
+    m.chipId = id
+    if id = "library" then
+        opts = []
+        for each l in m.libs
+            opts.push({ id: l.id, label: l.name })
+        end for
+        m.picker.callFunc("open", "Library", opts, [m.lib.id], false)
+    else if id = "filter" then
+        m.picker.callFunc("open", "Show", libraryFilters(m.lib.kind), [m.filter], false)
+    else if id = "sort" then
+        m.picker.callFunc("open", "Sort by", librarySorts(), [m.sort], false)
+    else if id = "cats" then
+        if m.categoryList = invalid then
+            tscreenAsk({ action: "toast", text: "The categories are still loading. Try again in a moment." })
+            return
+        end if
+        opts = []
+        for each c in m.categoryList
+            opts.push({ id: c.id, label: c.name })
+        end for
+        m.picker.callFunc("open", "Categories", opts, m.cats, true)
+    else if id = "match" then
+        m.matchAny = not m.matchAny
+        libraryChipsRefresh()
+        libraryReload()
+        m.chips.callFunc("focusChip", "match")
+    end if
+end sub
+
+sub libraryPicked(msg as object)
+    value = msg.getData()
+    if m.chipId = "library" then
+        for each l in m.libs
+            if l.id = value then m.lib = l
+        end for
+        libraryOpened()
+        m.cattask = libFetch(callCategories(categoryKindFor(m.lib.kind)), "libraryGotCategories", "cats" + m.lib.id)
+    else if m.chipId = "filter" then
+        m.filter = value
+        libraryChipsRefresh()
+        libraryReload()
+    else if m.chipId = "sort" then
+        m.sort = value
+        libraryChipsRefresh()
+        libraryReload()
+    end if
+end sub
+
+sub libraryPickerClosed()
+    if m.chipId = "cats" then
+        chosen = m.picker.selectedIds
+        if not sameIds(chosen, m.cats) then
+            m.cats = chosen
+            if m.cats.count() < 2 then m.matchAny = false
+            libraryChipsRefresh()
+            libraryReload()
+        end if
+    end if
+    m.chips.callFunc("focusChip", m.chipId)
+end sub
+
+function sameIds(a as object, b as object) as boolean
+    if a.count() <> b.count() then return false
+    for each x in a
+        found = false
+        for each y in b
+            if x = y then found = true
+        end for
+        if not found then return false
+    end for
+    return true
+end function
+
+sub libraryOpen(msg as object)
+    card = msg.getData()
+    tscreenAsk({ action: "open", route: "title", params: titleOpenParams(card.card) })
+end sub
+
+' Down from the chips goes into the grid, Up from the first row comes back; Up from the chips reaches the bar.
+function onKeyEvent(key as string, press as boolean) as boolean
+    if not press then return false
+    if m.chips.isInFocusChain() and key = "down" and m.grid.visible and m.grid.callFunc("cardCount") > 0 then
+        m.grid.setFocus(true)
+        return true
+    end if
+    if m.grid.isInFocusChain() and key = "up" and m.grid.callFunc("focusedRow") = 0 then
+        m.chips.setFocus(true)
+        return true
+    end if
+    return false
+end function

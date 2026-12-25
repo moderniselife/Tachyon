@@ -20,6 +20,8 @@
       "dest": "source/home"
       "src": "source/title/**/*.bs",
       "dest": "source/title"
+      "src": "source/library/**/*.bs",
+      "dest": "source/library"
     },
     {
       "src": "tests/logic/**/*.bs",

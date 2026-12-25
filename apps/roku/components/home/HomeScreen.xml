@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Home (route "home"): the billboard with Play and More info, then the rows the server sends.
+     See README.md in this folder. -->
+<component name="HomeScreen" extends="TScreen">
+  <script type="text/brightscript" uri="HomeScreen.bs" />
+  <children>
+    <Group id="hero" visible="false">
+      <Poster id="heroArt" translation="[0, 0]" width="1920" height="760" loadDisplayMode="scaleToZoom" />
+      <Rectangle id="scrimLeft" translation="[0, 0]" width="1200" height="760" color="0x0B0C10B0" />
+      <Rectangle id="scrimBottom1" translation="[0, 560]" width="1920" height="60" color="0x0B0C1040" />
+      <Rectangle id="scrimBottom2" translation="[0, 620]" width="1920" height="60" color="0x0B0C1090" />
+      <Rectangle id="scrimBottom3" translation="[0, 680]" width="1920" height="80" color="0x0B0C10E0" />
+      <Label id="heroBadge" translation="[96, 190]" width="1000" />
+      <Label id="heroTitle" translation="[96, 222]" width="1100" height="170" wrap="true" lineSpacing="0" />
+      <Label id="heroMeta" translation="[96, 402]" width="1100" />
+      <Label id="heroOverview" translation="[96, 442]" width="1000" height="96" wrap="true" lineSpacing="0" />
+      <TButton id="play" translation="[96, 560]" kind="primary" text="Play" />
+      <TButton id="info" translation="[400, 560]" kind="secondary" text="More info" />
+    </Group>
+    <TRows id="rows" visible="false" />
+    <TStateView id="state" mode="loading" title="Loading Home" />
+  </children>
+</component>

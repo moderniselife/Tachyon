@@ -13,6 +13,7 @@ sub Main()
     failures += check("a string", formatRuntime("soon"), "")
     failures += check("float", formatRuntime(5025.7), "1h 23m")
     failures += shellLogicTests()
+    failures += runCoreTests()
     if failures > 0 then
         print "LOGIC TESTS FAILED: " + failures.toStr()
         ' brs has no exit code from BrightScript; the runner script looks for this line

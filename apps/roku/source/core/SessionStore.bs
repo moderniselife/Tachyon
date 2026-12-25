@@ -1,0 +1,110 @@
+' What is kept on the Roku between runs (roRegistrySection "tachyon"): the servers used, the signed-in
+' server, the token and the chosen profile. The token is never printed or logged.
+' Use from a component with:  import "pkg:/source/core/SessionStore.bs"
+'
+'   session = loadSession()            ' {servers, server, token, profileId, userName}
+'   conn = connFromSession(session)    ' {server, token, profileId, tzOffsetMinutes} for ApiTask.conn
+'   saveServerChoice(url)              ' after the connect screen verified an address
+'   saveLogin(server, login)           ' after sign in / pairing; login is {token, user, profiles}
+'   saveProfile(login, profileId)      ' after POST /auth/profile: its token replaces the old one
+'   signOut()                          ' forgets the token and profile; keeps the server list
+
+import "pkg:/source/core/Models.bs"
+import "pkg:/source/core/Servers.bs"
+import "pkg:/source/core/Api.bs"
+
+function sessionSection() as object
+    return CreateObject("roRegistrySection", "tachyon")
+end function
+
+function readKey(sec as object, key as string) as string
+    if sec.exists(key) then return sec.read(key)
+    return ""
+end function
+
+function loadSession() as object
+    sec = sessionSection()
+    servers = []
+    raw = readKey(sec, "servers")
+    if raw <> "" then
+        parsed = ParseJson(raw)
+        if isArr(parsed) then servers = parsed
+    end if
+    return {
+        servers: servers,
+        server: readKey(sec, "server"),
+        token: readKey(sec, "token"),
+        profileId: readKey(sec, "profileId"),
+        userName: readKey(sec, "userName")
+    }
+end function
+
+function isSignedIn(session as object) as boolean
+    return session.server <> "" and session.token <> ""
+end function
+
+function connFromSession(session as object) as object
+    return {
+        server: session.server,
+        token: session.token,
+        profileId: session.profileId,
+        tzOffsetMinutes: currentTzOffsetEast()
+    }
+end function
+
+function currentTzOffsetEast() as integer
+    return tzOffsetEast(CreateObject("roDateTime").getTimeZoneOffset())
+end function
+
+' The address was reached: make it the current server and put it first in the list.
+sub saveServerChoice(url as string)
+    sec = sessionSection()
+    list = []
+    raw = readKey(sec, "servers")
+    if raw <> "" then
+        parsed = ParseJson(raw)
+        if isArr(parsed) then list = parsed
+    end if
+    sec.write("servers", FormatJson(rememberServer(list, url)))
+    sec.write("server", url)
+    sec.flush()
+end sub
+
+sub saveLogin(server as string, login as object)
+    saveServerChoice(server)
+    sec = sessionSection()
+    sec.write("token", login.token)
+    sec.write("userName", login.user.name)
+    chosen = profileToAutoSelect(login.profiles)
+    if chosen <> invalid then sec.write("profileId", chosen.id) else sec.delete("profileId")
+    sec.flush()
+end sub
+
+' After POST /auth/profile: the answer's token is bound to that profile.
+sub saveProfile(login as object, profileId as string)
+    sec = sessionSection()
+    sec.write("token", login.token)
+    sec.write("profileId", profileId)
+    sec.flush()
+end sub
+
+sub signOut()
+    sec = sessionSection()
+    sec.delete("token")
+    sec.delete("profileId")
+    sec.delete("userName")
+    sec.flush()
+end sub
+
+sub forgetStoredServer(url as string)
+    sec = sessionSection()
+    list = []
+    raw = readKey(sec, "servers")
+    if raw <> "" then
+        parsed = ParseJson(raw)
+        if isArr(parsed) then list = parsed
+    end if
+    sec.write("servers", FormatJson(forgetServer(list, url)))
+    if readKey(sec, "server") = url then sec.delete("server")
+    sec.flush()
+end sub

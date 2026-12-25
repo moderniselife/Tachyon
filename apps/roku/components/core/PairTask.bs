@@ -1,0 +1,48 @@
+import "pkg:/source/core/Api.bs"
+import "pkg:/source/core/Models.bs"
+import "pkg:/source/core/Urls.bs"
+import "pkg:/source/core/Friendly.bs"
+import "pkg:/source/core/PairFlow.bs"
+import "pkg:/components/core/Http.bs"
+
+sub init()
+    m.top.functionName = "execute"
+end sub
+
+sub execute()
+    server = m.top.server
+    port = CreateObject("roMessagePort")
+    m.top.observeField("cancel", port)
+    conn = { server: server, token: "", profileId: "", tzOffsetMinutes: 0 }
+
+    while not m.top.cancel
+        state = newPairState()
+        m.top.state = state
+        start = callPairStart(server)
+        state = pairAfterStart(state, server, runCall(conn, start))
+        m.top.state = state
+        if state.stage = "failed" then return
+
+        failures = 0
+        while state.stage = "waiting" and not m.top.cancel
+            ' wait a few seconds (a cancel wakes this up at once)
+            wait(pairPollSeconds() * 1000, port)
+            if m.top.cancel then return
+            result = runCall(conn, callPairPoll(server, state.code, state.secret))
+            if result.ok then failures = 0 else failures += 1
+            ' a restarting server answers 502/503 for a while: keep asking for about two minutes
+            state = pairAfterPoll(state, result, failures >= 40)
+            if state.stage = "waiting" then m.top.state = state
+        end while
+        if state.stage <> "expired" then
+            m.top.state = state
+            return
+        end if
+        ' expired: loop round and ask for a new code
+    end while
+end sub
+
+function runCall(conn as object, req as object) as object
+    answer = sendHttp(buildHttpRequest(conn, req))
+    return readResponse(req, answer.status, answer.text, answer.curl)
+end function

@@ -1,0 +1,185 @@
+import "pkg:/source/core/Urls.bs"
+import "pkg:/source/core/Models.bs"
+import "pkg:/source/core/Friendly.bs"
+import "pkg:/source/core/DeviceProfile.bs"
+
+' The calls the Roku app makes to the server (/api/v1), as plain data, and the step that turns a call
+' into an HTTP request. No network here: components/core/ApiTask.bs sends what these produce, so all
+' of it can be tested on a normal computer.
+'
+' A call ("request") is {kind, method, path, query, body, server, timeoutMs}:
+'   kind       what mapResponse() (Models.bs) should make of the answer: "home", "title", "play"...
+'   server     set only for calls to an address that isn't the signed-in server yet (the connect and
+'              pair screens); such a call carries none of the signed-in server's token
+'   body       an associative array sent as JSON, or invalid
+' The connection ("conn") is {server, token, profileId, tzOffsetMinutes}, kept in source/core/SessionStore.bs.
+
+function clientName() as string
+    return "Roku"
+end function
+
+function quickTimeoutMs() as integer
+    return 30000
+end function
+
+function probeTimeoutMs() as integer
+    return 8000
+end function
+
+' Starting playback waits for the server to open the file, which can take a while on a slow remote source.
+function playTimeoutMs() as integer
+    return 120000
+end function
+
+function makeCall(kind as string, method as string, path as string, query = invalid as dynamic, body = invalid as dynamic, server = invalid as dynamic, timeoutMs = 0 as integer) as object
+    if timeoutMs = 0 then timeoutMs = quickTimeoutMs()
+    return { kind: kind, method: method, path: path, query: query, body: body, server: server, timeoutMs: timeoutMs }
+end function
+
+function pathId(id as string) as string
+    return urlEncode(id)
+end function
+
+' ---- connect and sign in (no sign-in needed) ----
+
+' Is there a Tachyon server at this address, and is it brand new (no account yet)? answer: {needed: boolean}
+function callSetupNeeded(server as string) as object
+    return makeCall("raw", "GET", "/auth/setup", invalid, invalid, server, probeTimeoutMs())
+end function
+
+function callLogin(username as string, password as string, code = "" as string) as object
+    body = { username: username, password: password }
+    if code.trim() <> "" then body.code = code.trim()
+    return makeCall("login", "POST", "/auth/login", invalid, body)
+end function
+
+function callMe() as object
+    return makeCall("login", "GET", "/auth/me")
+end function
+
+' Switch profile: answers with a token bound to that profile. A PIN-protected one needs the pin (403 otherwise).
+function callSelectProfile(profileId as string, pin = "" as string) as object
+    body = { profileId: profileId }
+    if pin <> "" then body.pin = pin
+    return makeCall("login", "POST", "/auth/profile", invalid, body)
+end function
+
+' ---- sign in with a phone (see PairTask) ----
+
+function callPairStart(server as string) as object
+    return makeCall("pairStart", "POST", "/auth/pair/start", invalid, {}, server)
+end function
+
+function callPairPoll(server as string, code as string, secret as string) as object
+    return makeCall("pairPoll", "GET", "/auth/pair/" + pathId(code), { secret: secret }, invalid, server)
+end function
+
+' ---- browsing ----
+
+function callHome() as object
+    return makeCall("home", "GET", "/home")
+end function
+
+function callTitle(id as string) as object
+    return makeCall("title", "GET", "/titles/" + pathId(id))
+end function
+
+' A show's seasons, or a season's episodes.
+function callChildren(id as string) as object
+    return makeCall("children", "GET", "/titles/" + pathId(id) + "/children")
+end function
+
+function callSearch(text as string) as object
+    return makeCall("search", "GET", "/search", { q: text })
+end function
+
+' The episode to play next for a show (resume or first unwatched); answer: a play item.
+function callNext(id as string) as object
+    return makeCall("playItem", "GET", "/titles/" + pathId(id) + "/next")
+end function
+
+' The title page opened: lets the server get the file ready (fire and forget).
+function callWarm(id as string) as object
+    return makeCall("raw", "POST", "/titles/" + pathId(id) + "/warm", invalid, {})
+end function
+
+function callMarkWatched(id as string, watched as boolean) as object
+    return makeCall("raw", iif(watched, "POST", "DELETE"), "/titles/" + pathId(id) + "/watched", invalid, iff(watched, {}, invalid))
+end function
+
+' ---- playback ----
+
+' profile comes from buildDeviceProfile (DeviceProfile.bs); the track indexes are the server's.
+function callPlay(titleId as string, profile as object, audioIndex = invalid as dynamic, subtitleIndex = invalid as dynamic, startMs = invalid as dynamic, fileId = invalid as dynamic) as object
+    body = buildPlayBody(profile, audioIndex, subtitleIndex, startMs, fileId)
+    return makeCall("play", "POST", "/titles/" + pathId(titleId) + "/play", invalid, body, invalid, playTimeoutMs())
+end function
+
+' Where the picture is: sent every few seconds and on pause.
+function callProgress(sessionId as string, positionMs as integer, paused as boolean) as object
+    if positionMs < 0 then positionMs = 0
+    return makeCall("raw", "POST", "/sessions/" + pathId(sessionId) + "/progress", invalid, { positionMs: positionMs, paused: paused })
+end function
+
+' Ends the session and saves the position. Always send it when playback ends (a session holds the server's resources).
+function callStop(sessionId as string, positionMs as integer) as object
+    if positionMs < 0 then positionMs = 0
+    return makeCall("raw", "POST", "/sessions/" + pathId(sessionId) + "/stop", invalid, { positionMs: positionMs })
+end function
+
+' ---- from a call to an HTTP request ----
+
+' conn: {server, token, profileId, tzOffsetMinutes}. Returns {method, url, headers, body, timeoutMs, signedIn}:
+' `body` is a JSON string ("" for none). The token goes only to the signed-in server, never to a call
+' that names another address.
+function buildHttpRequest(conn as object, req as object) as object
+    own = not isTxt(req.server) or req.server = ""
+    server = conn.server
+    if not own then server = req.server
+    headers = {
+        "Accept": "application/json",
+        "X-Tachyon-Client": clientName(),
+        "X-Tachyon-Tz-Offset": jInt(conn.tzOffsetMinutes).toStr()
+    }
+    if own and isTxt(conn.token) and conn.token <> "" then headers["Authorization"] = "Bearer " + conn.token
+    if own and isTxt(conn.profileId) and conn.profileId <> "" then headers["X-Tachyon-Profile"] = conn.profileId
+    body = ""
+    if req.body <> invalid then
+        body = FormatJson(req.body)
+        headers["Content-Type"] = "application/json"
+    end if
+    return {
+        method: req.method,
+        url: apiUrl(jStr(server), req.path, req.query),
+        headers: headers,
+        body: body,
+        timeoutMs: req.timeoutMs,
+        signedIn: own
+    }
+end function
+
+' What the app gets back from a finished request: {ok, status, error, data}. `status` is the HTTP
+' status (0 when no answer came, then `curl` is the transfer's failure number), `text` the body.
+function readResponse(req as object, status as integer, text as dynamic, curl = 0 as integer) as object
+    if status >= 200 and status < 300 then
+        data = invalid
+        if isTxt(text) and text.trim() <> "" then
+            json = ParseJson(text)
+            if json = invalid and text.trim() <> "null" then
+                ' a 2xx that isn't JSON: a proxy's page, not a Tachyon server
+                return { ok: false, status: status, error: { status: status, code: "not_tachyon", message: friendlyNotTachyon(), friendly: friendlyNotTachyon(), choices: [], curl: 0 }, data: invalid }
+            end if
+            data = mapResponse(req.kind, json)
+        end if
+        return { ok: true, status: status, error: invalid, data: data }
+    end if
+    err = makeApiError(status, text, curl)
+    err.signedOut = isSignedOut(err, req.path)
+    return { ok: false, status: status, error: err, data: invalid }
+end function
+
+' roDateTime.GetTimeZoneOffset() is the minutes to ADD to local time to get UTC (480 for US Pacific
+' winter time); the server wants minutes EAST of UTC (X-Tachyon-Tz-Offset: -480 there is wrong, 480 east is +480).
+function tzOffsetEast(rokuOffsetMinutes as integer) as integer
+    return 0 - rokuOffsetMinutes
+end function

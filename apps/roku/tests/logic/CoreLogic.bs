@@ -1,0 +1,316 @@
+' Logic checks for the core work package (WP1): addresses, friendly errors, JSON mapping, the playback
+' profile, requests and the pairing flow. Run on a normal computer with brs by tools/rokucheck.sh.
+
+function runCoreTests() as integer
+    f = 0
+    f += urlTests()
+    f += friendlyTests()
+    f += modelTests()
+    f += profileTests()
+    f += apiTests()
+    f += pairTests()
+    f += serverTests()
+    return f
+end function
+
+' Compares anything by its JSON (scalars, lists and associative arrays alike).
+function eq(name as string, actual as dynamic, expected as dynamic) as integer
+    a = show(actual)
+    e = show(expected)
+    if a = e then
+        print "PASS " + name
+        return 0
+    end if
+    print "FAIL " + name + ": got " + a + ", wanted " + e
+    return 1
+end function
+
+function show(v as dynamic) as string
+    if v = invalid then return "invalid"
+    t = type(v)
+    if t = "roString" or t = "String" then return chr(34) + v + chr(34)
+    if t = "roBoolean" or t = "Boolean" then
+        if v then return "true"
+        return "false"
+    end if
+    if t = "roAssociativeArray" or t = "roArray" then return FormatJson(v)
+    return v.toStr()
+end function
+
+function urlTests() as integer
+    f = 0
+    f += eq("server: bare ip", normalizeServer("192.168.1.5"), "http://192.168.1.5:8790")
+    f += eq("server: port kept", normalizeServer("192.168.1.5:9000"), "http://192.168.1.5:9000")
+    f += eq("server: https no port", normalizeServer("https://Tachyon.Example.com/"), "https://tachyon.example.com")
+    f += eq("server: https port", normalizeServer("https://example.com:8443/app?x=1"), "https://example.com:8443")
+    f += eq("server: path dropped", normalizeServer("http://nas.local/some/path"), "http://nas.local:8790")
+    f += eq("server: spaces", normalizeServer("  nas.local  "), "http://nas.local:8790")
+    f += eq("server: ipv6", normalizeServer("http://[fe80::1]:8790"), "http://[fe80::1]:8790")
+    f += eq("server: empty", normalizeServer(""), invalid)
+    f += eq("server: ftp", normalizeServer("ftp://nas.local"), invalid)
+    f += eq("server: bad port", normalizeServer("nas.local:99999"), invalid)
+    f += eq("server: junk port", normalizeServer("nas.local:abc"), invalid)
+    f += eq("server: userinfo", normalizeServer("http://user@nas.local"), invalid)
+    f += eq("server: not text", normalizeServer(5), invalid)
+    f += eq("encode: plain", urlEncode("abc-1_2.3~"), "abc-1_2.3~")
+    f += eq("encode: space and symbols", urlEncode("a b&c=d/e"), "a%20b%26c%3Dd%2Fe")
+    f += eq("encode: utf8", urlEncode(chr(233)), "%C3%A9")
+    f += eq("query: sorted, empty left out", queryString({ q: "next level", b: 3, z: "", n: invalid }), "?b=3&q=next%20level")
+    f += eq("query: none", queryString({}), "")
+    f += eq("apiUrl", apiUrl("http://x:8790/", "/titles/12", { q: "a" }), "http://x:8790/api/v1/titles/12?q=a")
+    f += eq("apiUrl: no leading slash", apiUrl("http://x:8790", "home"), "http://x:8790/api/v1/home")
+    s = "http://nas:8790"
+    f += eq("media: relative gets width and token", mediaUrl(s, "/api/v1/art/ab", "tok", 300), "http://nas:8790/api/v1/art/ab?w=300&token=tok")
+    f += eq("media: keeps its width", mediaUrl(s, "/api/v1/art/ab?w=90", "tok", 300), "http://nas:8790/api/v1/art/ab?w=90&token=tok")
+    f += eq("media: no token", mediaUrl(s, "/api/v1/art/ab", invalid, 0), "http://nas:8790/api/v1/art/ab")
+    f += eq("media: other host gets no token", mediaUrl(s, "https://image.tmdb.org/t/p/w500/x.jpg", "tok", 300), "https://image.tmdb.org/t/p/w500/x.jpg")
+    f += eq("media: same host absolute gets token", mediaUrl(s, "http://nas:8790/api/v1/art/ab", "t k", 0), "http://nas:8790/api/v1/art/ab?token=t%20k")
+    f += eq("media: other port gets no token", mediaUrl(s, "http://nas:9999/api/v1/art/ab", "tok", 0), "http://nas:9999/api/v1/art/ab")
+    f += eq("media: empty", mediaUrl(s, "", "tok", 0), invalid)
+    f += eq("media: invalid", mediaUrl(s, invalid, "tok", 0), invalid)
+    f += eq("media: no width off art", mediaUrl(s, "/api/v1/titles/1/x", invalid, 300), "http://nas:8790/api/v1/titles/1/x")
+    f += eq("pairLink", pairLink("http://192.168.1.20:8790", "AB2C3D"), "tachyon://pair?s=http%3A%2F%2F192.168.1.20%3A8790&c=AB2C3D")
+    f += eq("tz: Roku's minutes west become east", tzOffsetEast(480), -480)
+    return f
+end function
+
+function friendlyTests() as integer
+    f = 0
+    f += eq("status 503", makeApiError(503, "<html>Bad gateway</html>").friendly, "Tachyon is restarting or having trouble. Try again in a moment.")
+    f += eq("status 502 ignores the proxy's words", makeApiError(502, "{" + chr(34) + "error" + chr(34) + ":{" + chr(34) + "message" + chr(34) + ":" + chr(34) + "bad gateway" + chr(34) + "}}").friendly, friendlyRestarting())
+    f += eq("status 401", makeApiError(401, "").friendly, "You're signed out. Sign in again.")
+    f += eq("status 404", makeApiError(404, "").friendly, "The server doesn't have that.")
+    f += eq("status 429", makeApiError(429, "").friendly, "Too many attempts. Wait a few minutes and try again.")
+    body = FormatJson({ error: { code: "two_factor_required", message: "Enter the code from your authenticator app." } })
+    e = makeApiError(401, body)
+    f += eq("server's own words", e.friendly, "Enter the code from your authenticator app.")
+    f += eq("error code", e.code, "two_factor_required")
+    f += eq("two factor", needsTwoFactorCode(e), true)
+    f += eq("two factor: other", needsTwoFactorCode(makeApiError(401, "")), false)
+    pick = makeApiError(409, FormatJson({ error: { code: "choose_profile", message: "Pick a profile.", data: { profiles: ["Ann", "Bo"] } } }))
+    f += eq("choices", pick.choices, ["Ann", "Bo"])
+    f += eq("code from status", makeApiError(500, "").code, "http_500")
+    f += eq("unreachable", makeApiError(0, "", 7).friendly, "Can't reach the server.")
+    f += eq("no such host", makeApiError(0, "", 6).friendly, "Can't find that server. Check the address.")
+    f += eq("timeout", makeApiError(0, "", 28).friendly, "The server took too long to answer.")
+    f += eq("certificate", makeApiError(0, "", 60).friendly, friendlySecure())
+    f += eq("friendlyMessage", friendlyMessage(makeApiError(404, "")), "The server doesn't have that.")
+    f += eq("friendlyMessage: invalid", friendlyMessage(invalid), "Something went wrong.")
+    f += eq("signed out: 401 on a normal call", isSignedOut(makeApiError(401, ""), "/home"), true)
+    f += eq("signed out: 401 on sign in is a wrong password", isSignedOut(makeApiError(401, ""), "/auth/login"), false)
+    return f
+end function
+
+function sampleCard(id as string) as object
+    return { id: id, kind: "movie", title: "Heat", year: 1995, art: { poster: "/api/v1/art/p1", bg: "#112233", ink: "#ffffff" }, meta: "2h 50m", progress: 0.25, playable: true, durationMs: 10200000, positionMs: 2550000 }
+end function
+
+function modelTests() as integer
+    f = 0
+    c = mapCard(sampleCard("42"))
+    f += eq("card: id", c.id, "42")
+    f += eq("card: year", c.year, 1995)
+    f += eq("card: poster", c.art.poster, "/api/v1/art/p1")
+    f += eq("card: backdrop missing", c.art.backdrop, invalid)
+    f += eq("card: progress", c.progress, 0.25)
+    f += eq("card: duration", c.durationMs, 10200000)
+    f += eq("card: not an episode", c.isEpisode, false)
+    f += eq("card: number id", mapCard({ id: 7, title: "x" }).id, "7")
+    f += eq("card: empty object defaults", mapCard({}).kind, "movie")
+    f += eq("card: not an object", mapCard("x"), invalid)
+    ep = mapCard({ id: "e1", kind: "episode", title: "Pilot", showId: "s1", showTitle: "Show", seasonNumber: 1, episodeNumber: 2, code: "S01E02", watched: true })
+    f += eq("episode: flag", ep.isEpisode, true)
+    f += eq("episode: code", ep.code, "S01E02")
+    f += eq("episode: watched", ep.watched, true)
+
+    home = mapHome({ hero: { id: "h", title: "Hero", art: {} }, rows: [{ id: "r1", title: "Continue", style: "landscape", items: [sampleCard("1"), sampleCard("2"), { title: "no id" }] }, { id: "r2", title: "Empty", items: [] }, "junk"] })
+    f += eq("home: empty and junk rows dropped", home.rows.count(), 1)
+    f += eq("home: row title", home.rows[0].title, "Continue")
+    f += eq("home: row style", home.rows[0].style, "landscape")
+    f += eq("home: cards without an id dropped", home.rows[0].items.count(), 2)
+    f += eq("home: hero", home.hero.title, "Hero")
+    f += eq("home: nothing", mapHome(invalid).rows.count(), 0)
+    f += eq("home: via mapResponse", mapResponse("home", { rows: [] }).rows.count(), 0)
+
+    t = mapTitleDetail({ id: "9", kind: "show", title: "Show", genres: ["Drama", 5], seasonCount: 3, seasons: [{ id: "s1", kind: "season", title: "Season 1", number: 1 }], versions: [{ fileId: "f1", label: "1080p", resolution: 1080, preferred: true }], runtimeMs: 3600000, inWatchlist: true })
+    f += eq("title: genres keep strings only", t.genres, ["Drama"])
+    f += eq("title: seasons", t.seasons[0].number, 1)
+    f += eq("title: version", t.versions[0].fileId, "f1")
+    f += eq("title: watchlist", t.inWatchlist, true)
+    f += eq("title: not an object", mapTitleDetail(invalid), invalid)
+
+    f += eq("search", mapSearch({ items: [sampleCard("a")] }).count(), 1)
+    f += eq("search: bad", mapSearch(invalid).count(), 0)
+    f += eq("children", mapChildren([sampleCard("a"), sampleCard("b")]).count(), 2)
+
+    login = mapLogin({ token: "tok", user: { id: "u1", name: "ann", admin: true }, profiles: [{ id: "p1", name: "Ann", hasPin: false, isDefault: true, color: "#E33A2E" }, { id: "p2", name: "Kids", hasPin: true }] })
+    f += eq("login: token", login.token, "tok")
+    f += eq("login: admin", login.user.admin, true)
+    f += eq("login: profiles", login.profiles.count(), 2)
+    f += eq("login: pin", login.profiles[1].hasPin, true)
+    f += eq("login: no token", mapLogin({ user: {} }), invalid)
+    f += eq("auto profile: the default one", profileToAutoSelect(login.profiles).id, "p1")
+    f += eq("auto profile: only one with pin asks", profileToAutoSelect([{ id: "p", hasPin: true, isDefault: true }]), invalid)
+    f += eq("auto profile: only one without pin", profileToAutoSelect([{ id: "p", hasPin: false, isDefault: false }]).id, "p")
+    f += eq("auto profile: two, no default", profileToAutoSelect([{ id: "a", hasPin: false, isDefault: false }, { id: "b", hasPin: false, isDefault: false }]), invalid)
+
+    s = mapPlaySession({ id: "sess1", title: { id: "1", title: "Heat" }, url: "/api/v1/files/1", method: "transcode", hlsUrl: "/api/v1/hls/1/master.m3u8", startMs: 1000, tracks: [{ index: 1, type: "audio", codec: "aac", "default": true }], subtitles: [{ index: 3, language: "en", codec: "webvtt", url: "/s.vtt" }], markers: { introStartMs: 1000, introEndMs: 5000 } })
+    f += eq("play: hls chosen", s.isHls, true)
+    f += eq("play: hls url", s.playbackUrl, "/api/v1/hls/1/master.m3u8")
+    f += eq("play: start", s.startMs, 1000)
+    f += eq("play: track default", s.tracks[0].isDefault, true)
+    f += eq("play: subtitle url", s.subtitles[0].url, "/s.vtt")
+    f += eq("play: intro", s.markers.introEndMs, 5000)
+    d = mapPlaySession({ id: "s2", url: "/api/v1/files/2", method: "direct", hlsUrl: "/ignored" })
+    f += eq("play: direct uses the file", d.playbackUrl, "/api/v1/files/2")
+    f += eq("play: direct is not hls", d.isHls, false)
+    f += eq("play: no id", mapPlaySession({}), invalid)
+
+    f += eq("image: poster with token", cardImageUrl("http://nas:8790", "tok", c.art, "poster", 300), "http://nas:8790/api/v1/art/p1?w=300&token=tok")
+    f += eq("image: falls back to the poster", cardImageUrl("http://nas:8790", invalid, c.art, "backdrop", 0), "http://nas:8790/api/v1/art/p1")
+    f += eq("image: none", cardImageUrl("http://nas:8790", invalid, mapArt(invalid), "poster", 0), invalid)
+    return f
+end function
+
+function profileTests() as integer
+    f = 0
+    p = buildDeviceProfile({ videoCodecs: ["hevc", "H.264", "vp9", "bogus"], audioCodecs: ["aac", "ac3", "eac3", "dts", "truehd"], maxHeight: 2160, hdr: true })
+    f += eq("profile: video", p.videoCodecs, ["hevc", "h264", "vp9"])
+    f += eq("profile: audio, no dts or truehd", p.audioCodecs, ["aac", "ac3", "eac3", "mp3"])
+    f += eq("profile: webm with vp9", p.containers, ["mp4", "mkv", "ts", "webm"])
+    f += eq("profile: height", p.maxHeight, 2160)
+    f += eq("profile: hdr", p.hdr, true)
+    f += eq("profile: hls", p.hls, true)
+    f += eq("profile: subtitles", p.subtitles, ["vtt", "srt"])
+    f += eq("profile: hardware h264", p.hardwareH264Only, true)
+    e = buildDeviceProfile({})
+    f += eq("profile: empty still plays h264", e.videoCodecs, ["h264"])
+    f += eq("profile: empty audio", e.audioCodecs, ["aac", "mp3"])
+    f += eq("profile: empty containers", e.containers, ["mp4", "mkv", "ts"])
+    f += eq("profile: default height", e.maxHeight, 1080)
+    f += eq("profile: no hdr", e.hdr, false)
+    f += eq("profile: h264 listed once", buildDeviceProfile({ videoCodecs: ["h264", "avc"] }).videoCodecs, ["h264"])
+    f += eq("profile: not an object", buildDeviceProfile(invalid).videoCodecs, ["h264"])
+    f += eq("profile: tiny height raised", buildDeviceProfile({ maxHeight: 100 }).maxHeight, 480)
+    f += eq("video mode 4k", heightOfVideoMode("2160p60"), 2160)
+    f += eq("video mode hd", heightOfVideoMode("1080p"), 1080)
+    f += eq("video mode 720", heightOfVideoMode("720p"), 720)
+    f += eq("video mode unknown", heightOfVideoMode(invalid), 1080)
+    f += eq("hdr10 listed", supportsHdr10(["SDR", "HDR10"]), true)
+    f += eq("hdr: dolby vision alone is not hdr10", supportsHdr10(["DolbyVision"]), false)
+    f += eq("hdr: none", supportsHdr10(invalid), false)
+    body = buildPlayBody(p, 2, invalid, 5000, "f9")
+    f += eq("play body: audio", body.audioIndex, 2)
+    f += eq("play body: subtitle left out", body.subtitleIndex, invalid)
+    f += eq("play body: start", body.startMs, 5000)
+    f += eq("play body: file", body.fileId, "f9")
+    f += eq("play body: profile", body.profile.hls, true)
+    return f
+end function
+
+function apiTests() as integer
+    f = 0
+    conn = { server: "http://nas:8790", token: "secret-token", profileId: "p1", tzOffsetMinutes: 60 }
+    r = buildHttpRequest(conn, callHome())
+    f += eq("request: url", r.url, "http://nas:8790/api/v1/home")
+    f += eq("request: method", r.method, "GET")
+    f += eq("request: bearer", r.headers["Authorization"], "Bearer secret-token")
+    f += eq("request: profile", r.headers["X-Tachyon-Profile"], "p1")
+    f += eq("request: client", r.headers["X-Tachyon-Client"], "Roku")
+    f += eq("request: tz", r.headers["X-Tachyon-Tz-Offset"], "60")
+    f += eq("request: no body", r.body, "")
+    f += eq("request: timeout", r.timeoutMs, 30000)
+    anon = buildHttpRequest({ server: "http://nas:8790", token: "", profileId: "" }, callHome())
+    f += eq("request: no token, no header", anon.headers.doesExist("Authorization"), false)
+    probe = buildHttpRequest(conn, callSetupNeeded("http://other:8790"))
+    f += eq("probe: goes to the other address", probe.url, "http://other:8790/api/v1/auth/setup")
+    f += eq("probe: no token to another server", probe.headers.doesExist("Authorization"), false)
+    f += eq("probe: no profile to another server", probe.headers.doesExist("X-Tachyon-Profile"), false)
+    f += eq("probe: short timeout", probe.timeoutMs, 8000)
+    login = buildHttpRequest(conn, callLogin("ann", "pw", " 123456 "))
+    f += eq("login: post", login.method, "POST")
+    f += eq("login: path", login.url, "http://nas:8790/api/v1/auth/login")
+    f += eq("login: body", ParseJson(login.body).code, "123456")
+    f += eq("login: content type", login.headers["Content-Type"], "application/json")
+    f += eq("login: no code when blank", ParseJson(buildHttpRequest(conn, callLogin("a", "b")).body).doesExist("code"), false)
+    f += eq("profile select with pin", ParseJson(buildHttpRequest(conn, callSelectProfile("p2", "1234")).body).pin, "1234")
+    f += eq("profile select without pin", ParseJson(buildHttpRequest(conn, callSelectProfile("p2")).body).doesExist("pin"), false)
+    f += eq("search url", buildHttpRequest(conn, callSearch("next level chef")).url, "http://nas:8790/api/v1/search?q=next%20level%20chef")
+    f += eq("title url encodes the id", buildHttpRequest(conn, callTitle("a/b")).url, "http://nas:8790/api/v1/titles/a%2Fb")
+    f += eq("children url", buildHttpRequest(conn, callChildren("12")).url, "http://nas:8790/api/v1/titles/12/children")
+    play = buildHttpRequest(conn, callPlay("12", buildDeviceProfile({}), invalid, invalid, 0))
+    f += eq("play: url", play.url, "http://nas:8790/api/v1/titles/12/play")
+    f += eq("play: long timeout", play.timeoutMs, 120000)
+    f += eq("play: profile in body", ParseJson(play.body).profile.hls, true)
+    f += eq("progress body", ParseJson(buildHttpRequest(conn, callProgress("s1", 4500, true)).body).positionMs, 4500)
+    f += eq("progress paused", ParseJson(buildHttpRequest(conn, callProgress("s1", -5, true)).body).positionMs, 0)
+    f += eq("stop url", buildHttpRequest(conn, callStop("s1", 10)).url, "http://nas:8790/api/v1/sessions/s1/stop")
+    f += eq("unwatch is DELETE", buildHttpRequest(conn, callMarkWatched("1", false)).method, "DELETE")
+    f += eq("pair poll url", buildHttpRequest(conn, callPairPoll("http://nas:8790", "ab2c3d", "sec")).url, "http://nas:8790/api/v1/auth/pair/ab2c3d?secret=sec")
+
+    ok = readResponse(callHome(), 200, "{" + chr(34) + "rows" + chr(34) + ":[]}")
+    f += eq("response: ok", ok.ok, true)
+    f += eq("response: mapped", ok.data.rows.count(), 0)
+    f += eq("response: empty body is ok", readResponse(callWarm("1"), 200, "").ok, true)
+    html = readResponse(callHome(), 200, "<html>captive portal</html>")
+    f += eq("response: html is not tachyon", html.ok, false)
+    f += eq("response: html sentence", html.error.friendly, "That address answered, but it doesn't look like a Tachyon server.")
+    down = readResponse(callHome(), 503, "")
+    f += eq("response: 503", down.error.friendly, friendlyRestarting())
+    f += eq("response: 503 is not signed out", down.error.signedOut, false)
+    f += eq("response: 401 signed out", readResponse(callHome(), 401, "").error.signedOut, true)
+    f += eq("response: 401 on login is not", readResponse(callLogin("a", "b"), 401, "").error.signedOut, false)
+    f += eq("response: no answer", readResponse(callHome(), 0, "", 6).error.friendly, friendlyCantFind())
+    return f
+end function
+
+function pairTests() as integer
+    f = 0
+    state = newPairState()
+    started = readResponse(callPairStart("http://nas:8790"), 200, "{" + chr(34) + "code" + chr(34) + ":" + chr(34) + "AB2C3D" + chr(34) + "," + chr(34) + "secret" + chr(34) + ":" + chr(34) + "abc" + chr(34) + "," + chr(34) + "expiresIn" + chr(34) + ":600}")
+    state = pairAfterStart(state, "http://nas:8790", started)
+    f += eq("pair: waiting", state.stage, "waiting")
+    f += eq("pair: code", state.code, "AB2C3D")
+    f += eq("pair: link", state.link, "tachyon://pair?s=http%3A%2F%2Fnas%3A8790&c=AB2C3D")
+    f += eq("pair: pretty code", prettyCode(state.code), "AB2 C3D")
+    pending = readResponse(callPairPoll("http://nas:8790", "AB2C3D", "abc"), 200, "{" + chr(34) + "status" + chr(34) + ":" + chr(34) + "pending" + chr(34) + "}")
+    state = pairAfterPoll(state, pending)
+    f += eq("pair: still waiting", state.stage, "waiting")
+    hiccup = readResponse(callPairPoll("http://nas:8790", "AB2C3D", "abc"), 503, "")
+    state = pairAfterPoll(state, hiccup)
+    f += eq("pair: a restarting server keeps waiting", state.stage, "waiting")
+    state = pairAfterPoll(state, hiccup, true)
+    f += eq("pair: gives up in the end", state.stage, "failed")
+    f += eq("pair: sentence", friendlyMessage(state.error), friendlyRestarting())
+    state = pairAfterStart(newPairState(), "http://nas:8790", started)
+    gone = readResponse(callPairPoll("http://nas:8790", "AB2C3D", "abc"), 404, "")
+    f += eq("pair: expired", pairAfterPoll(state, gone).stage, "expired")
+    approvedText = FormatJson({ status: "approved", login: { token: "t", user: { id: "1", name: "ann", admin: false }, profiles: [{ id: "p1", name: "Ann" }] } })
+    done = pairAfterPoll(state, readResponse(callPairPoll("http://nas:8790", "AB2C3D", "abc"), 200, approvedText))
+    f += eq("pair: approved", done.stage, "approved")
+    f += eq("pair: login token", done.login.token, "t")
+    f += eq("pair: login profiles", done.login.profiles.count(), 1)
+    failedStart = pairAfterStart(newPairState(), "http://nas:8790", readResponse(callPairStart("http://nas:8790"), 429, ""))
+    f += eq("pair: start refused", failedStart.stage, "failed")
+    f += eq("pair: start refused sentence", friendlyMessage(failedStart.error), "Too many attempts. Wait a few minutes and try again.")
+    return f
+end function
+
+function serverTests() as integer
+    f = 0
+    f += eq("remember: first", rememberServer([], "http://a:8790"), ["http://a:8790"])
+    f += eq("remember: moves to the front once", rememberServer(["http://a:8790", "http://b:8790"], "http://b:8790"), ["http://b:8790", "http://a:8790"])
+    f += eq("remember: capped at five", rememberServer(["1", "2", "3", "4", "5"], "6"), ["6", "1", "2", "3", "4"])
+    f += eq("remember: bad url ignored", rememberServer(["a"], invalid), ["a"])
+    f += eq("forget", forgetServer(["a", "b"], "a"), ["b"])
+    found = parseProbeReply("{" + chr(34) + "id" + chr(34) + ":" + chr(34) + "srv1" + chr(34) + "," + chr(34) + "name" + chr(34) + ":" + chr(34) + "Home" + chr(34) + "," + chr(34) + "port" + chr(34) + ":8790,"+ chr(34) + "v" + chr(34) + ":1}", "192.168.1.7")
+    f += eq("probe reply: url", found.url, "http://192.168.1.7:8790")
+    f += eq("probe reply: name", found.name, "Home")
+    f += eq("probe reply: junk", parseProbeReply("hello", "1.2.3.4"), invalid)
+    f += eq("probe reply: no id", parseProbeReply("{" + chr(34) + "port" + chr(34) + ":8790}", "1.2.3.4"), invalid)
+    f += eq("server url: ipv6", serverUrlFor("fe80::1%eth0", 8790), "http://[fe80::1]:8790")
+    list = addFound([], found)
+    list = addFound(list, found)
+    f += eq("found: once per server id", list.count(), 1)
+    return f
+end function

@@ -1,0 +1,16 @@
+{
+  "name": "tachyon-roku",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Tachyon for Roku (BrightScript, SceneGraph)",
+  "scripts": {
+    "check": "tools/rokucheck.sh",
+    "package": "tools/package.sh"
+  },
+  "devDependencies": {
+    "@rokucommunity/brs": "^0.46.0",
+    "@rokucommunity/bslint": "^0.8.0",
+    "brighterscript": "^0.70.0",
+    "rooibos-roku": "^5.0.0"
+  }
+}

@@ -1,0 +1,30 @@
+' Logic specs that run on a normal computer (brs), no Roku needed: tools/rokucheck.sh runs them.
+' Each check prints PASS or FAIL; the runner exits 1 on any FAIL.
+
+sub Main()
+    failures = 0
+    failures += check("5025 s", formatRuntime(5025), "1h 23m")
+    failures += check("59 min", formatRuntime(3540), "59m")
+    failures += check("exact hour", formatRuntime(3600), "1h")
+    failures += check("seconds only", formatRuntime(20), "under a minute")
+    failures += check("zero", formatRuntime(0), "under a minute")
+    failures += check("negative", formatRuntime(-5), "")
+    failures += check("invalid", formatRuntime(invalid), "")
+    failures += check("a string", formatRuntime("soon"), "")
+    failures += check("float", formatRuntime(5025.7), "1h 23m")
+    if failures > 0 then
+        print "LOGIC TESTS FAILED: " + failures.toStr()
+        ' brs has no exit code from BrightScript; the runner script looks for this line
+    else
+        print "LOGIC TESTS OK"
+    end if
+end sub
+
+function check(name as string, actual as string, expected as string) as integer
+    if actual = expected then
+        print "PASS " + name
+        return 0
+    end if
+    print "FAIL " + name + ": got '" + actual + "', wanted '" + expected + "'"
+    return 1
+end function

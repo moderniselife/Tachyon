@@ -1,0 +1,22 @@
+' Pure helpers for showing times and lengths. No UI and no Roku objects, so the logic tests
+' (tools/rokucheck.sh, run with brs on a normal computer) can run them.
+
+' 5025 -> "1h 23m", 3540 -> "59m", 3600 -> "1h", 20 -> "under a minute".
+' Negative or not a number -> "".
+function formatRuntime(totalSeconds as dynamic) as string
+    if totalSeconds = invalid then return ""
+    if not isNumber(totalSeconds) then return ""
+    if totalSeconds < 0 then return ""
+    minutes = Int(totalSeconds / 60)
+    if minutes < 1 then return "under a minute"
+    hours = Int(minutes / 60)
+    rest = minutes - hours * 60
+    if hours = 0 then return minutes.toStr() + "m"
+    if rest = 0 then return hours.toStr() + "h"
+    return hours.toStr() + "h " + rest.toStr() + "m"
+end function
+
+function isNumber(value as dynamic) as boolean
+    if value = invalid then return false
+    return GetInterface(value, "ifInt") <> invalid or GetInterface(value, "ifFloat") <> invalid or GetInterface(value, "ifDouble") <> invalid or GetInterface(value, "ifLongInt") <> invalid
+end function

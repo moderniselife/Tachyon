@@ -1,0 +1,8 @@
+' The empty shell: a "Tachyon" screen. WP2 (design + shell) replaces this with the real frame
+' (top bar, page stack, back handling) and the other work packages register their screens in it.
+
+sub init()
+    m.top.backgroundURI = ""
+    title = m.top.findNode("title")
+    title.font = "font:LargeBoldSystemFont"
+end sub

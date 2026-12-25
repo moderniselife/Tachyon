@@ -19,6 +19,7 @@ One product, many apps:
 | Xbox and desktop apps | `apps/xbox`, `apps/desktop` | wrap the web app (the Mac app is the native Apple app) |
 | iPhone, iPad, Apple TV, Mac, Watch, CarPlay | `apps/apple` | SwiftUI, `TachyonKit` package, XcodeGen |
 | Android phone, Android TV, Fire TV | `apps/android` | Kotlin, Jetpack Compose (one app, `play` and `fire` flavours) |
+| Roku (native, in progress) | `apps/roku` | BrightScript (BrighterScript), SceneGraph; checks with `apps/roku/tools/rokucheck.sh` |
 
 **SchroDrive** ([moderniselife/SchroDrive](https://github.com/moderniselife/SchroDrive)) is the
 companion: it takes requests, finds releases on indexers, adds them to debrid services and mounts
@@ -91,6 +92,16 @@ dotnet test apps/xbox-native/tests/Tachyon.Core.Tests
 ```
 
 It doesn't check XAML markup or packaging; CI's "Xbox native (UWP build)" job does.
+
+Roku (`apps/roku/`, in progress; needs Node, no Roku): compiles and lints the app, compiles the Rooibos
+specs and runs the logic tests with `brs`. Run it before every push that touches `apps/roku`:
+
+```bash
+apps/roku/tools/rokucheck.sh
+```
+
+It can't run SceneGraph (screen, focus, video): that needs a Roku in Developer Mode
+(`tools/package.sh`, then `tools/sideload.sh <roku-ip>`).
 
 Docs site (`docs/site`): `python3 docs/site/build.py --check`.
 

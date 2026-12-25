@@ -1,0 +1,12 @@
+{
+  "rootDir": ".",
+  "files": [
+    { "src": "manifest", "dest": "manifest" },
+    { "src": "source/core/**/*.bs", "dest": "source/core" },
+    { "src": "tests/logic/**/*.bs", "dest": "source" }
+  ],
+  "stagingDir": "out/logic",
+  "createPackage": false,
+  "retainStagingDir": true,
+  "autoImportComponentScript": false
+}

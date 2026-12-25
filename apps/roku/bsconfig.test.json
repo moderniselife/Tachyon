@@ -1,0 +1,15 @@
+{
+  "extends": "bsconfig.json",
+  "stagingDir": "out/staging-test",
+  "files": [
+    "manifest",
+    "source/**/*.bs",
+    "components/**/*.bs",
+    "components/**/*.xml",
+    "images/**/*",
+    "fonts/**/*",
+    "tests/specs/**/*.bs"
+  ],
+  "plugins": ["rooibos-roku"],
+  "rooibos": { "configPath": "rooibos.json" }
+}

@@ -86,6 +86,13 @@ Partner Center developer account, one-off fee): open the console's Device Portal
 My games and apps > Add, pick the `.msix`, tick "Allow me to select optional packages", add
 everything in `Dependencies\x64`, then Start. Step by step: `apps/xbox/README.md`.
 
+## Roku (in progress)
+
+A native Roku app is being built in `apps/roku` (BrightScript and SceneGraph). It is not on the
+nightly release yet. To try a build you make yourself: turn on Developer Mode on the Roku, then run
+`apps/roku/tools/package.sh` and `ROKU_PASSWORD=<developer password> apps/roku/tools/sideload.sh <roku-ip>`.
+Step by step: `apps/roku/README.md`.
+
 ## Windows
 
 The same package as the Xbox one; on a PC it opens the normal (mouse and keyboard) layout instead

@@ -1,0 +1,17 @@
+' Entry point: opens the screen and waits until the app is closed.
+' Every screen lives in components/<area>/ and is owned by one work package (see README.md).
+
+sub Main(launchArgs as dynamic)
+    m.launchArgs = launchArgs
+    screen = CreateObject("roSGScreen")
+    port = CreateObject("roMessagePort")
+    screen.setMessagePort(port)
+    scene = screen.CreateScene("MainScene")
+    screen.show()
+    scene.signalBeacon("AppLaunchComplete")
+
+    while true
+        msg = wait(0, port)
+        if type(msg) = "roSGScreenEvent" and msg.isScreenClosed() then return
+    end while
+end sub

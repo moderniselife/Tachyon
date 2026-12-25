@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- The player (route "player"). params: { id: "<title or episode id>", startMs?: number, fileId?: "<version>" }.
+     Plays through POST /titles/{id}/play with this Roku's device profile, reports progress to the server and
+     always stops the session when it leaves. See README.md in this folder. -->
+<component name="PlayerScreen" extends="TScreen">
+  <script type="text/brightscript" uri="PlayerScreen.bs" />
+  <children>
+    <Rectangle id="black" width="1920" height="1080" color="0x000000FF" />
+    <Video id="video" width="1920" height="1080" enableUI="false" />
+    <BusySpinner id="spinner" uri="pkg:/images/ui/spinner.png" visible="false" />
+
+    <Group id="controls" visible="false">
+      <Rectangle id="topShade" width="1920" height="220" color="0x000000A0" />
+      <Rectangle id="bottomShade" width="1920" height="360" translation="[0,720]" color="0x000000B8" />
+      <Label id="heading" translation="[96,54]" width="1500" />
+      <Label id="subheading" translation="[96,126]" width="1500" />
+      <Label id="stateLabel" translation="[96,790]" width="800" />
+      <Rectangle id="barTrack" translation="[96,880]" width="1728" height="8" color="0xFFFFFF40" />
+      <Rectangle id="barFill" translation="[96,880]" width="0" height="8" color="0xA8B8FFFF" />
+      <Label id="clockLeft" translation="[96,898]" width="400" />
+      <Label id="clockRight" translation="[1424,898]" width="400" horizAlign="right" />
+      <TButton id="audio" text="Audio" translation="[96,964]" minWidth="160" />
+      <TButton id="subs" text="Subtitles" translation="[300,964]" minWidth="160" />
+      <TButton id="next" text="Next episode" translation="[500,964]" minWidth="160" visible="false" />
+      <TButton id="skip" text="Skip intro" translation="[1500,964]" minWidth="160" visible="false" />
+    </Group>
+
+    <Group id="skipCue" visible="false">
+      <TButton id="skipCueButton" kind="primary" text="Skip intro" minWidth="220" translation="[1604,700]" />
+    </Group>
+
+    <Group id="nextCard" translation="[1176,640]" visible="false">
+      <Poster id="nextBg" uri="pkg:/images/ui/fill_r12.9.png" width="648" height="156" />
+      <Label id="nextKicker" translation="[28,18]" width="592" />
+      <Label id="nextTitle" translation="[28,56]" width="592" />
+      <Label id="nextHint" translation="[28,106]" width="592" />
+    </Group>
+
+    <Group id="menu" visible="false">
+      <Rectangle id="menuScrim" width="1920" height="1080" color="0x000000B3" />
+      <Poster id="menuPanel" uri="pkg:/images/ui/fill_r12.9.png" translation="[1100,160]" width="724" height="760" />
+      <Label id="menuTitle" translation="[1140,196]" width="644" />
+      <LabelList id="menuList" translation="[1140,270]" itemSize="[644,56]" numRows="10" />
+    </Group>
+
+    <Group id="keys" />
+    <TStateView id="state" mode="hidden" />
+  </children>
+</component>

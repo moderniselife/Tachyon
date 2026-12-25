@@ -14,6 +14,10 @@
       "dest": "source/shell"
     },
     {
+      "src": "source/player/**/*.bs",
+      "dest": "source/player"
+    },
+    {
       "src": "tests/logic/**/*.bs",
       "dest": "source"
     }

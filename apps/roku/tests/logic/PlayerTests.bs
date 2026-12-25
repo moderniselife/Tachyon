@@ -1,0 +1,100 @@
+' Logic checks for the player (source/player/PlayerLogic.bs). Run by tools/rokucheck.sh with brs.
+
+function runPlayerTests() as integer
+    f = 0
+    f += eq("params: id and start", playerStartParams({ id: "42", startMs: 61000 }).startMs, 61000)
+    f += eq("params: id", playerStartParams({ id: "42", startMs: 61000 }).id, "42")
+    f += eq("params: position alias", playerStartParams({ id: "42", positionMs: 5000 }).startMs, 5000)
+    f += eq("params: file", playerStartParams({ id: 7, fileId: "f1" }).fileId, "f1")
+    f += eq("params: numeric id", playerStartParams({ id: 7 }).id, "7")
+    f += eq("params: none", playerStartParams(invalid).id, "")
+
+    f += eq("clock: minutes", clockText(83000), "1:23")
+    f += eq("clock: hours", clockText(3723000), "1:02:03")
+    f += eq("clock: zero", clockText(0), "0:00")
+    f += eq("clock: negative", clockText(-5), "0:00")
+    f += eq("clock: invalid", clockText(invalid), "0:00")
+
+    f += eq("seek: forward", seekTarget(60000, 600000, 10000), 70000)
+    f += eq("seek: back", seekTarget(60000, 600000, -10000), 50000)
+    f += eq("seek: not before start", seekTarget(4000, 600000, -10000), 0)
+    f += eq("seek: not past end", seekTarget(595000, 600000, 10000), 598000)
+    f += eq("seek: unknown length", seekTarget(10000, invalid, 10000), 20000)
+    f += eq("played: half", playedFraction(30000, 60000), 0.5)
+    f += eq("played: no length", playedFraction(30000, 0), 0.0)
+    f += eq("played: past the end", playedFraction(90000, 60000), 1.0)
+
+    markers = { introStartMs: 5000, introEndMs: 65000, creditsStartMs: 1200000 }
+    f += eq("intro: before", introActive(markers, 1000), false)
+    f += eq("intro: inside", introActive(markers, 5000), true)
+    f += eq("intro: last second off", introActive(markers, 64500), false)
+    f += eq("intro: no markers", introActive(invalid, 5000), false)
+    f += eq("intro: half a marker", introActive({ introStartMs: 5000, introEndMs: invalid }, 6000), false)
+    f += eq("credits: before", creditsActive(markers, 1100000, 1300000), false)
+    f += eq("credits: inside", creditsActive(markers, 1250000, 1300000), true)
+    f += eq("credits: over", creditsActive(markers, 1299800, 1300000), false)
+    f += eq("credits: skip target", creditsSkipTarget(1300000), 1299900)
+    f += eq("credits: skip target unknown", creditsSkipTarget(0), invalid)
+    f += eq("skip: intro shows", skipKind(markers, 6000, 1300000, false), "intro")
+    f += eq("skip: credits without next", skipKind(markers, 1250000, 1300000, false), "credits")
+    f += eq("skip: credits with next goes to the card", skipKind(markers, 1250000, 1300000, true), "")
+    f += eq("next card: credits", promptNextNow(markers, 1250000, 1300000, true), true)
+    f += eq("next card: last 20 s", promptNextNow(invalid, 1285000, 1300000, true), true)
+    f += eq("next card: too early", promptNextNow(invalid, 600000, 1300000, true), false)
+    f += eq("next card: no next episode", promptNextNow(markers, 1250000, 1300000, false), false)
+
+    f += eq("progress: not yet", progressDue(5000, 0), false)
+    f += eq("progress: due", progressDue(10000, 0), true)
+    f += eq("progress: clock restarted", progressDue(100, 50000), true)
+
+    f += eq("format: hls", playerStreamFormat({ isHls: true, container: "mkv" }), "hls")
+    f += eq("format: mkv", playerStreamFormat({ isHls: false, container: "mkv" }), "mkv")
+    f += eq("format: mp4", playerStreamFormat({ isHls: false, container: "mp4" }), "mp4")
+    f += eq("format: other", playerStreamFormat({ isHls: false, container: "other" }), "")
+
+    session = {
+        tracks: [
+            { index: 1, type: "audio", codec: "eac3", language: "eng", title: invalid, isDefault: true },
+            { index: 2, type: "audio", codec: "aac", language: "jpn", title: "Commentary", isDefault: false },
+            { index: 3, type: "subtitle", codec: "subrip", language: "eng", title: invalid, isDefault: false },
+            { index: 4, type: "subtitle", codec: "hdmv_pgs_subtitle", language: "fre", title: invalid, isDefault: false }
+        ],
+        subtitles: [
+            { index: 3, language: "eng", title: invalid, codec: "srt", url: "/api/v1/subtitles/s1/3.vtt", external: false, forced: false, isDefault: false },
+            { index: 1000, language: "spa", title: "Forced", codec: "vtt", url: "/api/v1/subtitles/s1/1000.vtt", external: true, forced: true, isDefault: true }
+        ]
+    }
+    audio = audioMenu(session, invalid)
+    f += eq("audio: two tracks", audio.count(), 2)
+    f += eq("audio: label", audio[0].label, "English · EAC3")
+    f += eq("audio: default selected", audio[0].selected, true)
+    f += eq("audio: other label", audio[1].label, "Japanese · Commentary · AAC")
+    f += eq("audio: chosen", audioMenu(session, 2)[1].selected, true)
+    f += eq("audio: only one on", audioMenu(session, 2)[0].selected, false)
+
+    subs = subtitleMenu(session, { kind: "off", index: -1 })
+    f += eq("subs: off, two text, one picture", subs.count(), 4)
+    f += eq("subs: off first and on", subs[0].selected, true)
+    f += eq("subs: text label", subs[1].label, "English")
+    f += eq("subs: forced label", subs[2].label, "Spanish · Forced")
+    f += eq("subs: picture kind", subs[3].kind, "burn")
+    f += eq("subs: picture label", subs[3].label, "French · picture")
+    f += eq("subs: chosen text", subtitleMenu(session, { kind: "text", index: 3 })[1].selected, true)
+    f += eq("subs: default is the forced one", defaultSubtitleChoice(session), { kind: "text", index: 1000 })
+    f += eq("subs: no default", defaultSubtitleChoice({ subtitles: [] }).kind, "off")
+    roku = contentSubtitleTracks(session, "http://nas:8790", "tok")
+    f += eq("roku subs: count", roku.count(), 2)
+    f += eq("roku subs: address", roku[0].TrackName, "http://nas:8790/api/v1/subtitles/s1/3.vtt?token=tok")
+    f += eq("roku subs: language", roku[1].Language, "spa")
+
+    f += eq("label: nothing known", trackLabel(invalid, invalid, invalid, "Track 3"), "Track 3")
+    f += eq("label: unknown code", trackLabel("xyz", invalid, invalid, "Track 3"), "XYZ")
+    f += eq("label: undetermined", trackLabel("und", invalid, invalid, "Track 3"), "Track 3")
+    f += eq("heading: episode", playerHeading({ title: "Pilot", code: "S1E1" }), "S1E1  Pilot")
+    f += eq("heading: film", playerHeading({ title: "Heat", code: invalid }), "Heat")
+    f += eq("error: server words", playerErrorText("Tachyon is restarting or having trouble. Try again in a moment."), "Tachyon is restarting or having trouble. Try again in a moment.")
+    f += eq("error: none", playerErrorText(invalid), "This video can't play right now.")
+    f += eq("video error: network", videoErrorText(-3), "Tachyon couldn't reach the video. Check the connection and try again.")
+    f += eq("video error: other", videoErrorText(-6), "This video can't play on this Roku.")
+    return f
+end function

@@ -335,6 +335,14 @@ a.ep:hover { background: rgba(255, 255, 255, 0.05); }
 /* The nav takes you back on desktop; phones get a floating glass back button over the art. */
 /* A fixed element inside the glass sheet would be fixed to the sheet (backdrop-filter makes a containing block), so the phone's back button lives outside it. */
 .tp-back-float { display: none; }
+/* Share: in the row of buttons on desktop and TV; on phones a round glass button at the top right, opposite the back button. */
+.tp-back-float .tp-share-float { display: none; }
+[data-mode='mobile'] .tp-share-row { display: none; }
+[data-mode='mobile'] .tp-back-float .tp-share-float {
+  display: inline-flex; position: fixed; top: calc(var(--safe-top) + 12px); right: 14px; z-index: 40; width: 40px; height: 40px; padding: 0; border-radius: 999px;
+  background: linear-gradient(180deg, rgba(40, 44, 58, 0.5), rgba(14, 16, 24, 0.6)); border: 1px solid rgba(255, 255, 255, 0.14);
+  -webkit-backdrop-filter: blur(24px) saturate(170%); backdrop-filter: blur(24px) saturate(170%); box-shadow: none;
+}
 [data-mode='desktop'] .tp-sheet .back-link, [data-mode='mobile'] .tp-sheet .back-link { display: none; }
 [data-mode='mobile'] .tp-back-float { display: block; }
 [data-mode='mobile'] .tp-back-float .back-link {

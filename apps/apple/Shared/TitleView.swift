@@ -311,6 +311,7 @@ struct TitleView: View {
             }
         }
         .ambientPage()
+        .shareToolbarItem(url: model.detail.flatMap { app.client?.shareLink(.title, id: $0.id) }, title: model.detail?.card.title ?? "")
         .onChange(of: model.detail?.art, initial: true) { _, art in app.setAmbient(art) }
         .task {
             // Get the file ready on the server while the page is read, so Play starts at once.
@@ -453,16 +454,6 @@ struct TitleView: View {
                 }
                 .buttonStyle(SecondaryButtonStyle())
             }
-
-            #if !os(tvOS)
-            if let url = app.client?.shareLink(.title, id: d.id) {
-                ShareLink(item: url, subject: Text(d.card.title), message: Text("\(d.card.title) on Tachyon")) {
-                    Image(systemName: "square.and.arrow.up")
-                }
-                .buttonStyle(IconButtonStyle())
-                .accessibilityLabel("Share \(d.card.title)")
-            }
-            #endif
 
             let inList = model.watchlistOverride ?? d.inWatchlist
             Button {

@@ -141,6 +141,27 @@ extension View {
         return self
         #endif
     }
+
+    /// The Share button of a title page: a round button at the top right of the
+    /// page, opposite the back button, instead of one more button in the row of actions.
+    /// Apple TV has no share sheet, so nothing is added there.
+    @ViewBuilder
+    func shareToolbarItem(url: URL?, title: String) -> some View {
+        #if os(tvOS)
+        self
+        #else
+        self.toolbar {
+            if let url {
+                ToolbarItem(placement: .primaryAction) {
+                    ShareLink(item: url, subject: Text(title), message: Text("\(title) on Tachyon")) {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                    .accessibilityLabel("Share \(title)")
+                }
+            }
+        }
+        #endif
+    }
 }
 
 /// Rounded square mosaic of up to four artworks (collections and playlists).

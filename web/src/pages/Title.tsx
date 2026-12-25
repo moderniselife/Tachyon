@@ -348,7 +348,7 @@ export default function Title() {
   return (
     <div className="title-view">
       <TitleBackdrop art={t.art} />
-      <div className="tp-back-float"><BackLink /></div>
+      <div className="tp-back-float"><BackLink /><ShareButton kind="title" id={t.id} name={t.title} className="tp-share-float" /></div>
     <div className="title-page tp-sheet glass-thick">
       <aside className="tp-side">
         <BackLink />
@@ -388,7 +388,7 @@ export default function Title() {
               <IconPlay size={20} />{trailerLoading ? 'Finding trailer…' : trailerMissing ? 'No trailer found' : 'Trailer'}
             </button>
           )}
-          <ShareButton kind="title" id={t.id} name={t.title} />
+          <ShareButton kind="title" id={t.id} name={t.title} className="tp-share-row" />
           <button type="button" className="btn btn-icon focusable" aria-pressed={!!t.inWatchlist} aria-label={t.inWatchlist ? 'On your watchlist' : 'Add to watchlist'} title={t.inWatchlist ? 'On your watchlist' : 'Watchlist'} onClick={() => watchlistMut.mutate({ id, on: !t.inWatchlist })}>
             {t.inWatchlist ? <IconCheck size={20} /> : <IconPlus size={20} />}
           </button>

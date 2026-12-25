@@ -17,6 +17,7 @@ sub Main()
     failures += runSetupTests()
     failures += runPlayerTests()
     failures += homeLogicTests()
+    failures += runTitleTests()
     if failures > 0 then
         print "LOGIC TESTS FAILED: " + failures.toStr()
         ' brs has no exit code from BrightScript; the runner script looks for this line

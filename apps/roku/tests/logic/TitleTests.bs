@@ -1,0 +1,145 @@
+' Logic checks for the title page (source/title). Run on a normal computer with brs by tools/rokucheck.sh.
+
+function runTitleTests() as integer
+    f = 0
+    f += titleWordsTests()
+    f += titlePlayTests()
+    f += titleLayoutTests()
+    f += titleParseTests()
+    return f
+end function
+
+function titleSample(kind as string) as object
+    return {
+        id: "t1", kind: kind, title: "Heat", year: 1995, art: {}, meta: "", progress: invalid, playable: true,
+        genres: ["Crime", "Thriller"], runtimeMs: 10200000&, seasonCount: invalid, episodeCount: invalid,
+        next: invalid, inWatchlist: false, watched: false, rating: 7.84, versions: [],
+        certifications: { "US": "R", "AU": "MA15+" }, tags: [], firstAired: invalid, positionMs: 0&, durationMs: 0&
+    }
+end function
+
+function titleWordsTests() as integer
+    f = 0
+    d = titleSample("movie")
+    f += eq("meta line", titleMetaLine(d, "AU"), "1995  " + chr(183) + "  MA15+  " + chr(183) + "  2h 50m  " + chr(183) + "  TMDB 7.8")
+    f += eq("meta falls back to US", titleMetaLine(d, "NZ"), "1995  " + chr(183) + "  R  " + chr(183) + "  2h 50m  " + chr(183) + "  TMDB 7.8")
+    d.certifications = {}
+    d.rating = invalid
+    f += eq("meta without extras", titleMetaLine(d, "AU"), "1995  " + chr(183) + "  2h 50m")
+    s = titleSample("show")
+    s.seasonCount = 3
+    s.runtimeMs = 0&
+    s.rating = invalid
+    s.certifications = {}
+    f += eq("show meta", titleMetaLine(s, ""), "1995  " + chr(183) + "  3 seasons")
+    s.seasonCount = 1
+    f += eq("one season", titleMetaLine(s, ""), "1995  " + chr(183) + "  1 season")
+    f += eq("cert any", titleCertification({ "DE": "12" }, "AU"), "12")
+    f += eq("cert none", titleCertification({}, "AU"), invalid)
+    f += eq("score", titleScore(7.84), "7.8")
+    f += eq("score round up", titleScore(7.96), "8.0")
+    f += eq("score zero", titleScore(0), invalid)
+    f += eq("score invalid", titleScore(invalid), invalid)
+    f += eq("bytes gb", titleBytes(58200000000#), "58.2 GB")
+    f += eq("bytes small", titleBytes(512), "512 B")
+    f += eq("bytes none", titleBytes(0), "")
+    f += eq("watched label film", titleMarkLabel(titleSample("movie"), false), "Mark watched")
+    f += eq("watched state film", titleMarkLabel(titleSample("movie"), true), "Watched")
+    f += eq("watched label show", titleMarkLabel(s, false), "Mark all watched")
+    f += eq("watched state show", titleMarkLabel(s, true), "All watched")
+    f += eq("toast watched", titleWatchedToast(true), "Marked as watched")
+    f += eq("toast list add", titleListToast(true), "Added to My List")
+    f += eq("toast list remove", titleListToast(false), "Removed from My List")
+    f += eq("list label", titleListLabel(true), "In My List")
+    f += eq("genres", titleGenresLine(titleSample("movie")), "Crime, Thriller")
+    ' a film nearly finished counts as watched
+    d = titleSample("movie")
+    d.progress = 0.95
+    f += eq("nearly done is watched", titleIsWatched(d), true)
+    d.progress = 0.5
+    f += eq("half is not", titleIsWatched(d), false)
+    f += eq("episode meta", titleEpisodeMeta({ code: "S01E02", durationMs: 2700000&, meta: "x" }), "S01E02  " + chr(183) + "  45m")
+    f += eq("episode meta no length", titleEpisodeMeta({ code: invalid, durationMs: 0&, meta: "Aired" }), "Aired")
+    return f
+end function
+
+function titlePlayTests() as integer
+    f = 0
+    d = titleSample("movie")
+    t = titlePlayTarget(d)
+    f += eq("film play", [t.id, t.label, t.resumable], ["t1", "Play", false])
+    f += eq("film no start", t.startMs, invalid)
+    d.progress = 0.5
+    t = titlePlayTarget(d)
+    f += eq("film resume", [t.id, t.label, t.resumable], ["t1", "Resume", true])
+    f += eq("film resume position", t.startMs, 5100000&)
+    f += eq("film resume note", t.note, "Resume from 1h 25m")
+    d.progress = 0.95
+    t = titlePlayTarget(d)
+    f += eq("finished film plays again", t.label, "Play")
+    d.playable = false
+    f += eq("not playable", titlePlayTarget(d).id, invalid)
+    s = titleSample("show")
+    f += eq("show with no next", titlePlayTarget(s).id, invalid)
+    s.next = { id: "e2", title: "Pilot", code: "S01E02", positionMs: 0&, durationMs: 0& }
+    t = titlePlayTarget(s)
+    f += eq("show next", [t.id, t.label, t.resumable], ["e2", "Play S01E02", false])
+    f += eq("show next note", t.note, "Up next: S01E02 Pilot")
+    s.next.positionMs = 600000&
+    t = titlePlayTarget(s)
+    f += eq("show resume", [t.id, t.label, t.resumable, t.startMs], ["e2", "Resume S01E02", true, 600000&])
+    ' versions
+    v = [{ fileId: "1", label: "4K", size: 58200000000#, preferred: false }, { fileId: "2", label: "1080p", size: 8000000000#, preferred: true }]
+    f += eq("default version", titleDefaultVersion(v), 1)
+    f += eq("default sends nothing", titleFileIdToSend(v, 1), invalid)
+    f += eq("other sends its file", titleFileIdToSend(v, 0), "1")
+    f += eq("one version sends nothing", titleFileIdToSend([v[0]], 0), invalid)
+    f += eq("version line", titleVersionLines(v)[0], "4K  " + chr(183) + "  58.2 GB")
+    f += eq("play params", titlePlayParams("e2", 600000, "1"), { id: "e2", startms: 600000, fileid: "1" })
+    f += eq("play params bare", titlePlayParams("e2", invalid, invalid), { id: "e2" })
+    return f
+end function
+
+function titleLayoutTests() as integer
+    f = 0
+    movie = titleZones(false, true, true, 0)
+    f += eq("movie zones", titleZoneIds(movie), ["buttons", "about", "similar", "cast"])
+    f += eq("down from buttons is the about section", titleZoneIds(movie)[1], "about")
+    f += eq("buttons at the top", titleScrollFor(movie, "buttons", 1080), 0)
+    f += eq("about scrolls up to under the bar", titleScrollFor(movie, "about", 1080), 840 - 130)
+    showZ = titleZones(true, true, false, 12)
+    f += eq("show zones", titleZoneIds(showZ), ["buttons", "about", "seasons", "episodes", "similar"])
+    f += eq("episodes scroll with their chips", titleScrollFor(showZ, "episodes", 1080), titleScrollFor(showZ, "seasons", 1080))
+    f += eq("episode list is five rows", titleZoneByName(showZ, "episodes").height, 5 * 168)
+    f += eq("short list", titleZoneByName(titleZones(true, false, false, 2), "episodes").height, 2 * 168)
+    only = titleZones(false, false, false, 0)
+    f += eq("about only never scrolls past the end", titleScrollFor(only, "about", 1080) <= 840 - 130, true)
+    f += eq("chip fits", titleChipScroll(400, 1920, 96), 0)
+    f += eq("chip slides", titleChipScroll(2000, 1920, 96), 176)
+    sn = [{ number: 1 }, { number: 2 }, { number: 3 }]
+    f += eq("starts in the next episode's season", titleStartSeason({ next: { seasonNumber: 2 } }, sn), 1)
+    f += eq("starts at the first", titleStartSeason({ next: invalid }, sn), 0)
+    return f
+end function
+
+function titleParseTests() as integer
+    f = 0
+    json = ParseJson(`{"id":"7","kind":"movie","title":"Heat","year":1995,"art":{},"meta":"","playable":true,"genres":["Crime"],"runtimeMs":10200000,"inWatchlist":true,"watched":false,"rating":7.8,"certifications":{"US":"R"},"cast":[{"personId":"1","name":"Al","photo":"/api/v1/art/p","character":"Vincent"},{"name":""}],"moreLikeThis":[{"id":"8","kind":"movie","title":"Ronin","art":{}}],"versions":[{"fileId":"3","label":"1080p","size":8000000000,"preferred":true,"edition":"Theatrical"}],"logo":"/api/v1/art/logo"}`)
+    d = titleParseDetail(json)
+    f += eq("parsed id", d.id, "7")
+    f += eq("parsed on list", d.inWatchlist, true)
+    f += eq("cast keeps named only", d.cast.count(), 1)
+    f += eq("cast character", d.cast[0].character, "Vincent")
+    f += eq("similar", d.similar[0].title, "Ronin")
+    f += eq("version edition", d.versions[0].edition, "Theatrical")
+    f += eq("logo", d.logo, "/api/v1/art/logo")
+    f += eq("certs", d.certifications.US, "R")
+    f += eq("bad json", titleParseDetail(invalid), invalid)
+    bare = titleParseDetail(ParseJson(`{"id":"9","kind":"show","title":"X"}`))
+    f += eq("bare show parses", [bare.id, bare.cast.count(), bare.similar.count(), bare.logo], ["9", 0, 0, invalid])
+    f += eq("watchlist add call", callWatchlist("7", true).method + " " + callWatchlist("7", true).path, "PUT /titles/7/watchlist")
+    f += eq("watchlist remove call", callWatchlist("7", false).method, "DELETE")
+    f += eq("full title call", callTitleFull("7").kind, "raw")
+    f += eq("facts", titleFacts(d, "AU")[0], "Genres: Crime")
+    return f
+end function

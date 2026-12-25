@@ -1,0 +1,103 @@
+import "pkg:/source/shell/Theme.bs"
+import "pkg:/source/shell/FocusMath.bs"
+import "pkg:/components/design/UiNodes.bs"
+
+sub init()
+    m.panel = m.top.findNode("panel")
+    m.thumb = m.top.findNode("thumb")
+    m.thumbMask = m.top.findNode("thumbMask")
+    m.track = m.top.findNode("track")
+    m.fillbar = m.top.findNode("fillbar")
+    m.name = m.top.findNode("name")
+    m.meta = m.top.findNode("meta")
+    m.overview = m.top.findNode("overview")
+    m.watched = m.top.findNode("watched")
+    m.ring = m.top.findNode("ring")
+    th = tTheme()
+    m.panel.blendColor = th.color.fill
+    m.thumbMask.blendColor = th.color.ground
+    m.track.blendColor = th.color.trackOnPoster
+    m.fillbar.blendColor = th.color.accent
+    m.ring.blendColor = th.color.ink
+    tStyleLabel(m.name, "bodyStrong", "ink")
+    tStyleLabel(m.meta, "meta", "ink2")
+    tStyleLabel(m.overview, "meta", "ink2")
+    tStyleLabel(m.watched, "meta", "ready")
+    m.fraction = 0.0
+end sub
+
+sub titemLayout()
+    w = Int(m.top.width)
+    h = Int(m.top.height)
+    if w <= 0 or h <= 0 then return
+    m.w = w
+    m.panel.width = w
+    m.panel.height = h
+    pad = 12
+    thumbH = h - 2 * pad
+    thumbW = Int(thumbH * 16 / 9)
+    m.thumb.translation = [pad, pad]
+    m.thumb.width = thumbW
+    m.thumb.height = thumbH
+    m.thumb.loadWidth = thumbW
+    m.thumb.loadHeight = thumbH
+    m.thumbMask.translation = [pad, pad]
+    m.thumbMask.width = thumbW
+    m.thumbMask.height = thumbH
+    m.barW = thumbW - 24
+    m.track.translation = [pad + 12, pad + thumbH - 14]
+    m.track.width = m.barW
+    m.track.height = 5
+    m.fillbar.translation = m.track.translation
+    m.fillbar.height = 5
+    textX = pad + thumbW + 24
+    m.name.translation = [textX, pad + 4]
+    m.name.width = w - textX - 200
+    m.meta.translation = [textX, pad + 40]
+    m.meta.width = w - textX - 24
+    m.overview.translation = [textX, pad + 72]
+    m.overview.width = w - textX - 40
+    m.overview.height = 56
+    m.watched.translation = [w - 24 - 160, pad + 6]
+    m.watched.width = 160
+    gap = tTheme().focus.ringGap
+    m.ring.translation = [-gap, -gap]
+    m.ring.width = w + 2 * gap
+    m.ring.height = h + 2 * gap
+    titemProgress()
+end sub
+
+sub titemContent()
+    c = m.top.itemContent
+    if c = invalid then return
+    m.name.text = c.title
+    m.meta.text = c.meta
+    m.overview.text = c.overview
+    m.thumb.uri = c.hdPosterUrl
+    m.fraction = c.fraction
+    if c.watched then m.watched.text = "Watched" else m.watched.text = ""
+    titemProgress()
+end sub
+
+sub titemProgress()
+    if m.w = invalid then return
+    wide = progressWidth(m.fraction, m.barW)
+    m.track.visible = wide > 0
+    m.fillbar.visible = wide > 0
+    if wide > 0 then m.fillbar.width = wide
+end sub
+
+sub titemFocus()
+    focused = m.top.itemHasFocus and m.top.listHasFocus
+    m.ring.visible = focused
+    th = tTheme()
+    if focused then
+        m.panel.blendColor = th.color.fill2
+        m.name.color = th.color.ink
+        m.overview.color = th.color.ink
+    else
+        m.panel.blendColor = th.color.fill
+        m.name.color = th.color.ink
+        m.overview.color = th.color.ink2
+    end if
+end sub

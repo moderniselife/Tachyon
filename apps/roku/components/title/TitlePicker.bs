@@ -1,0 +1,75 @@
+import "pkg:/source/shell/Theme.bs"
+import "pkg:/components/design/UiNodes.bs"
+
+sub init()
+    th = tTheme()
+    m.scrim = m.top.findNode("scrim")
+    m.panel = m.top.findNode("panel")
+    m.titleLabel = m.top.findNode("titleLabel")
+    m.list = m.top.findNode("list")
+    m.scrim.color = th.color.scrim
+    m.panel.blendColor = th.color.frost
+    m.titleLabel.font = tFont({ size: 40, bold: true })
+    m.titleLabel.color = th.color.ink
+    m.list.textColor = th.color.ink2
+    m.list.focusedTextColor = th.color.ground
+    m.list.focusBitmapUri = "pkg:/images/ui/fill_r32.9.png"
+    m.list.focusBitmapBlendColor = th.color.ink
+    m.list.font = tFont(th.type.body)
+    m.list.focusedFont = tFont(th.type.bodyStrong)
+    m.list.drawFocusFeedback = true
+    m.list.observeField("itemSelected", "tpickerPicked")
+    m.top.visible = false
+end sub
+
+sub open()
+    options = m.top.options
+    shown = options.count()
+    if shown > 7 then shown = 7
+    if shown < 1 then shown = 1
+    panelW = 1100
+    pad = 56
+    itemH = 64
+    panelH = pad + 64 + shown * itemH + pad
+    px = (1920 - panelW) / 2
+    py = (1080 - panelH) / 2
+    m.panel.translation = [px, py]
+    m.panel.width = panelW
+    m.panel.height = panelH
+    m.titleLabel.translation = [px + pad, py + pad - 6]
+    m.titleLabel.width = panelW - 2 * pad
+    m.titleLabel.text = m.top.title
+    content = CreateObject("roSGNode", "ContentNode")
+    for each line in options
+        item = content.createChild("ContentNode")
+        item.title = line
+    end for
+    m.list.itemSize = [panelW - 2 * pad, itemH]
+    m.list.numRows = shown
+    m.list.translation = [px + pad, py + pad + 64]
+    m.list.content = content
+    cur = m.top.current
+    if cur < 0 or cur >= options.count() then cur = 0
+    m.list.jumpToItem = cur
+    m.top.visible = true
+    m.list.setFocus(true)
+end sub
+
+sub tpickerPicked()
+    tpickerClose(m.list.itemSelected)
+end sub
+
+sub tpickerClose(index as integer)
+    m.top.visible = false
+    m.top.chosen = index
+end sub
+
+function onKeyEvent(key as string, press as boolean) as boolean
+    if not press or not m.top.visible then return false
+    if key = "back" then
+        tpickerClose(-1)
+        return true
+    end if
+    ' what the list did not use (an edge) stops here: nothing behind the picker moves
+    return true
+end function

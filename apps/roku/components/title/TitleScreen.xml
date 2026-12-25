@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- The title page: route "title", params { id: "<title id>", kind: "movie" | "show" | ... (optional) }.
+     Films, shows (seasons and episodes), and single episodes. See README.md in this folder.
+     Everything under `page` is laid out in page coordinates (1920 wide, as long as it needs) and slid up
+     as the person moves Down; the backdrop and its darkening stay put behind it. -->
+<component name="TitleScreen" extends="TScreen">
+  <script type="text/brightscript" uri="TitleScreen.bs" />
+  <children>
+    <Poster id="backdrop" translation="[0,0]" width="1920" height="1080" loadDisplayMode="scaleToZoom" />
+    <Group id="fades" />
+    <Rectangle id="pageScrim" translation="[0,0]" width="1920" height="1080" opacity="0" />
+    <Group id="page">
+      <!-- the top of the page -->
+      <Poster id="logo" translation="[96,170]" width="640" height="150" loadDisplayMode="scaleToFit" visible="false" />
+      <Label id="heroTitle" translation="[96,170]" width="1100" height="150" vertAlign="bottom" wrap="true" maxLines="2" />
+      <Label id="metaLine" translation="[96,340]" width="1100" height="34" />
+      <Label id="genresLine" translation="[96,380]" width="1100" height="30" />
+      <Label id="heroOverview" translation="[96,432]" width="960" height="132" wrap="true" lineSpacing="4" maxLines="4" ellipsisText="..." />
+      <Label id="noteLine" translation="[96,584]" width="960" height="32" />
+      <Group id="buttons" translation="[96,656]">
+        <TButton id="btnPlay" kind="primary" text="Play" minWidth="220" />
+        <TButton id="btnStart" kind="secondary" text="Start over" />
+        <TButton id="btnWatched" kind="secondary" text="Mark watched" />
+        <TButton id="btnList" kind="secondary" text="Add to My List" />
+        <TButton id="btnVersion" kind="secondary" text="Version" />
+      </Group>
+      <!-- About -->
+      <Poster id="aboutPanel" uri="pkg:/images/ui/fill_r12.9.png" translation="[96,840]" width="1728" height="380" />
+      <Poster id="aboutRing" uri="pkg:/images/ui/ring_r18.9.png" visible="false" />
+      <Group id="aboutFocus" translation="[96,840]" />
+      <Label id="aboutHead" translation="[136,864]" width="600" height="40" text="About" />
+      <Label id="aboutText" translation="[136,918]" width="1000" height="270" wrap="true" lineSpacing="4" maxLines="8" ellipsisText="..." />
+      <Group id="facts" translation="[1216,864]" />
+      <!-- seasons and episodes -->
+      <Group id="chips" />
+      <MarkupList id="episodes" itemComponentName="TitleEpisodeItem" itemSize="[1728,152]" itemSpacing="[0,16]" numRows="5" drawFocusFeedback="false" vertFocusAnimationStyle="floatingFocus" visible="false" />
+      <Label id="episodesNote" width="1728" height="40" visible="false" />
+      <Label id="episodesHint" width="1728" height="30" visible="false" />
+      <!-- rows of cards -->
+      <TRows id="similar" visible="false" />
+      <TRows id="cast" visible="false" />
+    </Group>
+    <TStateView id="state" mode="loading" />
+    <TitlePicker id="picker" />
+    <Animation id="scrollAnim" duration="0.25" easeFunction="outQuad">
+      <Vector2DFieldInterpolator id="scrollInterp" fieldToInterp="page.translation" key="[0.0, 1.0]" keyValue="[[0.0, 0.0], [0.0, 0.0]]" />
+    </Animation>
+  </children>
+</component>

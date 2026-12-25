@@ -1,0 +1,19 @@
+import "pkg:/source/core/Api.bs"
+import "pkg:/source/core/Models.bs"
+import "pkg:/source/core/Urls.bs"
+import "pkg:/source/core/Friendly.bs"
+import "pkg:/components/core/Http.bs"
+
+sub init()
+    m.top.functionName = "execute"
+end sub
+
+sub execute()
+    request = m.top.request
+    http = buildHttpRequest(m.top.conn, request)
+    print "api " + request.method + " " + request.path
+    answer = sendHttp(http)
+    result = readResponse(request, answer.status, answer.text, answer.curl)
+    print "api " + request.method + " " + request.path + " -> " + answer.status.toStr()
+    m.top.result = result
+end sub

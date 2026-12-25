@@ -1,0 +1,63 @@
+import "pkg:/source/core/Urls.bs"
+import "pkg:/source/core/Friendly.bs"
+
+' The pair-TV sign-in as a small state machine, so the logic is testable. PairTask drives it.
+'
+'   POST /auth/pair/start          -> a code and a secret (the secret stays on the Roku)
+'   the screen shows the code and the QR payload pairLink(server, code); a signed-in phone approves it
+'   GET  /auth/pair/{code}?secret= -> "pending" until the phone says yes, then once "approved" with a
+'                                     session made for this Roku; 404 when the code ran out
+'
+' state: {stage, code, secret, link, expiresIn, login, error}
+'   stage: "starting" | "waiting" | "approved" | "expired" | "failed"
+
+function pairPollSeconds() as integer
+    return 3
+end function
+
+function newPairState() as object
+    return { stage: "starting", code: "", secret: "", link: "", expiresIn: 0, login: invalid, error: invalid }
+end function
+
+' After POST /auth/pair/start answered (result from readResponse).
+function pairAfterStart(state as object, server as string, result as object) as object
+    if not result.ok or result.data = invalid then
+        state.stage = "failed"
+        if result.error <> invalid then state.error = result.error
+        if result.ok then state.error = makeApiError(500, "")
+        return state
+    end if
+    state.stage = "waiting"
+    state.code = result.data.code
+    state.secret = result.data.secret
+    state.expiresIn = result.data.expiresIn
+    state.link = pairLink(server, result.data.code)
+    return state
+end function
+
+' After a poll answered. A 404 means the code ran out (the screen asks for a new one); a network
+' hiccup or a restarting server keeps waiting (the next poll tries again) until `giveUp` is true.
+function pairAfterPoll(state as object, result as object, giveUp = false as boolean) as object
+    if result.ok and result.data <> invalid and result.data.status = "approved" then
+        state.stage = "approved"
+        state.login = result.data.login
+        return state
+    end if
+    if not result.ok then
+        if result.status = 404 then
+            state.stage = "expired"
+            return state
+        end if
+        if giveUp then
+            state.stage = "failed"
+            state.error = result.error
+        end if
+    end if
+    return state
+end function
+
+' The code as shown on screen, in two groups ("AB2 C3D"): easier to read out and type.
+function prettyCode(code as string) as string
+    if code.len() = 6 then return code.left(3) + " " + code.mid(3)
+    return code
+end function

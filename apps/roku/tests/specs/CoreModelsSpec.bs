@@ -1,0 +1,33 @@
+@suite("JSON mapping")
+class CoreModelsSpec extends rooibos.BaseTestSuite
+
+    @describe("mapHome")
+
+    @it("keeps rows with titles and drops empty ones")
+    function _()
+        home = mapHome({ rows: [{ id: "r", title: "Row", items: [{ id: "1", title: "A" }] }, { id: "e", title: "Empty", items: [] }] })
+        m.assertEqual(home.rows.count(), 1)
+        m.assertEqual(home.rows[0].items[0].title, "A")
+    end function
+
+    @describe("mapPlaySession")
+
+    @it("plays the HLS address when the server converts the file")
+    function _()
+        s = mapPlaySession({ id: "s", url: "/file", method: "transcode", hlsUrl: "/hls.m3u8" })
+        m.assertTrue(s.isHls)
+        m.assertEqual(s.playbackUrl, "/hls.m3u8")
+    end function
+
+    @describe("buildHttpRequest")
+
+    @it("sends the token only to the signed-in server")
+    function _()
+        conn = { server: "http://nas:8790", token: "t", profileId: "p", tzOffsetMinutes: 0 }
+        own = buildHttpRequest(conn, callHome())
+        m.assertEqual(own.headers["Authorization"], "Bearer t")
+        other = buildHttpRequest(conn, callSetupNeeded("http://other:8790"))
+        m.assertFalse(other.headers.doesExist("Authorization"))
+    end function
+
+end class

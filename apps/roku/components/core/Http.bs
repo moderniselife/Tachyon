@@ -1,0 +1,44 @@
+' Sends one HTTP request with roUrlTransfer, from a Task thread (it blocks until the answer or the timeout).
+' Nothing here prints a URL, a header or a body: those carry the token. Only method, path and status are logged.
+
+' req: what buildHttpRequest() (source/core/Api.bs) returned. Returns {status, text, curl}:
+' status is the HTTP status, or 0 when no answer came (then `curl` is the transfer's failure number).
+function sendHttp(req as object) as object
+    xfer = CreateObject("roUrlTransfer")
+    port = CreateObject("roMessagePort")
+    xfer.setMessagePort(port)
+    xfer.setUrl(req.url)
+    xfer.enableEncodings(true)
+    xfer.retainBodyOnError(true)
+    if req.url.left(8) = "https://" then
+        xfer.setCertificatesFile("common:/certs/ca-bundle.crt")
+        xfer.initClientCertificates()
+    end if
+    xfer.setHeaders(req.headers)
+
+    started = false
+    if req.method = "GET" then
+        started = xfer.asyncGetToString()
+    else if req.method = "POST" then
+        started = xfer.asyncPostFromString(req.body)
+    else
+        ' PUT, PATCH and DELETE
+        xfer.setRequest(req.method)
+        if req.method = "DELETE" then
+            started = xfer.asyncGetToString()
+        else
+            started = xfer.asyncPostFromString(req.body)
+        end if
+    end if
+    if not started then return { status: 0, text: "", curl: 7 }
+
+    msg = wait(req.timeoutMs, port)
+    if msg = invalid then
+        xfer.asyncCancel()
+        return { status: 0, text: "", curl: 28 }
+    end if
+    if type(msg) <> "roUrlEvent" then return { status: 0, text: "", curl: 7 }
+    code = msg.getResponseCode()
+    if code > 0 then return { status: code, text: msg.getString(), curl: 0 }
+    return { status: 0, text: "", curl: 0 - code }
+end function

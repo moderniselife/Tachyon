@@ -1,0 +1,16 @@
+@suite("Playback profile")
+class CoreProfileSpec extends rooibos.BaseTestSuite
+
+    @describe("buildDeviceProfile")
+
+    @it("always lists h264 and leaves dts and truehd to the server")
+    function _()
+        p = buildDeviceProfile({ videoCodecs: ["hevc"], audioCodecs: ["ac3", "dts", "truehd"], maxHeight: 2160, hdr: true })
+        m.assertEqual(p.videoCodecs, ["h264", "hevc"])
+        m.assertEqual(p.audioCodecs, ["ac3", "aac", "mp3"])
+        m.assertTrue(p.hdr)
+        m.assertTrue(p.hls)
+        m.assertEqual(p.subtitles, ["vtt", "srt"])
+    end function
+
+end class

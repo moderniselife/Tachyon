@@ -1,0 +1,68 @@
+import "pkg:/source/core/Models.bs"
+
+' The list of servers the person has used, and finding servers on the home network. Pure.
+
+function maxStoredServers() as integer
+    return 5
+end function
+
+' Puts a server first in the list (most recently used first), once, at most five. `url` should come
+' from normalizeServer(); anything else leaves the list as it was.
+function rememberServer(list as dynamic, url as dynamic) as object
+    out = []
+    if not isTxt(url) or url = "" then return jList(list)
+    out.push(url)
+    for each s in jList(list)
+        if isTxt(s) and s <> url and out.count() < maxStoredServers() then out.push(s)
+    end for
+    return out
+end function
+
+function forgetServer(list as dynamic, url as string) as object
+    out = []
+    for each s in jList(list)
+        if isTxt(s) and s <> url then out.push(s)
+    end for
+    return out
+end function
+
+' The UDP probe a Tachyon server answers on its discovery port (same as the other apps).
+function discoveryPort() as integer
+    return 7391
+end function
+
+function discoveryProbe() as string
+    return "who is TachyonServer?"
+end function
+
+' A server's address from the host an answer came from and its port; IPv6 literals get brackets.
+function serverUrlFor(host as string, port as integer) as string
+    h = host
+    zone = h.instr("%")
+    if zone >= 0 then h = h.left(zone)
+    if h.instr(":") >= 0 then return "http://[" + h + "]:" + port.toStr()
+    return "http://" + h + ":" + port.toStr()
+end function
+
+' The server behind a UDP answer ({"id", "name", "port", "v"}) that came from `host`; invalid when it isn't a Tachyon answer.
+function parseProbeReply(text as dynamic, host as string) as dynamic
+    if not isTxt(text) then return invalid
+    json = ParseJson(text)
+    if not isObj(json) then return invalid
+    id = jStr(json.id)
+    port = jInt(json.port)
+    if id = "" or port < 1 or port > 65535 or host = "" then return invalid
+    name = jStr(json.name)
+    if name = "" then name = "Tachyon"
+    return { id: id, name: name, url: serverUrlFor(host, port) }
+end function
+
+' Adds a found server to the list unless the same one (by id) is already there.
+function addFound(found as object, server as dynamic) as object
+    if server = invalid then return found
+    for each f in found
+        if f.id = server.id then return found
+    end for
+    found.push(server)
+    return found
+end function

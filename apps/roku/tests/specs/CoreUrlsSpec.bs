@@ -1,0 +1,28 @@
+@suite("Urls")
+class CoreUrlsSpec extends rooibos.BaseTestSuite
+
+    @describe("normalizeServer")
+
+    @it("adds the scheme and the default port")
+    function _()
+        m.assertEqual(normalizeServer("192.168.1.5"), "http://192.168.1.5:8790")
+        m.assertEqual(normalizeServer("https://example.com/x"), "https://example.com")
+        m.assertInvalid(normalizeServer("ftp://nas"))
+    end function
+
+    @describe("mediaUrl")
+
+    @it("sends the token only to the server's own host")
+    function _()
+        m.assertEqual(mediaUrl("http://nas:8790", "/api/v1/art/a", "tok", 300), "http://nas:8790/api/v1/art/a?w=300&token=tok")
+        m.assertEqual(mediaUrl("http://nas:8790", "https://image.tmdb.org/a.jpg", "tok", 300), "https://image.tmdb.org/a.jpg")
+    end function
+
+    @describe("pairLink")
+
+    @it("matches the other apps")
+    function _()
+        m.assertEqual(pairLink("http://192.168.1.20:8790", "AB2C3D"), "tachyon://pair?s=http%3A%2F%2F192.168.1.20%3A8790&c=AB2C3D")
+    end function
+
+end class

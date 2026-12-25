@@ -1,0 +1,39 @@
+import "pkg:/source/core/Models.bs"
+import "pkg:/source/core/Servers.bs"
+
+sub init()
+    m.top.functionName = "execute"
+end sub
+
+sub execute()
+    port = CreateObject("roMessagePort")
+    socket = CreateObject("roDatagramSocket")
+    socket.setMessagePort(port)
+    socket.setBroadcast(true)
+    target = CreateObject("roSocketAddress")
+    target.setHostName("255.255.255.255")
+    target.setPort(discoveryPort())
+    socket.setSendToAddress(target)
+    socket.notifyReadable(true)
+    socket.sendStr(discoveryProbe())
+
+    found = []
+    deadline = CreateObject("roTimespan")
+    deadline.mark()
+    while deadline.totalMilliseconds() < 3000
+        msg = wait(500, port)
+        if type(msg) = "roSocketEvent" and socket.isReadable() then
+            text = socket.receiveStr(1024)
+            from = socket.getReceivedFromAddress()
+            if from <> invalid then
+                server = parseProbeReply(text, from.getAddress())
+                if server <> invalid then
+                    found = addFound(found, server)
+                    m.top.found = found
+                end if
+            end if
+        end if
+    end while
+    socket.close()
+    m.top.found = found
+end sub

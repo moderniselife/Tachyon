@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- A row of filter chips (TButton kind chip, or chipOn for one that is switched on). Left and Right move along
+     it, OK on a chip sets chipSelected to the chip's id. Set `items` to [{id, label, on}]. -->
+<component name="ChipBar" extends="Group">
+  <script type="text/brightscript" uri="ChipBar.bs" />
+  <interface>
+    <field id="items" type="array" onChange="chipsRender" />
+    <field id="chipSelected" type="string" alwaysNotify="true" />
+    <function name="focusChip" />
+  </interface>
+</component>

@@ -1,0 +1,102 @@
+' Logic checks for the library, My List and Search screens (source/library). Run by tools/rokucheck.sh with brs.
+
+function runLibraryTests() as integer
+    f = 0
+    f += rowTests()
+    f += libraryCallTests()
+    f += libraryReadTests()
+    return f
+end function
+
+function cardsOf(n as integer, from = 0 as integer) as object
+    out = []
+    for i = from to from + n - 1
+        out.push({ id: "t" + i.toStr() })
+    end for
+    return out
+end function
+
+function rowTests() as integer
+    f = 0
+    rows = rowsAppend(rowsNew(), cardsOf(5), 3)
+    f += eq("rows: 5 cards in threes", [rows[0].cards.count(), rows[1].cards.count(), rows.count()], [3, 2, 2])
+    rows = rowsAppend(rows, cardsOf(3, 5), 3)
+    f += eq("rows: next page fills the last row first", [rows[1].cards.count(), rows[2].cards.count(), rows.count()], [3, 2, 3])
+    f += eq("rows: order kept", rows[1].cards[0].id, "t3")
+    f += eq("rows: count", rowsCardCount(rows), 8)
+    f += eq("rows: card at", rowCardAt(rows, 2, 1).id, "t7")
+    f += eq("rows: card past the end", rowCardAt(rows, 2, 2), invalid)
+    f += eq("rows: bad row", rowCardAt(rows, 9, 0), invalid)
+    f += eq("rows: bad col", rowCardAt(rows, 0, -1), invalid)
+    sec = rowsAddSection(rowsAppend(rowsNew(), cardsOf(2), 3), "Hidden by you", cardsOf(4, 10), 3)
+    f += eq("section: starts a new row", [sec.count(), sec[0].cards.count(), sec[1].title, sec[1].cards.count(), sec[2].cards.count()], [3, 2, "Hidden by you", 3, 1])
+    f += eq("section: nothing to add", rowsAddSection(rowsNew(), "x", [], 3).count(), 0)
+    sec = rowsAppend(sec, cardsOf(1, 20), 3)
+    f += eq("section: later cards start after it", sec.count(), 4)
+    f += eq("near end: far", rowsNearEnd(0, 10, 2), false)
+    f += eq("near end: close", rowsNearEnd(7, 10, 2), true)
+    f += eq("near end: empty", rowsNearEnd(0, 0, 2), false)
+    f += eq("across: pane of 1728 gutters 96", gridCardsAcross(1920, 96), 7)
+    f += eq("across: search pane", gridCardsAcross(1296, 96), 5)
+    f += eq("across: tiny", gridCardsAcross(100, 96), 1)
+    return f
+end function
+
+function libraryCallTests() as integer
+    f = 0
+    c = callLibraryTitles("3", "all", "added", [], false, invalid)
+    f += eq("library: default path", c.path, "/libraries/3/titles")
+    f += eq("library: defaults are left out", c.query, { limit: 60 })
+    c = callLibraryTitles("3", "unwatched", "title", ["action", "britain"], true, "60")
+    f += eq("library: everything", c.query, { limit: 60, filter: "unwatched", sort: "title", categories: "action,britain", match: "any", cursor: "60" })
+    c = callLibraryTitles("3", "all", "added", ["action", "britain"], false, invalid)
+    f += eq("library: match all is the server's default", c.query.match, invalid)
+    c = callLibraryTitles("3", "all", "added", ["action"], true, invalid)
+    f += eq("library: one category needs no match", c.query.match, invalid)
+    f += eq("library: id is encoded", callLibraryTitles("a/b", "all", "added", [], false, invalid).path, "/libraries/a%2Fb/titles")
+    f += eq("watchlist: both kinds", callWatchlist("", invalid).query, { limit: 60 })
+    f += eq("watchlist: films", callWatchlist("movie", "60").query, { limit: 60, kind: "movie", cursor: "60" })
+    f += eq("watchlist: junk kind", callWatchlist("music", invalid).query.kind, invalid)
+    f += eq("categories: shows", callCategories("shows").query, { kind: "shows" })
+    f += eq("categories: all", callCategories("all").query, {})
+    s = callSearchAll("  next level ")
+    f += eq("search: trimmed", s.query, { q: "next level" })
+    f += eq("search: raw kind keeps hidden", s.kind, "raw")
+    f += eq("search: too short", searchQueryOk("a "), false)
+    f += eq("search: two letters", searchQueryOk("up"), true)
+    f += eq("category kind: movies", categoryKindFor("movies"), "movies")
+    f += eq("category kind: anime is shows", categoryKindFor("anime"), "shows")
+    return f
+end function
+
+function libraryReadTests() as integer
+    f = 0
+    page = mapPage(ParseJson(`{"items":[{"id":"1","title":"A","kind":"movie"},{"id":"2","title":"B","kind":"show"}],"nextCursor":"60"}`))
+    f += eq("page: items", [page.items.count(), page.items[1].kind], [2, "show"])
+    f += eq("page: cursor", page.nextCursor, "60")
+    f += eq("page: last page", mapPage(ParseJson(`{"items":[],"nextCursor":null}`)).nextCursor, invalid)
+    f += eq("page: number cursor", mapPage(ParseJson(`{"items":[],"nextCursor":120}`)).nextCursor, "120")
+    f += eq("page: junk", mapPage(invalid).items.count(), 0)
+    libs = mapLibraries(ParseJson(`[{"id":"1","name":"Movies","kind":"movies","count":9},{"id":"2","name":"Music","kind":"music"},{"id":"3","name":"TV","kind":"shows"},{"id":"4","name":"Anime","kind":"anime"}]`))
+    f += eq("libraries: only films, shows and anime", [libs.count(), libs[1].name], [3, "TV"])
+    f += eq("pick: by id", pickLibrary(libs, { libraryId: "4" }).name, "Anime")
+    f += eq("pick: by kind", pickLibrary(libs, { kind: "shows" }).name, "TV")
+    f += eq("pick: default", pickLibrary(libs, {}).name, "Movies")
+    f += eq("pick: unknown id falls back", pickLibrary(libs, { libraryId: "99" }).name, "Movies")
+    f += eq("pick: none", pickLibrary([], {}), invalid)
+    cats = mapCategories(ParseJson(`{"groups":[{"id":"genres","name":"Genres","items":[{"id":"action","name":"Action","count":4},{"id":"","name":"x"}]},{"id":"moods","name":"Moods","items":[{"id":"hilarious","name":"Hilarious","count":2}]}]}`))
+    f += eq("categories: flat list in order", [cats.count(), cats[0].id, cats[1].group], [2, "action", "Moods"])
+    both = mapSearchAll(ParseJson(`{"items":[{"id":"1","title":"A"}],"hidden":[{"id":"2","title":"B"},{"id":"3","title":"C"}]}`))
+    f += eq("search: hidden decoded", [both.items.count(), both.hidden.count()], [1, 2])
+    old = mapSearchAll(ParseJson(`{"items":[{"id":"1","title":"A"}]}`))
+    f += eq("search: older server has no hidden", old.hidden.count(), 0)
+    f += eq("search: junk", mapSearchAll(invalid).items.count(), 0)
+    f += eq("filters: films have no binge ready", libraryFilters("movies").count(), 3)
+    f += eq("filters: shows have all five", libraryFilters("shows").count(), 5)
+    f += eq("labels: sort", labelFor(librarySorts(), "rating"), "Top rated")
+    f += eq("labels: categories", [categoriesChipLabel(0), categoriesChipLabel(2)], ["Categories", "Categories (2)"])
+    f += eq("labels: match", [matchChipLabel(true), matchChipLabel(false)], ["Match: any", "Match: all"])
+    f += eq("labels: hidden", [hiddenChipLabel(3, false), hiddenChipLabel(3, true)], ["Hidden by you (3) - show", "Hidden by you (3) - hide"])
+    f += eq("title route params", titleOpenParams({ id: "7", kind: "show", title: "x" }), { id: "7", kind: "show" })
+    return f
+end function

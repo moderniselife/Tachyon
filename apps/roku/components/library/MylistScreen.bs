@@ -1,0 +1,126 @@
+import "pkg:/source/library/LibraryLogic.bs"
+import "pkg:/source/core/Models.bs"
+import "pkg:/components/library/Fetch.bs"
+import "pkg:/components/design/UiNodes.bs"
+
+sub init()
+    m.top.focusId = "chips"
+    m.heading = m.top.findNode("heading")
+    m.chips = m.top.findNode("chips")
+    m.grid = m.top.findNode("grid")
+    m.state = m.top.findNode("state")
+    tStyleLabel(m.heading, "pageTitle", "ink")
+    m.heading.text = "My List"
+    m.kind = ""
+    m.cursor = invalid
+    m.done = false
+    m.loading = false
+    m.seq = 0
+    m.pending = ""
+    m.chips.observeField("chipSelected", "mylistChip")
+    m.grid.observeField("cardSelected", "mylistOpen")
+    m.grid.observeField("needMore", "mylistMore")
+    m.state.observeField("actionSelected", "mylistRetry")
+    mylistChips()
+    mylistReload()
+end sub
+
+sub mylistChips()
+    m.chips.items = [
+        { id: "all", label: "All", on: m.kind = "" },
+        { id: "movie", label: "Films", on: m.kind = "movie" },
+        { id: "show", label: "Shows", on: m.kind = "show" }
+    ]
+end sub
+
+sub mylistChip(msg as object)
+    id = msg.getData()
+    if id = "all" then id = ""
+    if id = m.kind then return
+    m.kind = id
+    mylistChips()
+    mylistReload()
+    m.chips.callFunc("focusChip", msg.getData())
+end sub
+
+sub mylistReload()
+    m.seq = m.seq + 1
+    m.cursor = invalid
+    m.done = false
+    m.grid.callFunc("reset")
+    mylistState("loading", "Loading My List", "", "")
+    mylistLoadPage()
+end sub
+
+sub mylistLoadPage()
+    m.loading = true
+    m.pending = "list" + m.seq.toStr()
+    m.task = libFetch(callWatchlist(m.kind, m.cursor), "mylistGotPage", m.pending)
+end sub
+
+sub mylistGotPage(msg as object)
+    if msg.getRoSGNode().id <> m.pending then return
+    m.loading = false
+    r = msg.getData()
+    if not r.ok then
+        if r.error <> invalid and r.error.signedOut = true then
+            tscreenAsk({ action: "signOut" })
+            return
+        end if
+        text = "Something went wrong."
+        if r.error <> invalid then text = r.error.friendly
+        if m.grid.callFunc("cardCount") = 0 then
+            mylistState("error", "Couldn't load My List", text, "Try again")
+        else
+            tscreenAsk({ action: "toast", text: text })
+        end if
+        return
+    end if
+    page = mapPage(r.data)
+    m.grid.callFunc("addCards", page.items)
+    m.cursor = page.nextCursor
+    m.done = page.nextCursor = invalid or page.items.count() = 0
+    if m.grid.callFunc("cardCount") = 0 then
+        body = "Add a film or show from its page and it will appear here."
+        if m.kind = "movie" then body = "No films in your list yet. Add one from its page."
+        if m.kind = "show" then body = "No shows in your list yet. Add one from its page."
+        mylistState("empty", "Nothing in My List yet", body, "")
+    else
+        mylistState("hidden", "", "", "")
+    end if
+end sub
+
+sub mylistMore()
+    if m.loading or m.done then return
+    mylistLoadPage()
+end sub
+
+sub mylistRetry()
+    mylistReload()
+    m.chips.setFocus(true)
+end sub
+
+sub mylistState(mode as string, title as string, body as string, action as string)
+    m.state.title = title
+    m.state.body = body
+    m.state.actionText = action
+    m.state.mode = mode
+end sub
+
+sub mylistOpen(msg as object)
+    card = msg.getData()
+    tscreenAsk({ action: "open", route: "title", params: titleOpenParams(card.card) })
+end sub
+
+function onKeyEvent(key as string, press as boolean) as boolean
+    if not press then return false
+    if m.chips.isInFocusChain() and key = "down" and m.grid.callFunc("cardCount") > 0 then
+        m.grid.setFocus(true)
+        return true
+    end if
+    if m.grid.isInFocusChain() and key = "up" and m.grid.callFunc("focusedRow") = 0 then
+        m.chips.setFocus(true)
+        return true
+    end if
+    return false
+end function

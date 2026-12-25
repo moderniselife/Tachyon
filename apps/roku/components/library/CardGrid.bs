@@ -1,0 +1,101 @@
+import "pkg:/source/library/CardRows.bs"
+import "pkg:/source/core/Models.bs"
+import "pkg:/components/library/Fetch.bs"
+
+sub init()
+    m.rows = m.top.findNode("rows")
+    m.layout = rowsNew()
+    m.conn = libConn()
+    m.root = invalid
+    m.rows.callFunc("setKinds", ["poster"])
+    m.rows.observeField("rowItemSelected", "gridSelected")
+    m.rows.observeField("rowItemFocused", "gridFocused")
+    m.top.observeField("focusedChild", "gridFocusChanged")
+    m.top.observeField("gridWidth", "gridResize")
+    m.top.observeField("gridHeight", "gridResize")
+    gridResize()
+    reset()
+end sub
+
+' The row list takes the pane's width; two rows are in view, the next one peeking from below.
+sub gridResize()
+    size = m.rows.itemSize
+    m.rows.itemSize = [m.top.gridWidth, size[1]]
+    m.rows.numRows = 2
+end sub
+
+sub reset()
+    m.layout = rowsNew()
+    m.root = CreateObject("roSGNode", "ContentNode")
+    m.rows.content = m.root
+    m.top.focusedRowIndex = 0
+end sub
+
+sub addCards(cards as object)
+    m.layout = rowsAppend(m.layout, cards, m.top.perRow)
+    gridSync()
+end sub
+
+sub addSection(title as string, cards as object)
+    m.layout = rowsAddSection(m.layout, title, cards, m.top.perRow)
+    gridSync()
+end sub
+
+' Make the content tree match the layout: rows and cards are only ever added at the end.
+sub gridSync()
+    for i = 0 to m.layout.count() - 1
+        spec = m.layout[i]
+        if i >= m.root.getChildCount() then
+            node = m.root.createChild("ContentNode")
+            node.title = spec.title
+        end if
+        row = m.root.getChild(i)
+        for j = row.getChildCount() to spec.cards.count() - 1
+            gridMakeCard(row, spec.cards[j])
+        end for
+    end for
+end sub
+
+sub gridMakeCard(row as object, card as object)
+    c = row.createChild("ContentNode")
+    c.title = card.title
+    line = card.meta
+    if line = "" and card.year <> invalid then line = card.year.toStr()
+    c.shortDescriptionLine1 = line
+    c.hdPosterUrl = cardImageUrl(m.conn.server, m.conn.token, card.art, "poster", 400)
+    if card.progress <> invalid and card.progress > 0 then
+        c.length = 1000
+        c.playStart = Int(card.progress * 1000)
+    end if
+end sub
+
+function focusedRow() as integer
+    return m.top.focusedRowIndex
+end function
+
+function rowCount() as integer
+    return m.layout.count()
+end function
+
+function cardCount() as integer
+    return rowsCardCount(m.layout)
+end function
+
+sub gridSelected()
+    at = m.rows.rowItemSelected
+    if at = invalid or at.count() < 2 then return
+    card = rowCardAt(m.layout, at[0], at[1])
+    if card = invalid then return
+    m.top.cardSelected = { id: card.id, kind: card.kind, card: card }
+end sub
+
+sub gridFocused()
+    at = m.rows.rowItemFocused
+    if at = invalid or at.count() < 2 then return
+    m.top.focusedRowIndex = at[0]
+    if rowsNearEnd(at[0], m.layout.count(), 2) then m.top.needMore = true
+end sub
+
+sub gridFocusChanged()
+    if m.top.hasFocus() then m.rows.setFocus(true)
+end sub

@@ -1,0 +1,65 @@
+' How a list of cards is laid out as rows of a grid (the grid is a RowList with `perRow` cards per row).
+' Pure data, no Roku objects, so the logic tests run it. A row is {title, cards, sealed}: a sealed row
+' is full, or ends a section, and takes no more cards.
+
+function rowsNew() as object
+    return []
+end function
+
+' Add cards after the ones there: the last row is filled up first, then new rows start.
+function rowsAppend(rows as object, cards as object, perRow as integer) as object
+    if perRow < 1 then perRow = 1
+    for each c in cards
+        n = rows.count()
+        if n = 0 or rows[n - 1].sealed then
+            rows.push({ title: "", cards: [], sealed: false })
+            n = n + 1
+        end if
+        row = rows[n - 1]
+        row.cards.push(c)
+        if row.cards.count() >= perRow then row.sealed = true
+    end for
+    return rows
+end function
+
+' Start a new section: a row titled `title`, its cards, and nothing else in the last row after it.
+function rowsAddSection(rows as object, title as string, cards as object, perRow as integer) as object
+    if cards.count() = 0 then return rows
+    n = rows.count()
+    if n > 0 then rows[n - 1].sealed = true
+    first = rows.count()
+    rows = rowsAppend(rows, cards, perRow)
+    rows[first].title = title
+    n = rows.count()
+    rows[n - 1].sealed = true
+    return rows
+end function
+
+function rowsCardCount(rows as object) as integer
+    total = 0
+    for each r in rows
+        total = total + r.cards.count()
+    end for
+    return total
+end function
+
+' The card at a [row, column] the RowList reports, or invalid.
+function rowCardAt(rows as object, row as integer, col as integer) as dynamic
+    if row < 0 or row >= rows.count() then return invalid
+    cards = rows[row].cards
+    if col < 0 or col >= cards.count() then return invalid
+    return cards[col]
+end function
+
+' Time to fetch the next page: the person is within `ahead` rows of the end.
+function rowsNearEnd(row as integer, total as integer, ahead as integer) as boolean
+    if total <= 0 then return false
+    return row >= total - 1 - ahead
+end function
+
+' Cards that fit across a pane `width` wide with a `gutter` on the left, for posters (200 wide, 24 apart).
+function gridCardsAcross(width as integer, gutter as integer) as integer
+    n = Int((width - 2 * gutter + 24) / 224)
+    if n < 1 then return 1
+    return n
+end function

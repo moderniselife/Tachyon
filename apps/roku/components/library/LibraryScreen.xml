@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Browse a library: route "library", params {kind: "movies" | "shows" | "anime"} or {libraryId: "3"}.
+     Chips for the library, what to show, the sort order and categories; a grid of posters below, 60 at a time. -->
+<component name="LibraryScreen" extends="TScreen">
+  <script type="text/brightscript" uri="LibraryScreen.bs" />
+  <children>
+    <Label id="heading" translation="[96,112]" width="1728" />
+    <ChipBar id="chips" translation="[96,196]" />
+    <CardGrid id="grid" translation="[0,300]" perRow="7" gridWidth="1920" />
+    <TStateView id="state" mode="loading" title="Loading" />
+    <PickList id="picker" />
+  </children>
+</component>

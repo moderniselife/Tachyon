@@ -16,6 +16,8 @@
     {
       "src": "source/player/**/*.bs",
       "dest": "source/player"
+      "src": "source/home/**/*.bs",
+      "dest": "source/home"
     },
     {
       "src": "tests/logic/**/*.bs",

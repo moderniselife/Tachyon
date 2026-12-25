@@ -1,0 +1,104 @@
+' Logic checks for the Home screen rules (source/home/HomeLogic.bs). Run by tools/rokucheck.sh with brs.
+
+function homeLogicTests() as integer
+    f = 0
+    card = homeTestCard("1", "movie")
+    ep = homeTestCard("2", "episode")
+    ep.showTitle = "The Show"
+    ep.showId = "s9"
+    ep.code = "S02 E05"
+    ep.durationMs = 3000000&
+    ep.positionMs = 1200000&
+    ep.playable = true
+    ep.meta = "Pilot"
+
+    f += homeEq("row kind from style", homeRowKind({ id: "x", style: "landscape" }), "landscape")
+    f += homeEq("row kind default", homeRowKind({ id: "x", style: "poster" }), "poster")
+    f += homeEq("category rows are wide", homeRowKind({ id: "category:action", style: "poster" }), "landscape")
+    f += homeEq("badge words", homeBadgeLabel("binge-ready"), "Binge ready")
+    f += homeEq("unknown badge", homeBadgeLabel("whatever"), "")
+    f += homeEq("no badge", homeBadgeLabel(invalid), "")
+    f += homeEq("time left", homeTimeLeft(3000000&, 1200000&), "30 min left")
+    f += homeEq("time left rounds up", homeTimeLeft(3000000&, 2990000&), "1 min left")
+    f += homeEq("no time left without position", homeTimeLeft(3000000&, 0&), "")
+    f += homeEq("episode title is the show", homeCardLines(ep).title, "The Show")
+    f += homeEq("episode line", homeCardLines(ep).meta, "S02 E05 · 30 min left")
+    f += homeEq("film line", homeCardLines(card).meta, "2020")
+    card.badge = "new-series"
+    f += homeEq("badge in front", homeCardLines(card).meta, "New series · 2020")
+    f += homeEq("episode art is its still", homeArtKey({ isEpisode: true, art: { poster: "p", backdrop: "b", thumb: "t" } }, "landscape"), "thumb")
+    f += homeEq("film wide art is the backdrop", homeArtKey({ isEpisode: false, art: { poster: "p", backdrop: "b", thumb: invalid } }, "landscape"), "backdrop")
+    f += homeEq("poster row asks for the poster", homeArtKey({ isEpisode: false, art: { poster: "p", backdrop: "b", thumb: invalid } }, "poster"), "poster")
+    f += homeEq("no art falls to poster", homeArtKey({ isEpisode: false, art: { poster: invalid, backdrop: invalid, thumb: invalid } }, "landscape"), "poster")
+    f += homeEq("progress none", homeProgress({ progress: invalid }) = 0, true)
+    f += homeEq("progress clamps", homeProgress({ progress: 1.7 }) = 1, true)
+    f += homeEq("progress passes", homeProgress({ progress: 0.25 }) = 0.25, true)
+    a = homeCardAction(ep)
+    f += homeEq("half watched episode plays", a.route + ":" + a.params.id + ":" + a.params.startMs.toStr(), "player:2:1200000")
+    a = homeCardAction(card)
+    f += homeEq("film opens its page", a.route + ":" + a.params.id + ":" + a.params.kind, "title:1:movie")
+    a = homeCardInfoAction(ep)
+    f += homeEq("info on an episode is the show", a.params.id + ":" + a.params.kind, "s9:show")
+
+    hero = { id: "h", kind: "show", playable: true, label: "Continue", meta: "2021", next: ep }
+    p = homeHeroPlay(hero)
+    f += homeEq("hero resume text", p.text, "Resume S02 E05 · 30 min left")
+    f += homeEq("hero resume plays the episode", p.playId + ":" + p.startMs.toStr(), "2:1200000")
+    ep2 = homeTestCard("3", "episode")
+    ep2.code = "S02 E06"
+    p = homeHeroPlay({ id: "h", kind: "show", playable: true, label: "", meta: "", next: ep2 })
+    f += homeEq("hero next episode", p.text, "Play S02 E06")
+    p = homeHeroPlay({ id: "m", kind: "movie", playable: true, label: "", meta: "", next: invalid })
+    f += homeEq("hero film plays", p.text + ":" + p.playId, "Play:m")
+    p = homeHeroPlay({ id: "s", kind: "show", playable: true, label: "", meta: "", next: invalid })
+    f += homeEq("hero show without next only opens", p.playId = invalid, true)
+    f += homeEq("hero meta", homeHeroMeta(hero), "Continue · 2021")
+
+    rows = [
+        { id: "continue", items: [{ id: "a" }, { id: "b" }, { id: "c" }] },
+        { id: "recent", items: [{ id: "d" }, { id: "e" }] }
+    ]
+    f += homeEq("focus keeps the same card", homePair(homeFindFocus(rows, "continue", "b", 0, 0)), "0,1")
+    f += homeEq("focus follows the card to another row place", homePair(homeFindFocus(rows, "recent", "e", 1, 0)), "1,1")
+    f += homeEq("focus card gone: same place", homePair(homeFindFocus(rows, "continue", "zzz", 0, 2)), "0,2")
+    f += homeEq("focus card gone, row shorter", homePair(homeFindFocus(rows, "recent", "zzz", 1, 7)), "1,1")
+    f += homeEq("focus row gone", homePair(homeFindFocus(rows, "gone", "x", 5, 5)), "1,1")
+    f += homeEq("focus no rows", homePair(homeFindFocus([], "a", "b", 1, 1)), "0,0")
+
+    s1 = homeSignature({ hero: invalid, rows: [{ id: "r", items: [{ id: "a", progress: invalid }] }] })
+    s2 = homeSignature({ hero: invalid, rows: [{ id: "r", items: [{ id: "a", progress: 0.5 }] }] })
+    f += homeEq("signature same", s1 = homeSignature({ hero: invalid, rows: [{ id: "r", items: [{ id: "a", progress: invalid }] }] }), true)
+    f += homeEq("signature sees progress", s1 <> s2, true)
+    return f
+end function
+
+function homeTestCard(id as string, kind as string) as object
+    return {
+        id: id, kind: kind, title: "Title " + id, year: 2020, badge: invalid,
+        art: { poster: "p", backdrop: "b", thumb: invalid }, meta: "2020", progress: invalid,
+        playable: true, isEpisode: kind = "episode", showId: invalid, showTitle: invalid, code: invalid,
+        durationMs: 0&, positionMs: 0&
+    }
+end function
+
+function homePair(a as object) as string
+    return a[0].toStr() + "," + a[1].toStr()
+end function
+
+function homeShow(v as dynamic) as string
+    if type(v) = "String" or type(v) = "roString" then return v
+    if type(v) = "Boolean" or type(v) = "roBoolean" then
+        if v then return "true"
+        return "false"
+    end if
+    return Str(v)
+end function
+
+function homeEq(name as string, actual as dynamic, expected as dynamic) as integer
+    if actual = expected then
+        print "PASS " + name
+        return 0
+    end if
+    print "FAIL " + name + ": got '" + homeShow(actual) + "' wanted '" + homeShow(expected) + "'"
+    return 1
+end function

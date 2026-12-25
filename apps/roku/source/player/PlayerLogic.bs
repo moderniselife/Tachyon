@@ -1,0 +1,286 @@
+' The player's decisions as plain functions (no Roku objects), so tools/rokucheck.sh can test them with brs:
+' where to start, what the clock says, when "Skip intro" shows, which tracks the menus list.
+' Mirrors the Android TV player (apps/android .../ui/PlayerScreen.kt, data/Logic2.kt MarkerLogic).
+' Times are milliseconds unless the name says seconds.
+
+import "pkg:/source/core/Models.bs"
+import "pkg:/source/core/Urls.bs"
+
+' How far Left/Right and rewind/fast-forward jump.
+function playerSkipMs() as integer
+    return 10000
+end function
+
+' How often the position is sent to the server while playing.
+function playerProgressEveryMs() as integer
+    return 10000
+end function
+
+' The last part of an episode in which "Next episode" is offered (without credits markers).
+function playerNextPromptMs() as integer
+    return 20000
+end function
+
+' What the opener passed: {id, startMs?, fileId?}. startMs may also come as positionMs.
+function playerStartParams(params as dynamic) as object
+    out = { id: "", fileId: invalid, startMs: invalid }
+    if not isObj(params) then return out
+    out.id = jId(params.id)
+    out.fileId = jStrOrInvalid(params.fileId)
+    if isNbr(params.startMs) then
+        out.startMs = jLong(params.startMs)
+    else if isNbr(params.positionMs) then
+        out.startMs = jLong(params.positionMs)
+    end if
+    return out
+end function
+
+' 83000 -> "1:23", 3723000 -> "1:02:03". Not a number or negative -> "0:00".
+function clockText(ms as dynamic) as string
+    if not isNbr(ms) then return "0:00"
+    if ms < 0 then return "0:00"
+    total = Int(ms / 1000)
+    h = Int(total / 3600)
+    mins = Int((total - h * 3600) / 60)
+    secs = total - h * 3600 - mins * 60
+    s = secs.toStr()
+    if secs < 10 then s = "0" + s
+    if h > 0 then
+        mn = mins.toStr()
+        if mins < 10 then mn = "0" + mn
+        return h.toStr() + ":" + mn + ":" + s
+    end if
+    return mins.toStr() + ":" + s
+end function
+
+' Where a jump of deltaMs from posMs lands, kept inside the video. A jump that would pass the end stops a
+' little short of it so the video doesn't end by accident.
+function seekTarget(posMs as dynamic, durMs as dynamic, deltaMs as integer) as integer
+    at = 0
+    if isNbr(posMs) then at = Int(posMs)
+    target = at + deltaMs
+    if target < 0 then target = 0
+    if isNbr(durMs) then
+        if durMs > 3000 and target > durMs - 2000 then target = Int(durMs) - 2000
+    end if
+    return target
+end function
+
+' 0 to 1 for the progress line.
+function playedFraction(posMs as dynamic, durMs as dynamic) as float
+    if not isNbr(posMs) or not isNbr(durMs) then return 0.0
+    if durMs <= 0 then return 0.0
+    f = posMs / durMs
+    if f < 0 then return 0.0
+    if f > 1 then return 1.0
+    return f
+end function
+
+function introActive(markers as dynamic, posMs as dynamic) as boolean
+    if not isObj(markers) or not isNbr(posMs) then return false
+    s = markers.introStartMs
+    e = markers.introEndMs
+    if not isNbr(s) or not isNbr(e) then return false
+    return e > s and posMs >= s and posMs < e - 1000
+end function
+
+' The credits have started and the video isn't over.
+function creditsActive(markers as dynamic, posMs as dynamic, durMs as dynamic) as boolean
+    if not isObj(markers) or not isNbr(posMs) then return false
+    c = markers.creditsStartMs
+    if not isNbr(c) then return false
+    if posMs < c then return false
+    if isNbr(durMs) and durMs > 0 then return posMs < durMs - 500
+    return true
+end function
+
+' Where "Skip credits" goes: just before the end; invalid when the length is unknown.
+function creditsSkipTarget(durMs as dynamic) as dynamic
+    if isNbr(durMs) and durMs > 0 then return Int(durMs) - 100
+    return invalid
+end function
+
+' "intro", "credits" or "" : which skip button to show. With a next episode the credits button is
+' left out, the "Next episode" card takes its place.
+function skipKind(markers as dynamic, posMs as dynamic, durMs as dynamic, hasNext as boolean) as string
+    if introActive(markers, posMs) then return "intro"
+    if not hasNext and creditsActive(markers, posMs, durMs) then return "credits"
+    return ""
+end function
+
+' The "Next episode" card shows once the credits start, else in the last 20 seconds.
+function promptNextNow(markers as dynamic, posMs as dynamic, durMs as dynamic, hasNext as boolean) as boolean
+    if not hasNext then return false
+    if creditsActive(markers, posMs, durMs) then return true
+    if isNbr(posMs) and isNbr(durMs) and durMs > 0 then return durMs - posMs <= playerNextPromptMs()
+    return false
+end function
+
+' The position is due to be sent again.
+function progressDue(now as integer, lastSentMs as integer) as boolean
+    return now - lastSentMs >= playerProgressEveryMs() or now < lastSentMs
+end function
+
+' How the Video node should read the address: "hls" for a converted stream, else from the container.
+' "" lets the Roku work it out from the address.
+function playerStreamFormat(session as object) as string
+    if session.isHls = true then return "hls"
+    c = jStr(session.container)
+    if c = "mkv" then return "mkv"
+    if c = "mp4" then return "mp4"
+    return ""
+end function
+
+' ---- tracks ----
+
+function languageName(code as dynamic) as string
+    if not isTxt(code) then return ""
+    c = lCase(code.trim())
+    names = {
+        eng: "English", en: "English", spa: "Spanish", es: "Spanish", fre: "French", fra: "French", fr: "French",
+        ger: "German", deu: "German", de: "German", ita: "Italian", it: "Italian", por: "Portuguese", pt: "Portuguese",
+        jpn: "Japanese", ja: "Japanese", kor: "Korean", ko: "Korean", chi: "Chinese", zho: "Chinese", zh: "Chinese",
+        rus: "Russian", ru: "Russian", ara: "Arabic", ar: "Arabic", hin: "Hindi", hi: "Hindi", dut: "Dutch", nld: "Dutch",
+        nl: "Dutch", swe: "Swedish", sv: "Swedish", nor: "Norwegian", dan: "Danish", fin: "Finnish", pol: "Polish",
+        tur: "Turkish", heb: "Hebrew", tha: "Thai", gre: "Greek", ell: "Greek", cze: "Czech", ces: "Czech",
+        hun: "Hungarian", ukr: "Ukrainian", vie: "Vietnamese", ind: "Indonesian", und: ""
+    }
+    if names[c] <> invalid then return names[c]
+    return ""
+end function
+
+' "English · Forced", "English · AC3", or the fallback ("Track 2") when nothing is known.
+function trackLabel(language as dynamic, title as dynamic, extra as dynamic, fallback as string) as string
+    parts = []
+    lang = languageName(language)
+    if lang = "" and isTxt(language) and language.trim() <> "" and lCase(language.trim()) <> "und" then lang = UCase(language.trim())
+    if lang <> "" then parts.push(lang)
+    if isTxt(title) and title.trim() <> "" and title.trim() <> lang then parts.push(title.trim())
+    if isTxt(extra) and extra.trim() <> "" then
+        dup = false
+        for each part in parts
+            if lCase(part) = lCase(extra.trim()) then dup = true
+        end for
+        if not dup then parts.push(extra.trim())
+    end if
+    if parts.count() = 0 then return fallback
+    out = parts[0]
+    for i = 1 to parts.count() - 1
+        out += " · " + parts[i]
+    end for
+    return out
+end function
+
+' The sound tracks of the file: [{label, index, selected}]. currentIndex is the server's index of the one
+' playing, or invalid for "the file's default".
+function audioMenu(session as object, currentIndex as dynamic) as object
+    out = []
+    tracks = []
+    for each t in jList(session.tracks)
+        if t.type = "audio" then tracks.push(t)
+    end for
+    current = currentIndex
+    if current = invalid then
+        for each t in tracks
+            if t.isDefault and current = invalid then current = t.index
+        end for
+        if current = invalid and tracks.count() > 0 then current = tracks[0].index
+    end if
+    n = 0
+    for each t in tracks
+        n += 1
+        codec = ""
+        if t.codec <> "" then codec = UCase(t.codec)
+        label = trackLabel(t.language, t.title, codec, "Track " + n.toStr())
+        if t.index >= 5000 then label = trackLabel(t.language, t.title, "AI dub", "AI dub")
+        out.push({ label: label, index: t.index, selected: t.index = current })
+    end for
+    return out
+end function
+
+' True for a subtitle the Roku can show by itself (server sends WebVTT for every text subtitle).
+function isTextSubtitle(s as object) as boolean
+    return s.url <> ""
+end function
+
+' The subtitle choices: "Off", every text subtitle ({kind: "text", url}), then picture subtitles that
+' the server must burn in ({kind: "burn", index}, needs a new play call). chosen is {kind, index} of what's
+' on now ({kind: "off"} for none).
+function subtitleMenu(session as object, chosen as dynamic) as object
+    if not isObj(chosen) then chosen = { kind: "off", index: -1 }
+    out = [{ label: "Off", kind: "off", index: -1, url: "", selected: chosen.kind = "off" }]
+    textIdx = {}
+    n = 0
+    for each s in jList(session.subtitles)
+        if isTextSubtitle(s) then
+            n += 1
+            textIdx[s.index.toStr()] = true
+            extra = invalid
+            if s.forced then extra = "Forced"
+            out.push({
+                label: trackLabel(s.language, s.title, extra, "Subtitles " + n.toStr()),
+                kind: "text", index: s.index, url: s.url,
+                selected: chosen.kind = "text" and chosen.index = s.index
+            })
+        end if
+    end for
+    pic = 0
+    for each t in jList(session.tracks)
+        if t.type = "subtitle" and textIdx[t.index.toStr()] = invalid then
+            pic += 1
+            out.push({
+                label: trackLabel(t.language, t.title, "picture", "Picture subtitles " + pic.toStr()),
+                kind: "burn", index: t.index, url: "",
+                selected: chosen.kind = "burn" and chosen.index = t.index
+            })
+        end if
+    end for
+    return out
+end function
+
+' The subtitle on when playback starts: a forced or default text track, else none.
+function defaultSubtitleChoice(session as object) as object
+    for each s in jList(session.subtitles)
+        if isTextSubtitle(s) and (s.isDefault or s.forced) then return { kind: "text", index: s.index }
+    end for
+    return { kind: "off", index: -1 }
+end function
+
+' The list for the Video content's SubtitleTracks: [{Language, TrackName, Description}], TrackName being the address.
+function contentSubtitleTracks(session as object, server as string, token as dynamic) as object
+    out = []
+    for each s in jList(session.subtitles)
+        if isTextSubtitle(s) then
+            lang = "eng"
+            if isTxt(s.language) and Len(s.language) = 3 then lang = lCase(s.language)
+            url = mediaUrl(server, s.url, token)
+            if url <> invalid then out.push({ Language: lang, TrackName: url, Description: trackLabel(s.language, s.title, invalid, "Subtitles") })
+        end if
+    end for
+    return out
+end function
+
+' ---- words ----
+
+' "S1E2  The Title", or the title for a film.
+function playerHeading(item as dynamic) as string
+    if not isObj(item) then return ""
+    t = jStr(item.title)
+    if isTxt(item.code) and item.code <> "" then return item.code + "  " + t
+    return t
+end function
+
+' The sentence for a playing error. `friendly` is the core's sentence for a server or network error.
+function playerErrorText(friendly as dynamic) as string
+    if isTxt(friendly) and friendly <> "" then return friendly
+    return "This video can't play right now."
+end function
+
+' The Video node's own error (errorCode, errorMsg): a sentence a person can use.
+function videoErrorText(code as dynamic) as string
+    if isNbr(code) then
+        if code = -3 or code = -4 or code = -5 then return "Tachyon couldn't reach the video. Check the connection and try again."
+        if code = -1 or code = -2 then return "This video can't play on this Roku."
+    end if
+    return "This video can't play on this Roku."
+end function

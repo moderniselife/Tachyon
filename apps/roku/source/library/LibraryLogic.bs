@@ -28,7 +28,7 @@ function callLibraryTitles(libraryId as string, filter as string, sort as string
 end function
 
 ' My List. kind: "movie", "show" or "" for both.
-function callWatchlist(kind as string, cursor as dynamic) as object
+function callWatchlistPage(kind as string, cursor as dynamic) as object
     query = { limit: libraryPageSize() }
     if kind = "movie" or kind = "show" then query.kind = kind
     if isTxt(cursor) and cursor <> "" then query.cursor = cursor

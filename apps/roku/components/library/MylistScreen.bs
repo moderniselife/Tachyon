@@ -55,7 +55,7 @@ end sub
 sub mylistLoadPage()
     m.loading = true
     m.pending = "list" + m.seq.toStr()
-    m.task = libFetch(callWatchlist(m.kind, m.cursor), "mylistGotPage", m.pending)
+    m.task = libFetch(callWatchlistPage(m.kind, m.cursor), "mylistGotPage", m.pending)
 end sub
 
 sub mylistGotPage(msg as object)

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Shown while the app finds out whether a server and an account are saved. -->
+<component name="BootScreen" extends="TScreen">
+  <script type="text/brightscript" uri="BootScreen.bs" />
+  <children>
+    <TStateView id="state" mode="loading" title="Starting Tachyon" />
+  </children>
+</component>

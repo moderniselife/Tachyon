@@ -1,0 +1,98 @@
+' The page stack and the Back rule, as plain functions on plain arrays and associative arrays.
+' The shell (components/shell/MainScene) keeps the stack in `m.stack` and asks these what to do.
+'
+' A stack entry is { route: "title", params: {...}, tab: "home" }. Entry 0 is always a top level
+' tab (Home first). Opening a top level tab (the nav bar) resets the stack to that tab.
+
+' The top level tabs, in the order of the top bar. Labels follow docs/design.md (My List on a TV).
+function routerTabs() as object
+    return [
+        { route: "home", label: "Home" },
+        { route: "livetv", label: "Live TV" },
+        { route: "newhot", label: "New & Hot" },
+        { route: "mylist", label: "My List" },
+        { route: "search", label: "Search" }
+    ]
+end function
+
+function routerIsTab(route as string) as boolean
+    for each t in routerTabs()
+        if t.route = route then return true
+    end for
+    return false
+end function
+
+' "live-tv" -> "LiveTvScreen", "home" -> "HomeScreen". A work package registers a screen by naming its
+' component this way (see components/shell/README.md); the shell never needs editing.
+function routerComponentName(route as string) as string
+    out = ""
+    prev = "-"
+    for i = 1 to Len(route)
+        c = Mid(route, i, 1)
+        if c <> "-" and c <> "_" and c <> "/" and c <> " " then
+            if prev = "-" then
+                out = out + UCase(c)
+            else
+                out = out + c
+            end if
+            prev = c
+        else
+            prev = "-"
+        end if
+    end for
+    if out = "" then return ""
+    return out + "Screen"
+end function
+
+function routerNewStack(route as string, params as object) as object
+    return [{ route: route, params: params, tab: route }]
+end function
+
+' Open `route` on top (or replacing the top one). A top level tab clears the stack and starts again from it.
+' The same page on top again (same route and params id) is not stacked twice.
+function routerOpen(stack as object, route as string, params as object, replace as boolean) as object
+    if route = "" then return stack
+    if routerIsTab(route) then return routerNewStack(route, params)
+    tabName = "home"
+    if stack.count() > 0 then tabName = stack[stack.count() - 1].tab
+    out = []
+    for each e in stack
+        out.push(e)
+    end for
+    if replace and out.count() > 1 then out.pop()
+    if out.count() > 0 then
+        top = out[out.count() - 1]
+        if top.route = route and routerSameParams(top.params, params) then return out
+    end if
+    out.push({ route: route, params: params, tab: tabName })
+    return out
+end function
+
+function routerSameParams(a as object, b as object) as boolean
+    if a.count() <> b.count() then return false
+    for each k in a
+        if not b.doesExist(k) then return false
+        if type(a[k]) <> type(b[k]) then return false
+        if a[k] <> b[k] then return false
+    end for
+    return true
+end function
+
+' What Back does, after the screen itself has had its chance:
+'   "pop"      go up one level
+'   "home"     on another top level tab: go to Home
+'   "confirm"  on Home with nothing above it: ask whether to leave
+function routerBackAction(stack as object) as string
+    if stack.count() > 1 then return "pop"
+    if stack.count() = 1 and stack[0].route <> "home" then return "home"
+    return "confirm"
+end function
+
+function routerPop(stack as object) as object
+    if stack.count() <= 1 then return stack
+    out = []
+    for i = 0 to stack.count() - 2
+        out.push(stack[i])
+    end for
+    return out
+end function

@@ -1,8 +1,266 @@
-' The empty shell: a "Tachyon" screen. WP2 (design + shell) replaces this with the real frame
-' (top bar, page stack, back handling) and the other work packages register their screens in it.
+' The shell: keeps the stack of pages, shows the top one, handles the nav bar and the Back button.
+' The rules live in source/shell (Router.bs, Flow.bs), tested with brs; this file only wires them to nodes.
+import "pkg:/source/shell/Theme.bs"
+import "pkg:/source/shell/Router.bs"
+import "pkg:/source/shell/Flow.bs"
+import "pkg:/source/shell/Messages.bs"
 
 sub init()
+    th = tTheme()
+    m.top.backgroundColor = th.color.ground
     m.top.backgroundURI = ""
-    title = m.top.findNode("title")
-    title.font = "font:LargeBoldSystemFont"
+    m.top.findNode("ground").color = th.color.ground
+    m.host = m.top.findNode("host")
+    m.nav = m.top.findNode("nav")
+    m.toast = m.top.findNode("toast")
+    m.exitDialog = m.top.findNode("exitDialog")
+    m.stack = []
+    m.nodes = []
+    m.navVisible = false
+    m.beforeDialog = invalid
+
+    m.nav.observeField("tabSelected", "onTabSelected")
+    m.exitDialog.observeField("buttonSelected", "onExitAnswer")
+
+    ' The core, as far as the shell needs it (components/shell/AppServices.xml). Screens find it at m.global.services.
+    m.services = CreateObject("roSGNode", "AppServices")
+    m.global.addFields({ services: m.services })
+    m.services.observeField("state", "onServicesState")
+
+    resetTo("boot", {})
+    m.services.callFunc("start")
+end sub
+
+' ---------------------------------------------------------------- stack
+
+' Open a page. A top bar tab starts over from that tab; anything else goes on top of the page below.
+sub openRoute(route as string, params as object, replace = false as boolean, andFocus = true as boolean)
+    newStack = routerOpen(m.stack, route, params, replace)
+    if newStack.count() = 1 then
+        resetTo(route, params, andFocus)
+        return
+    end if
+    if newStack.count() > m.stack.count() then
+        ' pushed: the page below keeps its place but leaves the screen
+        below = m.nodes[m.nodes.count() - 1]
+        if below <> invalid then m.host.removeChild(below)
+        m.stack = newStack
+        m.nodes.push(showEntry(newStack[newStack.count() - 1], andFocus))
+        trimKept()
+    else if newStack.count() = m.stack.count() and not (newStack[newStack.count() - 1].route = m.stack[m.stack.count() - 1].route and routerSameParams(newStack[newStack.count() - 1].params, m.stack[m.stack.count() - 1].params)) then
+        ' replaced the top page
+        dropNode(m.nodes.pop())
+        m.stack = newStack
+        m.nodes.push(showEntry(newStack[newStack.count() - 1], andFocus))
+    end if
+end sub
+
+' Forget the whole stack and show one page (a tab, or a setup page).
+sub resetTo(route as string, params as object, andFocus = true as boolean)
+    for each n in m.nodes
+        dropNode(n)
+    end for
+    m.nodes = []
+    m.stack = routerNewStack(route, params)
+    m.nodes.push(showEntry(m.stack[0], andFocus))
+end sub
+
+sub goBackOne()
+    if m.stack.count() <= 1 then return
+    dropNode(m.nodes.pop())
+    m.stack = routerPop(m.stack)
+    entry = m.stack[m.stack.count() - 1]
+    node = m.nodes[m.nodes.count() - 1]
+    if node = invalid then
+        ' it was dropped to save memory: build it again
+        node = showEntry(entry, true)
+        m.nodes[m.nodes.count() - 1] = node
+    else
+        m.host.appendChild(node)
+        applyScreenChrome(node)
+        node.setFocus(true)
+    end if
+end sub
+
+' Pages far below the top are given up (they are built again when Back reaches them): a Roku has little memory.
+sub trimKept()
+    keep = 4
+    lastKept = m.nodes.count() - 1 - keep
+    for i = 1 to lastKept
+        if m.nodes[i] <> invalid then
+            dropNode(m.nodes[i])
+            m.nodes[i] = invalid
+        end if
+    end for
+end sub
+
+sub dropNode(node as dynamic)
+    if node = invalid then return
+    m.host.removeChild(node)
+end sub
+
+' Build the page for an entry and put it on screen. A route with no component named for it gets "Coming soon".
+function showEntry(entry as object, andFocus as boolean) as object
+    name = routerComponentName(entry.route)
+    node = invalid
+    if name <> "" then node = CreateObject("roSGNode", name)
+    if node = invalid then
+        node = CreateObject("roSGNode", "ComingSoonScreen")
+        node.params = { route: entry.route }
+    else
+        node.params = entry.params
+    end if
+    node.observeField("request", "onScreenRequest")
+    node.observeField("showNav", "onScreenNavFlag")
+    m.host.appendChild(node)
+    applyScreenChrome(node)
+    if andFocus then node.setFocus(true)
+    return node
+end function
+
+' The top bar for the page now on top: shown or hidden, lit for its tab, and the page told how much it covers.
+sub applyScreenChrome(node as object)
+    show = node.showNav
+    m.navVisible = show
+    m.nav.visible = show
+    if show then
+        node.topInset = tTheme().space.navHeight
+        m.nav.current = m.stack[m.stack.count() - 1].tab
+    else
+        node.topInset = 0
+    end if
+end sub
+
+function topNode() as dynamic
+    if m.nodes.count() = 0 then return invalid
+    return m.nodes[m.nodes.count() - 1]
+end function
+
+' ---------------------------------------------------------------- events
+
+sub onScreenNavFlag(event as object)
+    if event.getRoSGNode().isSameNode(topNode()) then applyScreenChrome(event.getRoSGNode())
+end sub
+
+sub onTabSelected()
+    route = m.nav.tabSelected
+    top = m.stack[m.stack.count() - 1]
+    if route = top.route and m.stack.count() = 1 then
+        ' already there: just go down into the page
+        focusScreen()
+        return
+    end if
+    ' focus stays on the bar so more tabs can be tried; Down goes into the page
+    openRoute(route, {}, false, false)
+    m.nav.setFocus(true)
+end sub
+
+sub focusScreen()
+    n = topNode()
+    if n <> invalid then n.setFocus(true)
+end sub
+
+' A page asking the shell for something: { action: "open", route, params, replace } | "reset" | "back" | "toast" | "signOut" | "exit"
+sub onScreenRequest(event as object)
+    req = event.getData()
+    if req = invalid then return
+    action = req.action
+    if action = "open" then
+        params = req.params
+        if params = invalid then params = {}
+        replace = req.replace = true
+        openRoute(req.route, params, replace)
+    else if action = "reset" then
+        params = req.params
+        if params = invalid then params = {}
+        resetTo(req.route, params)
+    else if action = "back" then
+        handleBack()
+    else if action = "toast" then
+        m.toast.message = req.text
+    else if action = "signOut" then
+        m.services.callFunc("signOut")
+    else if action = "exit" then
+        askToLeave()
+    end if
+end sub
+
+' The core says where the person is: server, sign in, profile, or in.
+sub onServicesState()
+    route = flowRouteFor(m.services.state)
+    if route = "boot" then return
+    top = m.stack[m.stack.count() - 1]
+    if route = "home" then
+        ' signed in: leave the setup pages; if already inside the app, stay where we are
+        if flowIsSetupRoute(top.route) then resetTo("home", {})
+        return
+    end if
+    if top.route <> route or m.stack.count() > 1 then resetTo(route, {})
+end sub
+
+' ---------------------------------------------------------------- keys
+
+function onKeyEvent(key as string, press as boolean) as boolean
+    if not press then return false
+    if m.exitDialog.visible then return true
+    if key = "back" then
+        handleBack()
+        return true
+    end if
+    if m.navVisible then
+        if key = "up" and not m.nav.isInFocusChain() then
+            m.nav.setFocus(true)
+            return true
+        end if
+        if key = "down" and m.nav.isInFocusChain() then
+            focusScreen()
+            return true
+        end if
+    end if
+    return false
+end function
+
+' Back: the page itself has already had its chance (it handles "back" in its own onKeyEvent if it wants it).
+' Then up one level; on another tab to Home; on Home, ask whether to leave.
+sub handleBack()
+    top = m.stack[m.stack.count() - 1]
+    if flowIsSetupRoute(top.route) then
+        if flowSetupBack(top.route) = "server" then
+            resetTo("server", {})
+        else
+            askToLeave()
+        end if
+        return
+    end if
+    action = routerBackAction(m.stack)
+    if action = "pop" then
+        goBackOne()
+    else if action = "home" then
+        openRoute("home", {})
+    else
+        askToLeave()
+    end if
+end sub
+
+sub askToLeave()
+    msg = msgExitDialog()
+    m.beforeDialog = m.top.focusedChild
+    m.exitDialog.title = msg.title
+    m.exitDialog.body = msg.body
+    ' "Stay" is the white one and has focus: a stray OK does not close the app
+    m.exitDialog.buttons = [msg.no, msg.yes]
+    m.exitDialog.primaryIndex = 0
+    m.exitDialog.callFunc("open")
+end sub
+
+sub onExitAnswer()
+    if m.exitDialog.buttonSelected = 1 then
+        m.top.exitRequested = true
+        return
+    end if
+    if m.beforeDialog <> invalid then
+        m.beforeDialog.setFocus(true)
+    else
+        focusScreen()
+    end if
 end sub

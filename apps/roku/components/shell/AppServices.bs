@@ -1,0 +1,33 @@
+' Stand-in for the core (see AppServices.xml). Every call answers in plain words that the connection to the
+' server is not built yet.
+
+sub start()
+    m.top.state = "needServer"
+end sub
+
+sub checkServer(address as string)
+    m.lastArg = address
+    appServicesNotYet("checkServer")
+end sub
+
+sub signIn(username as string, password as string)
+    m.lastArg = username + password
+    appServicesNotYet("signIn")
+end sub
+
+sub loadProfiles()
+    appServicesNotYet("loadProfiles")
+end sub
+
+sub chooseProfile(profileId as string)
+    m.lastArg = profileId
+    appServicesNotYet("chooseProfile")
+end sub
+
+sub signOut()
+    m.top.state = "needSignIn"
+end sub
+
+sub appServicesNotYet(op as string)
+    m.top.result = { op: op, ok: false, message: "Connecting to a server isn't available in this version of Tachyon for Roku yet.", data: invalid }
+end sub

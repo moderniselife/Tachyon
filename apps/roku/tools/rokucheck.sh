@@ -31,7 +31,7 @@ echo "== 3. logic tests (brs)"
 npx bsc --project bsconfig.logic.json >out/logic.log 2>&1 || { cat out/logic.log; echo "logic: FAILED"; exit 1; }
 files=$(find out/logic/source -name '*.brs' ! -name bslib.brs | sort)
 # shellcheck disable=SC2086
-result=$(npx brs $files 2>&1) || true
+result=$(npx brs --root out/logic $files 2>&1) || true
 echo "$result"
 if ! echo "$result" | grep -q "^LOGIC TESTS OK$" || echo "$result" | grep -q "^FAIL "; then
   echo "logic: FAILED"; exit 1

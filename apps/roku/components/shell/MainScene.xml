@@ -1,10 +1,19 @@
 <?xml version="1.0" encoding="utf-8" ?>
+<!-- The frame of the whole app: the page on top of the stack, the top bar, a toast and the exit question.
+     Pages are components that extend TScreen; see README.md in this folder. -->
 <component name="MainScene" extends="Scene">
   <script type="text/brightscript" uri="MainScene.bs" />
+  <interface>
+    <!-- what Roku started the channel with (deep links: contentId, mediaType) -->
+    <field id="launchArgs" type="assocarray" />
+    <!-- set when the person confirmed leaving; Main closes the app -->
+    <field id="exitRequested" type="boolean" value="false" />
+  </interface>
   <children>
-    <Rectangle id="ground" color="0x0B0C10FF" width="1920" height="1080" />
-    <Poster id="logo" uri="pkg:/images/logo.png" width="160" height="160" translation="[880,380]" />
-    <Label id="title" text="Tachyon" width="1920" horizAlign="center" translation="[0,570]" color="0xF2F3F5FF" />
-    <Label id="note" text="Native Roku app in progress" width="1920" horizAlign="center" translation="[0,640]" color="0xF2F3F5AD" />
+    <Rectangle id="ground" width="1920" height="1080" />
+    <Group id="host" />
+    <TNavBar id="nav" visible="false" />
+    <TToast id="toast" />
+    <TDialog id="exitDialog" />
   </children>
 </component>

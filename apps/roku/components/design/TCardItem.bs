@@ -1,0 +1,92 @@
+import "pkg:/source/shell/Theme.bs"
+import "pkg:/source/shell/FocusMath.bs"
+import "pkg:/components/design/UiNodes.bs"
+
+sub init()
+    m.lift = m.top.findNode("lift")
+    m.back = m.top.findNode("back")
+    m.art = m.top.findNode("art")
+    m.mask = m.top.findNode("mask")
+    m.track = m.top.findNode("track")
+    m.fillbar = m.top.findNode("fillbar")
+    m.ring = m.top.findNode("ring")
+    m.title = m.top.findNode("title")
+    m.meta = m.top.findNode("meta")
+    th = tTheme()
+    tStyleLabel(m.title, "bodyStrong", "ink")
+    tStyleLabel(m.meta, "meta", "ink2")
+    m.back.blendColor = th.color.fill2
+    m.mask.blendColor = th.color.ground
+    m.ring.blendColor = th.color.ink
+    m.track.blendColor = th.color.trackOnPoster
+    m.fillbar.blendColor = th.color.accent
+    m.progress = 0
+end sub
+
+' The item's width and height include the caption; the art is what is left above it.
+sub tcardLayout()
+    th = tTheme()
+    w = Int(m.top.width)
+    artH = Int(m.top.height) - th.card.captionH
+    if w <= 0 or artH <= 0 then return
+    m.artW = w
+    m.artH = artH
+    for each n in [m.back, m.art, m.mask]
+        n.width = w
+        n.height = artH
+    end for
+    m.art.loadWidth = w
+    m.art.loadHeight = artH
+    m.lift.scaleRotateCenter = [w / 2, artH / 2]
+    gap = th.focus.ringGap
+    m.ring.translation = [-gap, -gap]
+    m.ring.width = w + 2 * gap
+    m.ring.height = artH + 2 * gap
+    barH = 6
+    m.track.translation = [16, artH - 16 - barH]
+    m.track.width = w - 32
+    m.track.height = barH
+    m.fillbar.translation = m.track.translation
+    m.fillbar.height = barH
+    m.title.translation = [0, artH + 14]
+    m.title.width = w
+    m.meta.translation = [0, artH + 14 + 32]
+    m.meta.width = w
+    tcardProgress()
+end sub
+
+sub tcardContent()
+    c = m.top.itemContent
+    if c = invalid then return
+    m.title.text = c.title
+    m.meta.text = c.shortDescriptionLine1
+    m.art.uri = c.hdPosterUrl
+    start = c.playStart
+    total = c.length
+    m.progress = 0
+    if start <> invalid and total <> invalid and total > 0 and start > 0 then m.progress = start / total
+    tcardProgress()
+end sub
+
+sub tcardProgress()
+    if m.artW = invalid then return
+    wide = progressWidth(m.progress, m.track.width)
+    show = wide > 0
+    m.track.visible = show
+    m.fillbar.visible = show
+    if show then m.fillbar.width = wide
+end sub
+
+' Focus: the ring fades in and the card lifts a little as focusPercent goes 0 to 1.
+sub tcardFocus()
+    p = m.top.focusPercent
+    if not m.top.rowListHasFocus then p = 0
+    m.ring.opacity = p
+    s = 1 + tTheme().focus.lift * p
+    m.lift.scale = [s, s]
+    if p > 0.5 then
+        m.title.color = tTheme().color.ink
+    else
+        m.title.color = tTheme().color.ink2
+    end if
+end sub

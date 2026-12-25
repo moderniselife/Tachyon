@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- The top bar: the logo and the tabs (Home, Live TV, New & Hot, My List, Search). One focusable node;
+     Left and Right move between tabs (and stop at the ends), OK opens one. Down and Up are left to the shell. -->
+<component name="TNavBar" extends="Group">
+  <script type="text/brightscript" uri="TNavBar.bs" />
+  <interface>
+    <!-- the route of the tab that is open (lit) -->
+    <field id="current" type="string" onChange="tnavPaint" />
+    <!-- out: the route of the tab OK was pressed on -->
+    <field id="tabSelected" type="string" alwaysNotify="true" />
+  </interface>
+  <children>
+    <Rectangle id="frost" width="1920" height="96" />
+    <Rectangle id="line" width="1920" height="1" translation="[0,95]" />
+    <Poster id="logo" uri="pkg:/images/logo.png" width="48" height="48" translation="[96,24]" />
+    <Group id="tabs" />
+  </children>
+</component>

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- The contract between the shell's setup screens (server address, sign in, profile picker) and the core
+     (WP1: API client, tokens, profile). THIS VERSION IS A STAND-IN: it knows no server, so every call answers
+     "not available yet". WP1 replaces the body of AppServices.bs (keeping these fields and functions) or
+     points this node at its own client; nothing in the shell needs to change.
+
+     The node is created by MainScene and is reachable from every screen as m.global.services.
+     state    where the person is: "unknown", "needServer", "needSignIn", "needProfile", "ready"
+     result   every call below ends by setting this: { op: "checkServer", ok: true/false,
+              message: "a sentence in plain words for a failure", data: whatever the call returns }
+-->
+<component name="AppServices" extends="Node">
+  <script type="text/brightscript" uri="AppServices.bs" />
+  <interface>
+    <field id="state" type="string" value="unknown" alwaysNotify="true" />
+    <field id="result" type="assocarray" alwaysNotify="true" />
+    <!-- Reads the saved server, token and profile and sets state. Called once at start. -->
+    <function name="start" />
+    <!-- Is this a Tachyon server? ok -> state becomes "needSignIn". address as typed ("tachyon.example.com"). -->
+    <function name="checkServer" />
+    <!-- username, password. ok -> state becomes "needProfile". -->
+    <function name="signIn" />
+    <!-- data: an array of { id, name, avatarUrl }. -->
+    <function name="loadProfiles" />
+    <!-- profileId. ok -> state becomes "ready". -->
+    <function name="chooseProfile" />
+    <!-- forget the account on this Roku: state becomes "needSignIn" (the server stays). -->
+    <function name="signOut" />
+  </interface>
+</component>

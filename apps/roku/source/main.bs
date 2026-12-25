@@ -1,17 +1,27 @@
-' Entry point: opens the screen and waits until the app is closed.
-' Every screen lives in components/<area>/ and is owned by one work package (see README.md).
+' Entry point: opens the shell (MainScene) and waits until the app is closed.
+' Every screen lives in components/<area>/ and is owned by one work package (see README.md); the shell
+' (components/shell) shows them.
 
 sub Main(launchArgs as dynamic)
-    m.launchArgs = launchArgs
     screen = CreateObject("roSGScreen")
     port = CreateObject("roMessagePort")
     screen.setMessagePort(port)
     scene = screen.CreateScene("MainScene")
+    if launchArgs <> invalid then scene.launchArgs = launchArgs
+    scene.observeField("exitRequested", port)
     screen.show()
     scene.signalBeacon("AppLaunchComplete")
 
     while true
         msg = wait(0, port)
-        if type(msg) = "roSGScreenEvent" and msg.isScreenClosed() then return
+        msgType = type(msg)
+        if msgType = "roSGScreenEvent" then
+            if msg.isScreenClosed() then return
+        else if msgType = "roSGNodeEvent" then
+            if msg.getField() = "exitRequested" and msg.getData() = true then
+                screen.close()
+                return
+            end if
+        end if
     end while
 end sub

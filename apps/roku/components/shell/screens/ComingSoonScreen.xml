@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- What the shell shows when a route has no screen yet (no component named for it). -->
+<component name="ComingSoonScreen" extends="TScreen">
+  <script type="text/brightscript" uri="ComingSoonScreen.bs" />
+  <children>
+    <TStateView id="state" mode="empty" title="Coming soon" body="This part of Tachyon for Roku isn't ready yet." />
+  </children>
+</component>

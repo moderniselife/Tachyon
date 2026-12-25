@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- "Who's watching?": the account's profiles as a row of square cards. -->
+<component name="ProfilesScreen" extends="TScreen">
+  <script type="text/brightscript" uri="ProfilesScreen.bs" />
+  <children>
+    <Label id="title" translation="[96,200]" width="1728" />
+    <TRows id="rows" translation="[0,320]" />
+    <TStateView id="state" mode="loading" title="Loading profiles" />
+  </children>
+</component>

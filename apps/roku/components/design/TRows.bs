@@ -1,0 +1,41 @@
+import "pkg:/source/shell/Theme.bs"
+import "pkg:/source/shell/FocusMath.bs"
+import "pkg:/components/design/UiNodes.bs"
+
+sub init()
+    th = tTheme()
+    m.top.itemComponentName = "TCardItem"
+    m.top.showRowLabel = [true]
+    m.top.rowLabelOffset = [[th.space.gutter, 10]]
+    m.top.rowLabelColor = th.color.ink
+    m.top.rowLabelFont = tFont(th.type.rowTitle)
+    m.top.focusXOffset = [th.space.gutter]
+    m.top.rowFocusAnimationStyle = "fixedFocus"
+    m.top.drawFocusFeedback = false
+    m.top.itemSpacing = [0, 0]
+    m.top.rowItemSpacing = [[th.space.cardGap, 0]]
+    m.top.translation = [0, 0]
+    m.top.itemSize = [1920, 400]
+    m.top.numRows = 3
+    setKinds(["poster"])
+end sub
+
+' kinds: one of "poster", "landscape", "square" for each row (the last repeats for any more rows).
+sub setKinds(kinds as object)
+    th = tTheme()
+    sizes = []
+    heights = []
+    maxH = 0
+    for each k in kinds
+        s = cardSize(k)
+        h = s.h + th.card.captionH
+        sizes.push([s.w, h])
+        heights.push(h)
+        if h > maxH then maxH = h
+    end for
+    if sizes.count() = 0 then return
+    m.top.rowItemSize = sizes
+    m.top.rowHeights = heights
+    m.top.rowSpacings = [th.space.rowGap + 36]
+    m.top.itemSize = [1920, maxH]
+end sub

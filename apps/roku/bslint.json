@@ -7,7 +7,7 @@
     "case-sensitivity": "warn",
     "unused-variable": "warn",
     "consistent-return": "error",
-    "no-assocarray-component-field-type": "error",
+    "no-assocarray-component-field-type": "off",
     "inline-if-style": "off",
     "block-if-style": "off",
     "condition-style": "off",

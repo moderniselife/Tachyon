@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Loading, empty and error states in plain words. mode: "hidden" | "loading" | "empty" | "error".
+     title/body say what happened; actionText (for example "Try again") shows a button that sets
+     actionSelected. Centred on the 1920x1080 canvas unless you move it. -->
+<component name="TStateView" extends="Group">
+  <script type="text/brightscript" uri="TStateView.bs" />
+  <interface>
+    <field id="mode" type="string" value="hidden" onChange="tstateRender" />
+    <field id="title" type="string" onChange="tstateRender" />
+    <field id="body" type="string" onChange="tstateRender" />
+    <field id="actionText" type="string" onChange="tstateRender" />
+    <field id="actionSelected" type="boolean" alwaysNotify="true" />
+  </interface>
+  <children>
+    <BusySpinner id="spinner" uri="pkg:/images/ui/spinner.png" visible="false" />
+    <Label id="titleLabel" horizAlign="center" width="1000" wrap="true" />
+    <Label id="bodyLabel" horizAlign="center" width="1000" wrap="true" />
+    <TButton id="action" kind="secondary" visible="false" />
+  </children>
+</component>

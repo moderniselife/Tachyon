@@ -1,0 +1,69 @@
+import "pkg:/source/shell/Messages.bs"
+import "pkg:/components/design/UiNodes.bs"
+
+sub init()
+    m.top.showNav = false
+    m.top.focusId = "rows"
+    tStyleLabel(m.top.findNode("title"), "pageTitle", "ink")
+    m.top.findNode("title").text = "Who's watching?"
+    m.rows = m.top.findNode("rows")
+    m.rows.callFunc("setKinds", ["square"])
+    m.rows.visible = false
+    m.state = m.top.findNode("state")
+    m.rows.observeField("rowItemSelected", "profilesPicked")
+    m.state.observeField("actionSelected", "profilesLoad")
+    m.services = m.global.services
+    m.services.observeField("result", "profilesResult")
+    profilesLoad()
+end sub
+
+sub profilesLoad()
+    m.state.mode = "loading"
+    m.state.title = "Loading profiles"
+    m.state.body = ""
+    m.state.actionText = ""
+    m.services.callFunc("loadProfiles")
+end sub
+
+sub profilesResult()
+    r = m.services.result
+    if r = invalid then return
+    if r.op = "loadProfiles" then
+        if r.ok and r.data <> invalid and r.data.count() > 0 then
+            root = CreateObject("roSGNode", "ContentNode")
+            row = root.createChild("ContentNode")
+            row.title = ""
+            for each p in r.data
+                c = row.createChild("ContentNode")
+                c.title = p.name
+                c.id = p.id
+                c.hdPosterUrl = p.avatarUrl
+            end for
+            m.rows.numRows = 1
+            m.rows.content = root
+            m.state.mode = "hidden"
+            m.rows.visible = true
+            m.rows.setFocus(true)
+        else
+            e = msgError("load profiles", r.message)
+            m.state.mode = "error"
+            m.state.title = e.title
+            m.state.body = e.body
+            m.state.actionText = "Try again"
+            m.state.setFocus(true)
+        end if
+    else if r.op = "chooseProfile" and not r.ok then
+        m.state.mode = "error"
+        m.state.title = "Couldn't open that profile"
+        m.state.body = r.message
+        m.state.actionText = "Try again"
+        m.rows.visible = false
+        m.state.setFocus(true)
+    end if
+end sub
+
+sub profilesPicked()
+    sel = m.rows.rowItemSelected
+    item = m.rows.content.getChild(sel[0]).getChild(sel[1])
+    if item <> invalid then m.services.callFunc("chooseProfile", item.id)
+end sub

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- A pill button. kind: "primary" (the one solid white button of a screen), "secondary" (10 % white),
+     "text" (words only), "chip" and "chipOn" (a filter chip, unselected and selected). Focus draws the white ring. OK sets buttonSelected. -->
+<component name="TButton" extends="Group">
+  <script type="text/brightscript" uri="TButton.bs" />
+  <interface>
+    <field id="text" type="string" onChange="tbuttonRender" />
+    <field id="kind" type="string" value="secondary" onChange="tbuttonRender" />
+    <field id="minWidth" type="integer" value="200" onChange="tbuttonRender" />
+    <field id="buttonSelected" type="boolean" alwaysNotify="true" />
+    <field id="measuredWidth" type="integer" />
+  </interface>
+  <children>
+    <Poster id="ring" uri="pkg:/images/ui/ring_r36.9.png" visible="false" />
+    <Poster id="bg" uri="pkg:/images/ui/fill_r32.9.png" />
+    <Label id="label" vertAlign="center" horizAlign="center" />
+  </children>
+</component>

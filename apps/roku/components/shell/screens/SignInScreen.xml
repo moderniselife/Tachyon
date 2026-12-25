@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Sign in with the username and password of a Tachyon account. -->
+<component name="SignInScreen" extends="TScreen">
+  <script type="text/brightscript" uri="SignInScreen.bs" />
+  <children>
+    <Label id="title" translation="[96,200]" width="1728" />
+    <Label id="body" translation="[96,280]" width="1100" wrap="true" />
+    <TKeyboardField id="user" translation="[96,380]" hint="Username" title="Username" fieldWidth="900" />
+    <TKeyboardField id="pass" translation="[96,480]" hint="Password" title="Password" secure="true" fieldWidth="900" />
+    <TButton id="go" translation="[96,590]" kind="primary" text="Sign in" />
+    <TButton id="other" translation="[96,690]" kind="text" text="Use a different server" />
+    <Label id="problem" translation="[96,790]" width="1100" wrap="true" />
+  </children>
+</component>

@@ -1,0 +1,41 @@
+import "pkg:/source/shell/FocusMath.bs"
+
+sub init()
+    m.top.observeField("focusedChild", "tscreenFocusChanged")
+end sub
+
+' When the shell (or a Back from a page above) gives focus to the screen itself, pass it on to the
+' child named by focusId.
+sub tscreenFocusChanged()
+    if not m.top.hasFocus() then return
+    if m.top.focusId = "" then return
+    target = m.top.findNode(m.top.focusId)
+    if target <> invalid then target.setFocus(true)
+end sub
+
+' Up and Down between a column of controls. ids are the controls' ids from top to bottom. Returns true
+' if it moved focus (so the screen's onKeyEvent can return it); false at the ends (Up then reaches the
+' nav bar when there is one).
+function tscreenMoveFocus(key as string, ids as object) as boolean
+    if key <> "up" and key <> "down" then return false
+    current = -1
+    for i = 0 to ids.count() - 1
+        n = m.top.findNode(ids[i])
+        if n <> invalid and n.isInFocusChain() then current = i
+    end for
+    if current < 0 then return false
+    nextIdx = focusNextIndex(current, ids.count(), key)
+    if nextIdx = current then return false
+    n = m.top.findNode(ids[nextIdx])
+    if n = invalid then return false
+    n.setFocus(true)
+    return true
+end function
+
+' Ask the shell for something. Examples:
+'   tscreenAsk({ action: "open", route: "title", params: { id: titleId } })
+'   tscreenAsk({ action: "back" })
+'   tscreenAsk({ action: "toast", text: "Added to My List" })
+sub tscreenAsk(req as object)
+    m.top.request = req
+end sub

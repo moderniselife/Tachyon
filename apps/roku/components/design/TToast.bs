@@ -1,0 +1,39 @@
+import "pkg:/source/shell/Theme.bs"
+import "pkg:/components/design/UiNodes.bs"
+
+sub init()
+    m.bg = m.top.findNode("bg")
+    m.label = m.top.findNode("label")
+    m.timer = m.top.findNode("timer")
+    th = tTheme()
+    tStyleLabel(m.label, "body", "ink")
+    m.bg.blendColor = th.color.frost
+    m.timer.observeField("fire", "ttoastHide")
+    m.top.visible = false
+end sub
+
+sub ttoastShow()
+    text = m.top.message
+    if text = "" then
+        m.top.visible = false
+        return
+    end if
+    m.label.text = text
+    w = tTextWidth(m.label) + 96
+    if w < 360 then w = 360
+    if w > 1500 then w = 1500
+    h = 72
+    m.bg.width = w
+    m.bg.height = h
+    m.label.width = w
+    m.label.height = h
+    m.top.translation = [(1920 - w) / 2, 1080 - 96 - h]
+    m.top.visible = true
+    m.timer.control = "stop"
+    m.timer.duration = m.top.seconds
+    m.timer.control = "start"
+end sub
+
+sub ttoastHide()
+    m.top.visible = false
+end sub

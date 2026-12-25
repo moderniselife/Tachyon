@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Rows of cards that scroll sideways; Up and Down move between rows. Right at the end of a row stays
+     put (no wrapping). Fill `content` with a ContentNode tree: one child per row (title = the row title)
+     and one child per card (see TCardItem for the fields). Call setKinds(["poster", "landscape", ...]) first
+     with one kind per row. rowItemSelected is [row, card] when OK is pressed. It is a RowList, so
+     everything RowList offers is still there. -->
+<component name="TRows" extends="RowList">
+  <script type="text/brightscript" uri="TRows.bs" />
+  <interface>
+    <function name="setKinds" />
+  </interface>
+</component>

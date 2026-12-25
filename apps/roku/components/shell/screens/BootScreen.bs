@@ -1,0 +1,3 @@
+sub init()
+    m.top.showNav = false
+end sub

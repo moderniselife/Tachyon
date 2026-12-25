@@ -1,0 +1,59 @@
+import "pkg:/source/shell/Theme.bs"
+import "pkg:/components/design/UiNodes.bs"
+
+sub init()
+    m.top.showNav = false
+    m.top.focusId = "user"
+    tStyleLabel(m.top.findNode("title"), "pageTitle", "ink")
+    m.top.findNode("title").text = "Sign in"
+    tStyleLabel(m.top.findNode("body"), "body", "ink2")
+    m.top.findNode("body").text = "Use the same username and password as in the Tachyon app or on the web."
+    m.problem = m.top.findNode("problem")
+    tStyleLabel(m.problem, "body", "danger")
+    m.user = m.top.findNode("user")
+    m.pass = m.top.findNode("pass")
+    m.go = m.top.findNode("go")
+    m.user.observeField("entered", "signinUserEntered")
+    m.pass.observeField("entered", "signinPassEntered")
+    m.go.observeField("buttonSelected", "signinGo")
+    m.top.findNode("other").observeField("buttonSelected", "signinOther")
+    m.services = m.global.services
+    m.services.observeField("result", "signinResult")
+end sub
+
+sub signinUserEntered()
+    m.pass.setFocus(true)
+end sub
+
+sub signinPassEntered()
+    m.go.setFocus(true)
+end sub
+
+sub signinGo()
+    if m.user.text = "" or m.pass.text = "" then
+        m.problem.color = tTheme().color.danger
+        m.problem.text = "Type your username and password first."
+        return
+    end if
+    m.problem.color = tTheme().color.ink2
+    m.problem.text = "Signing in..."
+    m.services.callFunc("signIn", m.user.text, m.pass.text)
+end sub
+
+sub signinOther()
+    tscreenAsk({ action: "reset", route: "server" })
+end sub
+
+sub signinResult()
+    r = m.services.result
+    if r = invalid or r.op <> "signIn" then return
+    if not r.ok then
+        m.problem.color = tTheme().color.danger
+        m.problem.text = r.message
+    end if
+end sub
+
+function onKeyEvent(key as string, press as boolean) as boolean
+    if not press then return false
+    return tscreenMoveFocus(key, ["user", "pass", "go", "other"])
+end function

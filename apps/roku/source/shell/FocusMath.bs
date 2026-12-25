@@ -1,0 +1,95 @@
+import "pkg:/source/shell/Theme.bs"
+
+' Focus and layout arithmetic, kept out of the SceneGraph components so it can be tested on a
+' normal computer. All lengths are 1080p pixels.
+
+' Where focus goes when a direction is pressed in a row (or a list) of `count` items.
+' Left at the start and Right at the end stay where they are (no wrap, no jump to another row).
+' direction: "left" | "right" | "up" | "down" (up and down are for vertical lists).
+function focusNextIndex(index as integer, count as integer, direction as string) as integer
+    if count <= 0 then return -1
+    if index < 0 then return 0
+    if index > count - 1 then return count - 1
+    if direction = "right" or direction = "down" then
+        if index < count - 1 then return index + 1
+        return index
+    end if
+    if direction = "left" or direction = "up" then
+        if index > 0 then return index - 1
+        return index
+    end if
+    return index
+end function
+
+' Whether a key moved focus (false: it was at the edge, so the key should still be eaten by the row and
+' not bubble up and move focus somewhere else, except Up/Down which the screen may want).
+function focusKeyStaysInRow(index as integer, count as integer, direction as string) as boolean
+    if direction <> "left" and direction <> "right" then return false
+    return focusNextIndex(index, count, direction) = index
+end function
+
+' How far a row of cards must be shifted left so the focused one is fully visible, calmly:
+' nothing moves until the focused card would leave the viewport (minus the gutter on the left and the
+' same room on the right); then the row moves just enough. The first card sits on the gutter.
+'   index        focused card
+'   itemW, gap   card width and space between cards
+'   viewportW    visible width (1920 on a TV)
+'   gutter       left room (96)
+'   count        number of cards
+' Returns the scroll offset (>= 0) to subtract from each card's x.
+function rowScrollOffset(index as integer, itemW as integer, gap as integer, viewportW as integer, gutter as integer, count as integer) as integer
+    if count <= 0 or index <= 0 then return 0
+    left = index * (itemW + gap)
+    right = left + itemW
+    visibleRight = viewportW - gutter
+    offset = 0
+    if right > visibleRight then offset = right - visibleRight
+    ' keep the card on the left of the focused one in sight when moving back
+    prevLeft = left - (itemW + gap)
+    if prevLeft - offset < 0 then offset = prevLeft
+    if offset < 0 then offset = 0
+    ' never scroll past the last card
+    lastRight = (count - 1) * (itemW + gap) + itemW
+    maxOffset = lastRight - visibleRight
+    if maxOffset < 0 then maxOffset = 0
+    if offset > maxOffset then offset = maxOffset
+    return offset
+end function
+
+' How many whole cards fit in the viewport between the gutters.
+function cardsThatFit(itemW as integer, gap as integer, viewportW as integer, gutter as integer) as integer
+    room = viewportW - 2 * gutter + gap
+    if itemW + gap <= 0 then return 0
+    n = Int(room / (itemW + gap))
+    if n < 1 then return 1
+    return n
+end function
+
+' Card size (width, height) for a card kind: "poster" (2:3), "landscape" (16:9), "square".
+function cardSize(kind as string) as object
+    t = tTheme().card
+    if kind = "landscape" then return { w: t.landscapeW, h: t.landscapeH }
+    if kind = "square" then return { w: t.squareW, h: t.squareH }
+    return { w: t.posterW, h: t.posterH }
+end function
+
+' The ring drawn around a focused thing: x, y, width, height from the thing's own size.
+function ringRect(width as integer, height as integer, gap as integer) as object
+    return { x: -gap, y: -gap, w: width + 2 * gap, h: height + 2 * gap }
+end function
+
+' Width of a button: its text (about 0.55 em per character, rounded up) plus padding, at least minWidth.
+function buttonWidth(text as string, fontSize as integer, padX as integer, minWidth as integer) as integer
+    w = Int(Len(text) * fontSize * 0.55 + 0.99) + 2 * padX
+    if w < minWidth then return minWidth
+    return w
+end function
+
+' Progress 0..1 -> the filled width of a bar `width` wide. Not a number or out of range is clamped.
+function progressWidth(fraction as dynamic, width as integer) as integer
+    if fraction = invalid then return 0
+    if GetInterface(fraction, "ifFloat") = invalid and GetInterface(fraction, "ifInt") = invalid and GetInterface(fraction, "ifDouble") = invalid then return 0
+    if fraction < 0 then return 0
+    if fraction > 1 then return width
+    return Int(width * fraction)
+end function

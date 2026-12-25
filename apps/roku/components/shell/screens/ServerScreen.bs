@@ -1,0 +1,50 @@
+import "pkg:/source/shell/Theme.bs"
+import "pkg:/components/design/UiNodes.bs"
+
+sub init()
+    m.top.showNav = false
+    m.top.focusId = "field"
+    tStyleLabel(m.top.findNode("title"), "pageTitle", "ink")
+    m.top.findNode("title").text = "Connect to your server"
+    tStyleLabel(m.top.findNode("body"), "body", "ink2")
+    m.top.findNode("body").text = "Type the address you use for Tachyon in a web browser, for example tachyon.example.com."
+    m.problem = m.top.findNode("problem")
+    tStyleLabel(m.problem, "body", "danger")
+    m.field = m.top.findNode("field")
+    m.go = m.top.findNode("go")
+    m.go.observeField("buttonSelected", "serverGo")
+    m.field.observeField("entered", "serverEntered")
+    m.services = m.global.services
+    m.services.observeField("result", "serverResult")
+end sub
+
+sub serverEntered()
+    ' after typing, the next thing to press is Continue
+    m.go.setFocus(true)
+end sub
+
+sub serverGo()
+    address = m.field.text
+    if address = "" then
+        m.problem.text = "Type your server's address first."
+        m.field.setFocus(true)
+        return
+    end if
+    m.problem.text = "Connecting..."
+    m.problem.color = tTheme().color.ink2
+    m.services.callFunc("checkServer", address)
+end sub
+
+sub serverResult()
+    r = m.services.result
+    if r = invalid or r.op <> "checkServer" then return
+    if not r.ok then
+        m.problem.color = tTheme().color.danger
+        m.problem.text = r.message
+    end if
+end sub
+
+function onKeyEvent(key as string, press as boolean) as boolean
+    if not press then return false
+    return tscreenMoveFocus(key, ["field", "go"])
+end function

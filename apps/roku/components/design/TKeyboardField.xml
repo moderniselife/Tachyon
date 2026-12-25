@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- A text box for the remote: it shows what has been typed (or a hint). Press OK and Roku's own
+     on-screen keyboard opens (it also takes voice and the Roku phone app's keyboard). When the
+     person presses OK there, `text` changes and `entered` fires.
+     secure: show dots instead of the letters, and ask the keyboard to hide them. -->
+<component name="TKeyboardField" extends="Group">
+  <script type="text/brightscript" uri="TKeyboardField.bs" />
+  <interface>
+    <field id="text" type="string" onChange="tfieldRender" />
+    <field id="hint" type="string" onChange="tfieldRender" />
+    <field id="title" type="string" value="Type here" />
+    <field id="secure" type="boolean" value="false" onChange="tfieldRender" />
+    <field id="fieldWidth" type="integer" value="720" onChange="tfieldRender" />
+    <field id="entered" type="boolean" alwaysNotify="true" />
+  </interface>
+  <children>
+    <Poster id="ring" uri="pkg:/images/ui/ring_r36.9.png" visible="false" />
+    <Poster id="bg" uri="pkg:/images/ui/fill_r32.9.png" />
+    <Label id="label" vertAlign="center" />
+  </children>
+</component>

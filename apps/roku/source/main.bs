@@ -6,8 +6,14 @@ sub Main(launchArgs as dynamic)
     screen = CreateObject("roSGScreen")
     port = CreateObject("roMessagePort")
     screen.setMessagePort(port)
+    ' deep links (contentId, mediaType): the scene gets them, and so does the core through the global node
+    ' (AppServices.takeDeepLink), also for a link that arrives while the app is open (roInput below)
+    if launchArgs = invalid then launchArgs = {}
+    screen.getGlobalNode().addFields({ launchArgs: launchArgs })
     scene = screen.CreateScene("MainScene")
     if launchArgs <> invalid then scene.launchArgs = launchArgs
+    input = CreateObject("roInput")
+    input.setMessagePort(port)
     scene.observeField("exitRequested", port)
     screen.show()
     scene.signalBeacon("AppLaunchComplete")
@@ -17,6 +23,11 @@ sub Main(launchArgs as dynamic)
         msgType = type(msg)
         if msgType = "roSGScreenEvent" then
             if msg.isScreenClosed() then return
+        else if msgType = "roInputEvent" then
+            if msg.isInput() then
+                info = msg.getInfo()
+                if info <> invalid then screen.getGlobalNode().launchArgs = info
+            end if
         else if msgType = "roSGNodeEvent" then
             if msg.getField() = "exitRequested" and msg.getData() = true then
                 screen.close()

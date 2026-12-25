@@ -1,30 +1,46 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!-- The contract between the shell's setup screens (server address, sign in, profile picker) and the core
-     (WP1: API client, tokens, profile). THIS VERSION IS A STAND-IN: it knows no server, so every call answers
-     "not available yet". WP1 replaces the body of AppServices.bs (keeping these fields and functions) or
-     points this node at its own client; nothing in the shell needs to change.
+     (API client, tokens, profile). Which answer means what, and which state comes next, is decided by plain
+     functions in source/shell/SetupFlow.bs (tested with brs); this node runs the calls (ApiTask, PairTask,
+     DiscoverTask) and keeps the session (AppSession).
 
      The node is created by MainScene and is reachable from every screen as m.global.services.
      state    where the person is: "unknown", "needServer", "needSignIn", "needProfile", "ready"
      result   every call below ends by setting this: { op: "checkServer", ok: true/false,
               message: "a sentence in plain words for a failure", data: whatever the call returns }
+     servers  [{name, url}] to offer on the address screen (used before, found on the network); see discover
+     pair     the "sign in with your phone" code: {stage: "starting"|"waiting"|"failed", code, message}
 -->
 <component name="AppServices" extends="Node">
   <script type="text/brightscript" uri="AppServices.bs" />
   <interface>
     <field id="state" type="string" value="unknown" alwaysNotify="true" />
     <field id="result" type="assocarray" alwaysNotify="true" />
+    <field id="servers" type="array" alwaysNotify="true" /> <!-- bs:disable-line -->
+    <field id="pair" type="assocarray" alwaysNotify="true" /> <!-- bs:disable-line -->
     <!-- Reads the saved server, token and profile and sets state. Called once at start. -->
     <function name="start" />
     <!-- Is this a Tachyon server? ok -> state becomes "needSignIn". address as typed ("tachyon.example.com"). -->
     <function name="checkServer" />
-    <!-- username, password. ok -> state becomes "needProfile". -->
+    <!-- username, password. ok -> state becomes "needProfile" (or "ready" when there is only one profile).
+         A failure with data.needsCode = true asks for the authenticator code: call signInWithCode. -->
     <function name="signIn" />
-    <!-- data: an array of { id, name, avatarUrl }. -->
+    <!-- username, password, code -->
+    <function name="signInWithCode" />
+    <!-- data: an array of { id, name, avatarUrl, hasPin }. -->
     <function name="loadProfiles" />
-    <!-- profileId. ok -> state becomes "ready". -->
+    <!-- profileId. ok -> state becomes "ready". A failure with data.needsPin = true asks for the PIN. -->
     <function name="chooseProfile" />
+    <!-- profileId, pin -->
+    <function name="chooseProfileWithPin" />
     <!-- forget the account on this Roku: state becomes "needSignIn" (the server stays). -->
     <function name="signOut" />
+    <!-- fills `servers` with the ones used before at once, then adds the ones found on the network -->
+    <function name="discover" />
+    <!-- starts "sign in with your phone": `pair` says the code; the phone approving it signs in -->
+    <function name="startPairing" />
+    <function name="stopPairing" />
+    <!-- {route, params} the Roku was launched or sent to (a Tachyon title), once; invalid when none -->
+    <function name="takeDeepLink" />
   </interface>
 </component>

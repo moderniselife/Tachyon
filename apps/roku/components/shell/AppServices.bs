@@ -1,33 +1,240 @@
-' Stand-in for the core (see AppServices.xml). Every call answers in plain words that the connection to the
-' server is not built yet.
+' The core behind the setup screens: runs the server calls and moves `state` (AppServices.xml). What each
+' answer means is decided in source/shell/SetupFlow.bs.
+import "pkg:/source/core/Api.bs"
+import "pkg:/source/core/Models.bs"
+import "pkg:/source/shell/SetupFlow.bs"
+
+sub init()
+    m.session = CreateObject("roSGNode", "AppSession")
+    m.task = invalid
+    m.op = ""
+    m.ctx = {}
+    m.pairTask = invalid
+    m.remembered = []
+    m.discoverTask = invalid
+    m.pairServer = ""
+    m.pendingLink = invalid
+    if m.global.hasField("launchArgs") then
+        m.pendingLink = svcDeepLink(m.global.launchArgs)
+        m.global.observeField("launchArgs", "onLaunchArgs")
+    end if
+end sub
+
+' A deep link that arrives while the app is open (roInput in main.bs).
+sub onLaunchArgs()
+    link = svcDeepLink(m.global.launchArgs)
+    if link <> invalid then m.pendingLink = link
+end sub
+
+function takeDeepLink() as dynamic
+    link = m.pendingLink
+    if m.top.state = "ready" then m.pendingLink = invalid else link = invalid
+    return link
+end function
+
+' ---------------------------------------------------------------- state
+
+' Sets the state even when it is the one it already has (the shell only reacts to a change): going from the
+' address screen back to sign in is "needSignIn" again.
+sub forceState(state as string)
+    if m.top.state = state then m.top.state = "unknown"
+    if state <> "needSignIn" then stopPairing()
+    m.top.state = state
+end sub
+
+sub reply(op as string, ok as boolean, message as string, data as dynamic)
+    m.top.result = { op: op, ok: ok, message: message, data: data }
+end sub
 
 sub start()
-    m.top.state = "needServer"
+    forceState(svcStartState(m.session.callFunc("sessionLoad")))
 end sub
+
+' ---------------------------------------------------------------- one call at a time
+
+' A new call replaces the one in flight: its answer is ignored.
+sub runApi(op as string, request as object, ctx = {} as object)
+    m.op = op
+    m.ctx = ctx
+    task = CreateObject("roSGNode", "ApiTask")
+    task.conn = m.session.callFunc("sessionConn")
+    task.request = request
+    task.observeField("result", "onApiDone")
+    m.task = task
+    task.control = "RUN"
+end sub
+
+sub onApiDone(event as object)
+    task = event.getRoSGNode()
+    if m.task = invalid or not task.isSameNode(m.task) then return
+    res = event.getData()
+    op = m.op
+    if op = "checkServer" then
+        doneCheckServer(res)
+    else if op = "signIn" then
+        doneSignIn(res)
+    else if op = "loadProfiles" then
+        doneLoadProfiles(res)
+    else if op = "chooseProfile" then
+        doneChooseProfile(res)
+    end if
+end sub
+
+' ---------------------------------------------------------------- server
 
 sub checkServer(address as string)
-    m.lastArg = address
-    appServicesNotYet("checkServer")
+    stopPairing()
+    n = svcNormalize(address)
+    if not n.ok then
+        reply("checkServer", false, n.message, invalid)
+        return
+    end if
+    runApi("checkServer", callSetupNeeded(n.server), { server: n.server })
 end sub
+
+sub doneCheckServer(res as object)
+    r = svcAfterServerCheck(res)
+    if not r.ok then
+        reply("checkServer", false, r.message, invalid)
+        return
+    end if
+    m.session.callFunc("sessionSaveServer", m.ctx.server)
+    reply("checkServer", true, "", invalid)
+    forceState(svcStartState(m.session.callFunc("sessionLoad")))
+end sub
+
+' ---------------------------------------------------------------- sign in
 
 sub signIn(username as string, password as string)
-    m.lastArg = username + password
-    appServicesNotYet("signIn")
+    startSignIn(username, password, "")
 end sub
 
+sub signInWithCode(username as string, password as string, code as string)
+    startSignIn(username, password, code)
+end sub
+
+sub startSignIn(username as string, password as string, code as string)
+    session = m.session.callFunc("sessionLoad")
+    if session.server = "" then
+        reply("signIn", false, "Connect to your server first.", invalid)
+        forceState("needServer")
+        return
+    end if
+    runApi("signIn", callLogin(username, password, code), { server: session.server, usedCode: code <> "" })
+end sub
+
+sub doneSignIn(res as object)
+    r = svcAfterLogin(res, m.ctx.usedCode)
+    if not r.ok then
+        reply("signIn", false, r.message, { needsCode: r.needsCode })
+        return
+    end if
+    finishLogin(m.ctx.server, r, "signIn")
+end sub
+
+sub finishLogin(server as string, r as object, op as string)
+    m.session.callFunc("sessionSaveLogin", { server: server, login: r.login })
+    reply(op, true, "", invalid)
+    forceState(r.state)
+end sub
+
+' ---------------------------------------------------------------- profile
+
 sub loadProfiles()
-    appServicesNotYet("loadProfiles")
+    runApi("loadProfiles", callMe())
+end sub
+
+sub doneLoadProfiles(res as object)
+    r = svcAfterLoadProfiles(res)
+    if r.state = "needSignIn" then m.session.callFunc("sessionForgetAccount")
+    reply("loadProfiles", r.ok, r.message, r.data)
+    if r.state <> "" then forceState(r.state)
 end sub
 
 sub chooseProfile(profileId as string)
-    m.lastArg = profileId
-    appServicesNotYet("chooseProfile")
+    startChoose(profileId, "")
 end sub
+
+sub chooseProfileWithPin(profileId as string, pin as string)
+    startChoose(profileId, pin)
+end sub
+
+sub startChoose(profileId as string, pin as string)
+    runApi("chooseProfile", callSelectProfile(profileId, pin), { profileId: profileId, pinGiven: pin <> "" })
+end sub
+
+sub doneChooseProfile(res as object)
+    r = svcAfterChooseProfile(res, m.ctx.pinGiven)
+    if r.ok then
+        m.session.callFunc("sessionSaveProfile", { login: res.data, profileId: m.ctx.profileId })
+        reply("chooseProfile", true, "", invalid)
+        forceState(r.state)
+        return
+    end if
+    if r.state = "needSignIn" then m.session.callFunc("sessionForgetAccount")
+    reply("chooseProfile", false, r.message, { needsPin: r.needsPin })
+    if r.state <> "" then forceState(r.state)
+end sub
+
+' ---------------------------------------------------------------- sign out
 
 sub signOut()
-    m.top.state = "needSignIn"
+    stopPairing()
+    m.task = invalid
+    m.session.callFunc("sessionForgetAccount")
+    forceState(svcStartState(m.session.callFunc("sessionLoad")))
 end sub
 
-sub appServicesNotYet(op as string)
-    m.top.result = { op: op, ok: false, message: "Connecting to a server isn't available in this version of Tachyon for Roku yet.", data: invalid }
+' ---------------------------------------------------------------- finding servers
+
+sub discover()
+    stopPairing()
+    session = m.session.callFunc("sessionLoad")
+    m.remembered = session.servers
+    m.top.servers = svcMergeServers(m.remembered, [])
+    task = CreateObject("roSGNode", "DiscoverTask")
+    task.observeField("found", "onFound")
+    m.discoverTask = task
+    task.control = "RUN"
+end sub
+
+sub onFound(event as object)
+    m.top.servers = svcMergeServers(m.remembered, event.getData())
+end sub
+
+' ---------------------------------------------------------------- sign in with a phone
+
+sub startPairing()
+    stopPairing()
+    session = m.session.callFunc("sessionLoad")
+    if session.server = "" then return
+    m.top.pair = svcPairView({ stage: "starting" })
+    task = CreateObject("roSGNode", "PairTask")
+    task.server = session.server
+    task.observeField("state", "onPairState")
+    m.pairTask = task
+    m.pairServer = session.server
+    task.control = "RUN"
+end sub
+
+sub stopPairing()
+    if m.pairTask = invalid then return
+    m.pairTask.cancel = true
+    m.pairTask = invalid
+    m.remembered = []
+    m.discoverTask = invalid
+    m.pairServer = ""
+end sub
+
+sub onPairState(event as object)
+    task = event.getRoSGNode()
+    if m.pairTask = invalid or not task.isSameNode(m.pairTask) then return
+    st = event.getData()
+    if st.stage = "approved" then
+        r = svcAfterLogin({ ok: true, data: st.login })
+        stopPairing()
+        if r.ok then finishLogin(m.pairServer, r, "pair")
+        return
+    end if
+    m.top.pair = svcPairView(st)
 end sub

@@ -1,14 +1,21 @@
 <?xml version="1.0" encoding="utf-8" ?>
-<!-- Sign in with the username and password of a Tachyon account. -->
+<!-- Sign in with the username and password of a Tachyon account, or with a code typed on a signed-in phone
+     (Settings, Sign in a TV). The authenticator code box only shows for an account with two-step sign-in. -->
 <component name="SignInScreen" extends="TScreen">
   <script type="text/brightscript" uri="SignInScreen.bs" />
   <children>
     <Label id="title" translation="[96,200]" width="1728" />
-    <Label id="body" translation="[96,280]" width="1100" wrap="true" />
+    <Label id="body" translation="[96,280]" width="1000" wrap="true" />
     <TKeyboardField id="user" translation="[96,380]" hint="Username" title="Username" fieldWidth="900" />
     <TKeyboardField id="pass" translation="[96,480]" hint="Password" title="Password" secure="true" fieldWidth="900" />
+    <TKeyboardField id="code" translation="[96,580]" hint="Authenticator code" title="Authenticator code" fieldWidth="900" visible="false" />
     <TButton id="go" translation="[96,590]" kind="primary" text="Sign in" />
     <TButton id="other" translation="[96,690]" kind="text" text="Use a different server" />
-    <Label id="problem" translation="[96,790]" width="1100" wrap="true" />
+    <Label id="problem" translation="[96,790]" width="1000" wrap="true" />
+    <Rectangle id="divider" translation="[1128,380]" width="2" height="420" />
+    <Label id="pairHead" translation="[1200,380]" width="624" />
+    <Label id="pairSteps" translation="[1200,436]" width="624" wrap="true" lineSpacing="6" />
+    <Label id="pairCode" translation="[1200,560]" width="624" />
+    <Label id="pairNote" translation="[1200,670]" width="624" wrap="true" />
   </children>
 </component>

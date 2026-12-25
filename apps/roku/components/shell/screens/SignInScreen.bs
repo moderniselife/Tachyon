@@ -12,13 +12,38 @@ sub init()
     tStyleLabel(m.problem, "body", "danger")
     m.user = m.top.findNode("user")
     m.pass = m.top.findNode("pass")
+    m.code = m.top.findNode("code")
     m.go = m.top.findNode("go")
+    m.other = m.top.findNode("other")
+    m.needsCode = false
     m.user.observeField("entered", "signinUserEntered")
     m.pass.observeField("entered", "signinPassEntered")
+    m.code.observeField("entered", "signinCodeEntered")
     m.go.observeField("buttonSelected", "signinGo")
-    m.top.findNode("other").observeField("buttonSelected", "signinOther")
+    m.other.observeField("buttonSelected", "signinOther")
+
+    th = tTheme()
+    m.top.findNode("divider").color = th.color.hairline
+    tStyleLabel(m.top.findNode("pairHead"), "rowTitle", "ink")
+    m.top.findNode("pairHead").text = "Or use your phone"
+    tStyleLabel(m.top.findNode("pairSteps"), "body", "ink2")
+    m.top.findNode("pairSteps").text = "On your phone, open Tachyon, then Settings, Sign in a TV, and type this code."
+    m.pairCode = m.top.findNode("pairCode")
+    tStyleLabel(m.pairCode, "hero", "ink")
+    m.pairNote = m.top.findNode("pairNote")
+    tStyleLabel(m.pairNote, "body", "ink2")
+
     m.services = m.global.services
     m.services.observeField("result", "signinResult")
+    m.services.observeField("pair", "signinPair")
+    m.services.callFunc("startPairing")
+end sub
+
+sub signinPair()
+    p = m.services.pair
+    if p = invalid then return
+    m.pairCode.text = p.code
+    m.pairNote.text = p.message
 end sub
 
 sub signinUserEntered()
@@ -26,6 +51,14 @@ sub signinUserEntered()
 end sub
 
 sub signinPassEntered()
+    if m.needsCode then
+        m.code.setFocus(true)
+    else
+        m.go.setFocus(true)
+    end if
+end sub
+
+sub signinCodeEntered()
     m.go.setFocus(true)
 end sub
 
@@ -35,9 +68,19 @@ sub signinGo()
         m.problem.text = "Type your username and password first."
         return
     end if
+    if m.needsCode and m.code.text = "" then
+        m.problem.color = tTheme().color.danger
+        m.problem.text = "Type the code from your authenticator app."
+        m.code.setFocus(true)
+        return
+    end if
     m.problem.color = tTheme().color.ink2
     m.problem.text = "Signing in..."
-    m.services.callFunc("signIn", m.user.text, m.pass.text)
+    if m.needsCode then
+        m.services.callFunc("signInWithCode", m.user.text, m.pass.text, m.code.text)
+    else
+        m.services.callFunc("signIn", m.user.text, m.pass.text)
+    end if
 end sub
 
 sub signinOther()
@@ -50,10 +93,25 @@ sub signinResult()
     if not r.ok then
         m.problem.color = tTheme().color.danger
         m.problem.text = r.message
+        if r.data <> invalid and r.data.needsCode = true then showCodeField()
     end if
+end sub
+
+' Two-step sign-in: the box for the authenticator code appears between the password and the buttons.
+sub showCodeField()
+    if not m.needsCode then
+        m.needsCode = true
+        m.code.visible = true
+        m.go.translation = [96, 690]
+        m.other.translation = [96, 790]
+        m.problem.translation = [96, 890]
+    end if
+    m.code.setFocus(true)
 end sub
 
 function onKeyEvent(key as string, press as boolean) as boolean
     if not press then return false
-    return tscreenMoveFocus(key, ["user", "pass", "go", "other"])
+    ids = ["user", "pass", "go", "other"]
+    if m.needsCode then ids = ["user", "pass", "code", "go", "other"]
+    return tscreenMoveFocus(key, ids)
 end function

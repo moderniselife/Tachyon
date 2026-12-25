@@ -1,4 +1,5 @@
 import "pkg:/source/shell/Messages.bs"
+import "pkg:/source/shell/Theme.bs"
 import "pkg:/components/design/UiNodes.bs"
 
 sub init()
@@ -12,6 +13,14 @@ sub init()
     m.state = m.top.findNode("state")
     m.rows.observeField("rowItemSelected", "profilesPicked")
     m.state.observeField("actionSelected", "profilesLoad")
+    m.profiles = []
+    m.pinFor = invalid
+    m.pinTitle = m.top.findNode("pinTitle")
+    m.pinProblem = m.top.findNode("pinProblem")
+    m.pin = m.top.findNode("pin")
+    tStyleLabel(m.pinTitle, "bodyStrong", "ink")
+    tStyleLabel(m.pinProblem, "body", "danger")
+    m.pin.observeField("entered", "profilesPinEntered")
     m.services = m.global.services
     m.services.observeField("result", "profilesResult")
     profilesLoad()
@@ -39,6 +48,7 @@ sub profilesResult()
                 c.id = p.id
                 c.hdPosterUrl = p.avatarUrl
             end for
+            m.profiles = r.data
             m.rows.numRows = 1
             m.rows.content = root
             m.state.mode = "hidden"
@@ -52,6 +62,8 @@ sub profilesResult()
             m.state.actionText = "Try again"
             m.state.setFocus(true)
         end if
+    else if r.op = "chooseProfile" and not r.ok and r.data <> invalid and r.data.needsPin = true then
+        if m.pinFor <> invalid then showPin(m.pinFor, r.message)
     else if r.op = "chooseProfile" and not r.ok then
         m.state.mode = "error"
         m.state.title = "Couldn't open that profile"
@@ -65,5 +77,49 @@ end sub
 sub profilesPicked()
     sel = m.rows.rowItemSelected
     item = m.rows.content.getChild(sel[0]).getChild(sel[1])
-    if item <> invalid then m.services.callFunc("chooseProfile", item.id)
+    if item = invalid then return
+    p = m.profiles[sel[1]]
+    if p <> invalid and p.hasPin then
+        showPin(p, "")
+    else
+        hidePin()
+        m.services.callFunc("chooseProfile", item.id)
+    end if
 end sub
+
+' A profile with a PIN: ask for it under the row.
+sub showPin(profile as object, problem as string)
+    m.pinFor = profile
+    m.pinTitle.text = "PIN for " + profile.name
+    m.pinProblem.text = problem
+    m.pin.text = ""
+    for each n in [m.pinTitle, m.pin, m.pinProblem]
+        n.visible = true
+    end for
+    m.pin.setFocus(true)
+end sub
+
+sub hidePin()
+    m.pinFor = invalid
+    for each n in [m.pinTitle, m.pin, m.pinProblem]
+        n.visible = false
+    end for
+end sub
+
+sub profilesPinEntered()
+    if m.pinFor = invalid then return
+    if m.pin.text = "" then return
+    m.pinProblem.text = ""
+    m.services.callFunc("chooseProfileWithPin", m.pinFor.id, m.pin.text)
+end sub
+
+' Back closes the PIN box first; Up leaves it for the row.
+function onKeyEvent(key as string, press as boolean) as boolean
+    if not press or m.pinFor = invalid then return false
+    if key = "back" or key = "up" then
+        if key = "back" then hidePin()
+        m.rows.setFocus(true)
+        return true
+    end if
+    return false
+end function

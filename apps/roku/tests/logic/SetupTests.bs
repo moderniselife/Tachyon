@@ -1,0 +1,150 @@
+' Logic checks for the setup sequence (source/shell/SetupFlow.bs): boot -> server -> sign in -> profile -> in.
+' Uses eq() from CoreLogic.bs.
+
+function runSetupTests() as integer
+    f = 0
+    f += setupStartTests()
+    f += setupServerTests()
+    f += setupLoginTests()
+    f += setupProfileTests()
+    f += setupMiscTests()
+    f += setupSequenceTest()
+    return f
+end function
+
+function fakeSession(server as string, token as string, profileId as string) as object
+    return { servers: [], server: server, token: token, profileId: profileId, userName: "" }
+end function
+
+function okAnswer(data as dynamic) as object
+    return { ok: true, status: 200, error: invalid, data: data }
+end function
+
+function failAnswer(status as integer, body as string) as object
+    err = makeApiError(status, body)
+    err.signedOut = false
+    return { ok: false, status: status, error: err, data: invalid }
+end function
+
+function fakeLogin(profiles as object) as object
+    return { token: "t", user: { id: "1", name: "a", admin: false }, profiles: profiles }
+end function
+
+function fakeProfile(id as string, hasPin as boolean, isDefault as boolean) as object
+    return { id: id, name: "P" + id, color: invalid, icon: invalid, hasPin: hasPin, maxRating: invalid, isDefault: isDefault }
+end function
+
+function setupStartTests() as integer
+    f = 0
+    f += eq("start: nothing saved", svcStartState(fakeSession("", "", "")), "needServer")
+    f += eq("start: server only", svcStartState(fakeSession("http://a:8790", "", "")), "needSignIn")
+    f += eq("start: signed in, no profile", svcStartState(fakeSession("http://a:8790", "tok", "")), "needProfile")
+    f += eq("start: all saved resumes", svcStartState(fakeSession("http://a:8790", "tok", "p1")), "ready")
+    f += eq("start: token without server", svcStartState(fakeSession("", "tok", "p1")), "needServer")
+    return f
+end function
+
+function setupServerTests() as integer
+    f = 0
+    f += eq("address: ok", svcNormalize("nas.local").server, "http://nas.local:8790")
+    f += eq("address: bad", svcNormalize("ftp://x").ok, false)
+    f += eq("address: bad says why", svcNormalize("").message, svcBadAddress())
+    f += eq("server: tachyon answers", svcAfterServerCheck(okAnswer({ needed: false })).ok, true)
+    f += eq("server: brand new", svcAfterServerCheck(okAnswer({ needed: true })).ok, false)
+    f += eq("server: brand new says why", svcAfterServerCheck(okAnswer({ needed: true })).message, "That server has no account yet. Set it up in a web browser first, then come back.")
+    f += eq("server: not tachyon json", svcAfterServerCheck(okAnswer({ hello: 1 })).message, friendlyNotTachyon())
+    f += eq("server: nothing", svcAfterServerCheck(okAnswer(invalid)).ok, false)
+    f += eq("server: unreachable", svcAfterServerCheck({ ok: false, status: 0, error: makeApiError(0, "", 7), data: invalid }).message, friendlyCantReach())
+    f += eq("server: unknown host", svcAfterServerCheck({ ok: false, status: 0, error: makeApiError(0, "", -6), data: invalid }).message, friendlyCantFind())
+    f += eq("server: restarting", svcAfterServerCheck(failAnswer(503, "")).message, friendlyRestarting())
+    return f
+end function
+
+function setupLoginTests() as integer
+    f = 0
+    one = fakeLogin([fakeProfile("1", false, true)])
+    f += eq("login: one profile goes in", svcAfterLogin(okAnswer(one)).state, "ready")
+    two = fakeLogin([fakeProfile("1", false, false), fakeProfile("2", false, false)])
+    f += eq("login: two profiles ask", svcAfterLogin(okAnswer(two)).state, "needProfile")
+    withDefault = fakeLogin([fakeProfile("1", false, false), fakeProfile("2", false, true)])
+    f += eq("login: default profile goes in", svcAfterLogin(okAnswer(withDefault)).state, "ready")
+    pinned = fakeLogin([fakeProfile("1", true, true)])
+    f += eq("login: pinned default asks", svcAfterLogin(okAnswer(pinned)).state, "needProfile")
+    f += eq("login: keeps the login", svcAfterLogin(okAnswer(one)).login.token, "t")
+    f += eq("login: not a login", svcAfterLogin(okAnswer(invalid)).ok, false)
+    wrong = svcAfterLogin(failAnswer(401, ""))
+    f += eq("login: wrong password", wrong.message, "That username or password isn't right.")
+    f += eq("login: wrong password no code box", wrong.needsCode, false)
+    twoFactor = svcAfterLogin(failAnswer(401, "{" + chr(34) + "error" + chr(34) + ":{" + chr(34) + "code" + chr(34) + ":" + chr(34) + "two_factor_required" + chr(34) + "," + chr(34) + "message" + chr(34) + ":" + chr(34) + "Code needed" + chr(34) + "}}"))
+    f += eq("login: asks for the code", twoFactor.needsCode, true)
+    f += eq("login: code box wording", twoFactor.message, "Type the 6-digit code from your authenticator app.")
+    f += eq("login: too many tries", svcAfterLogin(failAnswer(429, "")).message, friendlyForStatus(429))
+    f += eq("login: code box stays after a wrong code", svcAfterLogin(failAnswer(401, ""), true).needsCode, true)
+    return f
+end function
+
+function setupProfileTests() as integer
+    f = 0
+    login = fakeLogin([fakeProfile("1", false, false), fakeProfile("2", true, false)])
+    rows = svcProfileRows(login)
+    f += eq("rows: count", rows.count(), 2)
+    f += eq("rows: name", rows[1].name, "P2")
+    f += eq("rows: pin flag", rows[1].hasPin, true)
+    f += eq("rows: from nothing", svcProfileRows(invalid).count(), 0)
+    loaded = svcAfterLoadProfiles(okAnswer(login))
+    f += eq("load: ok", loaded.ok, true)
+    f += eq("load: rows", loaded.data.count(), 2)
+    f += eq("load: none", svcAfterLoadProfiles(okAnswer(fakeLogin([]))).ok, false)
+    ended = failAnswer(401, "")
+    ended.error.signedOut = true
+    f += eq("load: signed out goes to sign in", svcAfterLoadProfiles(ended).state, "needSignIn")
+    f += eq("load: offline stays", svcAfterLoadProfiles(failAnswer(503, "")).state, "")
+    f += eq("choose: ok", svcAfterChooseProfile(okAnswer(login)).state, "ready")
+    f += eq("choose: pin needed", svcAfterChooseProfile(failAnswer(403, "")).needsPin, true)
+    f += eq("choose: pin asked words", svcAfterChooseProfile(failAnswer(403, "")).message, "This profile is protected. Type its PIN.")
+    f += eq("choose: wrong pin", svcAfterChooseProfile(failAnswer(403, ""), true).message, "That PIN isn't right. Try again.")
+    f += eq("choose: signed out", svcAfterChooseProfile(ended).state, "needSignIn")
+    return f
+end function
+
+function setupMiscTests() as integer
+    f = 0
+    merged = svcMergeServers(["http://192.168.1.5:8790", "https://a.example.com"], [{ id: "x", name: "Basement", url: "http://192.168.1.5:8790" }, { id: "y", name: "Den", url: "http://192.168.1.9:8790" }, { id: "z", name: "Attic", url: "http://192.168.1.10:8790" }])
+    f += eq("servers: no duplicates, capped", merged.count(), 3)
+    f += eq("servers: used before first", merged[0].url, "http://192.168.1.5:8790")
+    f += eq("servers: shown without scheme", merged[1].name, "a.example.com")
+    f += eq("servers: found has a name", merged[2].name, "Den  192.168.1.9:8790")
+    f += eq("servers: nothing", svcMergeServers(invalid, invalid).count(), 0)
+    f += eq("pair: waiting", svcPairView({ stage: "waiting", code: "AB2C3D" }).code, "AB2 C3D")
+    f += eq("pair: starting", svcPairView({ stage: "starting" }).message, "Getting a code...")
+    failed = svcPairView({ stage: "failed", error: makeApiError(0, "", 7) })
+    f += eq("pair: failed says what next", failed.message, "Can't reach the server. You can still sign in with your username and password.")
+    f += eq("link: title", svcDeepLink({ contentId: "abc", mediaType: "movie" }), { route: "title", params: { id: "abc" } })
+    f += eq("link: no type", svcDeepLink({ contentId: "abc" }).route, "title")
+    f += eq("link: no id", svcDeepLink({ mediaType: "movie" }), invalid)
+    f += eq("link: music not yet", svcDeepLink({ contentId: "abc", mediaType: "audio" }), invalid)
+    f += eq("link: nothing", svcDeepLink(invalid), invalid)
+    return f
+end function
+
+' The whole way in, answer by answer: what the state is after each step.
+function setupSequenceTest() as integer
+    f = 0
+    state = svcStartState(fakeSession("", "", ""))
+    f += eq("walk: first run", state, "needServer")
+    n = svcNormalize("192.168.1.5")
+    f += eq("walk: address", n.ok, true)
+    state = "unchanged"
+    if svcAfterServerCheck(okAnswer({ needed: false })).ok then state = svcStartState(fakeSession(n.server, "", ""))
+    f += eq("walk: server answers", state, "needSignIn")
+    login = fakeLogin([fakeProfile("1", false, false), fakeProfile("2", false, false)])
+    state = svcAfterLogin(okAnswer(login)).state
+    f += eq("walk: signed in, who is watching", state, "needProfile")
+    state = svcAfterChooseProfile(okAnswer(login)).state
+    f += eq("walk: profile chosen", state, "ready")
+    state = svcStartState(fakeSession(n.server, "t", "2"))
+    f += eq("walk: restart resumes at home", state, "ready")
+    state = svcStartState(fakeSession(n.server, "", ""))
+    f += eq("walk: signed out lands on sign in", state, "needSignIn")
+    return f
+end function

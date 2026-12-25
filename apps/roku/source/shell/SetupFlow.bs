@@ -1,0 +1,152 @@
+import "pkg:/source/core/Models.bs"
+import "pkg:/source/core/Friendly.bs"
+import "pkg:/source/core/Urls.bs"
+import "pkg:/source/core/Servers.bs"
+import "pkg:/source/core/PairFlow.bs"
+
+' The setup sequence as plain functions, so it can be tested without a Roku. AppServices (components/shell)
+' runs the calls and these decide what each answer means and which state comes next:
+'
+'   boot -> needServer -> needSignIn -> needProfile -> ready
+'
+' Every function returns plain data; messages are the sentences the setup screens show as they are.
+
+' Where the app starts, from what is saved ({server, token, profileId}, see loadSession()).
+function svcStartState(session as object) as string
+    if session.server = "" then return "needServer"
+    if session.token = "" then return "needSignIn"
+    if session.profileId = "" then return "needProfile"
+    return "ready"
+end function
+
+' What to show when the typed address can't be an address at all.
+function svcBadAddress() as string
+    return "That doesn't look like a server address. Try something like tachyon.example.com or 192.168.1.5."
+end function
+
+' The address as typed -> {ok, server, message}.
+function svcNormalize(address as dynamic) as object
+    server = normalizeServer(address)
+    if server = invalid then return { ok: false, server: "", message: svcBadAddress() }
+    return { ok: true, server: server, message: "" }
+end function
+
+' The answer of callSetupNeeded for `server` -> {ok, message}. `needed` true is a brand new server that has no
+' account yet: nothing to sign in to.
+function svcAfterServerCheck(result as object) as object
+    if not result.ok then return { ok: false, message: friendlyMessage(result.error) }
+    if not isObj(result.data) or (type(result.data.needed) <> "Boolean" and type(result.data.needed) <> "roBoolean") then return { ok: false, message: friendlyNotTachyon() }
+    if result.data.needed then return { ok: false, message: "That server has no account yet. Set it up in a web browser first, then come back." }
+    return { ok: true, message: "" }
+end function
+
+' The answer of callLogin (or a finished pairing: pass {ok: true, data: login}) ->
+'   {ok, message, needsCode, login, state}. state is where to go next when ok.
+function svcAfterLogin(result as object, usedCode = false as boolean) as object
+    if result.ok then
+        if result.data = invalid or not isObj(result.data) then return { ok: false, message: friendlyNotTachyon(), needsCode: false, login: invalid, state: "" }
+        nextState = "needProfile"
+        if profileToAutoSelect(result.data.profiles) <> invalid then nextState = "ready"
+        return { ok: true, message: "", needsCode: false, login: result.data, state: nextState }
+    end if
+    err = result.error
+    if needsTwoFactorCode(err) then
+        return { ok: false, message: "Type the 6-digit code from your authenticator app.", needsCode: true, login: invalid, state: "" }
+    end if
+    message = friendlyMessage(err)
+    ' a 401 from /auth/login is a wrong password, not an ended session
+    if err <> invalid and err.status = 401 and err.code = "http_401" then message = "That username or password isn't right."
+    return { ok: false, message: message, needsCode: usedCode, login: invalid, state: "" }
+end function
+
+' The profiles in an answer of callMe (or of a login) as the rows the picker shows.
+function svcProfileRows(login as dynamic) as object
+    rows = []
+    if not isObj(login) then return rows
+    for each p in jList(login.profiles)
+        rows.push({ id: p.id, name: p.name, avatarUrl: "", hasPin: p.hasPin })
+    end for
+    return rows
+end function
+
+' The answer of callMe for the profile picker -> {ok, message, data, state}. state is "needSignIn" when the session ended.
+function svcAfterLoadProfiles(result as object) as object
+    if not result.ok then
+        state = ""
+        if svcSessionEnded(result) then state = "needSignIn"
+        return { ok: false, message: friendlyMessage(result.error), data: invalid, state: state }
+    end if
+    rows = svcProfileRows(result.data)
+    if rows.count() = 0 then
+        return { ok: false, message: "This account has no profiles yet. Add one in the Tachyon app or on the web, then try again.", data: invalid, state: "" }
+    end if
+    return { ok: true, message: "", data: rows, state: "" }
+end function
+
+' The answer of callSelectProfile -> {ok, message, needsPin, state}.
+function svcAfterChooseProfile(result as object, pinGiven = false as boolean) as object
+    if result.ok then
+        if not isObj(result.data) then return { ok: false, message: friendlyNotTachyon(), needsPin: false, state: "" }
+        return { ok: true, message: "", needsPin: false, state: "ready" }
+    end if
+    if result.status = 403 then
+        if pinGiven then return { ok: false, message: "That PIN isn't right. Try again.", needsPin: true, state: "" }
+        return { ok: false, message: "This profile is protected. Type its PIN.", needsPin: true, state: "" }
+    end if
+    state = ""
+    if svcSessionEnded(result) then state = "needSignIn"
+    return { ok: false, message: friendlyMessage(result.error), needsPin: false, state: state }
+end function
+
+function svcSessionEnded(result as object) as boolean
+    return result.error <> invalid and result.error.signedOut = true
+end function
+
+' Servers to offer on the address screen: the ones used before (most recent first), then the ones found on the
+' network. [{name, url}], the same address once, at most `limit`.
+function svcMergeServers(remembered as dynamic, found as dynamic, limit = 3 as integer) as object
+    out = []
+    seen = {}
+    for each url in jList(remembered)
+        if isTxt(url) and url <> "" and not seen.doesExist(url) and out.count() < limit then
+            seen[url] = true
+            out.push({ name: svcShortAddress(url), url: url })
+        end if
+    end for
+    for each f in jList(found)
+        if isObj(f) and isTxt(f.url) and f.url <> "" and not seen.doesExist(f.url) and out.count() < limit then
+            seen[f.url] = true
+            name = jStr(f.name)
+            if name = "" then name = "Tachyon"
+            out.push({ name: name + "  " + svcShortAddress(f.url), url: f.url })
+        end if
+    end for
+    return out
+end function
+
+' "http://192.168.1.5:8790" -> "192.168.1.5:8790"
+function svcShortAddress(url as string) as string
+    i = url.instr("://")
+    if i >= 0 then return url.mid(i + 3)
+    return url
+end function
+
+' The pairing task's state as the sign-in screen shows it: {stage, code, message}.
+function svcPairView(state as object) as object
+    if state.stage = "waiting" then return { stage: "waiting", code: prettyCode(state.code), message: "Waiting for your phone..." }
+    if state.stage = "failed" then return { stage: "failed", code: "", message: friendlyMessage(state.error) + " You can still sign in with your username and password." }
+    return { stage: "starting", code: "", message: "Getting a code..." }
+end function
+
+' What the Roku started the channel with (contentId, mediaType) -> {route, params} to open, or invalid.
+' contentId is a Tachyon title id. Other media types (music, live channels) are not handled yet.
+function svcDeepLink(args as dynamic) as dynamic
+    if not isObj(args) then return invalid
+    id = jStr(args.contentId)
+    if id = "" then return invalid
+    kind = jStr(args.mediaType)
+    if kind = "" or kind = "movie" or kind = "series" or kind = "season" or kind = "episode" or kind = "shortFormVideo" then
+        return { route: "title", params: { id: id } }
+    end if
+    return invalid
+end function

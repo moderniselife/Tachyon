@@ -5,6 +5,9 @@
   <children>
     <Label id="title" translation="[96,200]" width="1728" />
     <TRows id="rows" translation="[0,320]" />
+    <Label id="pinTitle" translation="[96,660]" width="1100" visible="false" />
+    <TKeyboardField id="pin" translation="[96,720]" hint="PIN" title="PIN" secure="true" fieldWidth="400" visible="false" />
+    <Label id="pinProblem" translation="[96,810]" width="1100" wrap="true" visible="false" />
     <TStateView id="state" mode="loading" title="Loading profiles" />
   </children>
 </component>

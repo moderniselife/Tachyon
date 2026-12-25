@@ -8,5 +8,9 @@
     <TKeyboardField id="field" translation="[96,470]" hint="Server address" title="Server address" fieldWidth="900" />
     <TButton id="go" translation="[96,580]" kind="primary" text="Continue" />
     <Label id="problem" translation="[96,690]" width="1100" wrap="true" />
+    <Label id="foundTitle" translation="[96,770]" width="1100" visible="false" />
+    <TButton id="s0" translation="[96,820]" kind="secondary" visible="false" minWidth="600" />
+    <TButton id="s1" translation="[96,900]" kind="secondary" visible="false" minWidth="600" />
+    <TButton id="s2" translation="[96,980]" kind="secondary" visible="false" minWidth="600" />
   </children>
 </component>

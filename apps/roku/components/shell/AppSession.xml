@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- What AppServices keeps on the Roku (the core's SessionStore, behind callFunc). It is its own node because the
+     core's signOut() has the same name as AppServices' signOut, and one script can't hold both. Not for screens. -->
+<component name="AppSession" extends="Node">
+  <script type="text/brightscript" uri="AppSession.bs" />
+  <interface>
+    <!-- {servers, server, token, profileId, userName} -->
+    <function name="sessionLoad" />
+    <!-- {server, token, profileId, tzOffsetMinutes} for ApiTask.conn -->
+    <function name="sessionConn" />
+    <!-- an address that answered: becomes the current server; a different one than before forgets the account -->
+    <function name="sessionSaveServer" />
+    <!-- { server, login } after sign in or pairing -->
+    <function name="sessionSaveLogin" />
+    <!-- { login, profileId } after the profile was chosen -->
+    <function name="sessionSaveProfile" />
+    <!-- forget the token and profile (the server and the list of servers stay) -->
+    <function name="sessionForgetAccount" />
+  </interface>
+</component>

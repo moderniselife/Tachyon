@@ -1,0 +1,27 @@
+import "pkg:/source/core/SessionStore.bs"
+
+function sessionLoad() as object
+    return loadSession()
+end function
+
+function sessionConn() as object
+    return connFromSession(loadSession())
+end function
+
+sub sessionSaveServer(url as string)
+    old = loadSession()
+    if old.server <> url then signOut()
+    saveServerChoice(url)
+end sub
+
+sub sessionSaveLogin(args as object)
+    saveLogin(args.server, args.login)
+end sub
+
+sub sessionSaveProfile(args as object)
+    saveProfile(args.login, args.profileId)
+end sub
+
+sub sessionForgetAccount()
+    signOut()
+end sub

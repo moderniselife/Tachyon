@@ -1437,6 +1437,126 @@ async fn library_access_hides_titles_in_lists() {
     t.finish().await;
 }
 
+/// A Continue watching card with no picture of its own gets a frame from where the person
+/// stopped, cut from the trickplay sheet; one with a picture keeps it; no sheet on disk, no frame.
+#[tokio::test]
+async fn continue_card_without_a_picture_shows_the_frame_it_stopped_at() {
+    let mut t = t!();
+    let w = world(&t).await;
+    t.admin().await;
+    let profile: i64 = sqlx::query_scalar("SELECT id FROM profiles ORDER BY id LIMIT 1")
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+    let ep = w.bb_eps[0];
+    // a film with its own still, and an episode without any picture
+    sqlx::query(
+        "UPDATE titles SET metadata = metadata || '{\"thumb\": \"/api/v1/art/own\"}' WHERE id = $1",
+    )
+    .bind(w.heat.0)
+    .execute(t.cat.pool())
+    .await
+    .unwrap();
+    for title in [ep, w.heat] {
+        let file: i64 = sqlx::query_scalar("SELECT id FROM files WHERE title_id = $1 LIMIT 1")
+            .bind(title.0)
+            .fetch_one(t.cat.pool())
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO trickplay (file_id, title_id, interval_ms, tile_width, tile_height, tile_columns, tile_rows, thumb_count, sheet_count)
+             VALUES ($1, $2, 10000, 160, 90, 10, 10, 100, 1)",
+        )
+        .bind(file)
+        .bind(title.0)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO watch_state (profile_id, title_id, position_ms, played, last_played) VALUES ($1, $2, 1234567, false, now())",
+        )
+        .bind(profile)
+        .bind(title.0)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    }
+    let thumbs = |home: &Value| -> std::collections::HashMap<String, Value> {
+        home["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["id"] == "continue")
+            .flat_map(|r| r["items"].as_array().unwrap().iter())
+            .map(|i| {
+                (
+                    i["id"].as_str().unwrap().to_owned(),
+                    i["art"]["thumb"].clone(),
+                )
+            })
+            .collect()
+    };
+    let home = t.get("/home").await;
+    assert_eq!(thumbs(&home).len(), 2, "{home}");
+    assert_eq!(
+        thumbs(&home)[&ep.0.to_string()],
+        Value::Null,
+        "no sheet on disk yet"
+    );
+
+    // sheets on disk: 10 x 10 tiles of 160 x 90, tile n all grey 2n
+    let sheet = image::RgbImage::from_fn(1600, 900, |x, y| {
+        image::Rgb([(((y / 90) * 10 + x / 160) * 2) as u8; 3])
+    });
+    for title in [ep, w.heat] {
+        let file: i64 = sqlx::query_scalar("SELECT file_id FROM trickplay WHERE title_id = $1")
+            .bind(title.0)
+            .fetch_one(t.cat.pool())
+            .await
+            .unwrap();
+        let dir = t._art_dir.path().join("trickplay").join(file.to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        sheet
+            .save_with_format(dir.join("sheet-0.jpg"), image::ImageFormat::Jpeg)
+            .unwrap();
+    }
+    let home = t.get("/home").await;
+    // 1234.5 s is thumbnail 123, but the manifest has 100: the last one, at 990 s
+    let url = format!("/api/v1/titles/{}/frame/990000.jpg", ep.0);
+    assert_eq!(thumbs(&home)[&ep.0.to_string()], json!(url), "{home}");
+    assert_eq!(
+        thumbs(&home)[&w.heat.0.to_string()],
+        json!("/api/v1/art/own"),
+        "a title with a picture keeps it"
+    );
+
+    // the address serves the 160 x 90 tile
+    let res = t
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("{url}?token={}", t.token.as_ref().unwrap()))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()["content-type"], "image/jpeg");
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let tile = image::load_from_memory(&bytes).unwrap().to_rgb8();
+    assert_eq!((tile.width(), tile.height()), (160, 90));
+    // thumbnail 99 is grey 198
+    let grey = i32::from(tile.get_pixel(80, 45)[0]);
+    assert!((grey - 198).abs() <= 6, "grey {grey}");
+    assert_eq!(
+        t.send("GET", "/titles/999999/frame/0.jpg", None).await,
+        StatusCode::NOT_FOUND
+    );
+    t.finish().await;
+}
+
 #[tokio::test]
 async fn trickplay_and_markers_are_served() {
     let mut t = t!();

@@ -47,24 +47,20 @@ object Capabilities {
         )
     }
 
-    /** Whether a decoder says it takes 10-bit H.264. Nearly none do, though every one lists "video/avc". */
-    private fun decodesHigh10(): Boolean = runCatching {
-        MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.any { c ->
-            !c.isEncoder && c.supportedTypes.any { it.equals("video/avc", ignoreCase = true) } &&
+    private fun decodesHigh10(infos: List<MediaCodecInfo>): Boolean = runCatching {
+        infos.any { c ->
+            c.supportedTypes.any { it.equals("video/avc", ignoreCase = true) } &&
                 c.getCapabilitiesForType("video/avc").profileLevels.any { it.profile == MediaCodecInfo.CodecProfileLevel.AVCProfileHigh10 }
         }
     }.getOrDefault(false)
 
+    /** Asks the device's codec list once (slow on a weak TV: 100s of ms), so call it off the main thread. */
     fun detect(display: Display?): DeviceProfile {
-        val mimes = runCatching {
-            MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos
-                .filter { !it.isEncoder }
-                .flatMap { it.supportedTypes.toList() }
-                .toSet()
-        }.getOrDefault(emptySet())
+        val decoders = runCatching { MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.filter { !it.isEncoder } }.getOrDefault(emptyList())
+        val mimes = decoders.flatMap { it.supportedTypes.toList() }.toSet()
         val height = runCatching { display?.mode?.physicalHeight ?: 1080 }.getOrDefault(1080).coerceAtLeast(480)
         val hdr = runCatching { display?.hdrCapabilities?.supportedHdrTypes?.isNotEmpty() == true }.getOrDefault(false)
-        return build(mimes, height, hdr, decodesHigh10())
+        return build(mimes, height, hdr, decodesHigh10(decoders))
     }
 }
 

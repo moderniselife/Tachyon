@@ -80,6 +80,10 @@ object PlaybackLogic {
     fun pauseOnToggle(playWhenReady: Boolean, isPlaying: Boolean, ended: Boolean): Boolean =
         !ended && (isPlaying || playWhenReady)
 
+    /** A held remote key sends the same KeyDown again and again (repeatCount above 0). Pause/play must act on
+     *  the first only: each repeat flipped it back, so Select paused for a split second and then resumed. */
+    fun isFreshPress(repeatCount: Int): Boolean = repeatCount == 0
+
     fun seek(positionMs: Long, deltaMs: Long, durationMs: Long): Long =
         max(0L, if (durationMs > 0) min(positionMs + deltaMs, durationMs) else positionMs + deltaMs)
 

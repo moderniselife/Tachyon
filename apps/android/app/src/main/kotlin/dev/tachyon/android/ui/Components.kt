@@ -135,14 +135,14 @@ fun PosterCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier = Modifi
 }
 
 @Composable
-fun LandscapeCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier = Modifier, surface: String? = null, slot: Int = 0, onInfo: (() -> Unit)? = null) {
+fun LandscapeCard(card: TitleCard, onClick: () -> Unit, modifier: Modifier = Modifier, surface: String? = null, slot: Int = 0, onInfo: (() -> Unit)? = null, onLongPress: (() -> Unit)? = null) {
     val tv = LocalIsTv.current
     val w = if (tv) 180.dp else 208.dp
     val name = if (card.isEpisode) (card.showTitle ?: card.title) else card.title
     Column(modifier.width(w).impression(card, surface, slot), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         ArtBox(
             card.art, if (card.isEpisode) (card.showTitle ?: card.title) else card.title, ArtKind.Thumb,
-            Modifier.width(w).aspectRatio(16f / 9f).rememberFocus(focusKey(surface, card.id)).tvClickable(16f, tv) { recordOpened(card, surface, slot); onClick() }, corner = 16.dp, titleSize = if (tv) 15 else 17,
+            Modifier.width(w).aspectRatio(16f / 9f).rememberFocus(focusKey(surface, card.id)).tvClickableLong(16f, tv, onLongPress) { recordOpened(card, surface, slot); onClick() }, corner = 16.dp, titleSize = if (tv) 15 else 17,
         ) {
             card.progress?.takeIf { it > 0 }?.let { ProgressBar(it.toFloat(), Modifier.align(Alignment.BottomCenter)) }
             // Touch: the (i) sits on the picture's corner. On a TV it is in the name line below instead,

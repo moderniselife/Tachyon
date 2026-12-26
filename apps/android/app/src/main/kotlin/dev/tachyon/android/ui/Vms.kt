@@ -13,7 +13,9 @@ import androidx.lifecycle.viewModelScope
 import dev.tachyon.android.AppContainer
 import dev.tachyon.android.data.*
 import dev.tachyon.android.util.PlaybackErrors
+import dev.tachyon.android.util.StreamRecovery
 import dev.tachyon.android.util.Urls
+import dev.tachyon.android.util.Versions
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
@@ -555,6 +557,8 @@ class SearchVm(val app: AppContainer) : ViewModel() {
 }
 
 class SettingsVm(private val app: AppContainer) : ViewModel() {
+    /** Settings > Connection test. */
+    val connection = ConnectionTester(app.api, viewModelScope)
     /** Settings > Sign in a TV (phones). */
     val pair = PairPhoneVm(app, viewModelScope)
     /** Settings > Email. */
@@ -667,6 +671,8 @@ class PlayerVm(
 ) : ViewModel() {
     /** Times how long this play attempt has waited, for the slow-start notices. */
     val slowClock = dev.tachyon.android.util.SlowStartClock()
+    /** The player's "Test connection" panel. */
+    val connection = ConnectionTester(app.api, viewModelScope)
     /** Playback speed (voices keep their pitch); kept when the stream restarts. */
     var speed by mutableFloatStateOf(if (courseId != null) courseSpeed else 1f)
 
@@ -859,7 +865,7 @@ class PlayerVm(
     }
 
     fun load(id: String, audio: Int? = null, subtitle: Int? = null, startMs: Long? = null) {
-        if (id != currentId) { audioIndex = null; subtitleIndex = null; fileId = null; stallReloads = 0 }
+        if (id != currentId) { recovery.reset(); audioIndex = null; subtitleIndex = null; fileId = null; stallReloads = 0 }
         currentId = id
         if (audio != null) audioIndex = audio
         if (subtitle != null) subtitleIndex = subtitle
@@ -878,6 +884,23 @@ class PlayerVm(
         this.audioIndex = audioIndex; this.subtitleIndex = subtitleIndex
         session = Load.Loading
         viewModelScope.launch { show(loading { app.api.play(currentId, app.deviceProfile, this@PlayerVm.audioIndex, this@PlayerVm.subtitleIndex, startMs, fileId) }) }
+    }
+
+    /** Which versions already failed to open in this play, so neither Retry nor the automatic switch comes back to one. */
+    val recovery = StreamRecovery()
+
+    /**
+     * The version playing [s] won't open: note it and move to the next best other version at [startMs].
+     * Automatic (retryWithOther) switches happen once per title; false when nothing else is left to try.
+     */
+    fun failedVersion(s: PlaySession, retryWithOther: Boolean, startMs: Long): Boolean {
+        val failedId = s.fileId ?: Versions.default(s.versions)?.fileId
+        recovery.recordFailure(failedId)
+        if (retryWithOther && !recovery.canRetryAutomatically) return false
+        val next = recovery.next(s.versions, failedId) ?: return false
+        if (retryWithOther) recovery.noteAutomatic()
+        switchVersion(next.fileId, startMs)
+        return true
     }
 
     /** Another version of the same title at the same position. Track picks are per file, so they reset. */

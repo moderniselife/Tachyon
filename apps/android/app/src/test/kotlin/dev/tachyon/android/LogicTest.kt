@@ -35,6 +35,12 @@ class LogicTest {
         assertEquals(Load.Err("no such title", "not_found"), e)
     }
 
+    @Test fun aHeldKeyTogglesOnlyOnce() {
+        assertTrue(PlaybackLogic.isFreshPress(0))
+        assertFalse(PlaybackLogic.isFreshPress(1))
+        assertFalse(PlaybackLogic.isFreshPress(7))
+    }
+
     @Test fun keepSeekingWhileWinding() {
         assertTrue(PlaybackLogic.keepSeeking(false, 0, 10_000))
         assertTrue(PlaybackLogic.keepSeeking(true, 9_000, 10_000))

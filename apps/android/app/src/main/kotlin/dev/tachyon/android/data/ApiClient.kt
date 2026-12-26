@@ -273,6 +273,46 @@ class ApiClient(
     suspend fun createDownload(titleId: String, quality: String, profile: DeviceProfile, fileId: String? = null) =
         post("/titles/$titleId/downloads", ServerDownload.serializer(), json.encodeToString(NewDownloadBody.serializer(), NewDownloadBody(quality, profile, fileId)))
     suspend fun deleteDownload(id: String) = call("DELETE", "/downloads/$id") { }
+    // ---- connection test ----
+    suspend fun connectionPing() = call("GET", "/connection/ping") { }
+    suspend fun connectionVerdict(mbps: Double, pingMs: Long) =
+        get("/connection/verdict", DeviceVerdictReply.serializer(), mapOf("mbps" to "%.2f".format(java.util.Locale.US, mbps), "pingMs" to pingMs.toString()))
+    suspend fun connectionSampleTitle() = get("/connection/sample-title", SampleTitle.serializer())
+    suspend fun titleConnectionTest(id: String, clientMbps: Double, pingMs: Long) =
+        get("/titles/$id/connection-test", TitleConnectionTest.serializer(), mapOf("clientMbps" to "%.2f".format(java.util.Locale.US, clientMbps), "pingMs" to pingMs.toString()))
+
+    /**
+     * Downloads `bytes` of test data and returns how many bytes arrived after the first chunk and
+     * how many nanoseconds they took (the wait for the first byte is the delay, not the speed).
+     */
+    suspend fun connectionDownload(bytes: Long): Pair<Long, Long> {
+        val c = conn()
+        val base = c.baseUrl.trimEnd('/')
+        if (base.isEmpty()) throw IOException("No server set")
+        val url = "$base${Api.BASE}/connection/test".toHttpUrl().newBuilder().addQueryParameter("bytes", bytes.toString()).build()
+        val req = Request.Builder().url(url).get().apply {
+            c.token?.let { header("Authorization", "Bearer $it") }
+            c.profileId?.let { header("X-Tachyon-Profile", it) }
+            header("Accept", "application/octet-stream")
+        }.build()
+        val resp = http.newCall(req).await()
+        return withContext(Dispatchers.IO) {
+            resp.use { r ->
+                if (!r.isSuccessful) throw ApiException(r.code, "http_${r.code}", r.message.ifBlank { "The server did not send the test data." })
+                val src = r.body?.source() ?: throw IOException("The server did not send the test data.")
+                val buf = ByteArray(64 * 1024)
+                var first = -1L
+                var after = 0L
+                while (true) {
+                    val n = src.read(buf)
+                    if (n < 0) break
+                    if (first < 0) first = System.nanoTime() else after += n
+                }
+                if (first < 0) 0L to 0L else after to (System.nanoTime() - first)
+            }
+        }
+    }
+
     suspend fun discordStatus() = get("/me/discord", DiscordStatus.serializer())
     suspend fun discordCode() = post("/me/discord/code", DiscordCode.serializer(), "{}")
     suspend fun discordUnlink() = call("DELETE", "/me/discord") { }

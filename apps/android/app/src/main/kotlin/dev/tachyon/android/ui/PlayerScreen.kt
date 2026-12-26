@@ -72,6 +72,7 @@ import dev.tachyon.android.util.SlowStartClock
 import dev.tachyon.android.util.SubtitleTiming
 import dev.tachyon.android.util.TrackLabels
 import dev.tachyon.android.util.Urls
+import dev.tachyon.android.util.StreamRecovery
 import dev.tachyon.android.util.Versions
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -106,7 +107,7 @@ private data class MenuOption(val label: String, val selected: Boolean, val keep
 
 private enum class Skip { None, Intro, Credits }
 
-internal enum class Menu { None, Audio, Subs, Version, Chapters, Cast, Find, Party, Dub }
+internal enum class Menu { None, Audio, Subs, Version, Chapters, Cast, Find, Party, Dub, Connection, Stats }
 
 @Composable
 private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit, onMinimise: (() -> Unit)?) {
@@ -168,7 +169,17 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                         .build()
                 } else super.buildAudioSink(ctx, enableFloatOutput, enableAudioTrackPlaybackParams)
         }.setEnableDecoderFallback(true)
-        ExoPlayer.Builder(context, renderers).build().apply {
+        // Our own data source and buffer settings: a slow or flaky link is retried for longer before
+        // giving up, and playback starts after 1.5 s of picture instead of the default 2.5 s.
+        val http = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+            .setConnectTimeoutMs(10_000).setReadTimeoutMs(20_000).setAllowCrossProtocolRedirects(true)
+        val sources = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(context)
+            .setDataSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(context, http))
+            .setLoadErrorHandlingPolicy(androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(6))
+        val load = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            .setBufferDurationsMs(androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_MIN_BUFFER_MS, androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_MAX_BUFFER_MS, 1_500, 3_000)
+            .build()
+        ExoPlayer.Builder(context, renderers).setMediaSourceFactory(sources).setLoadControl(load).build().apply {
             val item = mediaItem(0)
             setMediaItem(item, PlaybackLogic.resumeAt(session.startMs, session.durationMs))
             setPlaybackSpeed(vm.speed)
@@ -320,6 +331,8 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         }
     }
     var ended by remember { mutableStateOf(player.playbackState == Player.STATE_ENDED) }
+    val stats = remember(player) { PlayerStatsCollector(player) }
+    DisposableEffect(stats) { stats.attach(); onDispose { stats.detach() } }
     var error by remember { mutableStateOf(player.playerError?.let { it.localizedMessage ?: "Playback failed (${it.errorCodeName})" }) }
     // true once a picture has played: after that, buffering is a stall, not a slow start
     var started by remember { mutableStateOf(player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED) }
@@ -345,12 +358,15 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
 
     fun curPos(): Long = if (castSession != null) lastCastPos else player.currentPosition
     fun poke() { lastInteraction = System.currentTimeMillis(); controls = true }
-    fun stopAndLeave(after: () -> Unit) { vm.stop(session.id, curPos()); after() }
+    var leaving by remember { mutableStateOf(false) }
+    // once: Back can arrive both as a key and as the system's back gesture, and must not pop two screens
+    fun stopAndLeave(after: () -> Unit) { if (leaving) return; leaving = true; vm.stop(session.id, curPos()); after() }
     fun seekTo(ms: Long) {
         if (castSession != null) { cast.seek(ms); lastCastPos = ms } else player.seekTo(ms)
         position = ms
     }
 
+    var autoRetries by remember { mutableIntStateOf(0) }
     DisposableEffect(player) {
         val l = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
@@ -358,17 +374,29 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                 buffering = state == Player.STATE_BUFFERING
                 ended = state == Player.STATE_ENDED
                 if (state == Player.STATE_READY && player.duration > 0) duration = player.duration
-                if (state == Player.STATE_READY) started = true
+                if (state == Player.STATE_READY) { started = true; autoRetries = 0 }
             }
             override fun onTracksChanged(t: Tracks) { tracks = t }
             override fun onPlayerError(e: PlaybackException) {
                 // the server refused the stream because an admin stopped it
                 val http = generateSequence<Throwable>(e) { it.cause }.filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
                 PlaybackErrors.stoppedFromResponse(http?.responseCode ?: 0, http?.responseBody)?.let { vm.streamStopped(it); return }
+                // a dropped connection: try again by itself (2, 4, then 8 s) before showing an error
+                if (castSession == null && autoRetries < PlaybackErrors.AUTO_RETRIES && PlaybackErrors.worthRetrying(e.errorCode, http?.responseCode ?: 0)) {
+                    autoRetries++
+                    val wait = PlaybackErrors.retryDelayMs(autoRetries)
+                    errScope.launch { delay(wait); player.prepare(); player.play() }
+                    return
+                }
                 val msg = e.localizedMessage ?: "Playback failed (${e.errorCodeName})"
                 val at = player.currentPosition
                 // the server going away (a restart) isn't a broken stream: wait for it and carry on
-                errScope.launch { if (vm.serverUp()) error = msg else vm.serverGone(at) }
+                errScope.launch {
+                    if (!vm.serverUp()) { vm.serverGone(at); return@launch }
+                    // a version that won't open: once, move to another one by itself before showing an error
+                    if (vm.failedVersion(session, retryWithOther = true, at)) return@launch
+                    error = msg
+                }
             }
             // watch together: the viewer's own play / pause / seek go to the party
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -548,9 +576,13 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     val rootFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
     val skipFocus = remember { FocusRequester() }
-    LaunchedEffect(controls, menu, skip) {
+    var selectTaken by remember { mutableStateOf(false) } // a Select press the player itself handled is still down
+    var rootFocused by remember { mutableStateOf(true) } // the player itself has focus, not a button on top of it
+    val retryFocus = remember { FocusRequester() }
+    LaunchedEffect(controls, menu, skip, error != null) {
         if (menu != Menu.None) return@LaunchedEffect
-        runCatching { if (controls) playFocus.requestFocus() else if (skip != Skip.None) skipFocus.requestFocus() else rootFocus.requestFocus() }
+        // the error's buttons take the focus (Retry first) so the D-pad moves between them
+        runCatching { if (error != null) retryFocus.requestFocus() else if (controls) playFocus.requestFocus() else if (skip != Skip.None) skipFocus.requestFocus() else rootFocus.requestFocus() }
     }
 
     fun seekBy(d: Long) { seekTo(PlaybackLogic.seek(curPos(), d, duration)); poke() }
@@ -582,11 +614,27 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     val subheading = titleSubheading(session, vm.courseId != null)
 
     Box(
-        Modifier.fillMaxSize().background(Color.Black).focusRequester(rootFocus).focusable()
+        Modifier.fillMaxSize().background(Color.Black).focusRequester(rootFocus).onFocusChanged { rootFocused = it.isFocused }.focusable()
             .onPreviewKeyEvent { e ->
+                // A Select that paused from here moves focus to the Play button (the controls appear). Its repeats and
+                // its release must not reach that button, which would count them as its own press and flip it back.
+                val select = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+                if (select && selectTaken) {
+                    if (e.type == KeyEventType.KeyUp) selectTaken = false
+                    return@onPreviewKeyEvent true
+                }
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                // the error's buttons need every key (arrows move between them, OK presses one)
+                if (error != null) {
+                    // Back leaves straight away (the first Back used to only drop the focus from the buttons)
+                    if (e.key == Key.Back || e.key == Key.Escape) { stopAndLeave(onExit); return@onPreviewKeyEvent true }
+                    return@onPreviewKeyEvent false
+                }
+                // a held key repeats its KeyDown: only the first may pause or play, or it flips straight back
+                val fresh = PlaybackLogic.isFreshPress(e.nativeKeyEvent.repeatCount)
                 when (e.key) {
-                    Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> { togglePlay(); true }
+                    Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> { if (fresh) togglePlay(); true }
+                    Key.MediaNext -> { if (next != null && fresh) playNext(); next != null }
                     Key.MediaFastForward, Key.MediaStepForward -> { seekBy(30_000); true }
                     Key.MediaRewind, Key.MediaStepBackward -> { seekBy(-10_000); true }
                     else -> {
@@ -597,11 +645,14 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                             seekBurstAt = now; seekBy(dir * 10_000L); true
                         } else {
                             if (dir == 0 || !controls) seekBurstAt = 0L
-                            if (menu == Menu.None && !controls) when (e.key) {
-                                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { togglePlay(); true }
+                            // with a button focused (Skip intro, Next episode) its own Select must reach it
+                            if (menu == Menu.None && !controls && rootFocused) when (e.key) {
+                                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { if (fresh) { togglePlay(); selectTaken = true }; true }
                                 Key.DirectionLeft -> { seekBurstAt = now; seekBy(-10_000); true }
                                 Key.DirectionRight -> { seekBurstAt = now; seekBy(10_000); true }
-                                Key.DirectionUp, Key.DirectionDown -> { poke(); true }
+                                // the Next episode card is showing: Up lands on it, one Select plays it
+                                Key.DirectionUp -> { if (promptNext && next != null && skip == Skip.None && runCatching { skipFocus.requestFocus() }.isSuccess) true else { poke(); true } }
+                                Key.DirectionDown -> { poke(); true }
                                 else -> false
                             } else { lastInteraction = now; false }
                         }
@@ -627,11 +678,16 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         if (buffering && error == null) Box(Modifier.fillMaxSize()) { SlowSourceSpinner(!started, vm.slowClock, SlowStart.isHeavy(session)) }
 
         error?.let { msg ->
+            val others = session.versions.size > 1
+            val failedId = session.fileId ?: Versions.default(session.versions)?.fileId
+            val canOther = others && vm.recovery.next(session.versions, failedId) != null
             Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Can't play this", fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
-                Text(msg, color = TColors.Muted2, fontSize = 14.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                Text(StreamRecovery.explain(others), fontSize = 15.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                Text(msg, color = TColors.Muted2, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.widthIn(max = 720.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TButton("Retry", { error = null; player.prepare(); player.play() }, primary = true)
+                    TButton("Retry", { error = null; player.prepare(); player.play() }, Modifier.focusRequester(retryFocus), primary = true)
+                    if (canOther) TButton("Try another version", { vm.failedVersion(session, retryWithOther = false, player.currentPosition); error = null })
                     TButton("Back", { stopAndLeave(onExit) })
                 }
             }
@@ -701,6 +757,14 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         } else if (menu == Menu.Party) {
             Box(Modifier.fillMaxSize().background(Color(0x99000000)).pointerInput(Unit) { detectTapGestures { menu = Menu.None } }, contentAlignment = Alignment.CenterEnd) {
                 PartyPanel(vm.party, LocalMedia.current.base, curPos = { curPos() }, playing = playing, onClose = { menu = Menu.None })
+            }
+        } else if (menu == Menu.Connection) {
+            Box(Modifier.fillMaxSize().background(Color(0x99000000)).pointerInput(Unit) { detectTapGestures { menu = Menu.None } }, contentAlignment = Alignment.CenterEnd) {
+                ConnectionPanel(vm.connection, session.title.id, onClose = { vm.connection.reset(); menu = Menu.None })
+            }
+        } else if (menu == Menu.Stats) {
+            Box(Modifier.fillMaxSize().background(Color(0x66000000)).pointerInput(Unit) { detectTapGestures { menu = Menu.None } }, contentAlignment = Alignment.CenterEnd) {
+                StatsPanel(session, stats, subtitle = { selectedSubtitleText(player.currentTracks) }, tv = tv, onClose = { menu = Menu.None })
             }
         } else if (menu == Menu.Find) {
             Box(Modifier.fillMaxSize().background(Color(0x99000000)).pointerInput(Unit) { detectTapGestures { menu = Menu.None } }, contentAlignment = Alignment.CenterEnd) {
@@ -815,6 +879,8 @@ internal fun PlayerControls(
                 if (session.chapters.size > 1) PlayerChip("Chapters") { onMenu(Menu.Chapters) }
                 if (session.versions.size > 1 && !casting) PlayerChip("Version") { onMenu(Menu.Version) }
                 if (!casting) PlayerChip(partyLabel, partyLabel != "Watch together") { onMenu(Menu.Party) }
+                if (!casting) PlayerChip("Connection") { onMenu(Menu.Connection) }
+                PlayerChip("Stats") { onMenu(Menu.Stats) }
                 if (castEnabled) PlayerChip(if (casting) "Casting: ${castName ?: "device"}" else "Cast", casting) { onMenu(Menu.Cast) }
             }
             Column(Modifier.align(Alignment.BottomCenter).padding(horizontal = gutter, vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -829,8 +895,8 @@ internal fun PlayerControls(
                     if (hasPrevious) PlayerChip("Previous") { onPrevious() }
                     RoundControl("-10", { onSeekBy(-10_000) }, 44.dp)
                     RoundControl(if (playing) "II" else ">", { onTogglePlay() }, 56.dp, Modifier.focusRequester(playFocus), primary = true)
+                    if (hasNext) PlayerChip("Next") { onNext() } // one Right from Play
                     RoundControl("+10", { onSeekBy(10_000) }, 44.dp)
-                    if (hasNext) PlayerChip("Next") { onNext() }
                 }
             }
           }
@@ -997,6 +1063,13 @@ private fun subtitleOptions(
     return out
 }
 
+/** The subtitle track on screen as "ENG \u00b7 VTT", or null when none is selected. */
+private fun selectedSubtitleText(tracks: Tracks): String? {
+    val f = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
+        ?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) } } ?: return null
+    return listOfNotNull(f.language?.takeIf { !it.equals("und", true) }?.uppercase(), dev.tachyon.android.util.PlaybackStats.subtitleFormat(f.sampleMimeType)).joinToString(" \u00b7 ").ifEmpty { "On" }
+}
+
 private fun titleHeading(session: PlaySession): String = session.title.let { if (it.isEpisode) (it.showTitle ?: it.title) else it.title }
 
 /** A lesson's section and number ("S02 E05") mean little in a course: its own name is enough. */
@@ -1154,6 +1227,23 @@ internal fun Modifier.trapFocusKeys(): Modifier {
         }
         if (e.type == KeyEventType.KeyDown) focus.moveFocus(dir)
         true
+    }
+}
+
+/** Test connection: how good the path to this title is, and which part is slow. */
+@Composable
+private fun ConnectionPanel(tester: ConnectionTester, titleId: String, onClose: () -> Unit) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(titleId) { runCatching { first.requestFocus() } }
+    Column(
+        Modifier.padding(24.dp).width(360.dp).glass(RoundedCornerShape(24.dp), GlassWeight.Thick).padding(18.dp).trapFocus()
+            .pointerInput(Unit) { detectTapGestures { } },
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("Test playback connection", fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+        Text("Checks your connection to Tachyon and Tachyon's connection to where this is stored, and tells you which one is slow. It does not interrupt what is playing.", color = TColors.Ink2, fontSize = 14.sp)
+        ConnectionTestRows(tester, titleId, startLabel = "Start the test", buttonModifier = Modifier.focusRequester(first))
+        TButton("Close", onClose)
     }
 }
 

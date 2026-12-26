@@ -184,3 +184,6 @@
 [data-mode='tv'] .ways-label { font-size: 2.6rem; }
 [data-mode='tv'] .ways-meta { font-size: 2rem; }
 [data-mode='tv'] .ways-badge { font-size: 1.8rem; padding: 0.6rem 1.4rem; }
+[data-mode='tv'] .stats-nerds { left: 4rem; top: 7rem; bottom: 12rem; width: 56rem; padding: 2rem; gap: 1.2rem; font-size: 1.8rem; border-radius: 2rem; }
+[data-mode='tv'] .stats-nerds .facts-row { font-size: 1.8rem; }
+[data-mode='tv'] .stats-nerds-head .btn { font-size: 1.8rem; padding: 0.6rem 1.8rem; }

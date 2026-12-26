@@ -80,19 +80,23 @@ fun Modifier.glass(shape: Shape, weight: GlassWeight = GlassWeight.Regular): Mod
 }
 
 
-/** Full-screen ambient backdrop: the current art scaled 120 %, blurred 90dp, 55 % opacity under a night scrim. */
+/**
+ * Full-screen ambient backdrop: the current art scaled 120 %, soft as if blurred 90dp, 55 % opacity under a night scrim.
+ * The softness comes from fetching the picture tiny (160 px wide) and letting the GPU stretch it, so no blur effect
+ * runs over a full-screen layer: that was the costliest thing drawn on a weak TV, on every frame of the 900 ms fade.
+ */
 @Composable
 fun AmbientBackdrop(modifier: Modifier = Modifier) {
     val media = LocalMedia.current
     val art = LocalAmbient.current.art
-    val url = Urls.media(media.base, art?.backdrop ?: art?.thumb ?: art?.poster, media.token, 640)
+    val url = Urls.media(media.base, art?.backdrop ?: art?.thumb ?: art?.poster, media.token, 160)
     Box(modifier.fillMaxSize().background(night)) {
         Crossfade(url, animationSpec = tween(900), label = "ambient") { u ->
             if (u != null) {
                 AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current).data(u).build(),
-                    contentDescription = null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = 1.2f; scaleY = 1.2f }.then(if (blurOk) Modifier.blur(90.dp) else Modifier).alpha(if (blurOk) 0.55f else 0.35f),
+                    model = ImageRequest.Builder(LocalContext.current).data(u).size(coil3.size.Size(160, 90)).build(),
+                    contentDescription = null, contentScale = ContentScale.Crop, filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium,
+                    modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = 1.2f; scaleY = 1.2f }.alpha(0.55f),
                 )
             }
         }

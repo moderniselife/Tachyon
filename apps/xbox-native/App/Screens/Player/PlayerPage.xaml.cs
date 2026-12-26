@@ -163,7 +163,7 @@ namespace Tachyon.XboxNative.Player
                 Poke();
                 // on a PC the Space bar plays and pauses whatever has the focus (a focused button would take it)
                 if (engine != null && !PlayerSheet.IsOpen && status.Visibility != Visibility.Visible && restarting.Visibility != Visibility.Visible && PcInput.SpaceTogglesPlayback(e))
-                { engine.TogglePlayPause(); e.Handled = true; }
+                { if (!e.KeyStatus.WasKeyDown) engine.TogglePlayPause(); e.Handled = true; }
             };
 
             chrome.BackClicked += Leave;
@@ -178,6 +178,7 @@ namespace Tachyon.XboxNative.Player
             nextCard.DismissClicked += () => { nextDismissed = true; countdown = -1; UpdateNextCard(); ApplyControls(); };
             restarting.LeaveClicked += Leave;
             status.BackClicked += Leave;
+            status.OtherVersionClicked += async () => { status.Hide(); if (engine != null) await engine.TryAnotherVersionAsync(lastPos > 0 ? lastPos : args.StartMs); };
             status.RetryClicked += async () => { status.Hide(); await ReopenAsync(lastPos > 0 ? lastPos : args.StartMs); };
 
             tick.Tick += OnTick;
@@ -628,7 +629,7 @@ namespace Tachyon.XboxNative.Player
             else try { up = await api.PlayerServerUpAsync(life.Token); } catch (Exception) { up = true; }
             if (gone) return;
             if (!up) { BeginRestart(at > 0 ? at : (args.StartMs ?? 0)); return; }
-            status.Show(engine != null && !string.IsNullOrEmpty(engine.FailureMessage) ? engine.FailureMessage : "Something went wrong while playing this.", engine?.FailureCode);
+            status.Show(engine != null && !string.IsNullOrEmpty(engine.FailureMessage) ? engine.FailureMessage : "Something went wrong while playing this.", engine?.FailureCode, engine != null && engine.CanTryAnotherVersion);
             ApplyControls();
         }
 
@@ -755,14 +756,18 @@ namespace Tachyon.XboxNative.Player
             if (status.Visibility == Visibility.Visible || restarting.Visibility == Visibility.Visible) return;
             var k = e.Key;
             var onPage = ReferenceEquals(FocusManager.GetFocusedElement(), this);
+            // a held key repeats its KeyDown: only the first may pause or play, or it flips straight back
+            var repeat = e.KeyStatus.WasKeyDown;
 
             switch (k)
             {
                 case (VirtualKey)250: // a remote's play key (VK_PLAY: UWP's VirtualKey has no name for it)
                 case VirtualKey.Pause:
-                    engine.TogglePlayPause(); Poke(); e.Handled = true; return;
+                    if (!repeat) engine.TogglePlayPause();
+                    Poke(); e.Handled = true; return;
                 case (VirtualKey)179: // the keyboard's play / pause key (VK_MEDIA_PLAY_PAUSE)
-                    engine.TogglePlayPause(); Poke(); e.Handled = true; return;
+                    if (!repeat) engine.TogglePlayPause();
+                    Poke(); e.Handled = true; return;
                 case VirtualKey.GamepadRightShoulder:
                     Seek(30_000); e.Handled = true; return;
                 case VirtualKey.GamepadLeftShoulder:
@@ -792,7 +797,7 @@ namespace Tachyon.XboxNative.Player
             {
                 if (k == VirtualKey.Enter || k == VirtualKey.GamepadA || k == VirtualKey.Space)
                 {
-                    if (onPage) { engine.TogglePlayPause(); Poke(); e.Handled = true; }
+                    if (onPage) { if (!repeat) engine.TogglePlayPause(); Poke(); e.Handled = true; }
                     return;
                 }
                 var dir = Horizontal(k);
@@ -862,6 +867,7 @@ namespace Tachyon.XboxNative.Player
                 // a video's channel (Android's YouTube player has the same chip)
                 var channel = engine.YouTube == null ? null : engine.YouTube.ChannelId;
                 if (!string.IsNullOrEmpty(channel)) AddChip("Channel", () => ShellPage.Current.Go(RouteTable.YouTubeChannel, channel));
+                AddChip("Stats", OpenStats);
                 return;
             }
             if (IsBook)
@@ -874,6 +880,8 @@ namespace Tachyon.XboxNative.Player
             if (s.Chapters.Count > 1) AddChip("Chapters", OpenChaptersMenu);
             if (s.Versions.Count > 1) AddChip("Version", OpenVersionMenu);
             AddChip(PartyText.ChipLabel(party == null ? null : party.Party), OpenParty, party != null);
+            AddChip("Connection", OpenConnection);
+            AddChip("Stats", OpenStats);
         }
 
         void AddChip(string label, Action open, bool selected = false)
@@ -1033,6 +1041,19 @@ namespace Tachyon.XboxNative.Player
         }
 
         // ---- watch together ----
+
+        void OpenStats()
+        {
+            if (engine == null) return;
+            StatsPanel.Show(engine, SheetClosed);
+            ApplyControls();
+        }
+
+        void OpenConnection()
+        {
+            ConnectionPanel.Show(api, lastTitleId ?? args.TitleId, SheetClosed);
+            ApplyControls();
+        }
 
         void OpenParty()
         {

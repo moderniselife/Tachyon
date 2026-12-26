@@ -122,7 +122,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.rowItems(rows: List<d
                         ) {
                             itemsIndexed(row.items, key = { _, it -> it.id }) { i, c ->
                               Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                if (landscape) LandscapeCard(c, { actions.open(c) }, surface = row.id, slot = i, onInfo = if (c.isEpisode && c.playable) ({ actions.openId(c.showId ?: c.id) }) else null)
+                                if (landscape) LandscapeCard(c, { actions.open(c) }, surface = row.id, slot = i, onInfo = if (c.playable && (c.isEpisode || row.id == "continue")) ({ actions.openId(c.showId ?: c.id) }) else null,
+                                    // Continue watching on a TV: a long press (hold OK on a remote) opens the show or movie page; a tap resumes.
+                                    // Phones and tablets have the (i) on the card instead (movies too).
+                                    onLongPress = if (tv && row.id == "continue" && c.playable) ({ actions.openId(c.showId ?: c.id) }) else null)
                                 else Box {
                                     PosterCard(c, { actions.open(c) }, surface = row.id, slot = i)
                                     about?.tags?.get(c.id)?.let { tag ->

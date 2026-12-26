@@ -23,9 +23,12 @@ import { Resources } from './Course';
 import { Art } from '../components/Art';
 import { CastButtons } from '../components/CastButton';
 import { PipButton, togglePictureInPicture } from '../components/PipButton';
-import { IconAudio, IconBack, IconFullscreen, IconMinimize, IconClose, IconInfo, IconPause, IconPlay, IconSeekBack, IconSeekFwd, IconSubtitles, IconMute, IconVolume, IconQueue, IconDownload } from '../components/Icons';
+import { IconAudio, IconBack, IconFullscreen, IconMinimize, IconClose, IconInfo, IconStats, IconPause, IconPlay, IconSeekBack, IconSeekFwd, IconSubtitles, IconMute, IconVolume, IconQueue, IconDownload } from '../components/Icons';
 import { FindSubtitles } from '../components/FindSubtitles';
 import { Menu, type MenuItem } from '../components/Menu';
+import { TestConnectionButton } from '../components/ConnectionTest';
+import { StatsForNerds, useStatsCollector } from '../components/StatsForNerds';
+import { ThroughputMeter } from '../lib/playbackStats';
 import { Scrub } from '../components/Scrub';
 import { Skel } from '../components/Skeleton';
 import { progressLabel, translateTargets } from '../lib/ai';
@@ -122,6 +125,7 @@ function FactsCard({ s, startedIn, className = '', onVersion }: { s: PlaySession
           </select>
         </label>
       )}
+      {s.title?.id && <TestConnectionButton titleId={s.title.id} className="btn focusable facts-test" />}
       {(s.reasons ?? []).length > 0 && (
         <ul className="facts-why" aria-label="Why this mode">
           {s.reasons.map((r) => <li key={r}>{r}</li>)}
@@ -186,6 +190,7 @@ export function PlayerInner({ id }: { id: string }) {
   const [startedIn, setStartedIn] = useState<number | null>(null);
   const [visible, setVisible] = useState(true);
   const [info, setInfo] = useState(true);
+  const [nerds, setNerds] = useState(false); // Stats for nerds: hidden until asked for
   const [audioIdx, setAudioIdx] = useState<number | null>(null);
   const [subIdx, setSubIdx] = useState<number | null>(null);
   // Subtitles out of step with the picture: shown this many ms later (negative: earlier).
@@ -224,6 +229,8 @@ export function PlayerInner({ id }: { id: string }) {
   const stallReloads = useRef(0);
   const jsHls = useRef(false);
   const hlsRef = useRef<{ startLoad(position?: number): void } | null>(null);
+  const statsMeter = useRef<ThroughputMeter | null>(null);
+  const nerdsRef = useRef(false);
   const dubRestart = useRef<() => void>(() => undefined);
   // Casting: a second play session (Chromecast profile) feeds the remote player; the local video stays paused.
   const cast = useCast();
@@ -504,6 +511,10 @@ export function PlayerInner({ id }: { id: string }) {
                 : `The stream stopped (${d.details}).`,
           );
         }
+      });
+      h.on(Hls.Events.FRAG_LOADED, (_e, d) => {
+        const st = d.frag.stats;
+        statsMeter.current?.add(st.total, st.loading.end - st.loading.start, performance.now());
       });
       h.loadSource(url);
       h.attachMedia(v);
@@ -886,6 +897,12 @@ export function PlayerInner({ id }: { id: string }) {
     if (countdown === 0) playNext();
   }, [countdown, playNext]);
 
+  // ---- stats for nerds ----
+  nerdsRef.current = nerds;
+  const stats = useStatsCollector(videoRef, hlsRef, session, nerds && !HOSTED);
+  statsMeter.current = stats.meter;
+  stats.error.current = mediaError ?? error;
+
   // ---- keyboard ----
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -893,11 +910,17 @@ export function PlayerInner({ id }: { id: string }) {
       if (e.altKey || e.ctrlKey || e.metaKey) return;
       const tgt = e.target as HTMLElement;
       if (tgt.closest('input, select, textarea')) return;
-      const inMenu = !!tgt.closest('[role="menu"]');
+      const inMenu = !!tgt.closest('[role="menu"], .conn-scrim');
       if (inMenu) return;
       const onButton = !!tgt.closest('button, a');
       const wasVisible = visibleRef.current;
       wake();
+      if (isBackKey(e) && nerdsRef.current) {
+        // Back closes the stats panel first
+        e.preventDefault();
+        setNerds(false);
+        return;
+      }
       if (isBackKey(e)) {
         if (document.fullscreenElement) return; // browser exits fullscreen first
         e.preventDefault();
@@ -910,7 +933,7 @@ export function PlayerInner({ id }: { id: string }) {
         case 'MediaPlayPause':
           if (onButton && e.key === ' ') return;
           e.preventDefault();
-          toggle();
+          if (!e.repeat) toggle(); // a held key repeats: each repeat would flip it straight back
           break;
         case 'j':
           seekBy(-SEEK_MS);
@@ -923,6 +946,9 @@ export function PlayerInner({ id }: { id: string }) {
           break;
         case 'm':
           toggleMute();
+          break;
+        case 'I':
+          if (!HOSTED) setNerds((x) => !x);
           break;
         case 'i':
           setInfo((x) => !x);
@@ -954,13 +980,19 @@ export function PlayerInner({ id }: { id: string }) {
           break;
         }
         case 'Enter':
-          if (!onButton && !wasVisible) toggle();
+          if (!onButton && !wasVisible && !e.repeat) toggle();
+          break;
+        case 'MediaTrackNext':
+          if (sessionRef.current?.next || queueId) {
+            e.preventDefault();
+            playNext();
+          }
           break;
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [mini, wake, toggle, seekBy, toggleFs, goBack, toggleMute, nudgeVolume]);
+  }, [mini, wake, toggle, seekBy, toggleFs, goBack, toggleMute, nudgeVolume, playNext, queueId]);
 
   // ---- video events ----
   const syncBuffered = () => {
@@ -1269,13 +1301,16 @@ export function PlayerInner({ id }: { id: string }) {
         <div className="pl-nomedia" role="alert">
           <strong>Playback failed</strong>
           <span>{mediaError}</span>
-          <button type="button" className="btn btn-sm focusable pl-retry" onClick={() => {
+          <button type="button" autoFocus className="btn btn-sm focusable pl-retry" onClick={() => {
+            // every version may be tried again: the earlier failures could have been a bad moment
+            failedVersions.current.clear();
             if (sessionRef.current) switchTo(audioIdx, subIdx);
             else {
               setMediaError(null);
               setRestartKey((k) => k + 1);
             }
           }}>Try again</button>
+          <button type="button" className="btn btn-sm focusable pl-back" onClick={() => goBackRef.current()}>Back</button>
         </div>
       )}
       {notice && !mediaError && <div className="pl-notice" role="status">{notice}</div>}
@@ -1304,7 +1339,8 @@ export function PlayerInner({ id }: { id: string }) {
           <div className="pm-times"><span>{fmtClock(shownPos)}</span><span>{fmtRemaining(remaining)}</span></div>
         </div>
         {session && <FactsCard s={session} startedIn={startedIn} onVersion={switchVersion} />}
-        {findOpen && session && <FindSubtitles className="is-inline" titleId={id} fileId={session.fileId} defaultLanguage={findLang} onClose={() => setFindOpen(false)} onDownloaded={onDownloaded} />}
+        {nerds && !HOSTED && session && <StatsForNerds session={session} audioIdx={audioIdx} subIdx={subIdx} live={stats.live} onClose={() => setNerds(false)} />}
+      {findOpen && session && <FindSubtitles className="is-inline" titleId={id} fileId={session.fileId} defaultLanguage={findLang} onClose={() => setFindOpen(false)} onDownloaded={onDownloaded} />}
         <div className="pm-buttons">
           {audioMenu('pm-btn', 'Audio')}
           {subMenu('pm-btn', 'Subtitles')}
@@ -1394,6 +1430,7 @@ export function PlayerInner({ id }: { id: string }) {
           <PipButton video={videoRef} dep={session?.id} />
           {canMinimize && <button type="button" className="pl-btn focusable" aria-label="Minimise the player" onClick={minimize}><IconMinimize size={22} /></button>}
           <button type="button" className="pl-btn focusable" aria-label="Playback info" aria-pressed={info} onClick={() => setInfo((x) => !x)}><IconInfo size={22} /></button>
+          {!HOSTED && <button type="button" className="pl-btn focusable" aria-label="Stats for nerds" aria-pressed={nerds} onClick={() => setNerds((x) => !x)}><IconStats size={22} /></button>}
           <button type="button" className="pl-btn focusable" aria-label={fs ? 'Exit fullscreen' : 'Fullscreen'} onClick={toggleFs}><IconFullscreen size={22} /></button>
         </div>
       </div>

@@ -1,0 +1,6 @@
+# Baseline profile for the app's own code. The libraries (Compose, media3, OkHttp ...) ship their own.
+# Everything in the app is marked hot, startup and post-startup, so it is compiled ahead of time
+# when the system next optimises apps instead of being interpreted on first use. On a slow TV that
+# interpreting is most of the first seconds after starting and after opening a screen.
+HSPLdev/tachyon/android/**;->**(**)**
+Ldev/tachyon/android/**;

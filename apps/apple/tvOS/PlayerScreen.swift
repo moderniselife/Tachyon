@@ -10,6 +10,9 @@ struct PlayerScreen: View {
     var fileId: String?
     @State private var controller = PlaybackController()
     @State private var showFind = false
+    @State private var showConnection = false
+    /// Stats for nerds: hidden until the transport bar's Stats menu turns it on.
+    @State private var showStats = false
 
     var body: some View {
         ZStack {
@@ -45,6 +48,9 @@ struct PlayerScreen: View {
                         onChapter: { ms in controller.seek(toSeconds: Double(ms) / 1000) },
                         onSubtitle: { controller.selectExternalSubtitle($0) },
                         onFind: { controller.player.pause(); showFind = true },
+                        onConnectionTest: { controller.player.pause(); showConnection = true },
+                        statsOn: showStats,
+                        onStats: { showStats.toggle() },
                         party: controller.party.party,
                         onPartyStart: { Task { try? await controller.party.start() } },
                         onPartyLeave: { controller.party.leave() }
@@ -52,6 +58,16 @@ struct PlayerScreen: View {
                         controller.performSkip()
                     }
                     .ignoresSafeArea()
+                    .overlay(alignment: .topLeading) {
+                        if showStats {
+                            // not focusable and not touchable: the remote keeps driving the system player under it
+                            PlayerStatsPanel(controller: controller)
+                                .frame(width: 900)
+                                .padding(.leading, 80)
+                                .padding(.top, 60)
+                                .allowsHitTesting(false)
+                        }
+                    }
                 }
             } else {
                 PlayerStatusView(
@@ -73,6 +89,14 @@ struct PlayerScreen: View {
         .overlay(alignment: .top) { DubNoteBanner(controller: controller) }
         .task { await controller.start(titleId: titleId, app: app, queue: queue, fileId: fileId) }
         .onDisappear { controller.stop() }
+        .fullScreenCover(isPresented: $showConnection, onDismiss: {
+            if controller.phase == .playing { controller.player.play() }
+        }) {
+            ConnectionTestSheet(titleId: controller.currentTitleId ?? titleId) { showConnection = false }
+                .environment(app)
+                .environment(\.accent, app.accentColor)
+                .preferredColorScheme(.dark)
+        }
         .fullScreenCover(isPresented: $showFind, onDismiss: {
             if controller.phase == .playing { controller.player.play() }
         }) {
@@ -111,6 +135,9 @@ private struct NativePlayer: UIViewControllerRepresentable {
     let onChapter: (Int) -> Void
     let onSubtitle: (Int?) -> Void
     let onFind: () -> Void
+    let onConnectionTest: () -> Void
+    let statsOn: Bool
+    let onStats: () -> Void
     let party: Party?
     let onPartyStart: () -> Void
     let onPartyLeave: () -> Void
@@ -224,6 +251,12 @@ private struct NativePlayer: UIViewControllerRepresentable {
                 UIAction(title: "Start a watch party", image: UIImage(systemName: "person.2")) { _ in onPartyStart() },
             ]))
         }
+        menus.append(UIMenu(title: "Connection", image: UIImage(systemName: "network"), children: [
+            UIAction(title: "Test playback connection", image: UIImage(systemName: "network")) { _ in onConnectionTest() },
+        ]))
+        menus.append(UIMenu(title: "Stats for nerds", image: UIImage(systemName: "chart.xyaxis.line"), children: [
+            UIAction(title: statsOn ? "Hide stats" : "Show stats", image: UIImage(systemName: "chart.xyaxis.line"), state: statsOn ? .on : .off) { _ in onStats() },
+        ]))
         menus.append(UIMenu(title: "Speed", image: UIImage(systemName: "gauge.with.dots.needle.67percent"), children: speeds))
         if !menus.isEmpty || !vc.transportBarCustomMenuItems.isEmpty {
             vc.transportBarCustomMenuItems = menus

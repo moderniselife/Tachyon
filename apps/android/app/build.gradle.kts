@@ -55,7 +55,10 @@ android {
     buildTypes {
         release {
             signingConfig = if (releaseKeystore != null) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
-            isMinifyEnabled = false
+            // R8 and resource shrinking: smaller dex and far fewer classes to load and interpret at start,
+            // which a low-end TV feels most (rules in proguard-rules.pro).
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }

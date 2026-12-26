@@ -21,6 +21,7 @@ pub mod chanhealth;
 mod channels;
 pub mod charts;
 pub mod collections;
+pub mod connection;
 pub mod copy;
 pub mod copy_cache;
 pub mod course_ai;
@@ -422,6 +423,7 @@ where
         .merge(ops::public_router())
         .nest("/admin", admin::router())
         .merge(collections::router())
+        .merge(connection::router())
         .merge(lists::router())
         .merge(ai::router())
         .merge(requests::router())

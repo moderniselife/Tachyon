@@ -293,6 +293,7 @@ struct TitleView: View {
     @State private var describing: (id: String, problem: IssueProblem)?
     @State private var describeText = ""
     @State private var trailerNote: String?
+    @State private var testingConnection = false
     #if os(macOS)
     private let sizeClass: UserInterfaceSizeClass? = .regular
     #else
@@ -533,6 +534,12 @@ struct TitleView: View {
             }
             Button("Cancel", role: .cancel) { describing = nil }
         }
+        .sheet(isPresented: $testingConnection) {
+            ConnectionTestSheet(titleId: playId(d)) { testingConnection = false }
+                .environment(app)
+                .environment(\.accent, app.accentColor)
+                .preferredColorScheme(.dark)
+        }
         .task { await model.loadProblems(app: app) }
     }
 
@@ -574,6 +581,13 @@ struct TitleView: View {
                             Task { await model.markWrongLanguage(id: t.id, label: t.label, app: app) }
                         }
                     }
+                }
+            }
+            if d.card.playable || d.next != nil {
+                Button {
+                    testingConnection = true
+                } label: {
+                    Label("Test playback connection", systemImage: "network")
                 }
             }
             if !model.problems.isEmpty {

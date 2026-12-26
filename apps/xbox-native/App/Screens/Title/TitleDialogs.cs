@@ -93,6 +93,7 @@ namespace Tachyon.XboxNative.Titles
                 if (chosen != null) list.Children.Add(Row("Version: " + chosen.Label, () => pick("version")));
                 if (d.Kind == "show") list.Children.Add(Row("Shuffle", () => pick("shuffle")));
                 list.Children.Add(Row("Add to playlist", () => pick("playlist")));
+                if (d.Playable || d.Next != null) list.Children.Add(Row("Test playback connection", () => pick("connection")));
                 if (disliked != null) list.Children.Add(Row(disliked.Value ? "✓ Not for me (undo)" : "Not for me", () => pick("dislike"), disliked.Value));
                 if (d.Playable || d.Next != null)
                 {

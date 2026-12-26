@@ -94,6 +94,11 @@ async function request<T>(method: string, path: string, opts: { params?: Params;
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
+/** A plain `fetch` that carries the sign-in (for answers that are not JSON, like the connection test's download). */
+export function authFetch(path: string, params?: Params, signal?: AbortSignal): Promise<Response> {
+  return fetch(buildUrl(path, params), { headers: headers({ 'X-Tachyon-Client': 'Tachyon Web' }), signal, cache: 'no-store' });
+}
+
 export const api = {
   get: <T>(path: string, params?: Params, signal?: AbortSignal) => request<T>('GET', path, { params, signal }),
   post: <T = void>(path: string, body?: unknown, opts?: { keepalive?: boolean }) => request<T>('POST', path, { body: body ?? {}, keepalive: opts?.keepalive }),

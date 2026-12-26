@@ -109,6 +109,26 @@ public final class TachyonClient: @unchecked Sendable {
         return data
     }
 
+    /// Downloads `bytes` of the connection test's data; how many arrived and how long it took.
+    func connectionDownload(bytes: Int) async throws -> (bytes: Int, seconds: Double) {
+        var req = try makeRequest("GET", "/connection/test", query: ["bytes": String(bytes)], body: nil)
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.timeoutInterval = 30
+        let began = Date()
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: req)
+        } catch {
+            throw ApiError.transport(error)
+        }
+        let seconds = Date().timeIntervalSince(began)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw ApiError(status: (response as? HTTPURLResponse)?.statusCode ?? 0, code: "connection_test", message: "The server did not send the test data.")
+        }
+        return (data.count, seconds)
+    }
+
     func get<T: Decodable>(_ path: String, query: [String: String?] = [:]) async throws -> T {
         try decode(try await send("GET", path, query: query))
     }

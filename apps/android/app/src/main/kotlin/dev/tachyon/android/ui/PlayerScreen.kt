@@ -107,7 +107,7 @@ private data class MenuOption(val label: String, val selected: Boolean, val keep
 
 private enum class Skip { None, Intro, Credits }
 
-internal enum class Menu { None, Audio, Subs, Version, Chapters, Cast, Find, Party, Dub }
+internal enum class Menu { None, Audio, Subs, Version, Chapters, Cast, Find, Party, Dub, Connection }
 
 @Composable
 private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit, onMinimise: (() -> Unit)?) {
@@ -756,6 +756,10 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             Box(Modifier.fillMaxSize().background(Color(0x99000000)).pointerInput(Unit) { detectTapGestures { menu = Menu.None } }, contentAlignment = Alignment.CenterEnd) {
                 PartyPanel(vm.party, LocalMedia.current.base, curPos = { curPos() }, playing = playing, onClose = { menu = Menu.None })
             }
+        } else if (menu == Menu.Connection) {
+            Box(Modifier.fillMaxSize().background(Color(0x99000000)).pointerInput(Unit) { detectTapGestures { menu = Menu.None } }, contentAlignment = Alignment.CenterEnd) {
+                ConnectionPanel(vm.connection, session.title.id, onClose = { vm.connection.reset(); menu = Menu.None })
+            }
         } else if (menu == Menu.Find) {
             Box(Modifier.fillMaxSize().background(Color(0x99000000)).pointerInput(Unit) { detectTapGestures { menu = Menu.None } }, contentAlignment = Alignment.CenterEnd) {
                 FindSubtitlesPanel(vm, session, position, onClose = { menu = Menu.None })
@@ -869,6 +873,7 @@ internal fun PlayerControls(
                 if (session.chapters.size > 1) PlayerChip("Chapters") { onMenu(Menu.Chapters) }
                 if (session.versions.size > 1 && !casting) PlayerChip("Version") { onMenu(Menu.Version) }
                 if (!casting) PlayerChip(partyLabel, partyLabel != "Watch together") { onMenu(Menu.Party) }
+                if (!casting) PlayerChip("Connection") { onMenu(Menu.Connection) }
                 if (castEnabled) PlayerChip(if (casting) "Casting: ${castName ?: "device"}" else "Cast", casting) { onMenu(Menu.Cast) }
             }
             Column(Modifier.align(Alignment.BottomCenter).padding(horizontal = gutter, vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1208,6 +1213,23 @@ internal fun Modifier.trapFocusKeys(): Modifier {
         }
         if (e.type == KeyEventType.KeyDown) focus.moveFocus(dir)
         true
+    }
+}
+
+/** Test connection: how good the path to this title is, and which part is slow. */
+@Composable
+private fun ConnectionPanel(tester: ConnectionTester, titleId: String, onClose: () -> Unit) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(titleId) { runCatching { first.requestFocus() } }
+    Column(
+        Modifier.padding(24.dp).width(360.dp).glass(RoundedCornerShape(24.dp), GlassWeight.Thick).padding(18.dp).trapFocus()
+            .pointerInput(Unit) { detectTapGestures { } },
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("Test playback connection", fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+        Text("Checks your connection to Tachyon and Tachyon's connection to where this is stored, and tells you which one is slow. It does not interrupt what is playing.", color = TColors.Ink2, fontSize = 14.sp)
+        ConnectionTestRows(tester, titleId, startLabel = "Start the test", buttonModifier = Modifier.focusRequester(first))
+        TButton("Close", onClose)
     }
 }
 

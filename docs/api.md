@@ -1712,6 +1712,33 @@ Like Plex Downloads: a profile asks for a movie or an episode in a quality, the 
 - **Space.** Finished files live under `<cache_dir>/downloads/` and are limited by `download_cache_gb` (admin setting, default 50). To make room for a new job the server deletes finished downloads nobody has fetched for 7 days, least recently used first (`expiresAt` is last fetch, or when it was ready, plus 7 days). If that is not enough the job fails with "the download cache is full". Originals take no space.
 - **Offline progress.** Watching a download offline is remembered on the device and posted later. The server keeps the newer of the report and its own record of that title (`at` against when the stored state last changed), so an old report from a second device never undoes a later watch; a clock running ahead is capped at the server's time. `played` marks it watched (and resets the position).
 
+## Connection test
+
+How good is the path from a device to Tachyon, and from Tachyon to where a title's file really
+lives (a disk, WebDAV, a debrid service, an rclone mount). All routes are `GET`, so read-only
+accounts can use them; none of them starts a session, touches watch history or holds a transcode
+or tuner slot.
+
+- `GET /connection/ping`: `204`, no body. Time a few for the round trip (delay).
+- `GET /connection/test?bytes=N`: `N` bytes of random data (default 8 MB, at most 32 MB), never
+  cached. Download a few and divide: that is the speed from the server to the device. A profile
+  may have 3 open at once (`429` after that).
+- `GET /connection/verdict?mbps=X&pingMs=Y`: `{ "verdict": { "code", "text", "needMbps" } }`, what
+  that device speed means on its own (`fast_4k`, `fast_hd`, `ok_hd`, `slow`, `too_slow`).
+- `GET /connection/sample-title`: `{ "titleId", "name" }` of the movie or episode this profile
+  played last (both `null` when there is none), for a test started from Settings.
+- `GET /titles/{id}/connection-test?clientMbps=X&pingMs=Y`: the server reads about 6 MB from the
+  start of the file an app would play by default, through the same reader playback uses, within
+  10 seconds. A show tests its next episode. Answer:
+  `{ titleId, fileId, sourceKind ("local" | "remote" | "friend"), sourceLabel (words),
+  bitrateMbps, sourceMbps, firstByteMs, sampleBytes, sourceTested, clientMbps, pingMs, verdict }`.
+  `verdict` is `{ code, text, needMbps }`: `text` is the sentence to show (`fine`, `fine_4k`,
+  `client_slow`, `source_slow`, `both_slow`, `source_failed`, `source_fine`, `unknown`). A stream
+  needs 1.5 times its bitrate to play without stalling; the bitrate is the file's own, else a guess
+  from its picture size. A copy on a friend's server is not read (`sourceTested: false`), so its
+  stream slots are not used. Never carries addresses, paths or keys. A profile may run one at a
+  time and 4 a minute (`429` with `Retry-After`).
+
 ## Crash reports
 
 When an app crashes it keeps what happened and sends it the next time it starts, signed in. The server

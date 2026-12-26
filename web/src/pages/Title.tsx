@@ -14,6 +14,7 @@ import { IconBack, IconCheck, IconHeart, IconList, IconPlay, IconPlus, IconShuff
 import { Menu } from '../components/Menu';
 import { MoreWays } from '../components/MoreWays';
 import { MoreActions } from '../components/MoreActions';
+import { TestConnectionButton } from '../components/ConnectionTest';
 import { WrongLanguage, type WrongLanguageTarget } from '../components/WrongLanguage';
 import { ReportIssue } from '../components/ReportIssue';
 import { LibraryRequestStrip } from '../components/RequestStrip';
@@ -424,6 +425,7 @@ export default function Title() {
             {!isMovie && <button type="button" className="btn focusable" onClick={() => void shuffle()} disabled={epList.length === 0}><IconShuffle size={20} />Shuffle</button>}
             {multi && fileId && <VersionPicker versions={versions} value={fileId} onChange={setPickedFile} />}
             {t.playable && (isMovie || t.kind === 'episode') && <MoreWays titleId={t.id} versions={versions} more={t.moreVersions ?? []} />}
+            {t.playable && <TestConnectionButton titleId={id} />}
             <PlaylistMenu titleId={id} />
             <div className="more-rate"><span>Your rating</span><Stars value={t.userRating} onRate={(r) => rateMut.mutate({ id, rating: r })} /></div>
             {t.playable && <WrongLanguage targets={wrongLanguageTargets} />}

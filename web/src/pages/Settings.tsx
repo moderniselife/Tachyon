@@ -15,6 +15,7 @@ import HistoryImportSection from './HistoryImportSection';
 import DiscordSection from './DiscordSection';
 import EmailSection from './EmailSection';
 import PairSection from './PairSection';
+import ConnectionSection from './ConnectionSection';
 import PlexSection from './PlexSection';
 import YouTubeSection from './YouTubeSection';
 
@@ -219,6 +220,7 @@ export default function Settings() {
       <HistoryImportSection />
       {!MOCK && <EmailSection />}
       {!MOCK && <PairSection />}
+      {!MOCK && <ConnectionSection />}
       {!MOCK && <DiscordSection />}
 
       <section className="set-section" aria-labelledby="set-acct">

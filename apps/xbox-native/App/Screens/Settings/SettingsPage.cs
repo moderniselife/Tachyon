@@ -30,6 +30,7 @@ namespace Tachyon.XboxNative.SettingsScreens
         readonly StackPanel body = new StackPanel { Spacing = 20, Padding = new Thickness(0, 24, 0, 120) };
         readonly RequestUi.FocusKeeper focus = new RequestUi.FocusKeeper();
         SettingsVm vm;
+        ConnectionTestVm connection;
         bool focusedOnce;
         bool rendering;
 
@@ -45,6 +46,8 @@ namespace Tachyon.XboxNative.SettingsScreens
             focusedOnce = false;
             vm = new SettingsVm(AppSession.Api, AppSession.Store);
             vm.PropertyChanged += OnVm;
+            connection = new ConnectionTestVm(AppSession.Api);
+            connection.PropertyChanged += OnVm;
             AppSession.Store.Changed += OnStore;
             Render();
             _ = StartAsync(vm);
@@ -64,6 +67,7 @@ namespace Tachyon.XboxNative.SettingsScreens
         protected override void OnNavigatedFrom(NavigationEventArgs e)
         {
             vm?.CancelDiscordCode();
+            connection?.Cancel();
             Detach();
         }
 
@@ -71,6 +75,7 @@ namespace Tachyon.XboxNative.SettingsScreens
         {
             AppSession.Store.Changed -= OnStore;
             if (vm != null) vm.PropertyChanged -= OnVm;
+            if (connection != null) connection.PropertyChanged -= OnVm;
         }
 
         // the view model and the store report from any thread
@@ -104,6 +109,8 @@ namespace Tachyon.XboxNative.SettingsScreens
                 });
 
                 if (vm.Email != null) Section("Email", BuildEmail);
+
+                Section("Connection test", BuildConnection);
 
                 if (vm.Discord != null) Section("Discord", BuildDiscord);
 
@@ -297,6 +304,29 @@ namespace Tachyon.XboxNative.SettingsScreens
                 s.Children.Add(row);
             }
             if (vm.EmailNote != null) s.Children.Add(Note(vm.EmailNote));
+        }
+
+        void BuildConnection(StackPanel s)
+        {
+            s.Children.Add(Note("See how good your connection to Tachyon is. If you have watched something, it also tests the link from Tachyon to where that title is stored (a disk, a cloud drive or a debrid service) and tells you which one is the slow part."));
+            switch (connection.State)
+            {
+                case ConnectionTestVm.Phase.Running:
+                    s.Children.Add(Note(connection.Line));
+                    break;
+                case ConnectionTestVm.Phase.Failed:
+                    s.Children.Add(Note(connection.Error ?? "", true));
+                    break;
+                case ConnectionTestVm.Phase.Done:
+                    s.Children.Add(Label(connection.Result.Verdict.Text));
+                    foreach (var line in ConnectionLogic.Lines(connection.Result))
+                        s.Children.Add(Note(line.Key + ": " + line.Value));
+                    break;
+            }
+            var running = connection.State == ConnectionTestVm.Phase.Running;
+            var label = running ? "Testing..." : connection.State == ConnectionTestVm.Phase.Idle ? "Run connection test" : "Test again";
+            var run = Button("conntest", label, () => { if (!running) _ = connection.StartAsync(null, true); }, true);
+            s.Children.Add(Pad(run));
         }
 
         void BuildDiscord(StackPanel s)

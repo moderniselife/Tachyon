@@ -874,6 +874,7 @@ namespace Tachyon.XboxNative.Player
             if (s.Chapters.Count > 1) AddChip("Chapters", OpenChaptersMenu);
             if (s.Versions.Count > 1) AddChip("Version", OpenVersionMenu);
             AddChip(PartyText.ChipLabel(party == null ? null : party.Party), OpenParty, party != null);
+            AddChip("Connection", OpenConnection);
         }
 
         void AddChip(string label, Action open, bool selected = false)
@@ -1033,6 +1034,12 @@ namespace Tachyon.XboxNative.Player
         }
 
         // ---- watch together ----
+
+        void OpenConnection()
+        {
+            ConnectionPanel.Show(api, lastTitleId ?? args.TitleId, SheetClosed);
+            ApplyControls();
+        }
 
         void OpenParty()
         {

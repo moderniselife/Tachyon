@@ -563,3 +563,14 @@ a.ep:hover { background: rgba(255, 255, 255, 0.05); }
 .pair-scan { display: grid; gap: 8px; margin-top: 12px; }
 .pair-scan video { width: 100%; max-width: 360px; border-radius: 12px; background: #000; }
 .auth-alt { margin-top: 8px; width: 100%; }
+
+/* Connection test */
+.conn-test { display: flex; flex-direction: column; gap: 14px; }
+.conn-verdict { font-size: 17px; font-weight: 600; }
+.conn-rows { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 0; font-size: 14px; }
+.conn-rows > div { display: flex; justify-content: space-between; gap: 16px; }
+.conn-rows dt { color: var(--muted); }
+.conn-rows dd { margin: 0; font-weight: 500; text-align: right; }
+.set-note.is-error { color: #ffb4b4; }
+.facts-test { margin-top: 8px; align-self: flex-start; }
+[data-mode='tv'] .conn-verdict, [data-mode='tv'] .conn-rows { font-size: 2rem; }

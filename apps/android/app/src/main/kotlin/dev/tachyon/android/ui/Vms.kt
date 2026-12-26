@@ -555,6 +555,8 @@ class SearchVm(val app: AppContainer) : ViewModel() {
 }
 
 class SettingsVm(private val app: AppContainer) : ViewModel() {
+    /** Settings > Connection test. */
+    val connection = ConnectionTester(app.api, viewModelScope)
     /** Settings > Sign in a TV (phones). */
     val pair = PairPhoneVm(app, viewModelScope)
     /** Settings > Email. */
@@ -667,6 +669,8 @@ class PlayerVm(
 ) : ViewModel() {
     /** Times how long this play attempt has waited, for the slow-start notices. */
     val slowClock = dev.tachyon.android.util.SlowStartClock()
+    /** The player's "Test connection" panel. */
+    val connection = ConnectionTester(app.api, viewModelScope)
     /** Playback speed (voices keep their pitch); kept when the stream restarts. */
     var speed by mutableFloatStateOf(if (courseId != null) courseSpeed else 1f)
 

@@ -20,6 +20,7 @@ struct PlayerScreen: View {
     @State private var scrubbing = false
     @State private var scrubValue = 0.0
     @State private var showFind = false
+    @State private var showConnection = false
     @State private var pip = PiPHolder()
     @State private var autoRetried = false
     /// True when a ready-made controller is injected (UI snapshots); skips contacting the server.
@@ -127,6 +128,13 @@ struct PlayerScreen: View {
             pip.detach()
             NowWatching.shared.end(controller.player)
             controller.stop()
+        }
+        .sheet(isPresented: $showConnection, onDismiss: { if controller.phase == .playing { controller.player.play() } }) {
+            ConnectionTestSheet(titleId: controller.currentTitleId ?? titleId) { showConnection = false }
+                .environment(app)
+                .environment(\.accent, app.accentColor)
+                .preferredColorScheme(.dark)
+                .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showFind) {
             FindSubtitlesView(controller: controller) { showFind = false }
@@ -367,6 +375,14 @@ struct PlayerScreen: View {
                 .simultaneousGesture(TapGesture().onEnded { holdOpen() })
             }
             partyMenu
+            Button {
+                // paused, so the picture does not use the bandwidth being measured
+                controller.player.pause()
+                showConnection = true
+            } label: {
+                Image(systemName: "network").frame(width: 44, height: 44).foregroundStyle(.white)
+            }
+            .accessibilityLabel("Test playback connection")
             if app.showCastButton {
                 AirPlayButton()
                     .frame(width: 44, height: 44)

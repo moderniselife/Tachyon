@@ -95,6 +95,14 @@ struct SettingsView: View {
                 group("Sign in a TV") { PairPhoneRows() }
                 #endif
 
+                group("Connection test") {
+                    Text("See how good your connection to Tachyon is. If you have watched something, it also tests the link from Tachyon to where that title is stored (a disk, a cloud drive or a debrid service) and tells you which one is the slow part.")
+                        .bodyText(Metrics.pick(13, tv: 22))
+                        .foregroundStyle(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    ConnectionTestRows(useLastPlayed: true)
+                }
+
                 group("Discord") { DiscordRows() }
 
                 group("Profile") {

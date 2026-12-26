@@ -26,6 +26,7 @@ import { PipButton, togglePictureInPicture } from '../components/PipButton';
 import { IconAudio, IconBack, IconFullscreen, IconMinimize, IconClose, IconInfo, IconPause, IconPlay, IconSeekBack, IconSeekFwd, IconSubtitles, IconMute, IconVolume, IconQueue, IconDownload } from '../components/Icons';
 import { FindSubtitles } from '../components/FindSubtitles';
 import { Menu, type MenuItem } from '../components/Menu';
+import { TestConnectionButton } from '../components/ConnectionTest';
 import { Scrub } from '../components/Scrub';
 import { Skel } from '../components/Skeleton';
 import { progressLabel, translateTargets } from '../lib/ai';
@@ -122,6 +123,7 @@ function FactsCard({ s, startedIn, className = '', onVersion }: { s: PlaySession
           </select>
         </label>
       )}
+      {s.title?.id && <TestConnectionButton titleId={s.title.id} className="btn focusable facts-test" />}
       {(s.reasons ?? []).length > 0 && (
         <ul className="facts-why" aria-label="Why this mode">
           {s.reasons.map((r) => <li key={r}>{r}</li>)}
@@ -893,7 +895,7 @@ export function PlayerInner({ id }: { id: string }) {
       if (e.altKey || e.ctrlKey || e.metaKey) return;
       const tgt = e.target as HTMLElement;
       if (tgt.closest('input, select, textarea')) return;
-      const inMenu = !!tgt.closest('[role="menu"]');
+      const inMenu = !!tgt.closest('[role="menu"], .conn-scrim');
       if (inMenu) return;
       const onButton = !!tgt.closest('button, a');
       const wasVisible = visibleRef.current;

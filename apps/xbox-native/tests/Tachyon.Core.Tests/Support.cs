@@ -48,6 +48,13 @@ namespace Tachyon.Core.Tests
             return this;
         }
 
+        /// <summary>An answer with this many bytes of body (a download).</summary>
+        public StubHandler Bytes(int count)
+        {
+            answers.Enqueue((r, ct) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[count]) }));
+            return this;
+        }
+
         public StubHandler Throw(Exception e)
         {
             answers.Enqueue((r, ct) => Task.FromException<HttpResponseMessage>(e));

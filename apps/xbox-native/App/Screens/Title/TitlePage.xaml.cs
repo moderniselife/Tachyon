@@ -390,6 +390,12 @@ namespace Tachyon.XboxNative.Titles
                 if (file != null) { pickedFile = file; QueueRender(); }
             }
             else if (choice == "dislike") await actions.ToggleDislikeAsync();
+            else if (choice == "connection")
+            {
+                // the episode that would play next for a show, the title itself otherwise
+                var target = d.Next != null ? d.Next.Id : d.Id;
+                Tachyon.XboxNative.Player.Controls.ConnectionPanel.Show(AppSession.Api, target, null);
+            }
             else if (choice == "shuffle")
             {
                 ShellPage.Current.Go(RouteTable.Player, TitlePlayRequest.ShuffleOf(d.Id).ToRouteParameter());

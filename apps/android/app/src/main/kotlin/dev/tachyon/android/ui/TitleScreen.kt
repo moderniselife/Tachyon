@@ -44,6 +44,7 @@ fun TitleScreen(app: dev.tachyon.android.AppContainer, vm: TitleVm, actions: Tit
             onToggleWatchlist = actions::toggleWatchlist, onToggleFavorite = actions::toggleFavorite,
             onAddToPlaylist = { actions.loadPlaylists(); actions.message = null },
             playlistPicker = { dismiss -> PlaylistPicker(actions, onDismiss = dismiss) },
+            connectionTest = { id, dismiss -> ConnectionTestDialog(app, id, dismiss) },
             download = { id, dur, pos, bytes, fileId, compact -> DownloadAction(app, id, dur, pos, bytes, fileId, compact, onOpenDownloads = onDownloads) },
             onWrongLanguage = actions::markWrongLanguage,
             problems = actions.problems, onLoadProblems = actions::loadProblems, onReport = actions::report,
@@ -148,6 +149,7 @@ internal fun TitleBody(
     onToggleFavorite: () -> Unit,
     onAddToPlaylist: () -> Unit,
     playlistPicker: @Composable (onDismiss: () -> Unit) -> Unit,
+    connectionTest: @Composable (titleId: String, onDismiss: () -> Unit) -> Unit = { _, _ -> },
     download: @Composable (id: String, durationMs: Long?, positionMs: Long?, originalBytes: Long?, fileId: String?, compact: Boolean) -> Unit,
     onWrongLanguage: (targetId: String, label: String) -> Unit = { _, _ -> },
     problems: List<dev.tachyon.android.data.IssueProblem> = emptyList(),
@@ -178,6 +180,7 @@ internal fun TitleBody(
     }
     var versionPicker by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
+    var testingConnection by remember { mutableStateOf(false) }
     var reporting by remember { mutableStateOf(false) }
     var reportFor by remember { mutableStateOf("") }
     var picked by remember(d.id) { mutableStateOf<String?>(null) }
@@ -292,6 +295,7 @@ internal fun TitleBody(
                                 if (chosen != null) TButton("Version: ${chosen.label}", { more = false; versionPicker = true })
                                 if (d.kind == "show") TButton("Shuffle", { more = false; onShuffle(d.id) })
                                 TButton("Add to playlist", { more = false; onAddToPlaylist(); picker = true })
+                                if (playTarget != null && (d.playable || d.next != null)) TButton("Test playback connection", { more = false; testingConnection = true })
                                 if (d.playable || d.next != null) {
                                     Text("Wrong language", color = TColors.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp, start = 4.dp))
                                     targets.forEach { (tid, label) ->
@@ -303,6 +307,7 @@ internal fun TitleBody(
                             }
                         }
                     }
+                    if (testingConnection && playTarget != null) connectionTest(playTarget) { testingConnection = false }
                     if (reporting) {
                         val targetsR = buildList {
                             when (d.kind) {

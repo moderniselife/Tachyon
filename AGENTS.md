@@ -45,6 +45,9 @@ thousands of people run it.
    signing, Gradle/Xcode/project files or lockfiles get a red "review with care" check and need a
    code owner's review. Don't add workflows that run on pull requests with secrets.
 
+**Apple drawing:** never stack `.shadow` modifiers. It restarted iPhones on rotation; read
+[docs/apple-rendering.md](docs/apple-rendering.md) before drawing outlines or heavy effects.
+
 ## Commands
 
 Server (from the repo root):

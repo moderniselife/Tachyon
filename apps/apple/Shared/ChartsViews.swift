@@ -38,17 +38,6 @@ struct ChartRow: View {
     }
 }
 
-private struct PlainRankNumeralsKey: EnvironmentKey {
-    static let defaultValue = false
-}
-
-extension EnvironmentValues {
-    var plainRankNumerals: Bool {
-        get { self[PlainRankNumeralsKey.self] }
-        set { self[PlainRankNumeralsKey.self] = newValue }
-    }
-}
-
 /// A Netflix-style Top 10 numeral: heavy, as tall as the poster, dark inside with a grey outline.
 struct RankNumeral: View {
     let n: Int
@@ -57,28 +46,33 @@ struct RankNumeral: View {
     /// A fixed column (the list in New & Hot): the numeral sits at its trailing edge, and 10 is
     /// drawn a little smaller to fit, so every poster starts at the same place.
     var column: CGFloat? = nil
-    /// Set only by the iPhone rotation test.
-    @Environment(\.plainRankNumerals) private var plain
 
     var body: some View {
         let size = height * 1.12 * (column != nil && n >= 10 ? 0.6 : 1)
         let w = max(1.5, height / 90)
         let font = tachyonFont(.display, size: size, weight: 800, style: .title1, scaled: false)
-        let number = Text("\(n)")
-            .font(font)
-            .tracking(-size * 0.06)
-            .foregroundStyle(plain ? Palette.muted : Palette.night)
-        Group {
-            if plain {
-                number
-            } else {
-                number
-                    .shadow(color: .white.opacity(0.5), radius: 0, x: w, y: 0)
-                    .shadow(color: .white.opacity(0.5), radius: 0, x: -w, y: 0)
-                    .shadow(color: .white.opacity(0.5), radius: 0, x: 0, y: w)
-                    .shadow(color: .white.opacity(0.5), radius: 0, x: 0, y: -w)
+        let number = Text("\(n)").font(font).tracking(-size * 0.06)
+        number
+            .foregroundColor(.clear)
+            // The outline and the fill are painted into one picture. Never build an outline from
+            // stacked shadows: rotating the iPhone then restarts it (docs/apple-rendering.md).
+            .overlay {
+                Canvas { context, canvas in
+                    let centre = CGPoint(x: canvas.width / 2, y: canvas.height / 2)
+                    let outline = context.resolve(number.foregroundColor(.white))
+                    context.drawLayer { layer in
+                        layer.opacity = 0.55
+                        layer.drawLayer { copies in
+                            for (dx, dy) in [(1.0, 0.0), (-1, 0), (0, 1), (0, -1), (0.7, 0.7), (-0.7, 0.7), (0.7, -0.7), (-0.7, -0.7)] {
+                                copies.draw(outline, at: CGPoint(x: centre.x + dx * w, y: centre.y + dy * w), anchor: .center)
+                            }
+                        }
+                    }
+                    context.draw(context.resolve(number.foregroundColor(Palette.night)), at: centre, anchor: .center)
+                }
+                // Room for the outline and the tightened letters, without changing the layout.
+                .padding(-size * 0.12)
             }
-        }
             .fixedSize()
             .frame(width: column, height: height, alignment: .bottomTrailing)
             .offset(y: column != nil && n >= 10 ? height * 0.07 : height * 0.12)

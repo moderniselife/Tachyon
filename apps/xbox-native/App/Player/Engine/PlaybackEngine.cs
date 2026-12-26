@@ -271,10 +271,12 @@ namespace Tachyon.XboxNative.Player.Engine
                     Quietly(_api.PlaybackStopAsync(session.Id, 0));
                     return;
                 }
+                StatsHookAdaptive(r.MediaSource);
                 source = MediaSource.CreateFromAdaptiveMediaSource(r.MediaSource);
             }
             else
             {
+                StatsHookAdaptive(null);
                 source = MediaSource.CreateFromUri(uri);
             }
 
@@ -333,6 +335,7 @@ namespace Tachyon.XboxNative.Player.Engine
                 });
             };
             mp.PlaybackSession.PlaybackStateChanged += (s, a) => OnUi(() => { if (ReferenceEquals(mp, _mp)) OnPlaybackState(mp.PlaybackSession.PlaybackState); });
+            StatsHookPlayer(mp);
             _mp = mp;
             RunMarker.Step("attaching the player to the screen");
             PlayerChanged?.Invoke();
@@ -391,6 +394,7 @@ namespace Tachyon.XboxNative.Player.Engine
                     return;
                 }
                 var session = new PlaySession { Id = "", Title = PlayerSources.YouTubeItem(p), Method = "hls", DurationMs = p.DurationMs, Ready = true };
+                StatsHookAdaptive(made.MediaSource);
                 await BeginAsync(session, MediaSource.CreateFromAdaptiveMediaSource(made.MediaSource), new OpenOptions { StartMs = 0, AutoSubtitles = false }, gen);
             }
             catch (OperationCanceledException) { if (gen == _openGeneration) Fail("The server took too long to start this. Try again."); }
@@ -442,6 +446,7 @@ namespace Tachyon.XboxNative.Player.Engine
                     Id = "", Title = PlayerSources.BookItem(book, total), Method = "direct", DurationMs = total, Ready = true,
                     Chapters = PlayerSources.BookChapters(book, total),
                 };
+                StatsHookAdaptive(null);
                 await BeginAsync(session, null, new OpenOptions { StartMs = 0, AutoSubtitles = false }, gen, list);
             }
             catch (Exception e) { if (gen == _openGeneration) Fail("Could not play this audiobook: " + e.Message); }
@@ -505,6 +510,7 @@ namespace Tachyon.XboxNative.Player.Engine
                 _offlinePath = path;
                 _burnedSubtitleIndex = null;
                 _audioIndex = null;
+                StatsHookAdaptive(null);
                 await BeginAsync(session, MediaSource.CreateFromStorageFile(file), new OpenOptions { StartMs = startMs, AutoSubtitles = false }, gen);
             }
             catch (Exception e) { if (gen == _openGeneration) Fail("Could not play this download: " + e.Message); }

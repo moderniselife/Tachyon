@@ -867,6 +867,7 @@ namespace Tachyon.XboxNative.Player
                 // a video's channel (Android's YouTube player has the same chip)
                 var channel = engine.YouTube == null ? null : engine.YouTube.ChannelId;
                 if (!string.IsNullOrEmpty(channel)) AddChip("Channel", () => ShellPage.Current.Go(RouteTable.YouTubeChannel, channel));
+                AddChip("Stats", OpenStats);
                 return;
             }
             if (IsBook)
@@ -880,6 +881,7 @@ namespace Tachyon.XboxNative.Player
             if (s.Versions.Count > 1) AddChip("Version", OpenVersionMenu);
             AddChip(PartyText.ChipLabel(party == null ? null : party.Party), OpenParty, party != null);
             AddChip("Connection", OpenConnection);
+            AddChip("Stats", OpenStats);
         }
 
         void AddChip(string label, Action open, bool selected = false)
@@ -1039,6 +1041,13 @@ namespace Tachyon.XboxNative.Player
         }
 
         // ---- watch together ----
+
+        void OpenStats()
+        {
+            if (engine == null) return;
+            StatsPanel.Show(engine, SheetClosed);
+            ApplyControls();
+        }
 
         void OpenConnection()
         {

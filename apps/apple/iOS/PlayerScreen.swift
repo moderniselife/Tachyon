@@ -21,6 +21,8 @@ struct PlayerScreen: View {
     @State private var scrubValue = 0.0
     @State private var showFind = false
     @State private var showConnection = false
+    /// Stats for nerds: hidden until the player's stats button is pressed.
+    @State private var showStats = false
     @State private var pip = PiPHolder()
     @State private var autoRetried = false
     /// True when a ready-made controller is injected (UI snapshots); skips contacting the server.
@@ -69,6 +71,14 @@ struct PlayerScreen: View {
                 if controller.countdown != nil, !mini {
                     NextUpView(controller: controller)
                 }
+                if showStats, !mini {
+                    PlayerStatsPanel(controller: controller) { showStats = false }
+                        .frame(maxWidth: 440)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 72)
+                        .padding(.bottom, 130)
+                }
             default:
                 if mini {
                     MiniPlayerStatus(phase: controller.phase, onExpand: expand, onClose: { app.playbackEnded() })
@@ -97,7 +107,7 @@ struct PlayerScreen: View {
         .onKeyPress(.space) { controller.togglePlay(); showControls(); return .handled }
         .onKeyPress(.leftArrow) { controller.skip(by: -10); showControls(); return .handled }
         .onKeyPress(.rightArrow) { controller.skip(by: 10); showControls(); return .handled }
-        .onExitCommand { app.playbackEnded() }
+        .onExitCommand { if showStats { showStats = false } else { app.playbackEnded() } }
         #endif
         .task {
             guard !isPreview else { return }
@@ -383,6 +393,13 @@ struct PlayerScreen: View {
                 Image(systemName: "network").frame(width: 44, height: 44).foregroundStyle(.white)
             }
             .accessibilityLabel("Test playback connection")
+            Button {
+                showStats.toggle()
+            } label: {
+                Image(systemName: "chart.xyaxis.line").frame(width: 44, height: 44).foregroundStyle(showStats ? Palette.accentDefault : .white)
+            }
+            .accessibilityLabel("Stats for nerds")
+            .accessibilityAddTraits(showStats ? .isSelected : [])
             if app.showCastButton {
                 AirPlayButton()
                     .frame(width: 44, height: 44)

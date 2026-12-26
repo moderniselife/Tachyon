@@ -107,7 +107,7 @@ private data class MenuOption(val label: String, val selected: Boolean, val keep
 
 private enum class Skip { None, Intro, Credits }
 
-internal enum class Menu { None, Audio, Subs, Version, Chapters, Cast, Find, Party, Dub, Connection }
+internal enum class Menu { None, Audio, Subs, Version, Chapters, Cast, Find, Party, Dub, Connection, Stats }
 
 @Composable
 private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit, onMinimise: (() -> Unit)?) {
@@ -331,6 +331,8 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         }
     }
     var ended by remember { mutableStateOf(player.playbackState == Player.STATE_ENDED) }
+    val stats = remember(player) { PlayerStatsCollector(player) }
+    DisposableEffect(stats) { stats.attach(); onDispose { stats.detach() } }
     var error by remember { mutableStateOf(player.playerError?.let { it.localizedMessage ?: "Playback failed (${it.errorCodeName})" }) }
     // true once a picture has played: after that, buffering is a stall, not a slow start
     var started by remember { mutableStateOf(player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED) }
@@ -760,6 +762,10 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             Box(Modifier.fillMaxSize().background(Color(0x99000000)).pointerInput(Unit) { detectTapGestures { menu = Menu.None } }, contentAlignment = Alignment.CenterEnd) {
                 ConnectionPanel(vm.connection, session.title.id, onClose = { vm.connection.reset(); menu = Menu.None })
             }
+        } else if (menu == Menu.Stats) {
+            Box(Modifier.fillMaxSize().background(Color(0x66000000)).pointerInput(Unit) { detectTapGestures { menu = Menu.None } }, contentAlignment = Alignment.CenterEnd) {
+                StatsPanel(session, stats, subtitle = { selectedSubtitleText(player.currentTracks) }, tv = tv, onClose = { menu = Menu.None })
+            }
         } else if (menu == Menu.Find) {
             Box(Modifier.fillMaxSize().background(Color(0x99000000)).pointerInput(Unit) { detectTapGestures { menu = Menu.None } }, contentAlignment = Alignment.CenterEnd) {
                 FindSubtitlesPanel(vm, session, position, onClose = { menu = Menu.None })
@@ -874,6 +880,7 @@ internal fun PlayerControls(
                 if (session.versions.size > 1 && !casting) PlayerChip("Version") { onMenu(Menu.Version) }
                 if (!casting) PlayerChip(partyLabel, partyLabel != "Watch together") { onMenu(Menu.Party) }
                 if (!casting) PlayerChip("Connection") { onMenu(Menu.Connection) }
+                PlayerChip("Stats") { onMenu(Menu.Stats) }
                 if (castEnabled) PlayerChip(if (casting) "Casting: ${castName ?: "device"}" else "Cast", casting) { onMenu(Menu.Cast) }
             }
             Column(Modifier.align(Alignment.BottomCenter).padding(horizontal = gutter, vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1054,6 +1061,13 @@ private fun subtitleOptions(
     }
     if (vm.subtitlesEnabled) out += MenuOption("Find subtitles\u2026", false) { onFind() }
     return out
+}
+
+/** The subtitle track on screen as "ENG \u00b7 VTT", or null when none is selected. */
+private fun selectedSubtitleText(tracks: Tracks): String? {
+    val f = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
+        ?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) } } ?: return null
+    return listOfNotNull(f.language?.takeIf { !it.equals("und", true) }?.uppercase(), dev.tachyon.android.util.PlaybackStats.subtitleFormat(f.sampleMimeType)).joinToString(" \u00b7 ").ifEmpty { "On" }
 }
 
 private fun titleHeading(session: PlaySession): String = session.title.let { if (it.isEpisode) (it.showTitle ?: it.title) else it.title }

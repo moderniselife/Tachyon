@@ -55,6 +55,7 @@ export const IconAudio = (p: P) => <Svg {...p}><path d="M4 14v-2a8 8 0 0116 0v2"
 export const IconSubtitles = (p: P) => <Svg {...p}><rect x="3" y="5" width="18" height="14" rx="2.5" /><path d="M7 11h3M13 11h4M7 15h5M15 15h2" /></Svg>;
 export const IconFullscreen = (p: P) => <Svg {...p}><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></Svg>;
 export const IconInfo = (p: P) => <Svg {...p}><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.5" /></Svg>;
+export const IconStats = (p: P) => <Svg {...p}><path d="M5 20V11M12 20V5M19 20v-6" /></Svg>;
 export const IconShuffle = (p: P) => <Svg {...p}><path d="M3 7h3.5c3 0 4 2 5.5 5s2.5 5 5.5 5H21M3 17h3.5c1.4 0 2.3-.4 3-1M14 8c.8-.6 1.8-1 3.500-1H21" /><path d="M18 4l3 3-3 3M18 14l3 3-3 3" /></Svg>;
 export const IconHeart = (p: P) => <Svg {...p}><path d="M12 20s-7-4.4-7-10a4 4 0 017-2.6A4 4 0 0119 10c0 5.600-7 10-7 10z" /></Svg>;
 export const IconThumbDown = (p: P) => <Svg {...p}><path d="M17 14V4M17 4h2.5A1.5 1.5 0 0121 5.5v7a1.5 1.5 0 01-1.5 1.5H17M17 4H8.6a2 2 0 00-2 1.6l-1.3 7A2 2 0 007.3 15H11l-.8 3.6A1.7 1.7 0 0011.9 20.6L17 14" /></Svg>;

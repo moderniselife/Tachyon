@@ -221,3 +221,14 @@ html[data-mode='mobile'] .vdock.is-mini.above-music { bottom: calc(160px + var(-
 .vdock-grip { position: absolute; z-index: 7; top: 0; left: 50%; transform: translateX(-50%); width: 64px; height: 22px; border: 0; background: transparent; cursor: grab; display: flex; align-items: center; justify-content: center; padding: 0; }
 .vdock-grip span { width: 34px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.6); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); }
 .vdock-grip:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 8px; }
+
+/* stats for nerds */
+.stats-nerds { position: absolute; left: 24px; top: 84px; bottom: 120px; width: 380px; max-width: calc(100% - 48px); overflow-y: auto; z-index: 6; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: 18px; background: rgba(10, 12, 18, 0.78); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); border: 1px solid rgba(255, 255, 255, 0.12); font-size: 12px; font-variant-numeric: tabular-nums; }
+.stats-nerds-head { display: flex; align-items: center; gap: 8px; }
+.stats-nerds-head .facts-h { flex: 1; }
+.stats-nerds-head .btn { padding: 4px 12px; font-size: 12px; }
+.stats-nerds-sec { display: flex; flex-direction: column; gap: 3px; }
+.stats-nerds-t { color: var(--accent); font-weight: 600; margin-top: 4px; }
+.stats-nerds .facts-row { font-size: 12px; gap: 12px; }
+.stats-nerds .facts-row > span:last-child { word-break: break-word; }
+.player.is-mini .stats-nerds { display: none; }

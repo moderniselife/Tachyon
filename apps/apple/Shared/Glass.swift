@@ -56,50 +56,24 @@ private struct GlassFallback<S: Shape>: ViewModifier {
     }
 }
 
-private struct GlassSurface<S: Shape>: ViewModifier {
-    let shape: S
-    let weight: GlassWeight
-    @AppStorage(VisualEffect.glass) private var glass = VisualEffect.defaultOn
-
+extension View {
+    /// Liquid Glass on iOS/tvOS 26, a frosted material with a thin edge and top highlight before that.
     @ViewBuilder
-    func body(content: Content) -> some View {
-        if !glass {
-            // Flat fills only: nothing for the screen server to sample or blur.
-            content.background {
-                ZStack {
-                    if weight == .thick {
-                        shape.fill(Palette.surface.opacity(0.96))
-                    } else {
-                        shape.fill(Color.black.opacity(0.35))
-                        shape.fill(Color.white.opacity(0.08))
-                    }
-                    shape.stroke(Color.white.opacity(0.14), lineWidth: 1)
-                }
+    func glassSurface<S: Shape>(shape: S, weight: GlassWeight = .regular) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26, tvOS 26, macOS 26, *) {
+            if weight == .thick {
+                // A sheet: the glass sits behind its content so a lifted poster stays on top of the edge.
+                self.background { shape.fill(Palette.night.opacity(0.35)).glassEffect(.regular, in: shape) }
+            } else {
+                self.glassEffect(.regular, in: shape)
             }
         } else {
-            #if compiler(>=6.2)
-            if #available(iOS 26, tvOS 26, macOS 26, *) {
-                if weight == .thick {
-                    // A sheet: the glass sits behind its content so a lifted poster stays on top of the edge.
-                    content.background { shape.fill(Palette.night.opacity(0.35)).glassEffect(.regular, in: shape) }
-                } else {
-                    content.glassEffect(.regular, in: shape)
-                }
-            } else {
-                content.modifier(GlassFallback(shape: shape, weight: weight))
-            }
-            #else
-            content.modifier(GlassFallback(shape: shape, weight: weight))
-            #endif
+            self.modifier(GlassFallback(shape: shape, weight: weight))
         }
-    }
-}
-
-extension View {
-    /// Liquid Glass on iOS/tvOS 26, a frosted material with a thin edge and top highlight before that,
-    /// and a flat fill while glass is switched off (VisualEffect).
-    func glassSurface<S: Shape>(shape: S, weight: GlassWeight = .regular) -> some View {
-        modifier(GlassSurface(shape: shape, weight: weight))
+        #else
+        self.modifier(GlassFallback(shape: shape, weight: weight))
+        #endif
     }
 }
 
@@ -115,22 +89,11 @@ struct AmbientBackdrop: View {
     @Environment(AppModel.self) private var model
     let art: Art?
     @State private var loaded = false
-    @AppStorage(VisualEffect.backdrop) private var showArt = VisualEffect.defaultOn
 
     private var source: String? { art.flatMap { $0.backdrop ?? $0.thumb ?? $0.poster } }
 
     var body: some View {
         #if os(iOS)
-        if showArt { windowSized } else { Palette.night.ignoresSafeArea().accessibilityHidden(true) }
-        #else
-        layers
-            .ignoresSafeArea()
-            .accessibilityHidden(true)
-        #endif
-    }
-
-    #if os(iOS)
-    private var windowSized: some View {
         // Sized to the window, not to the page: a foldable's outer display puts the tab bar on a
         // side edge, and the page's frame (and its safe area) then stops short of that edge.
         GeometryReader { geo in
@@ -143,8 +106,14 @@ struct AmbientBackdrop: View {
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+        #else
+        layers
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
+        #endif
     }
 
+    #if os(iOS)
     private static var windowSize: CGSize {
         let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
         return (windows.first(where: \.isKeyWindow) ?? windows.first)?.bounds.size ?? .zero

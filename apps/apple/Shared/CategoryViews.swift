@@ -60,7 +60,7 @@ struct GlassPill: View {
             if selected {
                 Capsule().fill(Palette.ink)
             } else {
-                FrostedFill(shape: Capsule()).overlay(Capsule().fill(Color(hex: "#121319").opacity(0.55))).overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5))
+                Capsule().fill(.ultraThinMaterial).overlay(Capsule().fill(Color(hex: "#121319").opacity(0.55))).overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5))
             }
         }
     }
@@ -495,7 +495,7 @@ struct CardTag: View {
             .foregroundStyle(Palette.ink)
             .padding(.horizontal, Metrics.pick(7, tv: 10))
             .padding(.vertical, Metrics.pick(2, tv: 4))
-            .background { FrostedFill(shape: Capsule()) }
+            .background(.ultraThinMaterial, in: Capsule())
             .background(Palette.night.opacity(0.6), in: Capsule())
             .padding(Metrics.pick(6, tv: 10))
             .accessibilityHidden(true)
@@ -564,7 +564,7 @@ struct CategoryView: View {
             if let art = items.first(where: { $0.art.backdrop != nil })?.art {
                 ZStack {
                     ArtView(art: art, title: "", shape: .backdrop, pixelWidth: 1600)
-                        .fadeMask(LinearGradient(stops: [.init(color: .black, location: 0.4), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+                        .mask(LinearGradient(stops: [.init(color: .black, location: 0.4), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
                     LinearGradient(stops: [
                         .init(color: Palette.night.opacity(0.7), location: 0),
                         .init(color: Palette.night.opacity(0.2), location: 0.35),

@@ -1,0 +1,31 @@
+name: TestFlight - retry jobs that got no runner
+
+# GitHub sometimes never assigns a runner to a TestFlight job, which then fails after about 15
+# minutes without running. This re-runs those jobs, up to twice, with the same build number.
+
+on:
+  workflow_run:
+    workflows: [TestFlight]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: write
+  checks: read
+
+jobs:
+  retry:
+    name: Retry
+    runs-on: ubuntu-latest
+    # run_attempt 1 only: the script itself follows its retries to the end
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    timeout-minutes: 300
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: .github/scripts/testflight_retry.sh "${{ github.event.workflow_run.id }}"

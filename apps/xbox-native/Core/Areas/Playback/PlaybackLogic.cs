@@ -75,10 +75,21 @@ namespace Tachyon.Core.Playback
             return e > s && positionMs >= s && positionMs < e - 1_000;
         }
 
-        /// <summary>Credits have started (and the item is not yet over).</summary>
+        /// <summary>The earliest a credits roll can plausibly start (docs/api.md, "Markers"): 40 minutes or longer, the last quarter and at most 15 minutes from the end; shorter, the last fifth and at most 5 minutes from the end.</summary>
+        public static long EarliestCreditsMs(long durationMs) =>
+            durationMs >= 40 * 60_000L
+                ? Math.Max(durationMs * 3 / 4, durationMs - 15 * 60_000L)
+                : Math.Max(durationMs * 4 / 5, durationMs - 5 * 60_000L);
+
+        /// <summary>A credits marker the length allows; an unknown length can't be checked and passes.</summary>
+        public static bool CreditsPlausible(long creditsStartMs, long durationMs) =>
+            durationMs <= 0 || (creditsStartMs >= EarliestCreditsMs(durationMs) && creditsStartMs < durationMs);
+
+        /// <summary>Credits have started (and the item is not yet over). A marker too early to be credits is ignored.</summary>
         public static bool CreditsActive(Markers m, long positionMs, long durationMs)
         {
             if (m == null || !m.CreditsStartMs.HasValue) return false;
+            if (!CreditsPlausible(m.CreditsStartMs.Value, durationMs)) return false;
             return positionMs >= m.CreditsStartMs.Value && (durationMs <= 0 || positionMs < durationMs - 500);
         }
 

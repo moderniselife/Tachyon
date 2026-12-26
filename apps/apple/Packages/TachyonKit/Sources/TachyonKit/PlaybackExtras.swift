@@ -38,6 +38,21 @@ public enum SkipAction: Equatable, Sendable {
 }
 
 public enum SkipLogic {
+    /// The earliest a credits roll can plausibly start (docs/api.md, "Markers"): 40 minutes or
+    /// longer, the last quarter and at most 15 minutes from the end; shorter, the last fifth and
+    /// at most 5 minutes from the end.
+    public static func earliestCreditsMs(durationMs: Int) -> Int {
+        durationMs >= 40 * 60_000
+            ? max(durationMs * 3 / 4, durationMs - 15 * 60_000)
+            : max(durationMs * 4 / 5, durationMs - 5 * 60_000)
+    }
+
+    /// A credits marker the length allows; an unknown length can't be checked and passes.
+    public static func creditsPlausible(_ creditsMs: Int, durationMs: Int?) -> Bool {
+        guard let d = durationMs, d > 0 else { return true }
+        return creditsMs >= earliestCreditsMs(durationMs: d) && creditsMs < d
+    }
+
     /// Without a credits marker, "Next Episode" appears this long before the end.
     public static let nextWindowMs = 30_000
 
@@ -50,7 +65,7 @@ public enum SkipLogic {
                     return .skipIntro(toMs: end)
                 }
             }
-            if let credits = m.creditsStartMs, positionMs >= credits {
+            if let credits = m.creditsStartMs, creditsPlausible(credits, durationMs: durationMs), positionMs >= credits {
                 return hasNext ? .nextEpisode : .skipCredits(toMs: durationMs)
             }
         }

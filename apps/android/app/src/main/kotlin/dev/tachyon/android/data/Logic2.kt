@@ -16,9 +16,23 @@ object MarkerLogic {
         return e > s && positionMs >= s - INTRO_LEAD_MS && positionMs < e - 1_000
     }
 
-    /** Credits have started (and the item is not yet over). */
+    /**
+     * The earliest a credits roll can plausibly start (docs/api.md, "Markers"): films and anything
+     * 40 minutes or longer, the last quarter and at most 15 minutes from the end; shorter, the
+     * last fifth and at most 5 minutes from the end.
+     */
+    fun earliestCreditsMs(durationMs: Long): Long =
+        if (durationMs >= 40 * 60_000L) max(durationMs * 3 / 4, durationMs - 15 * 60_000L)
+        else max(durationMs * 4 / 5, durationMs - 5 * 60_000L)
+
+    /** A credits marker the length allows; an unknown length can't be checked and passes. */
+    fun creditsPlausible(creditsStartMs: Long, durationMs: Long): Boolean =
+        durationMs <= 0 || (creditsStartMs >= earliestCreditsMs(durationMs) && creditsStartMs < durationMs)
+
+    /** Credits have started (and the item is not yet over). A marker too early to be credits is ignored. */
     fun creditsActive(m: Markers?, positionMs: Long, durationMs: Long): Boolean {
         val c = m?.creditsStartMs ?: return false
+        if (!creditsPlausible(c, durationMs)) return false
         return positionMs >= c && (durationMs <= 0 || positionMs < durationMs - 500)
     }
 

@@ -438,31 +438,65 @@ pub fn film_credits(duration_ms: i64, window_ms: i64, black: &[(i64, i64)]) -> O
 /// What had to be at least this far from the end to count as the start of the credits.
 const MIN_CREDITS_MS: i64 = 25_000;
 
+/// The earliest a credits roll can plausibly start, for something `duration_ms` long.
+///
+/// Longer than 40 minutes (films, hour-long drama): the last quarter, and never more than 15
+/// minutes from the end (a film's credits, post-credits scenes included, can run 12 minutes).
+/// Shorter (sitcoms, cartoons, anime): the last fifth and never more than 5 minutes from the end
+/// (their credits run one to three). Clients apply the same rule (see docs/api.md, Markers).
+pub fn earliest_credits_ms(duration_ms: i64) -> i64 {
+    const MIN: i64 = 60_000;
+    if duration_ms >= 40 * MIN {
+        (duration_ms * 3 / 4).max(duration_ms - 15 * MIN)
+    } else {
+        (duration_ms * 4 / 5).max(duration_ms - 5 * MIN)
+    }
+}
+
+/// Whether `start_ms` can be where the credits of something `duration_ms` long start. An unknown
+/// length (zero or less) can't be checked and passes.
+pub fn credits_start_plausible(duration_ms: i64, start_ms: i64) -> bool {
+    duration_ms <= 0 || (start_ms >= earliest_credits_ms(duration_ms) && start_ms < duration_ms)
+}
+
 /// Where the credits start (and how it was found), if they can be told.
 ///
 /// 1. `audio`: the shared audio segment of the tail (credits music), when it runs to near the end.
 /// 2. `black`: the end of the last fade to black that leaves at least 25 s of programme after it
 ///    (a very long black stretch counts from its start).
 /// 3. `silence`: the end of the last silence that does.
+///
+/// Black and silence also have to land where credits can start ([`earliest_credits_ms`]): an
+/// act break 6 minutes before the end of a 22-minute episode is not the credits, and would
+/// otherwise win just by being the last dark or quiet moment of the 8-minute window.
 pub fn pick_credits(
     duration_ms: i64,
     shared_audio: Option<(i64, i64)>,
     scan: &TailScan,
 ) -> Option<(i64, &'static str)> {
     if let Some((s, e)) = shared_audio {
-        if duration_ms - s >= MIN_CREDITS_MS && duration_ms - e <= 60_000 {
+        if duration_ms - s >= MIN_CREDITS_MS
+            && duration_ms - e <= 60_000
+            && credits_start_plausible(duration_ms, s)
+        {
             return Some((s, "audio"));
         }
     }
     let window_start = duration_ms - TAIL_WINDOW_MS as i64;
     let usable = |end: i64| end <= duration_ms - MIN_CREDITS_MS && end >= window_start;
-    if let Some((s, e)) = scan.black.iter().rev().find(|(_, e)| usable(*e)) {
-        return Some((if e - s > 20_000 { *s } else { *e }, "black"));
+    if let Some((at, _)) = scan
+        .black
+        .iter()
+        .rev()
+        .map(|(s, e)| (if e - s > 20_000 { *s } else { *e }, *e))
+        .find(|(at, e)| usable(*e) && credits_start_plausible(duration_ms, *at))
+    {
+        return Some((at, "black"));
     }
     scan.silence
         .iter()
         .rev()
-        .find(|(_, e)| usable(*e))
+        .find(|(_, e)| usable(*e) && credits_start_plausible(duration_ms, *e))
         .map(|(_, e)| (*e, "silence"))
 }
 
@@ -627,6 +661,47 @@ mod tests {
             silence: vec![],
         };
         assert_eq!(pick_credits(dur, None, &early), None);
+    }
+
+    #[test]
+    fn credits_cannot_start_long_before_the_end() {
+        // South Park S28E04: 22:18 long, a quiet moment ended at 15:41
+        let dur = 1_338_048;
+        assert!(!credits_start_plausible(dur, 941_232));
+        assert!(credits_start_plausible(dur, 1_290_000));
+        // a real roll in an episode of 45 minutes, 8 minutes long
+        assert!(credits_start_plausible(2_700_000, 2_220_000));
+        assert!(!credits_start_plausible(2_700_000, 1_900_000));
+        // a film with a 12 minute roll is fine, one that "starts" an hour in is not
+        assert!(credits_start_plausible(7_200_000, 6_480_000));
+        assert!(!credits_start_plausible(7_200_000, 3_600_000));
+        // a 10 minute cartoon
+        assert!(credits_start_plausible(600_000, 540_000));
+        assert!(!credits_start_plausible(600_000, 300_000));
+        // unknown length, or a start past the end
+        assert!(credits_start_plausible(0, 5));
+        assert!(!credits_start_plausible(dur, dur));
+    }
+
+    #[test]
+    fn an_act_break_is_not_taken_for_the_credits() {
+        let dur = 1_338_048;
+        let scan = TailScan {
+            black: vec![],
+            silence: vec![(939_000, 941_232)],
+        };
+        assert_eq!(pick_credits(dur, None, &scan), None);
+        // the later credits silence still wins over it
+        let scan = TailScan {
+            black: vec![(1_000_000, 1_000_900)],
+            silence: vec![(939_000, 941_232), (1_300_000, 1_302_000)],
+        };
+        assert_eq!(pick_credits(dur, None, &scan), Some((1_302_000, "silence")));
+        // shared audio that starts mid-episode is not the credits either
+        assert_eq!(
+            pick_credits(dur, Some((941_232, 1_330_000)), &TailScan::default()),
+            None
+        );
     }
 
     #[test]

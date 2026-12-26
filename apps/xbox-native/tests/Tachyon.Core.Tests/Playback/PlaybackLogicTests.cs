@@ -37,6 +37,24 @@ namespace Tachyon.Core.Tests.Playback
         }
 
         [Fact]
+        public void ACreditsMarkerFarFromTheEndIsIgnored()
+        {
+            // South Park S28E04: 22:18 long, a marker at 15:41 (an act break) put the Next card up mid-episode
+            var bad = new Markers { CreditsStartMs = 941_232 };
+            Assert.False(MarkerLogic.CreditsActive(bad, 1_000_000, 1_338_048));
+            Assert.False(MarkerLogic.PromptNext(bad, 1_000_000, 1_338_048, true));
+            Assert.True(MarkerLogic.PromptNext(bad, 1_325_000, 1_338_048, true));
+            Assert.True(MarkerLogic.CreditsActive(new Markers { CreditsStartMs = 1_290_000 }, 1_300_000, 1_338_048));
+            Assert.True(MarkerLogic.CreditsPlausible(6_480_000, 7_200_000));
+            Assert.False(MarkerLogic.CreditsPlausible(3_600_000, 7_200_000));
+            Assert.True(MarkerLogic.CreditsPlausible(2_220_000, 2_700_000));
+            Assert.False(MarkerLogic.CreditsPlausible(1_900_000, 2_700_000));
+            Assert.True(MarkerLogic.CreditsPlausible(540_000, 600_000));
+            Assert.False(MarkerLogic.CreditsPlausible(300_000, 600_000));
+            Assert.True(MarkerLogic.CreditsPlausible(5, 0));
+        }
+
+        [Fact]
         public void CreditsAndTheNextCard()
         {
             Assert.True(MarkerLogic.CreditsActive(M, 1_420_000, 1_500_000));

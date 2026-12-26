@@ -18,6 +18,24 @@ class MarkerLogicTest {
         assertFalse(MarkerLogic.introActive(Markers(introStartMs = 5_000), 6_000)) // no end -> no skip
     }
 
+    @Test fun aCreditsMarkerFarFromTheEndIsIgnored() {
+        // South Park S28E04: 22:18 long, a marker at 15:41 (an act break) put the Next card up mid-episode
+        val bad = Markers(creditsStartMs = 941_232)
+        assertFalse(MarkerLogic.creditsActive(bad, 1_000_000, 1_338_048))
+        assertFalse(MarkerLogic.promptNext(bad, 1_000_000, 1_338_048, true))
+        assertTrue(MarkerLogic.promptNext(bad, 1_325_000, 1_338_048, true)) // the last 20 s still prompt
+        assertTrue(MarkerLogic.creditsActive(Markers(creditsStartMs = 1_290_000), 1_300_000, 1_338_048))
+        // a film with a 12 minute roll is fine; one claiming an hour in is not
+        assertTrue(MarkerLogic.creditsPlausible(6_480_000, 7_200_000))
+        assertFalse(MarkerLogic.creditsPlausible(3_600_000, 7_200_000))
+        // 45 minute episode, 10 minute cartoon, unknown length
+        assertTrue(MarkerLogic.creditsPlausible(2_220_000, 2_700_000))
+        assertFalse(MarkerLogic.creditsPlausible(1_900_000, 2_700_000))
+        assertTrue(MarkerLogic.creditsPlausible(540_000, 600_000))
+        assertFalse(MarkerLogic.creditsPlausible(300_000, 600_000))
+        assertTrue(MarkerLogic.creditsPlausible(5, 0))
+    }
+
     @Test fun creditsAndNext() {
         assertFalse(MarkerLogic.creditsActive(m, 1_000_000, 1_500_000))
         assertTrue(MarkerLogic.creditsActive(m, 1_430_000, 1_500_000))

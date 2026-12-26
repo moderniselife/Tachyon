@@ -46,15 +46,16 @@ impl Q<'_> {
         .bind(title.0)
         .fetch_optional(self.pool)
         .await?;
-        Ok(row
-            .filter(|r| markers_fit_file(r.3, file_ms))
-            .map(|(a, b, c, _)| (a, b, c))
-            .filter(|r| (r.0.is_some() && r.1.is_some()) || r.2.is_some())
-            .map(|(intro_start_ms, intro_end_ms, credits_start_ms)| Markers {
-                intro_start_ms,
-                intro_end_ms,
-                credits_start_ms,
-            }))
+        Ok(row.filter(|r| markers_fit_file(r.3, file_ms)).and_then(
+            |(intro_start_ms, intro_end_ms, credits_start_ms, found_in)| {
+                Markers {
+                    intro_start_ms,
+                    intro_end_ms,
+                    credits_start_ms,
+                }
+                .sane_for(file_ms.or(found_in))
+            },
+        ))
     }
 
     /// The manifest of a title's trickplay sheets, when generated.

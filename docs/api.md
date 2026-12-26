@@ -411,6 +411,14 @@ Three frames settle a film whose end is not black, about one frame per five seco
 takes more than 140. Credits over a picture give nothing: a wrong "Skip credits" is worse than none. Films have an intro
 marker only from a chapter named like "Opening".
 
+**Where credits can start (a rule for the server and every client).** `creditsStartMs` is only taken when it is at or after
+`max(75% of the length, length - 15 min)` for anything 40 minutes or longer, and at or after
+`max(80% of the length, length - 5 min)` for shorter things, and before the end. The server drops a stored marker that breaks
+the rule when it serves it (so markers found by older versions are fixed at once) and the detection never picks one. Clients
+check it again against the length the player reports and ignore a credits marker that fails it, so no "Next episode" or
+"Skip credits" button shows mid-episode. An unknown length can't be checked and passes. The Next episode card still shows in
+the last 20 to 30 seconds without a marker.
+
 ## Artwork
 
 `art.poster`, `art.backdrop` and `art.thumb` are URLs of the form `/api/v1/art/<key>`, where `<key>` is

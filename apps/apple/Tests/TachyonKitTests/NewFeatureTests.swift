@@ -67,6 +67,23 @@ final class PlaybackExtrasTests: XCTestCase {
         XCTAssertNil(SkipLogic.action(markers: m, positionMs: 1_200_000, durationMs: 1_320_000, hasNext: true))
     }
 
+    func testACreditsMarkerFarFromTheEndIsIgnored() {
+        // South Park S28E04: 22:18 long, a marker at 15:41 (an act break) put the Next card up mid-episode
+        let bad = Markers(introStartMs: nil, introEndMs: nil, creditsStartMs: 941_232)
+        XCTAssertNil(SkipLogic.action(markers: bad, positionMs: 1_000_000, durationMs: 1_338_048, hasNext: true))
+        XCTAssertNil(SkipLogic.action(markers: bad, positionMs: 1_000_000, durationMs: 1_338_048, hasNext: false))
+        XCTAssertEqual(SkipLogic.action(markers: bad, positionMs: 1_325_000, durationMs: 1_338_048, hasNext: true), .nextEpisode)
+        let good = Markers(introStartMs: nil, introEndMs: nil, creditsStartMs: 1_290_000)
+        XCTAssertEqual(SkipLogic.action(markers: good, positionMs: 1_300_000, durationMs: 1_338_048, hasNext: true), .nextEpisode)
+        XCTAssertTrue(SkipLogic.creditsPlausible(6_480_000, durationMs: 7_200_000))
+        XCTAssertFalse(SkipLogic.creditsPlausible(3_600_000, durationMs: 7_200_000))
+        XCTAssertTrue(SkipLogic.creditsPlausible(2_220_000, durationMs: 2_700_000))
+        XCTAssertFalse(SkipLogic.creditsPlausible(1_900_000, durationMs: 2_700_000))
+        XCTAssertTrue(SkipLogic.creditsPlausible(540_000, durationMs: 600_000))
+        XCTAssertFalse(SkipLogic.creditsPlausible(300_000, durationMs: 600_000))
+        XCTAssertTrue(SkipLogic.creditsPlausible(5, durationMs: nil))
+    }
+
     func testNextEpisodeFallbackNearEndWithoutMarkers() {
         XCTAssertEqual(SkipLogic.action(markers: nil, positionMs: 1_300_000, durationMs: 1_320_000, hasNext: true), .nextEpisode)
         XCTAssertNil(SkipLogic.action(markers: nil, positionMs: 1_300_000, durationMs: 1_320_000, hasNext: false))

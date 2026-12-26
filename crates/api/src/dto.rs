@@ -460,6 +460,21 @@ pub struct Markers {
     pub credits_start_ms: Option<i64>,
 }
 
+impl Markers {
+    /// Without a credits position that can't be right for something `duration_ms` long (see
+    /// `tachyon_analysis::markers::earliest_credits_ms`), so markers stored by an older
+    /// detection are fixed when served. `None` when nothing is left. Unknown length: unchanged.
+    pub fn sane_for(mut self, duration_ms: Option<i64>) -> Option<Markers> {
+        if let (Some(d), Some(c)) = (duration_ms, self.credits_start_ms) {
+            if !tachyon_analysis::markers::credits_start_plausible(d, c) {
+                self.credits_start_ms = None;
+            }
+        }
+        let intro = self.intro_start_ms.is_some() && self.intro_end_ms.is_some();
+        (intro || self.credits_start_ms.is_some()).then_some(self)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoudnessDto {
@@ -698,6 +713,31 @@ mod chapter_tests {
         assert_eq!(merge_markers(None, Some(chap)), Some(chap));
         assert_eq!(merge_markers(Some(det), None), Some(det));
         assert_eq!(merge_markers(None, None), None);
+    }
+
+    #[test]
+    fn implausible_credits_are_dropped_when_served() {
+        let m = Markers {
+            intro_start_ms: Some(9_024),
+            intro_end_ms: Some(35_584),
+            credits_start_ms: Some(941_232),
+        };
+        let fixed = m.sane_for(Some(1_338_048)).unwrap();
+        assert_eq!(fixed.credits_start_ms, None);
+        assert_eq!(fixed.intro_end_ms, Some(35_584));
+        // credits only: nothing is left
+        let only = Markers {
+            credits_start_ms: Some(941_232),
+            ..Default::default()
+        };
+        assert_eq!(only.sane_for(Some(1_338_048)), None);
+        // a good one, and an unknown length, stay
+        let good = Markers {
+            credits_start_ms: Some(1_290_000),
+            ..Default::default()
+        };
+        assert_eq!(good.sane_for(Some(1_338_048)), Some(good));
+        assert_eq!(only.sane_for(None), Some(only));
     }
 
     #[test]

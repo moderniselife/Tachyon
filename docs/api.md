@@ -451,10 +451,11 @@ Which version plays when the client does not name one (the play endpoint, `files
 API and every "ready" or "tags" lookup use the same order):
 
 1. a file on a source that is not `down`;
-2. when the request carries a capability `profile`: a file that direct-plays on it, before a higher
+2. a file that does not look incomplete (`suspect`, below);
+3. when the request carries a capability `profile`: a file that direct-plays on it, before a higher
    scored file that would need a remux or transcode;
-3. the higher score;
-4. the bigger file.
+4. the higher score;
+5. the bigger file.
 
 `POST /titles/{id}/play` with `fileId` plays exactly that version (`404` when it is not an available
 file of that title, `400` for a non-numeric id). Choosing a version of another edition remembers that edition for the profile and title; later plays without `fileId` pick the best copy of it (unless every copy of it is on a source that is down).
@@ -475,8 +476,18 @@ interface Version {
   atmos: boolean;
   bitrateKbps: number | null;
   preferred: boolean;            // the version played by default
+  suspect?: boolean;             // only when true: looks cut short or incomplete (see below)
 }
 ```
+
+A copy that looks **incomplete** (an interrupted copy, a file still uploading) is flagged
+`suspect`, listed after the others and never the default while a good copy exists. It is worked out
+on every read, never stored, so a copy that finishes loses the flag by itself. A copy is suspect
+when, compared with other copies of the same edition: its probed duration is under 85% of theirs
+(or under 70% of the title's runtime when it is the only copy), or its bitrate is under a floor for
+its resolution and codec (900 kbps for H.264 1080p, 500 for HEVC/AV1 1080p, ...) **and** another copy
+of the same edition at the same or a lower resolution is at least twice as big. A lone copy is never
+judged by size, and is never hidden: it is only marked. Apps decode `suspect` if present.
 
 Editions come from the release name or any folder above the file (`Movie (2010) {edition-Director's
 Cut}`, `Movie.2010.EXTENDED.1080p...`); the web app groups the picker by edition.

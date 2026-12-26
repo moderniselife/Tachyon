@@ -292,6 +292,11 @@ pub struct VersionDto {
     /// This copy is on a friend's Plex server; the server's name (shown in "More ways to watch").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub friend_server: Option<String>,
+    /// This copy looks cut short or incomplete (an interrupted copy, a file still uploading): far
+    /// smaller than another copy of the same cut, or shorter than the title runs. It is listed
+    /// after the others and never the default while a good copy exists. Absent when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub suspect: bool,
 }
 
 impl VersionDto {
@@ -317,6 +322,7 @@ impl VersionDto {
                 .then(|| tachyon_catalog::REASON_COPIED_LOCALLY.to_owned()),
             copied_locally: false,
             friend_server: v.on_friend.then(|| v.friend_server.clone()).flatten(),
+            suspect: v.suspect,
         }
     }
 

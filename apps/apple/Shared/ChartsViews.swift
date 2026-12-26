@@ -38,6 +38,17 @@ struct ChartRow: View {
     }
 }
 
+private struct PlainRankNumeralsKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var plainRankNumerals: Bool {
+        get { self[PlainRankNumeralsKey.self] }
+        set { self[PlainRankNumeralsKey.self] = newValue }
+    }
+}
+
 /// A Netflix-style Top 10 numeral: heavy, as tall as the poster, dark inside with a grey outline.
 struct RankNumeral: View {
     let n: Int
@@ -46,19 +57,28 @@ struct RankNumeral: View {
     /// A fixed column (the list in New & Hot): the numeral sits at its trailing edge, and 10 is
     /// drawn a little smaller to fit, so every poster starts at the same place.
     var column: CGFloat? = nil
+    /// Set only by the iPhone rotation test.
+    @Environment(\.plainRankNumerals) private var plain
 
     var body: some View {
         let size = height * 1.12 * (column != nil && n >= 10 ? 0.6 : 1)
         let w = max(1.5, height / 90)
         let font = tachyonFont(.display, size: size, weight: 800, style: .title1, scaled: false)
-        Text("\(n)")
+        let number = Text("\(n)")
             .font(font)
             .tracking(-size * 0.06)
-            .foregroundStyle(Palette.night)
-            .shadow(color: .white.opacity(0.5), radius: 0, x: w, y: 0)
-            .shadow(color: .white.opacity(0.5), radius: 0, x: -w, y: 0)
-            .shadow(color: .white.opacity(0.5), radius: 0, x: 0, y: w)
-            .shadow(color: .white.opacity(0.5), radius: 0, x: 0, y: -w)
+            .foregroundStyle(plain ? Palette.muted : Palette.night)
+        Group {
+            if plain {
+                number
+            } else {
+                number
+                    .shadow(color: .white.opacity(0.5), radius: 0, x: w, y: 0)
+                    .shadow(color: .white.opacity(0.5), radius: 0, x: -w, y: 0)
+                    .shadow(color: .white.opacity(0.5), radius: 0, x: 0, y: w)
+                    .shadow(color: .white.opacity(0.5), radius: 0, x: 0, y: -w)
+            }
+        }
             .fixedSize()
             .frame(width: column, height: height, alignment: .bottomTrailing)
             .offset(y: column != nil && n >= 10 ? height * 0.07 : height * 0.12)

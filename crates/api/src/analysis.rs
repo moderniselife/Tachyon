@@ -7,9 +7,10 @@ use axum::extract::{Path, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use tachyon_catalog::TitleId;
+use tachyon_analysis::trickplay::Layout;
+use tachyon_catalog::{ProfileId, TitleId};
 
-use crate::dto::{Markers, TrickplayManifest};
+use crate::dto::{Card, Markers, TrickplayManifest};
 use crate::queries::Q;
 use crate::{ApiError, ApiState, Authed};
 
@@ -116,6 +117,170 @@ impl Q<'_> {
             },
         ))
     }
+}
+
+impl Q<'_> {
+    /// "Continue watching" cards that have no picture at all (no thumbnail, backdrop or poster:
+    /// an episode the metadata has no still for) get a frame from where the person stopped, cut
+    /// from the title's trickplay sheet, as their thumbnail. Titles without sheets (not generated
+    /// yet, or trickplay off) keep the plain colour card.
+    pub(crate) async fn add_resume_frames(
+        &self,
+        items: &mut [Card],
+        profile: ProfileId,
+    ) -> Result<(), ApiError> {
+        let bare = |c: &crate::dto::TitleCard| {
+            c.art.thumb.is_none() && c.art.backdrop.is_none() && c.art.poster.is_none()
+        };
+        let ids: Vec<i64> = items
+            .iter()
+            .filter_map(|c| {
+                let card = match c {
+                    Card::Episode(e) => &e.card,
+                    Card::Title(t) => t,
+                };
+                bare(card).then(|| card.id.parse().ok()).flatten()
+            })
+            .collect();
+        let Some(dir) = self.hooks.trickplay_dir().filter(|_| !ids.is_empty()) else {
+            return Ok(());
+        };
+        // (title, file, position, interval, columns, rows, sheet count, thumb count)
+        type Row = (i64, i64, i64, i32, i32, i32, i32, i32);
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT w.title_id, tp.file_id, w.position_ms, tp.interval_ms, tp.tile_columns, tp.tile_rows, tp.sheet_count, tp.thumb_count
+             FROM watch_state w
+             JOIN LATERAL (SELECT * FROM trickplay x WHERE x.title_id = w.title_id AND x.status = 'ready'
+                           ORDER BY x.created_at DESC LIMIT 1) tp ON true
+             WHERE w.profile_id = $1 AND w.title_id = ANY($2) AND NOT w.played AND w.position_ms > 0",
+        )
+        .bind(profile.0)
+        .bind(&ids)
+        .fetch_all(self.pool)
+        .await?;
+        let mut urls: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        for (title, file, pos, interval, columns, rows_, sheets, thumbs) in rows {
+            let per_sheet = i64::from(columns) * i64::from(rows_);
+            let idx = frame_index(pos, interval, thumbs);
+            if per_sheet <= 0 || idx / per_sheet >= i64::from(sheets) {
+                continue;
+            }
+            let sheet = dir
+                .join(file.to_string())
+                .join(format!("sheet-{}.jpg", idx / per_sheet));
+            if tokio::fs::metadata(&sheet).await.is_ok() {
+                urls.insert(
+                    title.to_string(),
+                    frame_url(title, idx * i64::from(interval)),
+                );
+            }
+        }
+        for c in items.iter_mut() {
+            let card = match c {
+                Card::Episode(e) => &mut e.card,
+                Card::Title(t) => t,
+            };
+            if bare(card) {
+                if let Some(u) = urls.remove(&card.id) {
+                    card.art.thumb = Some(u);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Which thumbnail of a title's sheets shows position `pos_ms`: the one at or before it, the
+/// last one when past the end. (The same pick as `Layout::locate`.)
+pub(crate) fn frame_index(pos_ms: i64, interval_ms: i32, thumb_count: i32) -> i64 {
+    let interval = i64::from(interval_ms.max(1));
+    (pos_ms.max(0) / interval).min(i64::from(thumb_count.max(1)) - 1)
+}
+
+/// The address of a resume frame. The position is a whole thumbnail interval, so one frame has
+/// one address and the apps' image caches keep it.
+pub(crate) fn frame_url(title: i64, ms: i64) -> String {
+    format!("/api/v1/titles/{title}/frame/{ms}.jpg")
+}
+
+/// `GET /titles/:id/frame/<ms>.jpg`: the trickplay thumbnail nearest `ms` (at or before it) as a
+/// picture of its own. A tile is cut from the sheet and re-encoded, so it costs one decode of a
+/// sheet; answers are cacheable, and apps ask once per card.
+pub(crate) async fn title_frame(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path((id, file)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    let id = crate::parse_id(&id)?;
+    let ms: u64 = file
+        .strip_suffix(".jpg")
+        .and_then(|n| n.parse().ok())
+        .ok_or_else(|| ApiError::not_found("no such frame"))?;
+    let q = state.qa(&a).await?;
+    q.check_title(id).await?;
+    let (file_id, m) = q
+        .trickplay_row(id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("no preview thumbnails for this title yet"))?;
+    let layout = Layout {
+        interval_ms: m.interval_ms.max(1) as u32,
+        tile_width: m.tile_width.max(1) as u32,
+        tile_height: m.tile_height.max(1) as u32,
+        columns: m.columns.max(1) as u32,
+        rows: m.rows.max(1) as u32,
+        thumb_count: m.thumb_count.max(1) as u32,
+        sheet_count: m.sheet_count.max(0) as u32,
+    };
+    let tile = layout.locate(ms);
+    if tile.sheet >= layout.sheet_count {
+        return Err(ApiError::not_found("no such frame"));
+    }
+    let dir: PathBuf = state
+        .hooks
+        .trickplay_dir()
+        .ok_or_else(|| ApiError::not_found("trickplay is not enabled"))?;
+    let bytes = tokio::fs::read(
+        dir.join(file_id.to_string())
+            .join(format!("sheet-{}.jpg", tile.sheet)),
+    )
+    .await
+    .map_err(|_| ApiError::not_found("sheet missing"))?;
+    let jpeg = tokio::task::spawn_blocking(move || {
+        crop_tile(
+            &bytes,
+            tile.x,
+            tile.y,
+            layout.tile_width,
+            layout.tile_height,
+        )
+    })
+    .await
+    .map_err(|e| ApiError::internal(&e.to_string()))?
+    .ok_or_else(|| ApiError::not_found("no such frame"))?;
+    Ok((
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "image/jpeg"),
+            (header::CACHE_CONTROL, "private, max-age=86400"),
+        ],
+        jpeg,
+    )
+        .into_response())
+}
+
+/// The `w` x `h` rectangle at (`x`, `y`) of a JPEG sheet, as a JPEG. None when the sheet isn't a
+/// picture or the rectangle isn't inside it.
+pub(crate) fn crop_tile(sheet: &[u8], x: u32, y: u32, w: u32, h: u32) -> Option<Vec<u8>> {
+    let img = image::load_from_memory_with_format(sheet, image::ImageFormat::Jpeg).ok()?;
+    if x.checked_add(w)? > img.width() || y.checked_add(h)? > img.height() {
+        return None;
+    }
+    let tile = img.crop_imm(x, y, w, h).to_rgb8();
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 88)
+        .encode_image(&tile)
+        .ok()?;
+    Some(out.into_inner())
 }
 
 /// A film still to look at for credits: `(title, file, source, path, duration_ms)`. Films whose
@@ -292,6 +457,61 @@ pub(crate) async fn trickplay_sheet(
         bytes,
     )
         .into_response())
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+
+    /// A sheet of 3 x 2 tiles of 4 x 2 pixels, every tile its own grey.
+    fn sheet() -> Vec<u8> {
+        let img = image::RgbImage::from_fn(12, 4, |x, y| {
+            let n = (y / 2) * 3 + x / 4;
+            image::Rgb([(n * 40 + 20) as u8; 3])
+        });
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 95)
+            .encode_image(&img)
+            .unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn the_frame_is_the_thumbnail_at_or_before_the_position() {
+        // one every 10 s, 150 of them
+        assert_eq!(frame_index(0, 10_000, 150), 0);
+        assert_eq!(frame_index(9_999, 10_000, 150), 0);
+        assert_eq!(frame_index(1_234_567, 10_000, 150), 123);
+        assert_eq!(frame_index(99_999_999, 10_000, 150), 149);
+        assert_eq!(
+            frame_url(7, 123 * 10_000),
+            "/api/v1/titles/7/frame/1230000.jpg"
+        );
+    }
+
+    #[test]
+    fn a_tile_is_cut_from_its_place_in_the_sheet() {
+        let layout = Layout {
+            interval_ms: 10_000,
+            tile_width: 4,
+            tile_height: 2,
+            columns: 3,
+            rows: 2,
+            thumb_count: 6,
+            sheet_count: 1,
+        };
+        // 40 s in is thumbnail 4: second row, second column
+        let t = layout.locate(40_000);
+        assert_eq!((t.sheet, t.x, t.y), (0, 4, 2));
+        let jpeg = crop_tile(&sheet(), t.x, t.y, 4, 2).unwrap();
+        let out = image::load_from_memory(&jpeg).unwrap().to_rgb8();
+        assert_eq!((out.width(), out.height()), (4, 2));
+        let grey = i32::from(out.get_pixel(2, 1)[0]);
+        assert!((grey - (4 * 40 + 20)).abs() <= 6, "grey {grey}");
+        // outside the sheet, or not a picture: nothing
+        assert!(crop_tile(&sheet(), 10, 2, 4, 2).is_none());
+        assert!(crop_tile(b"not a jpeg", 0, 0, 4, 2).is_none());
+    }
 }
 
 #[cfg(test)]

@@ -177,6 +177,7 @@ description today.
 | `GET /titles/{id}/markers` | `Markers` (`{}` when none) |
 | `GET /titles/{id}/trickplay` | `TrickplayManifest`, or 404 until generated |
 | `GET /titles/{id}/trickplay/{n}.jpg` | sheet `n` (from 0), needs the token |
+| `GET /titles/{id}/frame/{ms}.jpg` | one thumbnail (the one at or before `ms`) cut from the trickplay sheets, as a JPEG of its own; 404 without sheets. Continue watching cards that have no picture at all get it as `art.thumb`, at the position where the person stopped |
 | `GET /search?q=&categories=` | `{items: TitleCard[]}`. `categories` and `match` as on a library. |
 | `GET /status` | `ServerStatus` |
 | `GET /art/{key}?w=` | image bytes, see below |

@@ -1133,7 +1133,8 @@ impl Q<'_> {
         entries.sort_by(|a, b| score(b).total_cmp(&score(a)).then(b.2.cmp(&a.2)));
         entries.truncate(20);
         let ids: Vec<i64> = entries.iter().map(|e| e.0).collect();
-        let continue_items = self.cards(&ids, profile).await?;
+        let mut continue_items = self.cards(&ids, profile).await?;
+        self.add_resume_frames(&mut continue_items, profile).await?;
 
         let hero = match continue_items.first() {
             Some(Card::Episode(e)) => {

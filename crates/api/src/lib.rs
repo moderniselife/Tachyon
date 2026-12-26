@@ -474,6 +474,7 @@ where
         .route("/titles/:id/warm", post(warm))
         .route("/titles/:id/markers", get(analysis::markers))
         .route("/titles/:id/trickplay", get(analysis::trickplay_manifest))
+        .route("/titles/:id/frame/:file", get(analysis::title_frame))
         .route(
             "/titles/:id/trickplay/:file",
             get(analysis::trickplay_sheet),

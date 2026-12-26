@@ -163,6 +163,9 @@ struct SettingsView: View {
                         Text("Share diagnostics")
                     }
                     .buttonStyle(SecondaryButtonStyle())
+                    #if os(iOS)
+                    effectSwitches
+                    #endif
                 }
                 #endif
 
@@ -184,6 +187,22 @@ struct SettingsView: View {
             dubOffer = offer
         }
     }
+
+    #if os(iOS)
+    @AppStorage(VisualEffect.backdrop) private var backdropOn = VisualEffect.defaultOn
+    @AppStorage(VisualEffect.glass) private var glassOn = VisualEffect.defaultOn
+    @AppStorage(VisualEffect.fades) private var fadesOn = VisualEffect.defaultOn
+
+    @ViewBuilder
+    private var effectSwitches: some View {
+        Text("These effects are off while we find which one restarts the phone's home screen on rotation. Turn on one at a time, then rotate. If the home screen restarts, turn that one off and tell us which it was.")
+            .bodyText(12, style: .caption1)
+            .foregroundStyle(Palette.muted)
+        Toggle("Art behind pages", isOn: $backdropOn)
+        Toggle("Glass", isOn: $glassOn)
+        Toggle("Soft fades", isOn: $fadesOn)
+    }
+    #endif
 
     @ViewBuilder
     private func group<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {

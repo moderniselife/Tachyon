@@ -360,7 +360,9 @@ impl T {
             .upsert_file(
                 src,
                 "movies/The Matrix (1999).mp4",
-                5_000_000,
+                // a believable size for 2h16 of 1080p (about 1.5 Mbit/s): a few MB would look
+                // truncated to the suspect-copy check
+                1_500_000_000,
                 None,
                 None,
                 &json!({}),

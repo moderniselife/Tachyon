@@ -208,4 +208,36 @@ class PhotoLogicTest {
         assertEquals("Undated", PhotoLogic.monthLabel(PhotoLogic.monthKey("")))
         assertEquals("/api/v1/photos/ph1/image?w=1920", PhotoLogic.largeUrl("ph1"))
     }
+
+    // ---- Skip intro / Skip credits / Next episode focus on a TV ----
+    private fun target(tv: Boolean = true, menu: Boolean = false, error: Boolean = false, controls: Boolean = false, skip: Boolean = false, next: Boolean = false) =
+        PromptLogic.focusTarget(tv, menu, error, controls, skip, next)
+
+    @Test fun tvPromptTakesTheFocusWhenTheControlsAreHidden() {
+        assertEquals(PlayerFocus.Prompt, target(skip = true))
+        assertEquals(PlayerFocus.Prompt, target(next = true))
+        assertEquals(PlayerFocus.Root, target())
+    }
+
+    @Test fun promptNeverStealsFocusFromControlsPanelsOrTheErrorScreen() {
+        assertEquals(PlayerFocus.Controls, target(controls = true, skip = true, next = true))
+        assertEquals(PlayerFocus.Menu, target(menu = true, controls = true, skip = true, next = true))
+        assertEquals(PlayerFocus.Error, target(error = true, skip = true, next = true))
+    }
+
+    @Test fun phoneKeepsItsBehaviour() {
+        // the next-episode card is touch only on a phone (it doesn't take focus); Skip keeps its old focus
+        assertEquals(PlayerFocus.Root, target(tv = false, next = true))
+        assertEquals(PlayerFocus.Prompt, target(tv = false, skip = true))
+        assertFalse(PromptLogic.showsAlone(false, false, false, false, false, true, true))
+    }
+
+    @Test fun onlyTheFocusedPromptHidesTheRestOnATv() {
+        assertTrue(PromptLogic.showsAlone(true, false, false, false, false, true, false))
+        assertTrue(PromptLogic.showsAlone(true, false, false, false, false, false, true))
+        assertFalse(PromptLogic.showsAlone(true, false, false, false, true, true, true)) // controls already up
+        assertFalse(PromptLogic.showsAlone(true, false, true, false, false, true, true)) // a panel is open
+        assertFalse(PromptLogic.showsAlone(true, true, false, false, false, true, true)) // picture in picture
+        assertFalse(PromptLogic.showsAlone(true, false, false, false, false, false, false)) // no prompt
+    }
 }

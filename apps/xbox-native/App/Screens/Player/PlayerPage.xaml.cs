@@ -89,6 +89,8 @@ namespace Tachyon.XboxNative.Player
         PlayItem advancedFrom;
         long lastPos;
         bool ended, nextDismissed, advancing;
+        SkipKind skipDismissed = SkipKind.None; // Back dismissed this Skip button; it stays gone for that intro or credits
+        bool promptHeld;                         // the Skip or Next episode prompt has the focus (and the rest of the UI is hidden)
         int countdown = -1;
         long endedAtMs;
         bool subtitleSearchOn;
@@ -173,7 +175,14 @@ namespace Tachyon.XboxNative.Player
             chrome.NextClicked += async () => { if (IsBook) { if (engine != null) engine.StepChapter(1); Poke(); } else await AdvanceAsync(); };
             chrome.Scrubber.SeekRequested += ms => { if (engine != null) engine.SeekTo(ms); Poke(); };
 
-            skipButton.Click += async (s, e) => { if (engine != null) await engine.PerformSkipAsync(); Poke(); };
+            // no Poke: the controls stay hidden, so the next A or Enter pauses again
+            skipButton.Click += async (s, e) =>
+            {
+                if (engine == null) return;
+                skipDismissed = engine.CurrentSkip.Kind;
+                ApplyControls();
+                await engine.PerformSkipAsync();
+            };
             nextCard.PlayClicked += async () => await AdvanceAsync();
             nextCard.DismissClicked += () => { nextDismissed = true; countdown = -1; UpdateNextCard(); ApplyControls(); };
             restarting.LeaveClicked += Leave;
@@ -202,6 +211,7 @@ namespace Tachyon.XboxNative.Player
             RunMarker.Step("player screen shown");
             base.OnNavigatedTo(e);
             open++;
+            ShellPage.Current.BackHook = OnBackPressed;
             args = PlayerArgs.FromRouteParameter(e.Parameter);
             api = AppSession.Api;
             var settings = AppSession.Store.Current;
@@ -291,6 +301,7 @@ namespace Tachyon.XboxNative.Player
             base.OnNavigatedFrom(e);
             gone = true;
             open--;
+            if (ShellPage.Current != null) ShellPage.Current.BackHook = null;
             RunMarker.Step("leaving the player");
             tick.Stop();
             life.Cancel();
@@ -496,7 +507,8 @@ namespace Tachyon.XboxNative.Player
         void OnSkipChanged(SkipAction a)
         {
             if (gone) return;
-            var show = a.Kind == SkipKind.SkipIntro || a.Kind == SkipKind.SkipCredits;
+            if (a.Kind != skipDismissed) skipDismissed = SkipKind.None;
+            var show = (a.Kind == SkipKind.SkipIntro || a.Kind == SkipKind.SkipCredits) && a.Kind != skipDismissed;
             skipButton.Content = a.Kind == SkipKind.SkipCredits ? "Skip credits" : "Skip intro";
             skipButton.Visibility = show && !PlayerSheet.IsOpen ? Visibility.Visible : Visibility.Collapsed;
             ApplyControls();
@@ -536,10 +548,16 @@ namespace Tachyon.XboxNative.Player
                 if (nextCard.Visibility != Visibility.Visible)
                 {
                     nextCard.Visibility = Visibility.Visible;
-                    if (!controls.Visible) nextCard.PlayButton.Focus(FocusState.Programmatic);
+                    if (!controls.Visible) { promptHeld = true; nextCard.PlayButton.Focus(FocusState.Programmatic); }
                 }
             }
-            else nextCard.Visibility = Visibility.Collapsed;
+            else
+            {
+                var was = nextCard.Visibility == Visibility.Visible;
+                nextCard.Visibility = Visibility.Collapsed;
+                // the card went away by itself (not through ApplyControls): the page takes the focus back so A pauses again
+                if (was && promptHeld && skipButton.Visibility != Visibility.Visible && !PlayerSheet.IsOpen) { promptHeld = false; Focus(FocusState.Programmatic); }
+            }
         }
 
         async Task AdvanceAsync()
@@ -701,10 +719,11 @@ namespace Tachyon.XboxNative.Player
             var blocked = status.Visibility == Visibility.Visible || restarting.Visibility == Visibility.Visible;
             var show = controls.Visible && !PlayerSheet.IsOpen && !blocked;
             var was = chrome.Visibility == Visibility.Visible;
+            var hadPrompt = promptHeld;
             chrome.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
             if (show && engine != null) chrome.SetClock(engine.PositionMs, engine.DurationMs);
             if (PlayerSheet.IsOpen || blocked) skipButton.Visibility = Visibility.Collapsed;
-            else if (engine != null) skipButton.Visibility = engine.CurrentSkip.Kind == SkipKind.SkipIntro || engine.CurrentSkip.Kind == SkipKind.SkipCredits ? Visibility.Visible : Visibility.Collapsed;
+            else skipButton.Visibility = SkipShown ? Visibility.Visible : Visibility.Collapsed;
             LayoutFloaters();
             UpdateNextCard();
             if (blocked || PlayerSheet.IsOpen) return;
@@ -712,12 +731,51 @@ namespace Tachyon.XboxNative.Player
             {
                 if (!was || !InsideChrome(FocusManager.GetFocusedElement() as DependencyObject)) chrome.FocusPlay();
             }
-            else if (was)
+            else
             {
-                if (skipButton.Visibility == Visibility.Visible) skipButton.Focus(FocusState.Programmatic);
-                else if (nextCard.Visibility == Visibility.Visible) nextCard.PlayButton.Focus(FocusState.Programmatic);
-                else Focus(FocusState.Programmatic);
+                // controls hidden: a Skip or Next episode prompt takes the focus (one A or Enter triggers it) unless the
+                // focus is already on it; when it is gone the page itself takes the focus back, so A pauses again
+                var promptButton = skipButton.Visibility == Visibility.Visible ? skipButton
+                    : nextCard.Visibility == Visibility.Visible ? nextCard.PlayButton : null;
+                promptHeld = PromptFocus.ShowsAlone(controls.Visible, false, false, skipButton.Visibility == Visibility.Visible, nextCard.Visibility == Visibility.Visible);
+                if (promptButton != null)
+                {
+                    if (!OnPrompt(FocusManager.GetFocusedElement() as DependencyObject)) promptButton.Focus(FocusState.Programmatic);
+                }
+                else if (was || hadPrompt) Focus(FocusState.Programmatic);
             }
+            if (show) promptHeld = false;
+        }
+
+        bool SkipShown
+        {
+            get
+            {
+                var k = engine == null ? SkipKind.None : engine.CurrentSkip.Kind;
+                return (k == SkipKind.SkipIntro || k == SkipKind.SkipCredits) && k != skipDismissed;
+            }
+        }
+
+        bool OnPrompt(DependencyObject d)
+        {
+            while (d != null)
+            {
+                if (ReferenceEquals(d, skipButton) || ReferenceEquals(d, nextCard)) return true;
+                d = VisualTreeHelper.GetParent(d);
+            }
+            return false;
+        }
+
+        /// <summary>Back (B, Esc) while the prompt is alone on screen dismisses it and hands the player back; it stays dismissed.</summary>
+        bool OnBackPressed()
+        {
+            var blocked = status.Visibility == Visibility.Visible || restarting.Visibility == Visibility.Visible;
+            if (gone || engine == null) return false;
+            if (!PromptFocus.ShowsAlone(controls.Visible, PlayerSheet.IsOpen, blocked, skipButton.Visibility == Visibility.Visible, nextCard.Visibility == Visibility.Visible)) return false;
+            if (skipButton.Visibility == Visibility.Visible) skipDismissed = engine.CurrentSkip.Kind;
+            else { nextDismissed = true; countdown = -1; UpdateNextCard(); }
+            ApplyControls();
+            return true;
         }
 
         bool InsideChrome(DependencyObject d)

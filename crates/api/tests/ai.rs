@@ -2970,10 +2970,24 @@ async fn dubbing_is_offered_in_the_master_playlist_and_served_through_the_api() 
         "{usage}"
     );
     // the cached segment is served again without any model (and touches its index row)
-    let before: i64 = sqlx::query_scalar("SELECT requests FROM ai_usage WHERE feature = 'dubbing'")
-        .fetch_one(t.cat.pool())
-        .await
-        .unwrap();
+    // The worker keeps dubbing the rest of the film in the background and counts each model
+    // call, so wait until the count stops moving before comparing it.
+    let mut before: i64 = -1;
+    let mut steady = 0;
+    for _ in 0..100 {
+        let now: i64 =
+            sqlx::query_scalar("SELECT requests FROM ai_usage WHERE feature = 'dubbing'")
+                .fetch_one(t.cat.pool())
+                .await
+                .unwrap();
+        steady = if now == before { steady + 1 } else { 0 };
+        before = now;
+        if steady >= 4 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    }
+    assert!(steady >= 4, "dubbing never settled at {before} requests");
     let (_, _, again) = t
         .raw(
             "GET",

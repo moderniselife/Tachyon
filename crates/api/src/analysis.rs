@@ -46,15 +46,28 @@ impl Q<'_> {
         .bind(title.0)
         .fetch_optional(self.pool)
         .await?;
-        Ok(row
-            .filter(|r| markers_fit_file(r.3, file_ms))
-            .map(|(a, b, c, _)| (a, b, c))
-            .filter(|r| (r.0.is_some() && r.1.is_some()) || r.2.is_some())
-            .map(|(intro_start_ms, intro_end_ms, credits_start_ms)| Markers {
-                intro_start_ms,
-                intro_end_ms,
-                credits_start_ms,
-            }))
+        let Some(row) = row.filter(|r| markers_fit_file(r.3, file_ms)) else {
+            return Ok(None);
+        };
+        let (intro_start_ms, intro_end_ms, credits_start_ms, found_in) = row;
+        // The length to check the credits against: the file being played, else the one the
+        // markers were found in, else (the markers route names no file) the shortest known file
+        // of the title, which only drops a position no release could have credits at.
+        let mut length = file_ms.or(found_in);
+        if length.is_none() && credits_start_ms.is_some() {
+            length = sqlx::query_scalar::<_, Option<i64>>(
+                "SELECT MIN(duration_ms) FROM files WHERE title_id = $1 AND duration_ms > 0",
+            )
+            .bind(title.0)
+            .fetch_one(self.pool)
+            .await?;
+        }
+        Ok(Markers {
+            intro_start_ms,
+            intro_end_ms,
+            credits_start_ms,
+        }
+        .sane_for(length))
     }
 
     /// The manifest of a title's trickplay sheets, when generated.

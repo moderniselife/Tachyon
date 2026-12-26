@@ -1540,27 +1540,27 @@ async fn trickplay_and_markers_are_served() {
             .is_none(),
         "none detected: field absent"
     );
-    sqlx::query("INSERT INTO media_markers (title_id, intro_start_ms, intro_end_ms, credits_start_ms) VALUES ($1, 12000, 95000, 1400000)").bind(ep.0).execute(t.cat.pool()).await.unwrap();
+    sqlx::query("UPDATE files SET duration_ms = 2955000 WHERE title_id = $1")
+        .bind(ep.0)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO media_markers (title_id, intro_start_ms, intro_end_ms, credits_start_ms) VALUES ($1, 12000, 95000, 2700000)").bind(ep.0).execute(t.cat.pool()).await.unwrap();
     let (s, p) = t
         .call("POST", &format!("/titles/{}/play", ep.0), None)
         .await;
     assert_eq!(s, StatusCode::OK, "{p}");
     assert_eq!(
         p["markers"],
-        json!({"introStartMs": 12000, "introEndMs": 95000, "creditsStartMs": 1400000})
+        json!({"introStartMs": 12000, "introEndMs": 95000, "creditsStartMs": 2700000})
     );
     assert_eq!(p["trickplay"]["thumbCount"], 150);
     assert_eq!(
         t.get(&format!("/titles/{}/markers", ep.0)).await["creditsStartMs"],
-        1400000
+        2700000
     );
     // positions found in a file of another length (another release, cut differently) are not
     // given for this one; the same length, or not knowing, still gets them
-    sqlx::query("UPDATE files SET duration_ms = 2955000 WHERE title_id = $1")
-        .bind(ep.0)
-        .execute(t.cat.pool())
-        .await
-        .unwrap();
     sqlx::query("UPDATE media_markers SET file_duration_ms = 2955000 - 88000 WHERE title_id = $1")
         .bind(ep.0)
         .execute(t.cat.pool())
@@ -1603,7 +1603,43 @@ async fn trickplay_and_markers_are_served() {
         .call("POST", &format!("/titles/{}/play", ep.0), None)
         .await
         .1;
-    assert_eq!(p["markers"], json!({"creditsStartMs": 1400000}));
+    assert_eq!(p["markers"], json!({"creditsStartMs": 2700000}));
+    // credits that start 15 minutes into a 49 minute file (an act break taken for them by an
+    // older detection) are not given; the intro stays
+    sqlx::query("UPDATE media_markers SET credits_start_ms = 900000 WHERE title_id = $1")
+        .bind(ep.0)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    let p = t
+        .call("POST", &format!("/titles/{}/play", ep.0), None)
+        .await
+        .1;
+    assert!(p.get("markers").is_none(), "credits only, and wrong: {p}");
+    assert_eq!(
+        t.get(&format!("/titles/{}/markers", ep.0)).await,
+        json!(null)
+    );
+    sqlx::query(
+        "UPDATE media_markers SET intro_start_ms = 12000, intro_end_ms = 95000 WHERE title_id = $1",
+    )
+    .bind(ep.0)
+    .execute(t.cat.pool())
+    .await
+    .unwrap();
+    let p = t
+        .call("POST", &format!("/titles/{}/play", ep.0), None)
+        .await
+        .1;
+    assert_eq!(
+        p["markers"],
+        json!({"introStartMs": 12000, "introEndMs": 95000})
+    );
+    sqlx::query("UPDATE media_markers SET intro_start_ms = NULL, intro_end_ms = NULL, credits_start_ms = 2700000 WHERE title_id = $1")
+        .bind(ep.0)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
     // an all-null row means "nothing found"
     sqlx::query("UPDATE media_markers SET credits_start_ms = NULL WHERE title_id = $1")
         .bind(ep.0)

@@ -17,6 +17,7 @@ mod copy;
 mod course_ai;
 mod course_covers;
 mod events;
+mod focus;
 mod hdhr_http;
 mod indexer;
 mod livetv;
@@ -2344,6 +2345,12 @@ async fn main() -> anyhow::Result<()> {
                     catalog.clone(),
                     app.sources.clone(),
                     art.clone(),
+                );
+                focus::spawn(
+                    app.clone(),
+                    catalog.clone(),
+                    art.clone(),
+                    admin.tasks.clone(),
                 );
                 course_covers::spawn(
                     app.clone(),

@@ -9,6 +9,8 @@ export interface Art {
   thumb: string | null;
   bg: string;
   ink: string;
+  /** Where to keep in view when the backdrop is cropped (0..1 from the left/top); absent: centre. */
+  backdropFocus?: { x: number; y: number };
 }
 
 export interface TitleCard {

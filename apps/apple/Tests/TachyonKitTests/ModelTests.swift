@@ -17,6 +17,36 @@ final class ModelTests: XCTestCase {
         XCTAssertNil(c.number)
     }
 
+    func testArtBackdropFocusIsOptional() throws {
+        let with = try decode(Art.self, ##"{"poster":null,"backdrop":"/api/v1/art/b1","thumb":null,"bg":"#111111","ink":"#EEEEEE","backdropFocus":{"x":0.703,"y":0.324}}"##)
+        XCTAssertEqual(with.backdropFocus, Focus(x: 0.703, y: 0.324))
+        // an older server, or art the server has not looked at yet
+        let without = try decode(Art.self, Fixtures.art)
+        XCTAssertNil(without.backdropFocus)
+    }
+
+    func testCropFocusKeepsTheFaceInViewOnAPhone() {
+        // a 16:9 picture (1500 x 844 points once filled) in a 390 x 844 frame: 26 % of it shows
+        let phone = 390.0 / 844.0, wide = 16.0 / 9.0
+        let p = CropFocus.position(Focus(x: 0.2, y: 0.4), imageAspect: wide, boxAspect: phone)
+        XCTAssertEqual(p.x, 0.0948, accuracy: 0.002)
+        XCTAssertEqual(p.y, 0.5)
+        // 1920 x 1080 filled into 390 x 844 is 1500.4 x 844 points: the picture moves right by
+        // (0.5 - 0.0948) * 1110.4 = 449.9 so 0.2 of its width (300 points) lands mid-frame
+        let o = CropFocus.offset(Focus(x: 0.2, y: 0.4), image: (1920, 1080), box: (390, 844))
+        XCTAssertEqual(o.dx, 449.9, accuracy: 1.0)
+        XCTAssertEqual(o.dy, 0, accuracy: 0.001)
+        // centred focus or none: no move
+        XCTAssertEqual(CropFocus.offset(Focus(x: 0.5, y: 0.5), image: (1920, 1080), box: (390, 844)).dx, 0, accuracy: 0.01)
+        XCTAssertEqual(CropFocus.offset(nil, image: (1920, 1080), box: (390, 844)).dx, 0)
+        // the edges stop it: a face at the far left moves the picture all the way
+        XCTAssertEqual(CropFocus.offset(Focus(x: 0.02, y: 0.5), image: (1920, 1080), box: (390, 844)).dx, 555.2, accuracy: 0.5)
+        // wide frame: top and bottom are cropped instead
+        let w = CropFocus.position(Focus(x: 0.9, y: 0.6), imageAspect: wide, boxAspect: 2.4)
+        XCTAssertEqual(w.x, 0.5)
+        XCTAssertEqual(w.y, 0.8855, accuracy: 0.002)
+    }
+
     func testSeasonCardNumberAndNullBadge() throws {
         let c = try decode(TitleCard.self, Fixtures.seasonCard)
         XCTAssertEqual(c.number, 2)

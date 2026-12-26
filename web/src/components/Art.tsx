@@ -1,6 +1,7 @@
 import { useState, type CSSProperties, type ReactNode } from 'react';
 import type { Art as ArtT } from '../api/types';
 import { mediaUrl } from '../api/client';
+import { useCropFocus } from '../lib/cropFocus';
 
 interface Props {
   art: ArtT;
@@ -22,6 +23,8 @@ export function Art({ art, variant, title, showTitle = true, className = '', tit
   // A wide card with no wide art crops the poster rather than showing an empty tile.
   const fill = !own && variant !== 'poster' ? art.poster : null;
   const src = mediaUrl(own ?? fill, width);
+  // a backdrop cropped to the card keeps its focus point (faces) in view
+  const crop = useCropFocus(own && own === art.backdrop ? art.backdropFocus : undefined);
   const [state, setState] = useState<{ src: string | null; status: 'loading' | 'ok' | 'error' }>({ src, status: 'loading' });
   // Reset when the source changes (cards are reused across pages).
   const status = state.src === src ? state.status : 'loading';
@@ -31,12 +34,17 @@ export function Art({ art, variant, title, showTitle = true, className = '', tit
     <div className={`art ${className}`} style={vars}>
       {src && status !== 'error' && (
         <img
+          ref={crop.ref}
           src={src}
           alt=""
           loading="lazy"
           decoding="async"
           className={`${status === 'ok' ? 'is-loaded' : ''}${fill ? ' is-fill' : ''}`}
-          onLoad={() => setState({ src, status: 'ok' })}
+          style={crop.style}
+          onLoad={() => {
+            setState({ src, status: 'ok' });
+            crop.onLoad();
+          }}
           onError={() => setState({ src, status: 'error' })}
         />
       )}

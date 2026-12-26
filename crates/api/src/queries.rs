@@ -317,7 +317,26 @@ pub(crate) fn art_for(name: &str, meta: &Value) -> Art {
         thumb: s("thumb"),
         bg,
         ink,
+        backdrop_focus: backdrop_focus(meta),
     }
+}
+
+/// The stored focus of a title's backdrop, when it was worked out for the backdrop the title has
+/// now (a replaced backdrop is looked at again; until then it is centred).
+pub(crate) fn backdrop_focus(meta: &Value) -> Option<crate::dto::Focus> {
+    let f = meta.get("backdropFocus")?;
+    if f.get("for")?.as_str()? != meta.get("backdrop")?.as_str()? {
+        return None;
+    }
+    let at = |k: &str| {
+        f.get(k)
+            .and_then(Value::as_f64)
+            .filter(|v| (0.0..=1.0).contains(v))
+    };
+    Some(crate::dto::Focus {
+        x: at("x")? as f32,
+        y: at("y")? as f32,
+    })
 }
 
 impl CardRow {
@@ -2191,6 +2210,25 @@ mod tests {
         );
     }
     use chrono::Duration;
+
+    #[test]
+    fn a_backdrop_focus_counts_only_for_the_backdrop_it_was_made_for() {
+        use serde_json::json;
+        let at = |m: serde_json::Value| art_for("Heat", &m).backdrop_focus;
+        let f = at(
+            json!({"backdrop": "/api/v1/art/aa", "backdropFocus": {"for": "/api/v1/art/aa", "x": 0.7, "y": 0.3}}),
+        );
+        assert_eq!(f.map(|f| (f.x, f.y)), Some((0.7, 0.3)));
+        // the backdrop was replaced since
+        assert!(at(json!({"backdrop": "/api/v1/art/bb", "backdropFocus": {"for": "/api/v1/art/aa", "x": 0.7, "y": 0.3}})).is_none());
+        // looked at and nothing found; out of range; never looked at
+        assert!(at(
+            json!({"backdrop": "/api/v1/art/aa", "backdropFocus": {"for": "/api/v1/art/aa"}})
+        )
+        .is_none());
+        assert!(at(json!({"backdrop": "/api/v1/art/aa", "backdropFocus": {"for": "/api/v1/art/aa", "x": 1.5, "y": 0.3}})).is_none());
+        assert!(at(json!({"backdrop": "/api/v1/art/aa"})).is_none());
+    }
 
     #[test]
     fn codes() {

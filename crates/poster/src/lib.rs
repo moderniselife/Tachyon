@@ -8,6 +8,7 @@
 //! poster doesn't change from one run to the next.
 
 mod compose;
+pub mod focus;
 pub mod score;
 
 use compose::*;

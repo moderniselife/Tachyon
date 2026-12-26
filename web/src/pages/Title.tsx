@@ -34,6 +34,7 @@ import { usePageTitle } from '../lib/usePageTitle';
 import { SCRIM_MAX, scrimForImage } from '../lib/artContrast';
 import { defaultVersion, editionName, groupByEdition, versionText } from '../lib/versions';
 import { usePageState } from '../lib/pageState';
+import { useCropFocus } from '../lib/cropFocus';
 
 const PAGE = 100;
 
@@ -529,15 +530,19 @@ function TitleBackdrop({ art }: { art: ArtT }) {
   const [scrim, setScrim] = useState(SCRIM_MAX);
   const src = mediaUrl(art.backdrop ?? art.poster, 1920);
   useAmbient(art.backdrop ?? art.poster, art.bg);
+  const crop = useCropFocus(art.backdrop ? art.backdropFocus : undefined);
   return (
     <div className="tp-backdrop" aria-hidden="true">
       {src && (
         <img
+          ref={crop.ref}
           src={src}
           alt=""
           className={ok ? 'is-loaded' : ''}
+          style={crop.style}
           onLoad={(e) => {
             setOk(true);
+            crop.onLoad();
             setScrim(scrimForImage(e.currentTarget));
           }}
         />

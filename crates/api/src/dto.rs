@@ -29,6 +29,17 @@ pub struct Art {
     pub thumb: Option<String>,
     pub bg: String,
     pub ink: String,
+    /// The part of the backdrop to keep in view when it is cropped to another shape (faces, else
+    /// the busiest part), once the server has looked. Absent: centre it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop_focus: Option<Focus>,
+}
+
+/// A point on a picture, `x` and `y` from 0 (left, top) to 1 (right, bottom).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct Focus {
+    pub x: f32,
+    pub y: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

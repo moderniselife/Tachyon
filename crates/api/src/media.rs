@@ -183,6 +183,7 @@ fn art_for(key: Option<&str>, name: &str) -> Art {
         thumb: None,
         bg: bg.into(),
         ink: ink.into(),
+        backdrop_focus: None,
     }
 }
 

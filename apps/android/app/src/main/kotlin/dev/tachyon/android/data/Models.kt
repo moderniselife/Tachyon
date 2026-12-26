@@ -11,7 +11,13 @@ data class Art(
     val thumb: String? = null,
     val bg: String = "#1A1E2A",
     val ink: String = "#F2F4F8",
+    /** Where to keep in view when the backdrop is cropped (faces, else the busiest part); null: centre. */
+    val backdropFocus: Focus? = null,
 )
+
+/** A point on a picture, [x] and [y] from 0 (left, top) to 1 (right, bottom). */
+@Serializable
+data class Focus(val x: Float, val y: Float)
 
 /**
  * TitleCard and EpisodeCard share one class: the episode-only fields are null/default on other

@@ -11,6 +11,7 @@ import { Skel } from './Skeleton';
 import { useState, type MouseEvent } from 'react';
 import { useAmbient } from './Ambient';
 import { useSettings } from '../lib/settings';
+import { useCropFocus } from '../lib/cropFocus';
 
 export function Hero({ hero }: { hero: HeroT }) {
   const { data: status } = useStatus();
@@ -33,11 +34,25 @@ export function Hero({ hero }: { hero: HeroT }) {
   const posterOnly = !portrait && !hero.art.backdrop && !!hero.art.poster;
   const image = mediaUrl(portrait || posterOnly ? hero.art.poster : hero.art.backdrop ?? hero.art.poster, portrait || posterOnly ? 900 : 1920);
   useAmbient(hero.art.backdrop ?? hero.art.poster, hero.art.bg);
+  // keep the face in view when the backdrop is cropped to this window
+  const crop = useCropFocus(portrait || posterOnly || !hero.art.backdrop ? undefined : hero.art.backdropFocus);
   const showSpeed = !!next?.ready && status?.medianStartMs != null && status.medianStartMs >= 1000;
   return (
     <section className={`billboard ${portrait ? 'is-portrait' : ''} ${posterOnly ? 'is-poster-only' : ''}`} aria-label="Featured" onClick={open} style={{ '--hero-bg': hero.art.bg } as React.CSSProperties}>
       <div className="bb-art" aria-hidden="true">
-        {image && <img src={image} alt="" className={imgOk ? 'is-loaded' : ''} onLoad={() => setImgOk(true)} />}
+        {image && (
+          <img
+            ref={crop.ref}
+            src={image}
+            alt=""
+            className={imgOk ? 'is-loaded' : ''}
+            style={crop.style}
+            onLoad={() => {
+              setImgOk(true);
+              crop.onLoad();
+            }}
+          />
+        )}
         {posterOnly && image && <img src={image} alt="" className={`bb-poster ${imgOk ? 'is-loaded' : ''}`} />}
       </div>
       <div className="bb-body">

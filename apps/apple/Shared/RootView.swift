@@ -12,7 +12,12 @@ struct RootView: View {
             case .launching: SplashView()
             case .needsServer: ServerEntryView()
             case .needsLogin: LoginView()
-            case .needsProfile: ProfilePickerView()
+            case .needsProfile:
+                #if os(iOS)
+                ProfilePickerWithRotationTest()
+                #else
+                ProfilePickerView()
+                #endif
             case .ready: MainShell()
             }
         }

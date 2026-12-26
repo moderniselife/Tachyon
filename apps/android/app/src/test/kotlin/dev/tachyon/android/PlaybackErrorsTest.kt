@@ -33,3 +33,23 @@ class PlaybackErrorsTest {
         assertTrue(PlaybackErrors.retryable("internal"))
     }
 }
+
+class AutoRetryTest {
+    @org.junit.Test fun networkDropsAreRetried() {
+        org.junit.Assert.assertTrue(PlaybackErrors.worthRetrying(androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, 0))
+        org.junit.Assert.assertTrue(PlaybackErrors.worthRetrying(androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT, 0))
+        org.junit.Assert.assertTrue(PlaybackErrors.worthRetrying(androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, 503))
+        org.junit.Assert.assertTrue(PlaybackErrors.worthRetrying(androidx.media3.common.PlaybackException.ERROR_CODE_IO_UNSPECIFIED, 0))
+    }
+
+    @org.junit.Test fun brokenFilesAreNot() {
+        org.junit.Assert.assertFalse(PlaybackErrors.worthRetrying(androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, 404))
+        org.junit.Assert.assertFalse(PlaybackErrors.worthRetrying(androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, 410))
+        org.junit.Assert.assertFalse(PlaybackErrors.worthRetrying(androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FAILED, 0))
+        org.junit.Assert.assertFalse(PlaybackErrors.worthRetrying(androidx.media3.common.PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND, 0))
+    }
+
+    @org.junit.Test fun backoffDoubles() {
+        org.junit.Assert.assertEquals(listOf(2000L, 4000L, 8000L), (1..3).map { PlaybackErrors.retryDelayMs(it) })
+    }
+}

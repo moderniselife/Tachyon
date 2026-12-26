@@ -89,6 +89,9 @@ class AppContainer(private val context: Context) {
         scope.launch { store.flow.collect { _settings.value = it } }
         // Start the offline machinery early so progress watched offline is sent as soon as the network is back.
         scope.launch { offline }
+        // The codec list takes long to read on a weak TV and Play needs it: read it now, off the main thread,
+        // instead of freezing the screen the first time Play is pressed.
+        scope.launch(Dispatchers.Default) { deviceProfile }
         api.onUnauthorized = { scope.launch { store.signOut() } }
     }
 }

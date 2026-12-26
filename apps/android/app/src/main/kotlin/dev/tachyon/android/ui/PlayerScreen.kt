@@ -168,7 +168,17 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                         .build()
                 } else super.buildAudioSink(ctx, enableFloatOutput, enableAudioTrackPlaybackParams)
         }.setEnableDecoderFallback(true)
-        ExoPlayer.Builder(context, renderers).build().apply {
+        // Our own data source and buffer settings: a slow or flaky link is retried for longer before
+        // giving up, and playback starts after 1.5 s of picture instead of the default 2.5 s.
+        val http = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+            .setConnectTimeoutMs(10_000).setReadTimeoutMs(20_000).setAllowCrossProtocolRedirects(true)
+        val sources = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(context)
+            .setDataSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(context, http))
+            .setLoadErrorHandlingPolicy(androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(6))
+        val load = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            .setBufferDurationsMs(androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_MIN_BUFFER_MS, androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_MAX_BUFFER_MS, 1_500, 3_000)
+            .build()
+        ExoPlayer.Builder(context, renderers).setMediaSourceFactory(sources).setLoadControl(load).build().apply {
             val item = mediaItem(0)
             setMediaItem(item, PlaybackLogic.resumeAt(session.startMs, session.durationMs))
             setPlaybackSpeed(vm.speed)
@@ -351,6 +361,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         position = ms
     }
 
+    var autoRetries by remember { mutableIntStateOf(0) }
     DisposableEffect(player) {
         val l = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
@@ -358,13 +369,20 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                 buffering = state == Player.STATE_BUFFERING
                 ended = state == Player.STATE_ENDED
                 if (state == Player.STATE_READY && player.duration > 0) duration = player.duration
-                if (state == Player.STATE_READY) started = true
+                if (state == Player.STATE_READY) { started = true; autoRetries = 0 }
             }
             override fun onTracksChanged(t: Tracks) { tracks = t }
             override fun onPlayerError(e: PlaybackException) {
                 // the server refused the stream because an admin stopped it
                 val http = generateSequence<Throwable>(e) { it.cause }.filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
                 PlaybackErrors.stoppedFromResponse(http?.responseCode ?: 0, http?.responseBody)?.let { vm.streamStopped(it); return }
+                // a dropped connection: try again by itself (2, 4, then 8 s) before showing an error
+                if (castSession == null && autoRetries < PlaybackErrors.AUTO_RETRIES && PlaybackErrors.worthRetrying(e.errorCode, http?.responseCode ?: 0)) {
+                    autoRetries++
+                    val wait = PlaybackErrors.retryDelayMs(autoRetries)
+                    errScope.launch { delay(wait); player.prepare(); player.play() }
+                    return
+                }
                 val msg = e.localizedMessage ?: "Playback failed (${e.errorCodeName})"
                 val at = player.currentPosition
                 // the server going away (a restart) isn't a broken stream: wait for it and carry on

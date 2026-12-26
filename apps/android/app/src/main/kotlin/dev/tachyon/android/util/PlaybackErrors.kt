@@ -35,4 +35,24 @@ object PlaybackErrors {
         }.getOrNull()
         return if (err == null || err.code == "stream_stopped") stopped(err?.message) else null
     }
+
+    /** Times a dropped connection is tried again by itself before the viewer is shown an error. */
+    const val AUTO_RETRIES = 3
+
+    /** Waits before automatic try [attempt] (1, 2, 3): 2, 4, 8 seconds. */
+    fun retryDelayMs(attempt: Int): Long = 2_000L shl (attempt - 1).coerceIn(0, 4)
+
+    /**
+     * A network hiccup (connection failed or timed out, a 5xx or 408/429 answer) is worth another try;
+     * a missing file, a refused stream or a codec problem is not. ExoPlayer's own retries run inside one
+     * load; this is the second line, once it has given up. [httpStatus] is 0 when there was no answer.
+     */
+    fun worthRetrying(errorCode: Int, httpStatus: Int): Boolean = when (errorCode) {
+        androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+        androidx.media3.common.PlaybackException.ERROR_CODE_TIMEOUT -> true
+        androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> httpStatus >= 500 || httpStatus == 408 || httpStatus == 429
+        androidx.media3.common.PlaybackException.ERROR_CODE_IO_UNSPECIFIED -> httpStatus == 0
+        else -> false
+    }
 }

@@ -305,7 +305,7 @@ struct TasteView: View {
             }
         }
         .rotationEffect(.degrees(-6))
-        .mask(LinearGradient(colors: [.clear, .black, .black], startPoint: .leading, endPoint: .trailing))
+        .fadeMask(LinearGradient(colors: [.clear, .black, .black], startPoint: .leading, endPoint: .trailing))
         .accessibilityHidden(true)
     }
 

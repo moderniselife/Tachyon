@@ -208,16 +208,29 @@ struct MediaRow: View {
                 if let tag { CardTag(text: tag).offset(y: Metrics.posterHeight - Metrics.pick(30, tv: 44)) }
             })
         if playsDirectly && item.playable {
-            Button { app.play(item.id) } label: { card }
+            let resume = Button { app.play(item.id) } label: { card }
                 .buttonStyle(FocusRingStyle(radius: landscape ? Radius.landscape : Radius.poster))
-                // Resuming is the tap; the (i) (touch) or a long press (Apple TV) opens the page to choose another episode.
+                // Resuming is the tap; the (i) (touch) opens the page to choose another episode.
                 .overlay(alignment: .topTrailing) {
                     CardInfoButton(id: item.destinationId, title: item.episode?.showTitle ?? item.title)
                 }
-                .contextMenu {
+            #if os(tvOS)
+            if row.id == "continue" {
+                // Apple TV: holding Select opens the show or movie page straight away. (iPhone and
+                // iPad have the (i) on the card and keep their menu.)
+                resume.onLongPressGesture(minimumDuration: 0.5) { app.pushRoute = .title(item.destinationId) }
+            } else {
+                resume.contextMenu {
                     Button { app.play(item.id) } label: { Label("Play", systemImage: "play.fill") }
                     NavigationLink(value: Route.title(item.destinationId)) { Label("More about \(item.episode?.showTitle ?? item.title)", systemImage: "info.circle") }
                 }
+            }
+            #else
+            resume.contextMenu {
+                Button { app.play(item.id) } label: { Label("Play", systemImage: "play.fill") }
+                NavigationLink(value: Route.title(item.destinationId)) { Label("More about \(item.episode?.showTitle ?? item.title)", systemImage: "info.circle") }
+            }
+            #endif
         } else {
             NavigationLink(value: Route.title(item.destinationId)) { card }
                 .buttonStyle(FocusRingStyle(radius: landscape ? Radius.landscape : Radius.poster))
@@ -249,7 +262,7 @@ struct OpensTitle: View {
 }
 
 /// The small (i) on a Continue watching card: opens the title so another episode can be picked.
-/// Touch only; on Apple TV the same page is in the card's long-press menu.
+/// Touch only; on Apple TV a long press of Select opens the same page.
 private struct CardInfoButton: View {
     let id: String
     let title: String

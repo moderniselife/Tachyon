@@ -1,6 +1,11 @@
 package dev.tachyon.android.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -199,3 +204,30 @@ fun Modifier.tvClickable(cornerDp: Float, tv: Boolean, grow: Float?, onClick: ()
         indication = null,
         onClick = onClick,
     )
+
+/** [tvClickable] that also answers a long press: a long touch, or Select/OK held on a remote (Compose's
+ *  clickable only hears touch for that). The press that was a long one does not also click. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
+fun Modifier.tvClickableLong(cornerDp: Float, tv: Boolean, onLongClick: (() -> Unit)?, onClick: () -> Unit): Modifier =
+    if (onLongClick == null) tvClickable(cornerDp, tv, onClick = onClick)
+    else composed {
+        val latest = androidx.compose.runtime.rememberUpdatedState(onLongClick)
+        var held = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+        focusRing(cornerDp = cornerDp, tv = tv, grow = null)
+            .onPreviewKeyEvent { e ->
+                val k = e.key
+                if (k != androidx.compose.ui.input.key.Key.DirectionCenter && k != androidx.compose.ui.input.key.Key.Enter && k != androidx.compose.ui.input.key.Key.NumPadEnter) return@onPreviewKeyEvent false
+                when (e.type) {
+                    androidx.compose.ui.input.key.KeyEventType.KeyDown -> {
+                        // Held: the system repeats the key. The first repeat is the long press.
+                        if (e.nativeKeyEvent.repeatCount > 0 || e.nativeKeyEvent.isLongPress) {
+                            if (!held.value) { held.value = true; latest.value() }
+                            true
+                        } else false
+                    }
+                    androidx.compose.ui.input.key.KeyEventType.KeyUp -> if (held.value) { held.value = false; true } else false
+                    else -> false
+                }
+            }
+            .combinedClickable(interactionSource = null, indication = null, onLongClick = onLongClick, onClick = onClick)
+    }

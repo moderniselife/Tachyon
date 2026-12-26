@@ -13,15 +13,30 @@ struct CachedImage: View {
     @Binding var loaded: Bool
     /// Show the whole picture (a logo) instead of filling the frame.
     var fit = false
+    /// A point to keep in view when the picture is cropped to fill the frame (the backdrop's faces).
+    var focus: Focus?
     @State private var image: UIImage?
 
     var body: some View {
         ZStack {
             if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: fit ? .fit : .fill)
-                    .transition(.opacity)
+                if let focus, !fit {
+                    // Only the frame the caller gave decides the size; the picture is moved inside it.
+                    GeometryReader { geo in
+                        let o = CropFocus.offset(focus, image: (Double(image.size.width), Double(image.size.height)), box: (Double(geo.size.width), Double(geo.size.height)))
+                        Image(uiImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .offset(x: CGFloat(o.dx), y: CGFloat(o.dy))
+                            .transition(.opacity)
+                    }
+                } else {
+                    Image(uiImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: fit ? .fit : .fill)
+                        .transition(.opacity)
+                }
             }
         }
         .task(id: url) { await load() }
@@ -92,7 +107,7 @@ struct ArtView: View {
             }
             .overlay {
                 GeometryReader { geo in
-                    CachedImage(url: model.client?.mediaURL(source, width: pixelWidth), loaded: $loaded)
+                    CachedImage(url: model.client?.mediaURL(source, width: pixelWidth), loaded: $loaded, focus: source == art.backdrop ? art.backdropFocus : nil)
                         .frame(width: geo.size.width, height: geo.size.height)
                         .clipped()
                 }

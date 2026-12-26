@@ -80,6 +80,10 @@ interface Art {
   // The UI paints these before images load, and uses them alone when there is no artwork.
   bg: string;               // "#E8DCC4"
   ink: string;              // text colour that passes 4.5:1 on bg
+  // Where to keep in view when `backdrop` is cropped to a taller shape (faces, else the busiest
+  // part), x and y from 0 (left, top) to 1. Worked out in the background, so absent until the
+  // server has looked: centre the crop then. Older servers never send it.
+  backdropFocus?: { x: number; y: number };
 }
 
 interface TitleCard {

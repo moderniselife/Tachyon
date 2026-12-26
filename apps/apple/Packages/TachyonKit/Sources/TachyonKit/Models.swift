@@ -93,13 +93,61 @@ public struct Art: Codable, Hashable, Sendable {
     public let thumb: String?
     public let bg: String
     public let ink: String
+    /// Where to keep in view when the backdrop is cropped (faces, else the busiest part); absent
+    /// on older servers and until the server has looked: centre the crop then.
+    public let backdropFocus: Focus?
 
-    public init(poster: String?, backdrop: String?, thumb: String?, bg: String, ink: String) {
+    public init(poster: String?, backdrop: String?, thumb: String?, bg: String, ink: String, backdropFocus: Focus? = nil) {
         self.poster = poster
         self.backdrop = backdrop
         self.thumb = thumb
         self.bg = bg
         self.ink = ink
+        self.backdropFocus = backdropFocus
+    }
+}
+
+/// A point on a picture: `x` and `y` from 0 (left, top) to 1 (right, bottom).
+public struct Focus: Codable, Hashable, Sendable {
+    public let x: Double
+    public let y: Double
+
+    public init(x: Double, y: Double) {
+        self.x = x
+        self.y = y
+    }
+}
+
+/// Where a picture that fills its frame (aspect fill) should sit so a point on it stays in view:
+/// a tall frame crops the sides of a wide picture, a wide one its top and bottom.
+public enum CropFocus {
+    /// One axis: 0...1 (0 = the picture's start edge on the frame's, 1 = its end edge) centring
+    /// `focus` in the window showing `visible` (0...1) of the picture, as far as the edges allow.
+    private static func axis(_ focus: Double, visible: Double) -> Double {
+        if visible >= 1 { return 0.5 }
+        let offset = min(max(focus - visible / 2, 0), 1 - visible)
+        return offset / (1 - visible)
+    }
+
+    /// The (x, y) position, each 0...1 (0.5 = centred), for a picture of `imageAspect`
+    /// (width / height) filling a frame of `boxAspect`. Unknown sizes: centred.
+    public static func position(_ focus: Focus, imageAspect: Double, boxAspect: Double) -> (x: Double, y: Double) {
+        guard imageAspect > 0, boxAspect > 0 else { return (0.5, 0.5) }
+        let fx = min(max(focus.x, 0), 1)
+        let fy = min(max(focus.y, 0), 1)
+        if boxAspect < imageAspect { return (axis(fx, visible: boxAspect / imageAspect), 0.5) }
+        return (0.5, axis(fy, visible: imageAspect / boxAspect))
+    }
+
+    /// How far to move a centred, aspect-filled picture of `image` points in a `box` of points so
+    /// `focus` is kept in view: (dx, dy). Zero without a focus or when nothing is cropped.
+    public static func offset(_ focus: Focus?, image: (width: Double, height: Double), box: (width: Double, height: Double)) -> (dx: Double, dy: Double) {
+        guard let focus, image.width > 0, image.height > 0, box.width > 0, box.height > 0 else { return (0, 0) }
+        let scale = max(box.width / image.width, box.height / image.height)
+        let overflowX = max(0, image.width * scale - box.width)
+        let overflowY = max(0, image.height * scale - box.height)
+        let p = position(focus, imageAspect: image.width / image.height, boxAspect: box.width / box.height)
+        return ((0.5 - p.x) * overflowX, (0.5 - p.y) * overflowY)
     }
 }
 

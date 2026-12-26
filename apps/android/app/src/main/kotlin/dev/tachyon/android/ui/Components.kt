@@ -17,6 +17,8 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import dev.tachyon.android.util.CropFocus
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -64,18 +66,32 @@ fun ArtBox(
     val full = Urls.media(media.base, url, media.token, width)
     val bg = Format.parseColor(art.bg, TColors.Fill)
     var loaded by remember(full) { mutableStateOf(false) }
+    // A backdrop cropped to this box keeps its focus point (a face) in view: the crop is placed from
+    // the picture's own shape and the box's, instead of always centred.
+    val focus = if (url != null && url == art.backdrop) art.backdropFocus else null
+    var boxSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    var imageAspect by remember(full) { mutableStateOf(16f / 9f) }
+    val alignment = if (focus != null && boxSize.width > 0 && boxSize.height > 0) {
+        val (px, py) = CropFocus.position(focus.x, focus.y, imageAspect, boxSize.width.toFloat() / boxSize.height)
+        androidx.compose.ui.BiasAlignment(CropFocus.bias(px), CropFocus.bias(py))
+    } else Alignment.Center
     // Until art arrives (or for a title with none yet): a dark card lit by the title's own colour,
     // the name in white. A flat pastel slab with tinted text looked unfinished.
     val night = Color(0xFF07080D)
     val card = Brush.linearGradient(listOf(lerp(night, bg, 0.5f), lerp(night, bg, 0.12f), night))
-    Box(modifier.clip(RoundedCornerShape(corner)).background(card)) {
+    Box(modifier.clip(RoundedCornerShape(corner)).background(card).onSizeChanged { boxSize = it }) {
         if (full != null) {
             AsyncImage(
                 model = ImageRequest.Builder(LocalContext.current).data(full).build(),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                alignment = alignment,
                 modifier = Modifier.matchParentSize(),
-                onSuccess = { loaded = true },
+                onSuccess = {
+                    loaded = true
+                    val size = it.painter.intrinsicSize
+                    if (size.width > 0f && size.height > 0f && size.width.isFinite() && size.height.isFinite()) imageAspect = size.width / size.height
+                },
             )
         }
         if (scrim) Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99000000)))))

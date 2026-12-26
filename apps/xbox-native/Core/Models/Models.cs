@@ -11,6 +11,15 @@ namespace Tachyon.Core
         public string Thumb { get; set; }
         public string Bg { get; set; } = "#1A1E2A";
         public string Ink { get; set; } = "#F2F4F8";
+        /// <summary>Where to keep in view when the backdrop is cropped (faces, else the busiest part); null: centre.</summary>
+        public FocusPoint BackdropFocus { get; set; }
+    }
+
+    /// <summary>A point on a picture, X and Y from 0 (left, top) to 1 (right, bottom).</summary>
+    public sealed class FocusPoint
+    {
+        public double X { get; set; }
+        public double Y { get; set; }
     }
 
     public sealed class GuestStar

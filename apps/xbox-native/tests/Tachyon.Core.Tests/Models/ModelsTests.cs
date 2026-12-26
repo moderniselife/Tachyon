@@ -28,6 +28,15 @@ namespace Tachyon.Core.Tests
         }
 
         [Fact]
+        public void Art_reads_the_backdrop_focus_and_older_servers_without_one()
+        {
+            var with = TachyonJson.Deserialize<Art>("{\"backdrop\":\"/api/v1/art/b\",\"bg\":\"#111111\",\"ink\":\"#EEEEEE\",\"backdropFocus\":{\"x\":0.703,\"y\":0.324}}");
+            Assert.Equal(0.703, with.BackdropFocus.X, 3);
+            Assert.Equal(0.324, with.BackdropFocus.Y, 3);
+            Assert.Null(TachyonJson.Deserialize<Art>("{\"backdrop\":\"/api/v1/art/b\"}").BackdropFocus);
+        }
+
+        [Fact]
         public void Missing_and_null_fields_keep_their_defaults()
         {
             var home = TachyonJson.Deserialize<HomeData>(Fixture.Read("home_future.json"));

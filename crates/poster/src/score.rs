@@ -327,6 +327,11 @@ pub fn faces(img: &RgbImage) -> Vec<(u32, u32, u32, u32)> {
 
 /// Where the interesting part of a frame is: edges, skin and faces, smoothed. Values 0 to 255.
 pub fn interest(img: &RgbImage) -> GrayImage {
+    interest_with(img, &faces(img))
+}
+
+/// `interest`, with the faces already found (so they are not looked for twice).
+pub fn interest_with(img: &RgbImage, faces: &[(u32, u32, u32, u32)]) -> GrayImage {
     let s = small(img);
     let g = imageops::grayscale(&s);
     let (w, h) = g.dimensions();
@@ -348,7 +353,7 @@ pub fn interest(img: &RgbImage) -> GrayImage {
     }
     // Faces outweigh everything else: the crop keeps them in.
     let k = w as f32 / img.width() as f32;
-    for (fx, fy, fw, fh) in faces(img) {
+    for &(fx, fy, fw, fh) in faces {
         let (x0, y0) = ((fx as f32 * k) as u32, (fy as f32 * k) as u32);
         let (x1, y1) = (((fx + fw) as f32 * k) as u32, ((fy + fh) as f32 * k) as u32);
         for y in y0..y1.min(h) {

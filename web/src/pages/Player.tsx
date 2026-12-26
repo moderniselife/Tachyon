@@ -910,7 +910,7 @@ export function PlayerInner({ id }: { id: string }) {
         case 'MediaPlayPause':
           if (onButton && e.key === ' ') return;
           e.preventDefault();
-          toggle();
+          if (!e.repeat) toggle(); // a held key repeats: each repeat would flip it straight back
           break;
         case 'j':
           seekBy(-SEEK_MS);
@@ -954,13 +954,19 @@ export function PlayerInner({ id }: { id: string }) {
           break;
         }
         case 'Enter':
-          if (!onButton && !wasVisible) toggle();
+          if (!onButton && !wasVisible && !e.repeat) toggle();
+          break;
+        case 'MediaTrackNext':
+          if (sessionRef.current?.next || queueId) {
+            e.preventDefault();
+            playNext();
+          }
           break;
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [mini, wake, toggle, seekBy, toggleFs, goBack, toggleMute, nudgeVolume]);
+  }, [mini, wake, toggle, seekBy, toggleFs, goBack, toggleMute, nudgeVolume, playNext, queueId]);
 
   // ---- video events ----
   const syncBuffered = () => {

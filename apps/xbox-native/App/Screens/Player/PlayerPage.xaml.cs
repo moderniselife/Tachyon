@@ -163,7 +163,7 @@ namespace Tachyon.XboxNative.Player
                 Poke();
                 // on a PC the Space bar plays and pauses whatever has the focus (a focused button would take it)
                 if (engine != null && !PlayerSheet.IsOpen && status.Visibility != Visibility.Visible && restarting.Visibility != Visibility.Visible && PcInput.SpaceTogglesPlayback(e))
-                { engine.TogglePlayPause(); e.Handled = true; }
+                { if (!e.KeyStatus.WasKeyDown) engine.TogglePlayPause(); e.Handled = true; }
             };
 
             chrome.BackClicked += Leave;
@@ -755,14 +755,18 @@ namespace Tachyon.XboxNative.Player
             if (status.Visibility == Visibility.Visible || restarting.Visibility == Visibility.Visible) return;
             var k = e.Key;
             var onPage = ReferenceEquals(FocusManager.GetFocusedElement(), this);
+            // a held key repeats its KeyDown: only the first may pause or play, or it flips straight back
+            var repeat = e.KeyStatus.WasKeyDown;
 
             switch (k)
             {
                 case (VirtualKey)250: // a remote's play key (VK_PLAY: UWP's VirtualKey has no name for it)
                 case VirtualKey.Pause:
-                    engine.TogglePlayPause(); Poke(); e.Handled = true; return;
+                    if (!repeat) engine.TogglePlayPause();
+                    Poke(); e.Handled = true; return;
                 case (VirtualKey)179: // the keyboard's play / pause key (VK_MEDIA_PLAY_PAUSE)
-                    engine.TogglePlayPause(); Poke(); e.Handled = true; return;
+                    if (!repeat) engine.TogglePlayPause();
+                    Poke(); e.Handled = true; return;
                 case VirtualKey.GamepadRightShoulder:
                     Seek(30_000); e.Handled = true; return;
                 case VirtualKey.GamepadLeftShoulder:
@@ -792,7 +796,7 @@ namespace Tachyon.XboxNative.Player
             {
                 if (k == VirtualKey.Enter || k == VirtualKey.GamepadA || k == VirtualKey.Space)
                 {
-                    if (onPage) { engine.TogglePlayPause(); Poke(); e.Handled = true; }
+                    if (onPage) { if (!repeat) engine.TogglePlayPause(); Poke(); e.Handled = true; }
                     return;
                 }
                 var dir = Horizontal(k);

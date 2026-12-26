@@ -548,6 +548,8 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     val rootFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
     val skipFocus = remember { FocusRequester() }
+    var selectTaken by remember { mutableStateOf(false) } // a Select press the player itself handled is still down
+    var rootFocused by remember { mutableStateOf(true) } // the player itself has focus, not a button on top of it
     LaunchedEffect(controls, menu, skip) {
         if (menu != Menu.None) return@LaunchedEffect
         runCatching { if (controls) playFocus.requestFocus() else if (skip != Skip.None) skipFocus.requestFocus() else rootFocus.requestFocus() }
@@ -582,11 +584,21 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     val subheading = titleSubheading(session, vm.courseId != null)
 
     Box(
-        Modifier.fillMaxSize().background(Color.Black).focusRequester(rootFocus).focusable()
+        Modifier.fillMaxSize().background(Color.Black).focusRequester(rootFocus).onFocusChanged { rootFocused = it.isFocused }.focusable()
             .onPreviewKeyEvent { e ->
+                // A Select that paused from here moves focus to the Play button (the controls appear). Its repeats and
+                // its release must not reach that button, which would count them as its own press and flip it back.
+                val select = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+                if (select && selectTaken) {
+                    if (e.type == KeyEventType.KeyUp) selectTaken = false
+                    return@onPreviewKeyEvent true
+                }
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                // a held key repeats its KeyDown: only the first may pause or play, or it flips straight back
+                val fresh = PlaybackLogic.isFreshPress(e.nativeKeyEvent.repeatCount)
                 when (e.key) {
-                    Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> { togglePlay(); true }
+                    Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> { if (fresh) togglePlay(); true }
+                    Key.MediaNext -> { if (next != null && fresh) playNext(); next != null }
                     Key.MediaFastForward, Key.MediaStepForward -> { seekBy(30_000); true }
                     Key.MediaRewind, Key.MediaStepBackward -> { seekBy(-10_000); true }
                     else -> {
@@ -597,11 +609,14 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                             seekBurstAt = now; seekBy(dir * 10_000L); true
                         } else {
                             if (dir == 0 || !controls) seekBurstAt = 0L
-                            if (menu == Menu.None && !controls) when (e.key) {
-                                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { togglePlay(); true }
+                            // with a button focused (Skip intro, Next episode) its own Select must reach it
+                            if (menu == Menu.None && !controls && rootFocused) when (e.key) {
+                                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { if (fresh) { togglePlay(); selectTaken = true }; true }
                                 Key.DirectionLeft -> { seekBurstAt = now; seekBy(-10_000); true }
                                 Key.DirectionRight -> { seekBurstAt = now; seekBy(10_000); true }
-                                Key.DirectionUp, Key.DirectionDown -> { poke(); true }
+                                // the Next episode card is showing: Up lands on it, one Select plays it
+                                Key.DirectionUp -> { if (promptNext && next != null && skip == Skip.None && runCatching { skipFocus.requestFocus() }.isSuccess) true else { poke(); true } }
+                                Key.DirectionDown -> { poke(); true }
                                 else -> false
                             } else { lastInteraction = now; false }
                         }
@@ -829,8 +844,8 @@ internal fun PlayerControls(
                     if (hasPrevious) PlayerChip("Previous") { onPrevious() }
                     RoundControl("-10", { onSeekBy(-10_000) }, 44.dp)
                     RoundControl(if (playing) "II" else ">", { onTogglePlay() }, 56.dp, Modifier.focusRequester(playFocus), primary = true)
+                    if (hasNext) PlayerChip("Next") { onNext() } // one Right from Play
                     RoundControl("+10", { onSeekBy(10_000) }, 44.dp)
-                    if (hasNext) PlayerChip("Next") { onNext() }
                 }
             }
           }

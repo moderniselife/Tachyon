@@ -105,8 +105,8 @@ namespace Tachyon.XboxNative.Player.Controls
             Transport.Children.Add(PreviousButton);
             Transport.Children.Add(rewind);
             Transport.Children.Add(PlayButton);
+            Transport.Children.Add(NextButton); // one Right from Play
             Transport.Children.Add(forward);
-            Transport.Children.Add(NextButton);
             var transportCapsule = Capsule(Transport, HorizontalAlignment.Center, VerticalAlignment.Bottom, new Thickness(0), new Thickness(10));
             bottom.Children.Add(transportCapsule);
             Children.Add(bottom);

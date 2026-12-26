@@ -620,6 +620,34 @@ pub(crate) fn has_language(subs: &[crate::dto::SubtitleDto], lang: &str) -> bool
     })
 }
 
+/// How long an automatic fetch for a title and language is not tried again: a day when
+/// OpenSubtitles had nothing (or it worked), a short while after a failure (a timeout, the
+/// quota), so one bad moment doesn't leave a show without subtitles for the whole day.
+const TRIED_AFTER_ANSWER: Duration = Duration::from_secs(24 * 3600);
+const TRIED_AFTER_FAILURE: Duration = Duration::from_secs(30 * 60);
+
+type TriedList = Vec<(i64, String, Instant, Duration)>;
+
+/// True when this title and language may be tried now; records the attempt as pending (a day)
+/// so a second play meanwhile doesn't start a second search. [`tried_done`] shortens it.
+fn tried_gate(t: &mut TriedList, title: i64, lang: &str, now: Instant) -> bool {
+    t.retain(|(_, _, at, ttl)| now.duration_since(*at) < *ttl);
+    if t.iter().any(|(id, l, _, _)| *id == title && l == lang) {
+        return false;
+    }
+    t.push((title, lang.to_owned(), now, TRIED_AFTER_ANSWER));
+    true
+}
+
+fn tried_done(t: &mut TriedList, title: i64, lang: &str, failed: bool) {
+    if failed {
+        t.retain(|(id, l, _, _)| !(*id == title && l == lang));
+        t.push((title, lang.to_owned(), Instant::now(), TRIED_AFTER_FAILURE));
+    }
+}
+
+static TRIED: Mutex<TriedList> = Mutex::new(Vec::new());
+
 /// Finds the best OpenSubtitles match for a title in `lang` and keeps it with the file. `false`
 /// when there was none.
 pub(crate) async fn auto_fetch(
@@ -629,17 +657,37 @@ pub(crate) async fn auto_fetch(
     lang: &str,
 ) -> Result<bool, ApiError> {
     // one try per title and language a day: OpenSubtitles' download quota is small
-    {
-        static TRIED: Mutex<Vec<(i64, String, Instant)>> = Mutex::new(Vec::new());
-        let mut t = TRIED.lock().expect("tried lock");
-        t.retain(|(_, _, at)| at.elapsed() < Duration::from_secs(24 * 3600));
-        if t.iter().any(|(id, l, _)| *id == title && l == lang) {
-            return Ok(false);
-        }
-        t.push((title, lang.to_owned(), Instant::now()));
+    if !tried_gate(
+        &mut TRIED.lock().expect("tried lock"),
+        title,
+        lang,
+        Instant::now(),
+    ) {
+        return Ok(false);
     }
+    let r = auto_fetch_once(state, title, file_id, lang).await;
+    if let Err(e) = &r {
+        tracing::warn!(title, lang, error = %e.message, "automatic subtitles failed; trying again in half an hour");
+    }
+    tried_done(
+        &mut TRIED.lock().expect("tried lock"),
+        title,
+        lang,
+        r.is_err(),
+    );
+    r
+}
+
+async fn auto_fetch_once(
+    state: &ApiState,
+    title: i64,
+    file_id: Option<i64>,
+    lang: &str,
+) -> Result<bool, ApiError> {
     let s = configured(state).await?;
-    let mut hits = find_hits(&s, state.catalog.pool(), title, &langs(Some(lang))?, false).await?;
+    // by name too, like the Find subtitles search: a show OpenSubtitles files under another id
+    // has no hit by id, and the person then had to download it by hand
+    let mut hits = find_hits(&s, state.catalog.pool(), title, &langs(Some(lang))?, true).await?;
     // best first (people-made, trusted, most downloaded); plain over hearing-impaired
     hits.sort_by_key(|h| h.machine_translated || h.ai_translated);
     let Some(best) = hits
@@ -647,6 +695,7 @@ pub(crate) async fn auto_fetch(
         .find(|h| !h.hearing_impaired && !h.machine_translated && !h.ai_translated)
         .or_else(|| hits.first())
     else {
+        tracing::info!(title, lang, "no subtitles found for the automatic fetch");
         return Ok(false);
     };
     fetch_into(
@@ -763,6 +812,36 @@ mod tests {
         );
         assert_eq!(h[1].release, "Named.srt");
         assert_eq!(h[0].fps, Some(23.976));
+    }
+
+    #[test]
+    fn a_failed_automatic_fetch_is_retried_soon_but_an_answer_waits_a_day() {
+        let now = Instant::now();
+        let mut t = TriedList::new();
+        assert!(tried_gate(&mut t, 1, "en", now));
+        assert!(
+            !tried_gate(&mut t, 1, "en", now),
+            "pending: no second search"
+        );
+        assert!(
+            tried_gate(&mut t, 2, "en", now),
+            "another title is independent"
+        );
+        assert!(
+            !tried_gate(&mut t, 1, "en", now + Duration::from_secs(3600)),
+            "an answer holds a day"
+        );
+        assert!(tried_gate(&mut t, 1, "en", now + TRIED_AFTER_ANSWER));
+        let mut t = TriedList::new();
+        assert!(tried_gate(&mut t, 1, "en", now));
+        tried_done(&mut t, 1, "en", true);
+        assert!(!tried_gate(&mut t, 1, "en", Instant::now()));
+        assert!(tried_gate(
+            &mut t,
+            1,
+            "en",
+            Instant::now() + TRIED_AFTER_FAILURE + Duration::from_secs(1)
+        ));
     }
 
     #[test]

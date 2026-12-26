@@ -1658,7 +1658,8 @@ impl Q<'_> {
         out.markers = crate::dto::merge_markers(
             out.markers,
             crate::dto::markers_from_chapters(&out.chapters),
-        );
+        )
+        .and_then(|m| m.sane_for(file.duration_ms));
         // Files probed before chapters were recorded: read them once, in the background.
         if out.chapters.is_empty() {
             if let Some(pb) = playback.clone() {

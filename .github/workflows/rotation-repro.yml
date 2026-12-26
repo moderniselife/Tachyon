@@ -1,0 +1,49 @@
+name: Rotation repro (temporary)
+
+on:
+  push:
+    branches: [repro/rotation-respring]
+
+permissions:
+  contents: read
+
+jobs:
+  repro:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: apps/apple
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen
+      - name: Rotate on an iPhone Pro Max simulator and sample memory
+        run: |
+          set -uo pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          devices = json.load(sys.stdin)['devices']
+          phones = [d for rt, ds in sorted(devices.items()) if 'iOS' in rt for d in ds if 'iPhone' in d['name']]
+          big = [d for d in phones if 'Pro Max' in d['name']]
+          print((big or phones)[-1]['udid'])
+          ")
+          xcrun simctl list devices | grep "$UDID"
+          xcodebuild build-for-testing -scheme Tachyon -destination "id=$UDID" CODE_SIGNING_ALLOWED=NO -quiet
+          xcrun simctl bootstatus "$UDID" -b
+          ( while true; do
+              now=$(date +%s)
+              ps -axo pid=,rss=,command= | grep -E "CoreSimulator.*/backboardd|Tachyon\.app/Tachyon" | grep -v grep \
+                | awk -v t="$now" '{ n = $3 ~ /backboardd/ ? "backboardd" : "Tachyon"; printf "MEM %s %s pid=%s rssMB=%d\n", t, n, $1, $2/1024 }'
+              for p in $(pgrep -f "CoreSimulator.*/backboardd"); do
+                footprint "$p" 2>/dev/null | grep -E "phys_footprint|Footprint|IOSurface|IOAccelerator|CoreAnimation|MALLOC|TOTAL" | sed "s/^/FP $now $p /"
+              done
+              sleep 3
+            done ) > mem.log &
+          SAMPLER=$!
+          xcodebuild test-without-building -scheme Tachyon -destination "id=$UDID" \
+            -only-testing:TachyonSnapshotTests/RotationReproTests CODE_SIGNING_ALLOWED=NO 2>&1 | tee test.log | grep -E "ROTATE|error:|Test Case|TEST"
+          kill $SAMPLER
+          echo "=== merged ==="
+          { grep -ah "^ROTATE" test.log; cat mem.log; } | sort -s -k2,2n

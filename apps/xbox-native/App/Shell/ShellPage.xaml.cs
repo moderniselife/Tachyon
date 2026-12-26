@@ -41,6 +41,9 @@ namespace Tachyon.XboxNative.Shell
         Entry current;
         ShellFeatures features = new ShellFeatures();
         DateTime lastBack = DateTime.MinValue;
+
+        /// <summary>A page that wants Back for itself first (the player's lone Skip or Next episode prompt) sets this; true = it took it.</summary>
+        public Func<bool> BackHook { get; set; }
         readonly DispatcherTimer openedAt = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
         bool chromeForced = true;
 
@@ -291,6 +294,8 @@ namespace Tachyon.XboxNative.Shell
             if (VisualTreeHelper.GetOpenPopups(Window.Current).Count > 0) return false; // a dialog or menu is open: it takes Back itself
             var now = DateTime.UtcNow;
             if ((now - lastBack).TotalMilliseconds < 250) return true;
+            var hook = BackHook;
+            if (hook != null && hook()) { lastBack = now; return true; }
             if (!GoBack()) return false;
             lastBack = now;
             return true;

@@ -558,11 +558,17 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     val next = vm.nextCard
     val markers = session.markers
     val promptNext = next != null && !nextDismissed && (ended || MarkerLogic.promptNext(markers, position, duration, true))
-    val skip = when {
+    val rawSkip = when {
         MarkerLogic.introActive(markers, position) -> Skip.Intro
         next == null && MarkerLogic.creditsActive(markers, position, duration) -> Skip.Credits
         else -> Skip.None
     }
+    // Back on a TV dismisses the Skip button; it stays gone until that intro or credits stretch is over
+    var skipDismissed by remember { mutableStateOf<Skip?>(null) }
+    LaunchedEffect(rawSkip) { if (rawSkip == Skip.None) skipDismissed = null }
+    val skip = if (rawSkip == skipDismissed) Skip.None else rawSkip
+    val nextShown = promptNext && next != null
+    val promptAlone = PromptLogic.showsAlone(tv, inPip, menu != Menu.None, error != null, controls, skip != Skip.None, nextShown)
     fun playNext() { stopAndLeave { vm.advance() } }
     LaunchedEffect(ended, next?.id) {
         if (ended && next != null && !nextDismissed) {
@@ -579,10 +585,18 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     var selectTaken by remember { mutableStateOf(false) } // a Select press the player itself handled is still down
     var rootFocused by remember { mutableStateOf(true) } // the player itself has focus, not a button on top of it
     val retryFocus = remember { FocusRequester() }
-    LaunchedEffect(controls, menu, skip, error != null) {
-        if (menu != Menu.None) return@LaunchedEffect
-        // the error's buttons take the focus (Retry first) so the D-pad moves between them
-        runCatching { if (error != null) retryFocus.requestFocus() else if (controls) playFocus.requestFocus() else if (skip != Skip.None) skipFocus.requestFocus() else rootFocus.requestFocus() }
+    LaunchedEffect(controls, menu, skip, nextShown, error != null) {
+        // the error's buttons take the focus (Retry first) so the D-pad moves between them; on a TV a Skip or
+        // Next episode prompt takes it too (one OK triggers it), and gives it back to the player when it is gone
+        runCatching {
+            when (PromptLogic.focusTarget(tv, menu != Menu.None, error != null, controls, skip != Skip.None, nextShown)) {
+                PlayerFocus.Menu -> Unit
+                PlayerFocus.Error -> retryFocus.requestFocus()
+                PlayerFocus.Controls -> playFocus.requestFocus()
+                PlayerFocus.Prompt -> skipFocus.requestFocus()
+                PlayerFocus.Root -> rootFocus.requestFocus()
+            }
+        }
     }
 
     fun seekBy(d: Long) { seekTo(PlaybackLogic.seek(curPos(), d, duration)); poke() }
@@ -605,6 +619,8 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     BackHandler {
         when {
             menu != Menu.None -> menu = Menu.None
+            // Back on the lone prompt dismisses it and hands the player back (it stays dismissed)
+            promptAlone -> if (skip != Skip.None) skipDismissed = skip else { nextDismissed = true; countdown = -1 }
             tv && controls && playing -> controls = false
             else -> back()
         }
@@ -640,7 +656,10 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                     else -> {
                         val now = System.currentTimeMillis()
                         val dir = when (e.key) { Key.DirectionLeft -> -1; Key.DirectionRight -> 1; else -> 0 }
-                        if (menu == Menu.None && dir != 0 && PlaybackLogic.keepSeeking(controls, seekBurstAt, now)) {
+                        if (promptAlone && !rootFocused && (e.key == Key.DirectionUp || e.key == Key.DirectionDown)) {
+                            // the prompt is the only thing on screen: Up/Down bring the normal controls back (focus moves to them)
+                            poke(); true
+                        } else if (menu == Menu.None && dir != 0 && PlaybackLogic.keepSeeking(controls, seekBurstAt, now)) {
                             // winding back and forth: every Left/Right keeps skipping while the bar shows
                             seekBurstAt = now; seekBy(dir * 10_000L); true
                         } else {
@@ -727,7 +746,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                 {
                     val target = if (skip == Skip.Intro) markers?.introEndMs else MarkerLogic.creditsSkipTarget(duration)
                     if (target != null) seekTo(target)
-                    poke()
+                    if (!tv) poke() // on a TV the controls stay hidden, so the next OK pauses again
                 },
                 Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = if (controls) 110.dp else 32.dp).focusRequester(skipFocus),
                 primary = true,
@@ -735,7 +754,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         }
 
         // ---- next episode card ----
-        if (promptNext && next != null && menu == Menu.None && !inPip) {
+        if (nextShown && next != null && menu == Menu.None && !inPip) {
             Column(
                 Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = if (controls) 110.dp else 32.dp).width(280.dp)
                     .glass(RoundedCornerShape(24.dp), GlassWeight.Thick).padding(14.dp),

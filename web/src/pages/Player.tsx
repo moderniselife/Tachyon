@@ -231,6 +231,9 @@ export function PlayerInner({ id }: { id: string }) {
   const hlsRef = useRef<{ startLoad(position?: number): void } | null>(null);
   const statsMeter = useRef<ThroughputMeter | null>(null);
   const nerdsRef = useRef(false);
+  // The Skip intro / Skip credits / Next episode prompt when it is alone on a TV screen (see "TV prompt" below)
+  const promptRef = useRef<{ alone: boolean; dismiss: () => void }>({ alone: false, dismiss: () => {} });
+  const [skipDismissed, setSkipDismissed] = useState<'intro' | 'credits' | null>(null);
   const dubRestart = useRef<() => void>(() => undefined);
   // Casting: a second play session (Chromecast profile) feeds the remote player; the local video stays paused.
   const cast = useCast();
@@ -914,6 +917,12 @@ export function PlayerInner({ id }: { id: string }) {
       if (inMenu) return;
       const onButton = !!tgt.closest('button, a');
       const wasVisible = visibleRef.current;
+      // TV: the focused Skip / Next episode prompt is the only thing showing. OK triggers it without bringing the
+      // controls up, and Back dismisses it (for good, until the next prompt) instead of leaving the player.
+      if (promptRef.current.alone && !nerdsRef.current) {
+        if (isBackKey(e)) { e.preventDefault(); promptRef.current.dismiss(); return; }
+        if ((e.key === 'Enter' || e.key === ' ') && tgt.closest('.pl-skip, .nextcard')) return;
+      }
       wake();
       if (isBackKey(e) && nerdsRef.current) {
         // Back closes the stats panel first
@@ -1133,13 +1142,38 @@ export function PlayerInner({ id }: { id: string }) {
   const nextCardOn = !!nextItem && !nextDismissed && (ended || (total > 0 && total - pos <= NEXT_CARD_MS && pos > 0));
   const playLabel = paused ? 'Play' : 'Pause';
   const controlsOn = visible || paused || mobile;
-  const skip = activeSkip(session?.markers, pos, total);
+  const rawSkip = activeSkip(session?.markers, pos, total);
+  const skip = rawSkip && rawSkip.kind === skipDismissed ? null : rawSkip;
   // Skip credits plays the next episode when there is one; otherwise it jumps to the end.
   const doSkip = () => {
     if (!skip) return;
     if (skip.kind === 'credits' && nextItem) playNext();
     else seekTo(skip.toMs);
   };
+
+  // ---- TV prompt ----
+  // On a TV the Skip intro / Skip credits / Next episode prompt takes the focus by itself, so one OK triggers it, and the
+  // rest of the player (bar, title) stays hidden. It never takes the focus while the controls, a panel or the error
+  // screen are up (it waits until they hide), and hands the focus back to the player when it is gone.
+  const skipShown = !!skip && !nextCardOn;
+  const promptShown = skipShown || (nextCardOn && !!nextItem);
+  const promptAlone = mode === 'tv' && !mini && promptShown && !controlsOn && !findOpen && !nerds && !error && restarting === null;
+  promptRef.current = {
+    alone: promptAlone,
+    dismiss: () => { if (skipShown && skip) setSkipDismissed(skip.kind); else setNextDismissed(true); },
+  };
+  useEffect(() => { if (!rawSkip) setSkipDismissed(null); }, [rawSkip]);
+  useEffect(() => {
+    if (!promptAlone) return;
+    const stage = stageRef.current;
+    const btn = stage?.querySelector<HTMLElement>('.pl-skip button, .nextcard .btn-primary');
+    if (btn && document.activeElement !== btn && !document.querySelector('.pl-controls [data-focus-trap]')) btn.focus({ preventScroll: true });
+    return () => {
+      // the prompt was triggered, dismissed or went away: the player itself takes the focus back, so OK pauses again
+      const a = document.activeElement;
+      if (!a || a === document.body) stage?.focus({ preventScroll: true });
+    };
+  }, [promptAlone, skipShown, nextCardOn]);
 
   if (restarting !== null) {
     return <div className="player"><ServerRestarting atMs={restarting} title={ep ? `${ep.showTitle} ${ep.code}` : title?.title ?? ''} onLeave={() => goBackRef.current()} /></div>;

@@ -266,6 +266,17 @@ namespace Tachyon.Core.Tests.PlayerUi
         }
     
         [Fact]
+        public void A_prompt_is_alone_and_focused_only_when_nothing_else_is_up()
+        {
+            Assert.True(PromptFocus.ShowsAlone(false, false, false, true, false));   // Skip intro
+            Assert.True(PromptFocus.ShowsAlone(false, false, false, false, true));   // Next episode
+            Assert.False(PromptFocus.ShowsAlone(true, false, false, true, true));    // the controls are up: no stealing
+            Assert.False(PromptFocus.ShowsAlone(false, true, false, true, true));    // a menu is open
+            Assert.False(PromptFocus.ShowsAlone(false, false, true, true, true));    // error or restart screen
+            Assert.False(PromptFocus.ShowsAlone(false, false, false, false, false)); // no prompt
+        }
+
+        [Fact]
         public void A_conversion_is_told_once_and_joins_the_skipped_episodes_note()
         {
             var n = new StartNotes();

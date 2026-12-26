@@ -173,6 +173,17 @@ namespace Tachyon.Core.PlayerUi
                 : "Tachyon is restarting for an update. You'll carry on right where you are.";
     }
 
+    /// <summary>
+    /// Skip intro, Skip credits and Next episode on a TV: the prompt takes the focus by itself (one A or Enter triggers it)
+    /// and is the only thing on screen. It never takes the focus from the controls the person already has up, a menu, or
+    /// the error and restart screens; it waits until they are gone.
+    /// </summary>
+    public static class PromptFocus
+    {
+        public static bool ShowsAlone(bool controlsVisible, bool sheetOpen, bool blocked, bool skipShown, bool nextShown) =>
+            !controlsVisible && !sheetOpen && !blocked && (skipShown || nextShown);
+    }
+
     /// <summary>The text on the Up next card.</summary>
     public static class NextUpText
     {

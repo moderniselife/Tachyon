@@ -33,6 +33,29 @@ object MarkerLogic {
     }
 }
 
+/** Where the player's keyboard/remote focus belongs right now. */
+enum class PlayerFocus { Menu, Error, Controls, Prompt, Root }
+
+/**
+ * Skip intro, Skip credits and Next episode. On a TV the prompt takes the focus by itself, so one OK triggers it,
+ * and the rest of the player stays hidden. It never takes the focus from an open panel, the error screen or the
+ * controls the person already has up (it waits until they hide).
+ */
+object PromptLogic {
+    /** [skipActive]: a Skip intro/credits button shows. [nextActive]: the Next episode card shows. */
+    fun focusTarget(tv: Boolean, menuOpen: Boolean, hasError: Boolean, controls: Boolean, skipActive: Boolean, nextActive: Boolean): PlayerFocus = when {
+        menuOpen -> PlayerFocus.Menu
+        hasError -> PlayerFocus.Error
+        controls -> PlayerFocus.Controls
+        skipActive || (tv && nextActive) -> PlayerFocus.Prompt
+        else -> PlayerFocus.Root
+    }
+
+    /** A TV shows only the focused prompt: Left/Right keep seeking, Up/Down bring the controls back, Back dismisses it. */
+    fun showsAlone(tv: Boolean, inPip: Boolean, menuOpen: Boolean, hasError: Boolean, controls: Boolean, skipActive: Boolean, nextActive: Boolean): Boolean =
+        tv && !inPip && focusTarget(tv, menuOpen, hasError, controls, skipActive, nextActive) == PlayerFocus.Prompt
+}
+
 /** Which thumbnail of which sheet shows [positionMs] (docs/api.md, "Trickplay"). */
 data class TrickTile(val sheet: Int, val x: Int, val y: Int, val w: Int, val h: Int)
 

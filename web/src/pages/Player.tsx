@@ -1269,13 +1269,16 @@ export function PlayerInner({ id }: { id: string }) {
         <div className="pl-nomedia" role="alert">
           <strong>Playback failed</strong>
           <span>{mediaError}</span>
-          <button type="button" className="btn btn-sm focusable pl-retry" onClick={() => {
+          <button type="button" autoFocus className="btn btn-sm focusable pl-retry" onClick={() => {
+            // every version may be tried again: the earlier failures could have been a bad moment
+            failedVersions.current.clear();
             if (sessionRef.current) switchTo(audioIdx, subIdx);
             else {
               setMediaError(null);
               setRestartKey((k) => k + 1);
             }
           }}>Try again</button>
+          <button type="button" className="btn btn-sm focusable pl-back" onClick={() => goBackRef.current()}>Back</button>
         </div>
       )}
       {notice && !mediaError && <div className="pl-notice" role="status">{notice}</div>}

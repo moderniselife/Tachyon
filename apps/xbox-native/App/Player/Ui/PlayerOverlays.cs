@@ -194,6 +194,8 @@ namespace Tachyon.XboxNative.Player.Controls
     {
         public event Action RetryClicked;
         public event Action BackClicked;
+        public event Action OtherVersionClicked;
+        public Button OtherVersionButton { get; private set; }
         public Button RetryButton { get; private set; }
         readonly TextBlock message = Kit.Text("", 26, "Ink2Brush");
         readonly TextBlock heading = Kit.Text("Can't play this", 44, "InkBrush", true);
@@ -210,10 +212,14 @@ namespace Tachyon.XboxNative.Player.Controls
             message.MaxWidth = 1000;
             RetryButton = Kit.Primary("Try again");
             RetryButton.Click += (s, e) => { var h = RetryClicked; if (h != null) h(); };
+            OtherVersionButton = Kit.Button("Try another version");
+            OtherVersionButton.Visibility = Visibility.Collapsed;
+            OtherVersionButton.Click += (s, e) => { var h = OtherVersionClicked; if (h != null) h(); };
             back = Kit.Button("Back");
             back.Click += (s, e) => { var h = BackClicked; if (h != null) h(); };
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, HorizontalAlignment = HorizontalAlignment.Center };
             row.Children.Add(RetryButton);
+            row.Children.Add(OtherVersionButton);
             row.Children.Add(back);
             var stack = new StackPanel { Spacing = 24, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
             stack.Children.Add(heading);
@@ -228,12 +234,16 @@ namespace Tachyon.XboxNative.Player.Controls
         /// Shows the sentence. With the server's error code it also picks the heading, and leaves out "Try again" when trying again
         /// cannot help (the stream was stopped by an admin, the title is gone): then the one button is Back, which goes to the title page.
         /// </summary>
-        public void Show(string text, string code)
+        public void Show(string text, string code) { Show(text, code, false); }
+
+        /// <summary>As above; <paramref name="otherVersion"/> adds "Try another version" (the title has a version that has not failed yet).</summary>
+        public void Show(string text, string code, bool otherVersion)
         {
             message.Text = text ?? "";
             heading.Text = PlaybackErrors.Heading(code);
             var retry = PlaybackErrors.CanRetry(code);
             RetryButton.Visibility = retry ? Visibility.Visible : Visibility.Collapsed;
+            OtherVersionButton.Visibility = retry && otherVersion ? Visibility.Visible : Visibility.Collapsed;
             Visibility = Visibility.Visible;
             (retry ? RetryButton : back).Focus(FocusState.Programmatic);
         }

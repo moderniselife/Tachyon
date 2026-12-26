@@ -178,6 +178,7 @@ namespace Tachyon.XboxNative.Player
             nextCard.DismissClicked += () => { nextDismissed = true; countdown = -1; UpdateNextCard(); ApplyControls(); };
             restarting.LeaveClicked += Leave;
             status.BackClicked += Leave;
+            status.OtherVersionClicked += async () => { status.Hide(); if (engine != null) await engine.TryAnotherVersionAsync(lastPos > 0 ? lastPos : args.StartMs); };
             status.RetryClicked += async () => { status.Hide(); await ReopenAsync(lastPos > 0 ? lastPos : args.StartMs); };
 
             tick.Tick += OnTick;
@@ -628,7 +629,7 @@ namespace Tachyon.XboxNative.Player
             else try { up = await api.PlayerServerUpAsync(life.Token); } catch (Exception) { up = true; }
             if (gone) return;
             if (!up) { BeginRestart(at > 0 ? at : (args.StartMs ?? 0)); return; }
-            status.Show(engine != null && !string.IsNullOrEmpty(engine.FailureMessage) ? engine.FailureMessage : "Something went wrong while playing this.", engine?.FailureCode);
+            status.Show(engine != null && !string.IsNullOrEmpty(engine.FailureMessage) ? engine.FailureMessage : "Something went wrong while playing this.", engine?.FailureCode, engine != null && engine.CanTryAnotherVersion);
             ApplyControls();
         }
 

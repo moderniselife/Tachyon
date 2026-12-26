@@ -72,6 +72,7 @@ import dev.tachyon.android.util.SlowStartClock
 import dev.tachyon.android.util.SubtitleTiming
 import dev.tachyon.android.util.TrackLabels
 import dev.tachyon.android.util.Urls
+import dev.tachyon.android.util.StreamRecovery
 import dev.tachyon.android.util.Versions
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -355,7 +356,9 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
 
     fun curPos(): Long = if (castSession != null) lastCastPos else player.currentPosition
     fun poke() { lastInteraction = System.currentTimeMillis(); controls = true }
-    fun stopAndLeave(after: () -> Unit) { vm.stop(session.id, curPos()); after() }
+    var leaving by remember { mutableStateOf(false) }
+    // once: Back can arrive both as a key and as the system's back gesture, and must not pop two screens
+    fun stopAndLeave(after: () -> Unit) { if (leaving) return; leaving = true; vm.stop(session.id, curPos()); after() }
     fun seekTo(ms: Long) {
         if (castSession != null) { cast.seek(ms); lastCastPos = ms } else player.seekTo(ms)
         position = ms
@@ -386,7 +389,12 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                 val msg = e.localizedMessage ?: "Playback failed (${e.errorCodeName})"
                 val at = player.currentPosition
                 // the server going away (a restart) isn't a broken stream: wait for it and carry on
-                errScope.launch { if (vm.serverUp()) error = msg else vm.serverGone(at) }
+                errScope.launch {
+                    if (!vm.serverUp()) { vm.serverGone(at); return@launch }
+                    // a version that won't open: once, move to another one by itself before showing an error
+                    if (vm.failedVersion(session, retryWithOther = true, at)) return@launch
+                    error = msg
+                }
             }
             // watch together: the viewer's own play / pause / seek go to the party
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -568,9 +576,11 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     val skipFocus = remember { FocusRequester() }
     var selectTaken by remember { mutableStateOf(false) } // a Select press the player itself handled is still down
     var rootFocused by remember { mutableStateOf(true) } // the player itself has focus, not a button on top of it
-    LaunchedEffect(controls, menu, skip) {
+    val retryFocus = remember { FocusRequester() }
+    LaunchedEffect(controls, menu, skip, error != null) {
         if (menu != Menu.None) return@LaunchedEffect
-        runCatching { if (controls) playFocus.requestFocus() else if (skip != Skip.None) skipFocus.requestFocus() else rootFocus.requestFocus() }
+        // the error's buttons take the focus (Retry first) so the D-pad moves between them
+        runCatching { if (error != null) retryFocus.requestFocus() else if (controls) playFocus.requestFocus() else if (skip != Skip.None) skipFocus.requestFocus() else rootFocus.requestFocus() }
     }
 
     fun seekBy(d: Long) { seekTo(PlaybackLogic.seek(curPos(), d, duration)); poke() }
@@ -612,6 +622,12 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                     return@onPreviewKeyEvent true
                 }
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                // the error's buttons need every key (arrows move between them, OK presses one)
+                if (error != null) {
+                    // Back leaves straight away (the first Back used to only drop the focus from the buttons)
+                    if (e.key == Key.Back || e.key == Key.Escape) { stopAndLeave(onExit); return@onPreviewKeyEvent true }
+                    return@onPreviewKeyEvent false
+                }
                 // a held key repeats its KeyDown: only the first may pause or play, or it flips straight back
                 val fresh = PlaybackLogic.isFreshPress(e.nativeKeyEvent.repeatCount)
                 when (e.key) {
@@ -660,11 +676,16 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         if (buffering && error == null) Box(Modifier.fillMaxSize()) { SlowSourceSpinner(!started, vm.slowClock, SlowStart.isHeavy(session)) }
 
         error?.let { msg ->
+            val others = session.versions.size > 1
+            val failedId = session.fileId ?: Versions.default(session.versions)?.fileId
+            val canOther = others && vm.recovery.next(session.versions, failedId) != null
             Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Can't play this", fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
-                Text(msg, color = TColors.Muted2, fontSize = 14.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                Text(StreamRecovery.explain(others), fontSize = 15.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                Text(msg, color = TColors.Muted2, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.widthIn(max = 720.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TButton("Retry", { error = null; player.prepare(); player.play() }, primary = true)
+                    TButton("Retry", { error = null; player.prepare(); player.play() }, Modifier.focusRequester(retryFocus), primary = true)
+                    if (canOther) TButton("Try another version", { vm.failedVersion(session, retryWithOther = false, player.currentPosition); error = null })
                     TButton("Back", { stopAndLeave(onExit) })
                 }
             }

@@ -72,6 +72,10 @@ namespace Tachyon.XboxNative.Player.Engine
         PlaySession _session;
         readonly NextUp _nextUp = new NextUp();   // survives the session being dropped at the end of an item
         string _titleId;
+        // which versions of this title would not open, so neither "Try again" nor the automatic switch comes back to one
+        readonly StreamRecovery _recovery = new StreamRecovery();
+        IList<MediaVersion> _lastVersions;
+        string _lastFileId;
         string _queueId;
         int _openGeneration;                 // bumps on every open so a slow, old open cannot replace a newer one
         List<Cue> _cues = new List<Cue>();
@@ -211,7 +215,7 @@ namespace Tachyon.XboxNative.Player.Engine
             _dubCarry = _dubCarryNext;
             _dubCarryNext = false;
             await CloseCurrentAsync(false);
-            if (_titleId != titleId) SubtitleOffsetMs = 0;   // a new title starts in sync; a reload (audio, version...) keeps the nudge
+            if (_titleId != titleId) { SubtitleOffsetMs = 0; _recovery.Reset(); }   // a new title starts in sync; a reload (audio, version...) keeps the nudge
             _titleId = titleId;
             SetState(PlayerState.Opening);
             FailureMessage = null;
@@ -236,6 +240,7 @@ namespace Tachyon.XboxNative.Player.Engine
 
         async Task StartSessionAsync(PlaySession session, OpenOptions options, int gen)
         {
+            _lastVersions = session.Versions; _lastFileId = session.FileId;
             var plan = PlaybackPlanner.Plan(session, _api.BaseUrl, _api.PlaybackToken);
             _probeUrl = plan.Ok && plan.IsHls ? plan.Url : null;
             if (!plan.Ok) { _session = session; Fail(plan.Unsupported); Quietly(_api.PlaybackStopAsync(session.Id, 0)); return; }
@@ -261,6 +266,7 @@ namespace Tachyon.XboxNative.Player.Engine
                     var stopped = await StoppedByServerAsync(session);
                     if (gen != _openGeneration) return;
                     if (stopped != null) { Fail(PlaybackErrors.Message(stopped), stopped.Code); return; }
+                    if (await FallBackAsync(session)) return;
                     Fail("The stream could not be opened (" + r.Status + ").");
                     Quietly(_api.PlaybackStopAsync(session.Id, 0));
                     return;
@@ -322,6 +328,7 @@ namespace Tachyon.XboxNative.Player.Engine
                     var stopped = await StoppedByServerAsync(sess);
                     if (!ReferenceEquals(mp, _mp)) return;
                     if (stopped != null) Fail(PlaybackErrors.Message(stopped), stopped.Code);
+                    else if (await FallBackAsync(sess)) { }
                     else Fail("This video could not be played on this device." + (string.IsNullOrEmpty(said) ? " (" + why + ")" : " (" + said + ")"));
                 });
             };
@@ -585,6 +592,38 @@ namespace Tachyon.XboxNative.Player.Engine
             if (_externalKind != null) { ReportExternal(true); _externalEnded = true; }
             _session = null;
             Ended?.Invoke();
+        }
+
+        /// <summary>
+        /// A version that will not open: note it and, once a title, move to the next best other version by itself instead of showing an error.
+        /// False when there is nothing left to try (or it already did).
+        /// </summary>
+        async Task<bool> FallBackAsync(PlaySession failed)
+        {
+            if (failed == null || _offlinePath != null || _externalKind != null) return false;
+            _recovery.RecordFailure(failed.FileId);
+            if (!_recovery.CanRetryAutomatically) return false;
+            var next = _recovery.Next(failed.Versions, failed.FileId);
+            if (next == null) return false;
+            _recovery.NoteAutomatic();
+            RunMarker.Step("this version would not open: trying another");
+            await ReloadAsync(null, next.FileId);
+            return true;
+        }
+
+        /// <summary>True when the title has another version that has not failed yet (the "Try another version" button).</summary>
+        public bool CanTryAnotherVersion
+        {
+            get { return _offlinePath == null && _externalKind == null && _lastVersions != null && _recovery.Next(_lastVersions, _lastFileId) != null; }
+        }
+
+        /// <summary>Plays the next best other version from <paramref name="startMs"/>; the one that just failed is not tried again.</summary>
+        public Task TryAnotherVersionAsync(long? startMs)
+        {
+            _recovery.RecordFailure(_lastFileId);
+            var next = _lastVersions == null ? null : _recovery.Next(_lastVersions, _lastFileId);
+            if (next == null || _titleId == null) return Task.CompletedTask;
+            return OpenCoreAsync(_titleId, null, new OpenOptions { StartMs = startMs, FileId = next.FileId });
         }
 
         void Fail(string message, string code = null)

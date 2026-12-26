@@ -591,3 +591,110 @@ async fn chapters_are_listed_and_name_the_skip_markers() {
     );
     t.finish().await;
 }
+
+/// A copy that is far smaller than the others (an interrupted copy) is listed last, flagged, and
+/// never the default; once it has its bytes it is a normal version again. Runs the version query
+/// with rows, including the title's runtime from its metadata.
+#[tokio::test]
+async fn a_truncated_copy_is_flagged_and_last_until_it_is_complete() {
+    let Some(t) = T::new().await else { return };
+    let c = &t.cat;
+    let src = c
+        .upsert_source("dav", SourceKind::Local, &json!({}))
+        .await
+        .unwrap();
+    let lib = c
+        .upsert_library("Movies", LibraryKind::Movies, &json!({}))
+        .await
+        .unwrap();
+    let title = c
+        .upsert_movie(&NewTitle {
+            library_id: Some(lib),
+            year: Some(2025),
+            ..NewTitle::new("Cut Short")
+        })
+        .await
+        .unwrap();
+    sqlx::query("UPDATE titles SET metadata = coalesce(metadata, '{}'::jsonb) || '{\"runtimeMs\": 1338048}'::jsonb WHERE id = $1")
+        .bind(title.0)
+        .execute(c.pool())
+        .await
+        .unwrap();
+    // (path, size, height, codec, release)
+    let mut ids = Vec::new();
+    for (path, size, w, h, codec, rel) in [
+        (
+            "m/Cut.Short.1080p.WEB-DL.h264.mkv",
+            110_133_248_i64,
+            1920,
+            1080,
+            "h264",
+            json!({"source": "WebDl", "resolution": 1080}),
+        ),
+        (
+            "m/Cut.Short.1080p.hevc.mkv",
+            288_748_425,
+            1920,
+            1080,
+            "hevc",
+            json!({"resolution": 1080}),
+        ),
+        (
+            "m/Cut.Short.720p.WEB-DL.mkv",
+            426_032_244,
+            1280,
+            720,
+            "h264",
+            json!({"source": "WebDl", "resolution": 720}),
+        ),
+    ] {
+        let f = c
+            .upsert_file(src, path, size, None, None, &rel)
+            .await
+            .unwrap();
+        c.attach_file_to_title(f, title).await.unwrap();
+        let mut v = stream(0, StreamKind::Video, codec);
+        v.width = Some(w);
+        v.height = Some(h);
+        c.record_probe(
+            f,
+            1_338_048,
+            "mkv",
+            &[v, stream(1, StreamKind::Audio, "eac3")],
+        )
+        .await
+        .unwrap();
+        ids.push(f);
+    }
+    let (st, d) = t.call("GET", &format!("/titles/{}", title.0), None).await;
+    assert_eq!(st, StatusCode::OK, "{d}");
+    let v = d["versions"].as_array().unwrap();
+    assert_eq!(v.len(), 3, "{d}");
+    // the short copy would score highest (1080p, WEB-DL) but is last and flagged
+    assert_eq!(v[2]["fileId"], ids[0].0.to_string(), "{d}");
+    assert_eq!(v[2]["suspect"], true, "{d}");
+    assert_eq!(v[0]["preferred"], true, "{d}");
+    assert_ne!(v[0]["fileId"], ids[0].0.to_string(), "{d}");
+    assert!(
+        v[0].get("suspect").is_none() && v[1].get("suspect").is_none(),
+        "{d}"
+    );
+    let list = tachyon_catalog::versions(c.pool(), &[title.0])
+        .await
+        .unwrap();
+    let list = &list[&title.0];
+    assert_eq!(pick(list, |_| true).unwrap().file_id, ids[1].0);
+    // the copy finishes: the flag goes by itself
+    sqlx::query("UPDATE files SET size = 290000000 WHERE id = $1")
+        .bind(ids[0].0)
+        .execute(c.pool())
+        .await
+        .unwrap();
+    let (_, d) = t.call("GET", &format!("/titles/{}", title.0), None).await;
+    assert_eq!(d["versions"][0]["fileId"], ids[0].0.to_string(), "{d}");
+    assert!(d["versions"][0].get("suspect").is_none(), "{d}");
+    // the duplicate report runs the same query
+    let multi = tachyon_catalog::multi_version(c.pool()).await.unwrap();
+    assert_eq!(multi.len(), 3);
+    t.finish().await;
+}

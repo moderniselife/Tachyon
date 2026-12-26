@@ -1,7 +1,7 @@
 //! Versions of a title: one per available file, with a quality score derived in SQL (the
 //! `file_quality` view, migration 0900), a readable label, and the order Tachyon picks in.
 //!
-//! Pick order: healthy source, then audio in a wanted language, then not on a friend's Plex server (those come last), then a file the
+//! Pick order: healthy source, then a copy that does not look incomplete (see [`suspect_ids`]), then audio in a wanted language, then not on a friend's Plex server (those come last), then a file the
 //! client direct-plays, then score, then size.
 
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,8 @@ pub const VERSION_SELECT: &str = "SELECT q.file_id, q.title_id, q.path, q.size, 
      s.name AS source, (s.health = 'down') AS source_down, \
      q.edition, q.tier, q.hdr, q.vcodec, q.src, q.kbps, q.channels, q.acodec, q.atmos, q.score, \
      sh.shadowed_by, (s.kind = 'plex_remote') AS on_friend, s.config->>'label' AS friend_server, \
-     COALESCE((SELECT lf2.lang_foreign FROM files lf2 WHERE lf2.id = q.file_id LIMIT 1), false) AS lang_foreign \
+     COALESCE((SELECT lf2.lang_foreign FROM files lf2 WHERE lf2.id = q.file_id LIMIT 1), false) AS lang_foreign, \
+     (SELECT (tt.metadata->>'runtimeMs')::bigint FROM titles tt WHERE tt.id = q.title_id AND (tt.metadata->>'runtimeMs') ~ '^[0-9]+$') AS runtime_ms \
      FROM file_quality q JOIN sources s ON s.id = q.source_id \
      LEFT JOIN LATERAL (SELECT x.shadowed_by FROM file_shadows x JOIN files lf ON lf.id = x.shadowed_by AND lf.state = 'available' \
                         WHERE x.file_id = q.file_id LIMIT 1) sh ON true";
@@ -68,6 +69,88 @@ pub struct Version {
     #[sqlx(default)]
     #[serde(default)]
     pub lang_foreign: bool,
+    /// The title's runtime from its metadata, in ms (what [`suspect_ids`] compares against).
+    #[sqlx(default)]
+    #[serde(default)]
+    pub runtime_ms: Option<i64>,
+    /// Looks cut short or incomplete (see [`suspect_ids`]). Worked out whenever versions are read,
+    /// never stored, so a copy that finishes later loses it by itself.
+    #[sqlx(default)]
+    #[serde(default)]
+    pub suspect: bool,
+}
+
+/// A bitrate (kbit/s) below which a video of this resolution and codec is implausible for a
+/// complete release: far under what even a heavy encode needs.
+fn bitrate_floor_kbps(tier: i32, vcodec: Option<&str>) -> i64 {
+    let efficient = matches!(vcodec, Some("hevc" | "av1" | "vp9"));
+    match (tier, efficient) {
+        (t, false) if t >= 2160 => 3000,
+        (t, true) if t >= 2160 => 1500,
+        (t, false) if t >= 1080 => 900,
+        (t, true) if t >= 1080 => 500,
+        (t, false) if t >= 720 => 450,
+        (t, true) if t >= 720 => 250,
+        _ => 150,
+    }
+}
+
+/// Which of one title's versions look truncated or incomplete (a copy that was interrupted, a
+/// file still uploading). Pure: nothing is stored, so it is worked out again on every read.
+/// Hidden and friend copies are neither judged nor used as the yardstick. Only the files of the
+/// same edition are compared. Two tests, both conservative:
+///
+/// 1. Runtime: the probed duration is under 85% of what another copy of the same edition runs
+///    for or of the title's runtime (70% of the title's runtime alone, when no other copy
+///    backs it up).
+/// 2. Size: the bitrate is under a floor for its resolution and codec (see
+///    `bitrate_floor_kbps`) **and** another copy of the same edition and the same or a lower
+///    resolution is at least twice as big. A small but complete encode is far above the floor, and a
+///    lone copy is never flagged by this test.
+pub fn suspect_ids(versions: &[Version]) -> std::collections::HashSet<i64> {
+    let judged = |v: &&Version| !v.hidden() && !v.on_friend;
+    let mut out = std::collections::HashSet::new();
+    for a in versions.iter().filter(judged) {
+        let same: Vec<&Version> = versions
+            .iter()
+            .filter(judged)
+            .filter(|b| b.file_id != a.file_id && b.edition == a.edition)
+            .collect();
+        // 1. shorter than it should be
+        if let Some(d) = a.duration_ms.filter(|d| *d > 0) {
+            let sibling = same.iter().filter_map(|b| b.duration_ms).max().unwrap_or(0);
+            let meta = a.runtime_ms.unwrap_or(0);
+            let expected = sibling.max(meta);
+            let ratio = if sibling > 0 { 0.85 } else { 0.70 };
+            if expected >= 60_000 && (d as f64) < ratio * expected as f64 {
+                out.insert(a.file_id);
+                continue;
+            }
+        }
+        // 2. far too few bytes for its picture, and a copy of the same cut that is much bigger
+        if let (Some(kbps), Some(tier)) = (a.kbps, a.tier) {
+            if a.size > 0
+                && kbps < bitrate_floor_kbps(tier, a.vcodec.as_deref())
+                && same
+                    .iter()
+                    .any(|b| b.size >= a.size.saturating_mul(2) && b.tier.is_none_or(|t| t <= tier))
+            {
+                out.insert(a.file_id);
+            }
+        }
+    }
+    out
+}
+
+/// Sets [`Version::suspect`] on one title's versions and moves the suspect ones last (a stable
+/// sort, so the rest keep their order). A title whose every copy is suspect keeps them all in
+/// place: they are only marked, never hidden.
+pub fn mark_suspects(versions: &mut [Version]) {
+    let bad = suspect_ids(versions);
+    for v in versions.iter_mut() {
+        v.suspect = bad.contains(&v.file_id);
+    }
+    versions.sort_by_key(|v| v.suspect);
 }
 
 impl Version {
@@ -190,6 +273,9 @@ pub async fn versions_with_hidden(
     for r in rows {
         out.entry(r.title_id).or_default().push(r);
     }
+    for list in out.values_mut() {
+        mark_suspects(list);
+    }
     Ok(out)
 }
 
@@ -233,13 +319,24 @@ pub async fn drop_orphan_shadows(pool: &sqlx::PgPool) -> sqlx::Result<u64> {
 /// Available versions of every title that has more than one, for the duplicate report. A remote
 /// copy hidden by its local copy is not a duplicate of it.
 pub async fn multi_version(pool: &sqlx::PgPool) -> sqlx::Result<Vec<Version>> {
-    sqlx::query_as(&format!(
+    let mut rows: Vec<Version> = sqlx::query_as(&format!(
         "{VERSION_SELECT} WHERE q.state = 'available' AND sh.shadowed_by IS NULL AND s.kind <> 'plex_remote' AND q.title_id IN \
          (SELECT f.title_id FROM files f JOIN sources fs ON fs.id = f.source_id WHERE f.state = 'available' AND f.title_id IS NOT NULL AND fs.kind <> 'plex_remote' GROUP BY f.title_id HAVING count(*) > 1) \
          ORDER BY {PICK_ORDER}"
     ))
     .fetch_all(pool)
-    .await
+    .await?;
+    // rows are grouped by title (PICK_ORDER starts with it)
+    let mut start = 0;
+    while start < rows.len() {
+        let end = rows[start..]
+            .iter()
+            .position(|r| r.title_id != rows[start].title_id)
+            .map_or(rows.len(), |n| start + n);
+        mark_suspects(&mut rows[start..end]);
+        start = end;
+    }
+    Ok(rows)
 }
 
 /// The version to play: never a hidden one (see [`Version::shadowed_by`]) unless nothing else is left; healthy source, then (when the client declared capabilities) one it
@@ -264,6 +361,7 @@ pub fn pick_within(
             .min_by_key(|v| {
                 (
                     v.source_down,
+                    v.suspect,
                     v.lang_foreign,
                     v.on_friend,
                     !fits(v),
@@ -358,7 +456,7 @@ pub fn redundant(versions: &[Version]) -> Vec<(i64, i64)> {
     for a in versions.iter().filter(|v| !v.hidden() && !v.on_friend) {
         let better = versions
             .iter()
-            .filter(|b| !b.hidden() && !b.on_friend)
+            .filter(|b| !b.hidden() && !b.on_friend && !b.suspect)
             .filter(|b| {
                 b.file_id != a.file_id
                     && b.edition == a.edition
@@ -401,6 +499,8 @@ mod tests {
             on_friend: false,
             friend_server: None,
             lang_foreign: false,
+            runtime_ms: None,
+            suspect: false,
         }
     }
 
@@ -572,5 +672,102 @@ mod tests {
         // exact twins: exactly one is flagged
         let twin = v(9, 2160, "remux", 900, 50_000);
         assert_eq!(redundant(&[hi.clone(), twin]), vec![(9, 1)]);
+    }
+
+    /// A version with real probe numbers: `kbps` follows from size and duration like the view.
+    fn real(id: i64, tier: i32, codec: &str, size: i64, duration_ms: i64) -> Version {
+        let mut x = v(id, tier, "webdl", 400, size);
+        x.vcodec = Some(codec.into());
+        x.duration_ms = Some(duration_ms);
+        x.kbps = Some(size * 8 / duration_ms);
+        x.runtime_ms = Some(duration_ms);
+        x
+    }
+
+    const SOUTH_PARK_MS: i64 = 1_338_048;
+
+    #[test]
+    fn south_park_truncated_copy_is_flagged_and_never_the_default() {
+        // file 300997: 110 MB, 658 kbps, 1080p h264 (score 425); 930: 289 MB hevc; 300998: 426 MB 720p
+        let mut cut = real(300997, 1080, "h264", 110_133_248, SOUTH_PARK_MS);
+        cut.score = 425;
+        let mut good = real(930, 1080, "hevc", 288_748_425, SOUTH_PARK_MS);
+        good.score = 411;
+        let mut hd = real(300998, 720, "h264", 426_032_244, SOUTH_PARK_MS);
+        hd.score = 327;
+        assert_eq!(cut.kbps, Some(658));
+        assert_eq!(good.kbps, Some(1726));
+        let mut all = vec![cut, good, hd];
+        mark_suspects(&mut all);
+        let flagged: Vec<i64> = all
+            .iter()
+            .filter(|v| v.suspect)
+            .map(|v| v.file_id)
+            .collect();
+        assert_eq!(flagged, vec![300997]);
+        // listed last, and not picked although it scores highest
+        assert_eq!(all.last().unwrap().file_id, 300997);
+        assert_eq!(pick(&all, |_| true).unwrap().file_id, 930);
+        // even when the client's capabilities favour it
+        assert_eq!(pick(&all, |x| x.file_id == 300997).unwrap().file_id, 930);
+    }
+
+    #[test]
+    fn a_small_but_complete_encode_is_not_flagged() {
+        // a 1080p HEVC at 289 MB next to a 5 GB remux: much smaller, but above the floor
+        let small = real(1, 1080, "hevc", 288_748_425, SOUTH_PARK_MS);
+        let big = real(2, 1080, "h264", 5_000_000_000, SOUTH_PARK_MS);
+        assert!(suspect_ids(&[small, big]).is_empty());
+        // a very efficient AV1 720p at 300 kbps
+        let av1 = real(3, 720, "av1", 50_000_000, 1_338_048);
+        let other = real(4, 720, "h264", 400_000_000, 1_338_048);
+        assert!(suspect_ids(&[av1, other]).is_empty());
+    }
+
+    #[test]
+    fn a_short_episode_is_not_flagged_and_a_lone_copy_is_never_judged_by_size() {
+        // every copy of a 12 minute episode agrees on its length
+        let a = real(1, 1080, "h264", 150_000_000, 720_000);
+        let b = real(2, 720, "h264", 90_000_000, 720_000);
+        assert!(suspect_ids(&[a, b]).is_empty());
+        // the only version: size is never a reason, however low
+        let lone = real(5, 1080, "h264", 20_000_000, SOUTH_PARK_MS);
+        assert!(suspect_ids(&[lone]).is_empty());
+    }
+
+    #[test]
+    fn a_copy_shorter_than_its_siblings_or_the_title_is_flagged() {
+        let full = real(1, 1080, "hevc", 800_000_000, 3_000_000);
+        let mut short = real(2, 1080, "hevc", 500_000_000, 2_000_000);
+        short.runtime_ms = Some(3_000_000);
+        assert_eq!(suspect_ids(&[full.clone(), short.clone()]).len(), 1);
+        assert!(suspect_ids(&[full.clone(), short]).contains(&2));
+        // 90% of the longest copy is within tolerance
+        let near = real(3, 1080, "hevc", 700_000_000, 2_700_000);
+        assert!(suspect_ids(&[full, near]).is_empty());
+        // the only copy, well under the title's runtime: marked (and, being alone, still played)
+        let mut lone = real(4, 1080, "h264", 500_000_000, 1_000_000);
+        lone.runtime_ms = Some(3_000_000);
+        assert!(suspect_ids(&[lone.clone()]).contains(&4));
+        assert_eq!(pick(&[lone], |_| true).unwrap().file_id, 4);
+        // a title runtime a little off is not enough
+        let mut off = real(5, 1080, "h264", 500_000_000, 2_400_000);
+        off.runtime_ms = Some(3_000_000);
+        assert!(suspect_ids(&[off]).is_empty());
+    }
+
+    #[test]
+    fn another_edition_is_not_a_yardstick_and_a_suspect_does_not_make_others_redundant() {
+        let theatrical = real(1, 1080, "h264", 500_000_000, 6_000_000);
+        let mut extended = real(2, 1080, "h264", 4_000_000_000, 8_000_000);
+        extended.edition = Some("Extended".into());
+        assert!(suspect_ids(&[theatrical, extended]).is_empty());
+        let mut cut = real(10, 1080, "h264", 110_133_248, SOUTH_PARK_MS);
+        cut.score = 425;
+        let mut hd = real(11, 720, "h264", 426_032_244, SOUTH_PARK_MS);
+        hd.score = 327;
+        let mut all = vec![cut, hd];
+        mark_suspects(&mut all);
+        assert!(redundant(&all).iter().all(|(_, by)| *by != 10));
     }
 }

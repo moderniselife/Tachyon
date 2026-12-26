@@ -18,7 +18,8 @@ pub struct Rendition {
     pub codecs: Option<String>,
 }
 
-pub fn master_playlist(r: &Rendition, index_uri: &str) -> String {
+/// The `EXT-X-STREAM-INF` attributes for a rendition.
+fn stream_attrs(r: &Rendition) -> String {
     let peak = r.bandwidth_bps.max(100_000);
     let mut attrs = format!("BANDWIDTH={peak}");
     if let Some(avg) = r.average_bandwidth_bps.filter(|a| *a > 0) {
@@ -33,6 +34,11 @@ pub fn master_playlist(r: &Rendition, index_uri: &str) -> String {
     if let Some(v) = r.video_range {
         attrs += &format!(",VIDEO-RANGE={v}");
     }
+    attrs
+}
+
+pub fn master_playlist(r: &Rendition, index_uri: &str) -> String {
+    let attrs = stream_attrs(r);
     format!("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-STREAM-INF:{attrs}\n{index_uri}\n")
 }
 
@@ -58,13 +64,7 @@ pub fn master_playlist_with_audio(
             q(&d.mix)
         );
     }
-    let mut attrs = format!("BANDWIDTH={}", r.bandwidth_bps.max(100_000));
-    if let Some((w, h)) = r.resolution {
-        attrs += &format!(",RESOLUTION={w}x{h}");
-    }
-    if let Some(c) = &r.codecs {
-        attrs += &format!(",CODECS=\"{c}\"");
-    }
+    let attrs = stream_attrs(r);
     out += &format!("#EXT-X-STREAM-INF:{attrs},AUDIO=\"dub\"\n{index_uri}\n");
     out
 }
@@ -249,6 +249,8 @@ mod tests {
         };
         let r = Rendition {
             bandwidth_bps: 5_000_000,
+            average_bandwidth_bps: Some(4_000_000),
+            video_range: Some("PQ"),
             resolution: Some((1280, 720)),
             codecs: Some("avc1.64001f,mp4a.40.2".into()),
         };
@@ -257,6 +259,8 @@ mod tests {
         assert!(m.contains("NAME=\"Arabic (Egyptian) (dub, voice only)\",LANGUAGE=\"ar-EG\",DEFAULT=NO,AUTOSELECT=NO,CHANNELS=\"2\",URI=\"dub/voice/index.m3u8\"\n"));
         assert!(m.contains("URI=\"dub/duck/index.m3u8\""));
         assert!(m.ends_with(",AUDIO=\"dub\"\nindex.m3u8\n"));
+        // the dub path says the same about the video as the plain one
+        assert!(m.contains("BANDWIDTH=5000000,AVERAGE-BANDWIDTH=4000000,RESOLUTION=1280x720,CODECS=\"avc1.64001f,mp4a.40.2\",VIDEO-RANGE=PQ,AUDIO=\"dub\"\n"));
         // the fallback lists the original as a rendition of its own
         let m = super::master_playlist_with_audio(
             &r,

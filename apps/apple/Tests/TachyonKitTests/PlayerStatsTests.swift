@@ -49,3 +49,19 @@ final class PlayerStatsTests: XCTestCase {
         XCTAssertNil(text.range(of: "https?:|token|secret|abcd-1234", options: .regularExpression))
     }
 }
+
+final class PlayerBarLayoutTests: XCTestCase {
+    func testAPhoneHeldUprightFoldsTheButtons() {
+        XCTAssertTrue(PlayerBarLayout.collapses(width: 390)) // iPhone 15, portrait
+        XCTAssertTrue(PlayerBarLayout.collapses(width: 430)) // iPhone 15 Pro Max, portrait
+    }
+
+    func testWideScreensKeepTheButtonsInOneRow() {
+        XCTAssertFalse(PlayerBarLayout.collapses(width: 844)) // iPhone 15, landscape
+        XCTAssertFalse(PlayerBarLayout.collapses(width: 1024)) // iPad
+    }
+
+    func testBeforeTheWidthIsKnownNothingIsFolded() {
+        XCTAssertFalse(PlayerBarLayout.collapses(width: 0))
+    }
+}

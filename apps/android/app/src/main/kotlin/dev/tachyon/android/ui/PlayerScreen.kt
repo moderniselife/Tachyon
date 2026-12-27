@@ -874,7 +874,7 @@ internal fun PlayerControls(
     onTogglePlay: () -> Unit, onNext: () -> Unit,
     partyLabel: String = "Watch together",
 ) {
-          Box(Modifier.fillMaxSize()) {
+          BoxWithConstraints(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x80000000), Color.Transparent, Color(0x99000000)))))
             val gutter = if (tv) 40.dp else 16.dp
             // Back + title, top left.
@@ -888,19 +888,49 @@ internal fun PlayerControls(
                     subheading?.let { Text(it, color = TColors.Ink2, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
             }
-            // Tracks, top right.
-            Row(
-                Modifier.align(Alignment.TopEnd).padding(horizontal = gutter, vertical = 16.dp).glass(CircleShape).padding(6.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                if (!casting) PlayerChip("Audio") { onMenu(Menu.Audio) }
-                PlayerChip("Subtitles") { onMenu(Menu.Subs) }
-                if (session.chapters.size > 1) PlayerChip("Chapters") { onMenu(Menu.Chapters) }
-                if (session.versions.size > 1 && !casting) PlayerChip("Version") { onMenu(Menu.Version) }
-                if (!casting) PlayerChip(partyLabel, partyLabel != "Watch together") { onMenu(Menu.Party) }
-                if (!casting) PlayerChip("Connection") { onMenu(Menu.Connection) }
-                PlayerChip("Stats") { onMenu(Menu.Stats) }
-                if (castEnabled) PlayerChip(if (casting) "Casting: ${castName ?: "device"}" else "Cast", casting) { onMenu(Menu.Cast) }
+            // Tracks: top right on a wide screen; on a phone held upright they sit under the title, and what doesn't fit goes behind "More".
+            val chips = buildList<Triple<String, Boolean, () -> Unit>> {
+                if (!casting) add(Triple("Audio", false) { onMenu(Menu.Audio) })
+                add(Triple("Subtitles", false) { onMenu(Menu.Subs) })
+                if (session.chapters.size > 1) add(Triple("Chapters", false) { onMenu(Menu.Chapters) })
+                if (session.versions.size > 1 && !casting) add(Triple("Version", false) { onMenu(Menu.Version) })
+                if (!casting) add(Triple(partyLabel, partyLabel != "Watch together") { onMenu(Menu.Party) })
+                if (!casting) add(Triple("Connection", false) { onMenu(Menu.Connection) })
+                add(Triple("Stats", false) { onMenu(Menu.Stats) })
+                if (castEnabled) add(Triple(if (casting) "Casting: ${castName ?: "device"}" else "Cast", casting) { onMenu(Menu.Cast) })
+            }
+            // Narrow (a phone held upright): own line under the title. Wider: beside the title, unless they would run into it.
+            val narrow = !tv && maxWidth.value < PlayerOverflow.NARROW_DP
+            val fit = if (tv) chips.size else PlayerOverflow.visibleCount(
+                chips.map { PlayerOverflow.chipWidth(it.first) },
+                maxWidth.value - 2 * gutter.value - if (narrow) 0f else PlayerOverflow.TITLE_RESERVE_DP,
+            )
+            if (!tv && fit < chips.size) {
+                var more by remember { mutableStateOf(false) }
+                val shown = chips.take(fit)
+                Column(
+                    if (narrow) Modifier.align(Alignment.TopStart).padding(start = gutter, end = gutter, top = 76.dp)
+                    else Modifier.align(Alignment.TopEnd).padding(horizontal = gutter, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = if (narrow) Alignment.Start else Alignment.End,
+                ) {
+                    Row(Modifier.glass(CircleShape).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        shown.forEach { (label, on, act) -> PlayerChip(label, on, act) }
+                        PlayerChip(if (more) "Less" else "More", more) { more = !more }
+                    }
+                    if (more) {
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(Modifier.glass(RoundedCornerShape(24.dp)).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            chips.drop(fit).forEach { (label, on, act) -> PlayerChip(label, on) { more = false; act() } }
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    Modifier.align(Alignment.TopEnd).padding(horizontal = gutter, vertical = 16.dp).glass(CircleShape).padding(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    chips.forEach { (label, on, act) -> PlayerChip(label, on, act) }
+                }
             }
             Column(Modifier.align(Alignment.BottomCenter).padding(horizontal = gutter, vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 // Scrubber in its own capsule.

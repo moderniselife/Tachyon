@@ -62,7 +62,8 @@ struct PlayerScreen: View {
                         if showStats {
                             // not focusable and not touchable: the remote keeps driving the system player under it
                             PlayerStatsPanel(controller: controller)
-                                .frame(width: 900)
+                                .frame(width: 1700)
+                                .frame(maxHeight: 940)
                                 .padding(.leading, 80)
                                 .padding(.top, 60)
                                 .allowsHitTesting(false)

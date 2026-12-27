@@ -196,3 +196,12 @@ public enum PlayerStats {
         }.joined(separator: "\n\n")
     }
 }
+
+/// Where the player's row of option buttons stops fitting. Pure numbers (points) so it can be tested without a screen.
+public enum PlayerBarLayout {
+    /// The title capsule (two buttons and a title, about 230) plus the option buttons (up to ten at 44) plus the gutters.
+    public static let collapseBelow = 720.0
+
+    /// Whether the option buttons fold behind a "more" button. A width of 0 is "not measured yet": show them all.
+    public static func collapses(width: Double) -> Bool { width > 0 && width < collapseBelow }
+}

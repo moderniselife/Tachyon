@@ -22,6 +22,7 @@ namespace Tachyon.XboxNative.Player.Controls
 
         readonly Popup popup = new Popup();
         readonly Grid root = new Grid();
+        readonly Border panel;
         readonly Action closed;
         readonly UIElement focusFirst;
         bool done;
@@ -56,9 +57,10 @@ namespace Tachyon.XboxNative.Player.Controls
             Grid.SetRow(scroller, 1);
             grid.Children.Add(scroller);
 
-            var panel = new Border
+            panel = new Border
             {
                 Width = width,
+                MaxWidth = Math.Max(300, bounds.Width - 128),
                 MaxHeight = Math.Max(300, bounds.Height - 96),
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -110,6 +112,9 @@ namespace Tachyon.XboxNative.Player.Controls
         {
             root.Width = e.Size.Width;
             root.Height = e.Size.Height;
+            // the panel keeps to the window: a smaller window shrinks it and the body under the title scrolls
+            panel.MaxWidth = Math.Max(300, e.Size.Width - 128);
+            panel.MaxHeight = Math.Max(300, e.Size.Height - 96);
         }
 
         // The shell's own handler runs first, sees this popup open and does nothing; this one then closes it.

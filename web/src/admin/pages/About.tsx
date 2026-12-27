@@ -2,6 +2,7 @@ import { fmtDateTime, fmtUptime } from '../format';
 import { usePageTitle } from '../../lib/usePageTitle';
 import { useAbout } from '../api';
 import { Async, Card, PageHeader } from '../ui';
+import UpdatePollCard from '../UpdatePollCard';
 
 export default function About() {
   usePageTitle('About');
@@ -24,6 +25,7 @@ export default function About() {
                 <div><dt>Source code</dt><dd><a href={a.repository} className="ad-link focusable" target="_blank" rel="noreferrer">{a.repository.replace('https://', '')}</a></dd></div>
               </dl>
             </Card>
+            <UpdatePollCard />
             <Card title="Catalog database">
               <p className="ad-mono ad-wrap">{a.database}</p>
             </Card>

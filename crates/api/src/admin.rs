@@ -1105,6 +1105,7 @@ pub fn router() -> Router<ApiState> {
         .merge(crate::requests::admin_router())
         .merge(crate::playlist_import::admin_router())
         .merge(crate::notify::admin_router())
+        .merge(crate::updatepoll::admin_router())
         .merge(crate::languages::admin_router())
         .merge(crate::langhide::admin_router())
         .merge(crate::trakt::admin_router())

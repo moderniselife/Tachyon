@@ -2927,3 +2927,216 @@ async fn an_admin_stops_streams_and_the_viewer_is_told() {
     let _ = u;
     t.finish().await;
 }
+
+#[tokio::test]
+async fn update_poll_settings_votes_and_links() {
+    use tachyon_api::updatepoll::{Poll, Staged};
+    let mut t = t!();
+    t.setup_admin().await;
+    let v = t
+        .post_ok(
+            "/admin/users",
+            json!({"name": "viewer", "password": "green kettle 31"}),
+        )
+        .await;
+    let viewer_id = v["id"].as_str().unwrap().to_owned();
+    let viewer = t.login("viewer", "green kettle 31").await;
+    let h = t
+        .post_ok(
+            "/admin/users",
+            json!({"name": "helper", "password": "quiet harbour 7"}),
+        )
+        .await;
+    let hid = h["id"].as_str().unwrap().to_owned();
+    t.call(
+        "PATCH",
+        &format!("/admin/users/{hid}"),
+        Some(json!({"diagnostics": true})),
+    )
+    .await;
+
+    // settings: the token is written, never read back
+    let (s, v) = t.call("GET", "/admin/update-poll", None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["config"]["enabled"], true);
+    assert_eq!(v["config"]["timezone"], "Australia/Sydney");
+    assert_eq!(v["config"]["discord"], "none");
+    assert!(v["waiting"].is_null());
+    let (s, v) = t
+        .call("PUT", "/admin/update-poll/config", Some(json!({"bot": {"token": "tok.en-123", "guildId": "11", "channelId": "22"}, "timezone": "Europe/London"})))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["bot"]["hasToken"], true);
+    assert_eq!(v["discord"], "bot");
+    let (_, again) = t.call("GET", "/admin/update-poll", None).await;
+    assert!(!again.to_string().contains("tok.en-123"));
+    let (s, _) = t
+        .call(
+            "PUT",
+            "/admin/update-poll/config",
+            Some(json!({"timezone": "Nowhere/City"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = t
+        .send("GET", "/admin/update-poll", None, Some(&viewer), &[])
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    // nothing is waiting: nothing to install
+    let (s, _) = t.call("POST", "/admin/update-poll/install-now", None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // linking a Discord account to a person, from the admin
+    let (s, _) = t
+        .call(
+            "PUT",
+            &format!("/admin/users/{viewer_id}/discord"),
+            Some(json!({"discordId": "400481644198363156"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _) = t
+        .call(
+            "PUT",
+            &format!("/admin/users/{viewer_id}/discord"),
+            Some(json!({"discordId": "nope"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = t
+        .call(
+            "PUT",
+            "/admin/users/99999/discord",
+            Some(json!({"discordId": "5"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let links = t.get("/admin/users/discord").await;
+    assert_eq!(links["links"][&viewer_id], "400481644198363156");
+    // the same Discord account goes to one person: moving it replaces the old link
+    t.call(
+        "PUT",
+        &format!("/admin/users/{hid}/discord"),
+        Some(json!({"discordId": "400481644198363156"})),
+    )
+    .await;
+    let links = t.get("/admin/users/discord").await;
+    assert!(links["links"].get(&viewer_id).is_none());
+    assert_eq!(links["links"][&hid], "400481644198363156");
+    let (s, _) = t
+        .call("DELETE", &format!("/admin/users/{hid}/discord"), None)
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert_eq!(t.get("/admin/users/discord").await["links"], json!({}));
+
+    // the health check and the diagnostics account are not people watching
+    let skip = tachyon_api::updatepoll::non_viewer_users(t.cat.pool()).await;
+    assert!(skip.contains(&hid.parse::<i64>().unwrap()));
+    assert!(!skip.contains(&viewer_id.parse::<i64>().unwrap()));
+
+    // voting
+    let (s, _) = t
+        .send(
+            "POST",
+            "/update/vote",
+            Some(json!({"choice": "now"})),
+            Some(&viewer),
+            &[],
+        )
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "no poll yet");
+    let (_, n) = t.send("GET", "/server/notice", None, None, &[]).await;
+    assert!(n["update"].is_null() && n["restartAt"].is_null());
+    let now = Utc::now().timestamp();
+    let poll = Poll {
+        build: "bbb".into(),
+        changes: vec!["Fix the thing".into()],
+        staged_at: now,
+        created_at: now,
+        closes_at: now + 3000,
+        deadline: now + 80_000,
+        ..Poll::default()
+    };
+    sqlx::query("INSERT INTO settings (key, value) VALUES ('update_poll_state', $1)")
+        .bind(serde_json::to_value(&poll).unwrap())
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    let _ = Staged::default();
+    let (s, v) = t
+        .send(
+            "POST",
+            "/update/vote",
+            Some(json!({"choice": "1h"})),
+            Some(&viewer),
+            &[],
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["myVote"], "1h");
+    assert_eq!(v["update"]["state"], "voting");
+    assert_eq!(v["update"]["choices"][1]["votes"], 1);
+    assert_eq!(v["update"]["summary"][0], "Fix the thing");
+    let (s, _) = t
+        .send(
+            "POST",
+            "/update/vote",
+            Some(json!({"choice": "never"})),
+            Some(&viewer),
+            &[],
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = t
+        .send(
+            "POST",
+            "/update/vote",
+            Some(json!({"choice": "now"})),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    // changing the vote
+    t.send(
+        "POST",
+        "/update/vote",
+        Some(json!({"choice": "tomorrow"})),
+        Some(&viewer),
+        &[],
+    )
+    .await;
+    let (_, v) = t
+        .send("GET", "/update/poll", None, Some(&viewer), &[])
+        .await;
+    assert_eq!(v["myVote"], "tomorrow");
+    assert_eq!(v["update"]["choices"][4]["votes"], 1);
+    assert_eq!(v["update"]["choices"][1]["votes"], 0);
+    // the public notice carries the same vote for the banner
+    let (_, n) = t.send("GET", "/server/notice", None, None, &[]).await;
+    assert_eq!(n["update"]["state"], "voting");
+    // the admin sees it too
+    let (_, a) = t.call("GET", "/admin/update-poll", None).await;
+    assert_eq!(a["poll"]["open"], true);
+    assert_eq!(a["poll"]["votes"], 1);
+    // once the hour is up, voting is refused
+    sqlx::query("UPDATE settings SET value = jsonb_set(value, '{closesAt}', to_jsonb($1::bigint)) WHERE key = 'update_poll_state'")
+        .bind(now - 5)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    let (s, _) = t
+        .send(
+            "POST",
+            "/update/vote",
+            Some(json!({"choice": "now"})),
+            Some(&viewer),
+            &[],
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    // the machine-only "is anyone watching" answers nobody else (the test client has no address)
+    let (s, _) = t.send("GET", "/update/watching", None, None, &[]).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    t.finish().await;
+}

@@ -59,10 +59,19 @@ pub fn public_router() -> Router<ApiState> {
 /// deploy script just before it restarts the server for an update): players poll this while
 /// playing and tell the viewer, who then sees "Tachyon is restarting" and carries on afterwards.
 /// `{"restartAt": <unix seconds> | null}`.
-async fn notice() -> Json<serde_json::Value> {
-    Json(
-        serde_json::json!({ "restartAt": restart_at(std::path::Path::new("restart-notice.json"), chrono::Utc::now().timestamp()).await }),
-    )
+async fn notice(State(st): State<ApiState>) -> Json<serde_json::Value> {
+    let now = chrono::Utc::now().timestamp();
+    let mut restart_at = restart_at(std::path::Path::new("restart-notice.json"), now).await;
+    // what the vote decided, for the apps' banner; an urgent fix is announced five minutes ahead
+    let update = crate::updatepoll::notice_update(&st).await;
+    if restart_at.is_none() {
+        restart_at = update
+            .as_ref()
+            .filter(|u| u.get("state").and_then(serde_json::Value::as_str) == Some("urgent"))
+            .and_then(|u| u.get("installAt").and_then(serde_json::Value::as_i64))
+            .filter(|at| *at > now - 30);
+    }
+    Json(serde_json::json!({ "restartAt": restart_at, "update": update }))
 }
 
 /// The restart time in `file`, if it's still ahead (or only just passed) and the file is recent.

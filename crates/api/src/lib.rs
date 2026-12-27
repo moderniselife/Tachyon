@@ -29,6 +29,7 @@ pub mod courses;
 mod crashes;
 pub mod datamove;
 mod discord;
+pub mod discordapi;
 pub mod discover;
 pub mod discover_wanted;
 pub mod downloads;
@@ -82,6 +83,7 @@ pub mod trackers;
 mod trailers;
 pub mod trakt;
 mod tune;
+pub mod updatepoll;
 mod versions;
 pub mod viewers;
 mod vtt_shift;
@@ -451,6 +453,7 @@ where
         .merge(tune::router())
         .merge(parties::router())
         .merge(discord::router())
+        .merge(updatepoll::router())
         .merge(impressions::router())
         .merge(recs_eval::router())
         .merge(music_requests::router())

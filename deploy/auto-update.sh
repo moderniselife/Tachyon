@@ -5,7 +5,13 @@
 #   */5 * * * * cd /path/to/tachyon && ./auto-update.sh >> auto-update.log 2>&1
 # It downloads a build only when it's newer than the one running (GitHub's compare says so), checks
 # both files against server.json's checksums, stages them as tachyon.new and web.pending, and
-# starts deploy-when-idle.sh, which swaps them in once nobody is watching anything.
+# starts deploy-when-idle.sh, which swaps them in once nobody is watching anything, or at the time
+# Tachyon's poll decided (see crates/api/src/updatepoll.rs; the poll is posted by the server).
+#
+# It also writes update-staged.json for the server: the commit, when it was first staged, the
+# commit titles since the running build, and whether one of those commits has an "Urgent:" line in
+# its body (an urgent fix skips the poll and goes in after five minutes). A newer build staged
+# while one waits keeps the first one's stagedAt, so nothing waits more than 24 hours.
 set -euo pipefail
 cd "$(dirname "$0")"
 exec 9>.auto-update.lock
@@ -28,9 +34,10 @@ start_waiter() { waiter_running || { setsid nohup ./deploy-when-idle.sh > deploy
 if [ "$short" = "$pending" ]; then start_waiter; exit 0; fi
 
 # never go backwards: only a build that's ahead of the running one
+compare='{}'
 if [ -n "$running" ]; then
-  status=$(curl -fsSL -m 30 "https://api.github.com/repos/$REPO/compare/$running...$want" |
-    python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))') || exit 0
+  compare=$(curl -fsSL -m 30 "https://api.github.com/repos/$REPO/compare/$running...$want") || exit 0
+  status=$(printf '%s' "$compare" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))') || exit 0
   [ "$status" = "ahead" ] || { log "nightly $short is $status of running $running: skipped"; exit 0; }
 fi
 
@@ -49,5 +56,35 @@ mkdir "$tmp/web" && tar -xzf "$tmp/tachyon-web.tgz" -C "$tmp/web"
 mv "$tmp/tachyon" tachyon.new
 rm -rf web.pending && mv "$tmp/web" web.pending
 log "staged $short ($(printf '%s' "$meta" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("subject",""))'))"
+# what the server needs to ask Discord about it (commit titles, urgent?); never fails the update
+printf '%s' "$compare" | python3 - "$want" "$running" <<'PY' || log "could not write update-staged.json"
+import json, os, re, sys, time
+want, running = sys.argv[1], sys.argv[2]
+try:
+    commits = json.load(sys.stdin).get("commits", [])
+except Exception:
+    commits = []
+changes, urgent = [], False
+for c in commits:
+    msg = c.get("commit", {}).get("message", "")
+    title, _, body = msg.partition("\n")
+    if re.match(r"^Merge (branch|pull request)", title):
+        continue
+    changes.append(title.strip())
+    if re.search(r"^Urgent:", body, re.M):
+        urgent = True
+staged_at = int(time.time())
+try:
+    old = json.load(open("update-staged.json"))
+    # a newer build replaces the waiting one but keeps when the first one was staged
+    if old.get("commit") and not old["commit"].startswith(running or "-") and old.get("stagedAt"):
+        staged_at = int(old["stagedAt"])
+        urgent = urgent or bool(old.get("urgent"))
+except Exception:
+    pass
+tmp = "update-staged.json.tmp"
+json.dump({"commit": want, "stagedAt": staged_at, "changes": changes[-30:], "urgent": urgent}, open(tmp, "w"))
+os.replace(tmp, "update-staged.json")
+PY
 [ -x ./deploy-status.sh ] && ./deploy-status.sh waiting "until nobody has played anything for 3 minutes" || true
 start_waiter

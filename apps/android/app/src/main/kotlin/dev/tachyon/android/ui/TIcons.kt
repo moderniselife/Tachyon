@@ -25,6 +25,7 @@ object TIcons {
         return b.build()
     }
 
+    val Heart = icon("heart", "M12 20s-7-4.4-7-10a4 4 0 017-2.6A4 4 0 0119 10c0 5.6-7 10-7 10z")
     val Home = icon("home", "M4 11l8-7 8 7v9h-5v-6H9v6H4z")
     val Live = icon("live", "M5 6h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z", "M8 2l4 4 4-4")
     val Hot = icon("hot", "M12 3c1 4 5 5 5 10a5 5 0 0 1-10 0c0-3 2-4 2-6 1 1 2 2 3 2 0-2-1-4 0-6z")

@@ -44,6 +44,8 @@ data class HomeActions(
     val openTmdb: (String, Long) -> Unit = { _, _ -> },
     /** All / Shows / Movies / Categories: under the header on a phone, top right on a TV. */
     val chips: (@Composable () -> Unit)? = null,
+    /** The occasional "rate a few titles" card, under the billboard. */
+    val prompt: (@Composable () -> Unit)? = null,
 )
 
 @Composable
@@ -83,6 +85,7 @@ internal fun HomeContent(state: Load<HomeData>, onRetry: () -> Unit, actions: Ho
             // One Top 10 (the server's country) under the billboard, or under Continue watching when
             // that comes first; the rest are in New & Hot. The mood tiles and the weekend band follow
             // the row they name (the first category row).
+            actions.prompt?.let { item(key = "tune-prompt") { it() } }
             val chartRow = actions.chartRow
             val top = data.charts.firstOrNull { it.items.isNotEmpty() }
             val rows = data.rows.filter { it.items.isNotEmpty() }

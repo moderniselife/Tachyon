@@ -1027,6 +1027,20 @@ namespace Tachyon.XboxNative.Player.Engine
             return true;
         }
 
+        /// <summary>
+        /// For a stream that has stalled or failed: asks the stream's own address whether its session is over (the server
+        /// answers 410 `session_ended` after a restart wiped it). True means the page should open a new session at the same place.
+        /// </summary>
+        public async Task<bool> SessionEndedAsync()
+        {
+            var url = _probeUrl;
+            if (url == null || _offlinePath != null) return false;
+            try { await _api.PlaybackGetTextAsync(url); }
+            catch (PlaybackApiException e) when (ResumeAfterRestart.IsSessionEnded(e.Code)) { return true; }
+            catch (Exception) { }
+            return false;
+        }
+
         /// <summary>A YouTube report that comes back `stream_stopped` ends the player with the admin's message; other failures are ignored.</summary>
         async void WatchForStop(Task report)
         {

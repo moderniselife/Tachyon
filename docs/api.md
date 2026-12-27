@@ -25,6 +25,7 @@ for viewers.
 |--------|--------|----------------------|------|
 | `channel_unavailable` | 424 (or 404 for a channel that no longer exists) | This channel isn't available right now | `POST /livetv/channels/{id}/play`: the channel's source refused (403, "channel not found"), sent nothing playable, broke the connection or didn't answer in time. Channels that keep failing are marked down and left out of the lists and the guide until a later check finds them working again. |
 | `title_missing` | 404 | This title isn't in the library any more | `POST /titles/{id}/play`: the title was merged, removed or has no playable file left. |
+| `session_ended` | 410 | "This playback session has ended; start playing again" | A request for a playback session that no longer exists: the server restarted (sessions live in memory) or the session's files were removed. Answered on `/hls/{session}/...` (playlists, `init.mp4`, segments, dub renditions) and `/subtitles/{session}/...`. Players start a new session at the same position (`POST /titles/{id}/play` with `startMs`) and carry on; a segment past the end of the file is still a plain 404. |
 | `stream_stopped` | 410 | The admin's message, or "This stream was stopped by the server" when it is blank | A session an admin stopped: answered on the next progress report and any later request on that session. |
 | `tuner_busy` | 409 | Every tuner is in use (the server's message) | Live TV with no free tuner. |
 

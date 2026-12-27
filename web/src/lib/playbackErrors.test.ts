@@ -31,3 +31,14 @@ describe('stream stopped', () => {
     expect(stoppedFromResponse({ code: 404, data: body })).toBeNull();
   });
 });
+
+describe('sessionEndedFromResponse', () => {
+  it('knows the session_ended body and nothing else', async () => {
+    const { sessionEndedFromResponse } = await import('./playbackErrors');
+    const body = (code: string) => JSON.stringify({ error: { code, message: 'x' } });
+    expect(sessionEndedFromResponse({ code: 410, data: body('session_ended') })).toBe(true);
+    expect(sessionEndedFromResponse({ code: 410, data: body('stream_stopped') })).toBe(false);
+    expect(sessionEndedFromResponse({ code: 502, data: body('session_ended') })).toBe(false);
+    expect(sessionEndedFromResponse(undefined)).toBe(false);
+  });
+});

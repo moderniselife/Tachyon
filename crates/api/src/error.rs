@@ -55,6 +55,16 @@ impl ApiError {
     pub fn gone(m: &str) -> Self {
         Self::new(StatusCode::GONE, "gone", m)
     }
+    /// A playback session no longer exists (the server restarted, or its files were removed):
+    /// the player starts a new one at the same position. Not `bad_gateway`: nothing is wrong
+    /// upstream, and retrying the same session can never work.
+    pub fn session_ended() -> Self {
+        Self::new(
+            StatusCode::GONE,
+            "session_ended",
+            "this playback session has ended; start playing again",
+        )
+    }
     /// An admin ended this stream (Now Playing's Stop). `message` is what they wrote, shown to
     /// the viewer as it is; blank gives [`STREAM_STOPPED_DEFAULT`]. `data.custom` says whether the
     /// text is the admin's own.

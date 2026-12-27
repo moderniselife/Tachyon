@@ -88,7 +88,7 @@ private fun PlayerBody(vm: PlayerVm, onExit: () -> Unit, onMinimise: (() -> Unit
     vm.stoppedMessage?.let { msg -> StreamStopped(msg, onLeave = onExit); return }
     vm.restartingAt?.let { at -> ServerRestarting(at, onLeave = { vm.stayAway(); onExit() }); return }
     when (val s = vm.session) {
-        is Load.Loading -> Box(Modifier.fillMaxSize().background(Color.Black)) { SlowSourceSpinner(true, vm.slowClock) }
+        is Load.Loading -> Box(Modifier.fillMaxSize().background(Color.Black)) { SlowSourceSpinner(true, vm.slowClock, resumed = vm.resumed) }
         is Load.Err -> Box(Modifier.fillMaxSize().background(Color.Black)) {
             SideEffect { vm.slowClock.stop() }
             Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -175,7 +175,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             .setConnectTimeoutMs(10_000).setReadTimeoutMs(20_000).setAllowCrossProtocolRedirects(true)
         val sources = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(context)
             .setDataSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(context, http))
-            .setLoadErrorHandlingPolicy(androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(6))
+            .setLoadErrorHandlingPolicy(dev.tachyon.android.util.SessionAwareLoadErrorPolicy(6))
         val load = androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setBufferDurationsMs(androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_MIN_BUFFER_MS, androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_MAX_BUFFER_MS, 1_500, 3_000)
             .build()
@@ -303,6 +303,9 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         delay(10_000)
         if (!buffering) return@LaunchedEffect
         if (!vm.serverUp()) { vm.serverGone(player.currentPosition); return@LaunchedEffect }
+        // a restart was announced and 10 s passed with nothing: the old session died with the server
+        vm.resumeSession(player.currentPosition, false, dev.tachyon.android.util.ResumeAfterRestart.SILENCE_MS)?.let { vm.resumeError = it; return@LaunchedEffect }
+        if (vm.resumed) return@LaunchedEffect
         // the server is fine but the stream stopped coming: after 25 s, open it again from here
         delay(15_000)
         if (buffering && player.playWhenReady) vm.reopenAfterStall(player.currentPosition)
@@ -335,6 +338,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     DisposableEffect(stats) { stats.attach(); onDispose { stats.detach() } }
     var error by remember { mutableStateOf(player.playerError?.let { it.localizedMessage ?: "Playback failed (${it.errorCodeName})" }) }
     // true once a picture has played: after that, buffering is a stall, not a slow start
+    LaunchedEffect(vm.resumeError) { vm.resumeError?.let { error = it } }
     var started by remember { mutableStateOf(player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED) }
     LaunchedEffect(started) { if (started) vm.slowClock.stop() }
     var tracks by remember { mutableStateOf(player.currentTracks) }
@@ -374,13 +378,18 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                 buffering = state == Player.STATE_BUFFERING
                 ended = state == Player.STATE_ENDED
                 if (state == Player.STATE_READY && player.duration > 0) duration = player.duration
-                if (state == Player.STATE_READY) { started = true; autoRetries = 0 }
+                if (state == Player.STATE_READY) { started = true; autoRetries = 0; vm.resumeDone() }
             }
             override fun onTracksChanged(t: Tracks) { tracks = t }
             override fun onPlayerError(e: PlaybackException) {
                 // the server refused the stream because an admin stopped it
                 val http = generateSequence<Throwable>(e) { it.cause }.filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
                 PlaybackErrors.stoppedFromResponse(http?.responseCode ?: 0, http?.responseBody)?.let { vm.streamStopped(it); return }
+                // the session is gone (the server restarted): a new one at the same place
+                if (PlaybackErrors.sessionEndedFromResponse(http?.responseCode ?: 0, http?.responseBody)) {
+                    vm.resumeSession(player.currentPosition, true, 0)?.let { error = it }
+                    return
+                }
                 // a dropped connection: try again by itself (2, 4, then 8 s) before showing an error
                 if (castSession == null && autoRetries < PlaybackErrors.AUTO_RETRIES && PlaybackErrors.worthRetrying(e.errorCode, http?.responseCode ?: 0)) {
                     autoRetries++
@@ -616,6 +625,8 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         onMinimise?.invoke()
     }
     val updateBanner = rememberUpdateBanner(vm.noticeApi)
+    // a restart was announced: from now on, silence from the player means the session may be gone
+    LaunchedEffect(updateBanner.restartAt) { if (updateBanner.restartAt != null) vm.warned = true }
     fun back() { if (canMinimise) minimise() else stopAndLeave(onExit) }
     BackHandler {
         when {
@@ -698,7 +709,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             modifier = Modifier.fillMaxSize(),
         )
 
-        if (buffering && error == null) Box(Modifier.fillMaxSize()) { SlowSourceSpinner(!started, vm.slowClock, SlowStart.isHeavy(session)) }
+        if (buffering && error == null) Box(Modifier.fillMaxSize()) { SlowSourceSpinner(!started, vm.slowClock, SlowStart.isHeavy(session), vm.resumed) }
 
         error?.let { msg ->
             val others = session.versions.size > 1
@@ -1472,24 +1483,25 @@ internal fun RestartNoticeBanner(api: dev.tachyon.android.data.ApiClient, state:
 
 /** The spinner, with the [SlowStart] notices under it as [waiting] goes on (5 s, then 20 s). [heavy]: a 4K or HDR file. */
 @Composable
-internal fun SlowSourceSpinner(waiting: Boolean, clock: SlowStartClock, heavy: Boolean = false) {
+internal fun SlowSourceSpinner(waiting: Boolean, clock: SlowStartClock, heavy: Boolean = false, resumed: Boolean = false) {
     val tv = LocalIsTv.current
     Box(Modifier.fillMaxSize()) {
         Spinner()
-        SlowStartNotice(waiting, heavy, clock, Modifier.align(Alignment.Center).padding(top = if (tv) 130.dp else 110.dp, start = 24.dp, end = 24.dp), if (tv) 20.sp else 14.sp)
+        SlowStartNotice(waiting, heavy, clock, Modifier.align(Alignment.Center).padding(top = if (tv) 130.dp else 110.dp, start = 24.dp, end = 24.dp), if (tv) 20.sp else 14.sp, resumed)
     }
 }
 
 /** The text of [SlowStart.notice] for how long [waiting] has been true; nothing at first, gone the moment waiting stops. */
 @Composable
-internal fun SlowStartNotice(waiting: Boolean, heavy: Boolean, clock: SlowStartClock, modifier: Modifier = Modifier, size: androidx.compose.ui.unit.TextUnit = 14.sp) {
+internal fun SlowStartNotice(waiting: Boolean, heavy: Boolean, clock: SlowStartClock, modifier: Modifier = Modifier, size: androidx.compose.ui.unit.TextUnit = 14.sp, resumed: Boolean = false) {
     var elapsed by remember { mutableStateOf(0L) }
     LaunchedEffect(waiting) {
         if (!waiting) { clock.stop(); elapsed = 0; return@LaunchedEffect }
         clock.begin()
         while (true) { elapsed = clock.elapsed(); delay(500) }
     }
-    val msg = if (waiting) SlowStart.notice(elapsed, heavy) else null
+    // after a restart the wait is explained from the start, not after 5 s
+    val msg = if (waiting) (if (resumed) dev.tachyon.android.util.ResumeAfterRestart.NOTICE else SlowStart.notice(elapsed, heavy)) else null
     if (msg != null) {
         Text(msg, color = TColors.Muted2, fontSize = size, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = modifier)
     }

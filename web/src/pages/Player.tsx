@@ -51,7 +51,8 @@ import { useSettings } from '../lib/settings';
 import { usePageTitle } from '../lib/usePageTitle';
 import { SlowStartNotice } from '../player/SlowStartNotice';
 import { sessionHeavy } from '../lib/slowStart';
-import { SLOW_SOURCE_MS, SOURCE_SLOW, playbackErrorText, probeStopped, stoppedFromResponse, stoppedMessage } from '../lib/playbackErrors';
+import { SLOW_SOURCE_MS, SOURCE_SLOW, playbackErrorText, probeSessionEnded, probeStopped, sessionEndedFromResponse, stoppedFromResponse, stoppedMessage } from '../lib/playbackErrors';
+import { RESUME_GIVE_UP, RESUME_SILENCE_MS, decideResume } from '../lib/resumeAfterRestart';
 
 /** Playback speeds offered in the Audio menu. */
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
@@ -239,6 +240,11 @@ export function PlayerInner({ id }: { id: string }) {
   const restartedAt = useRef<number | null>(null);
   /** Times this play was reopened after the stream stopped coming. */
   const stallReloads = useRef(0);
+  // After a restart: a new session at the same place ("Tachyon restarted, picking up where you left off").
+  const [resumed, setResumed] = useState(false);
+  const resumeTries = useRef(0);
+  const warnedRef = useRef(false);
+  const resumeTimer = useRef(0);
   const jsHls = useRef(false);
   const hlsRef = useRef<{ startLoad(position?: number): void } | null>(null);
   const statsMeter = useRef<ThroughputMeter | null>(null);
@@ -371,6 +377,46 @@ export function PlayerInner({ id }: { id: string }) {
   streamFailedRef.current = streamFailed;
   posRef.current = pos > 0 ? pos : posRef.current;
 
+  // The session is gone (the server restarted, or says `session_ended`; or nothing came for 10 s after
+  // a restart warning): open a new one at the same place, backing off, and give up after a few tries.
+  const resumeSession = useCallback((endedByServer: boolean, silentMs: number) => {
+    if (resumeTimer.current) return;
+    const v = videoRef.current;
+    const at = castingRef.current ? getCastState().position * 1000 : v && v.currentTime > 0 ? v.currentTime * 1000 : posRef.current || sessionRef.current?.startMs || 0;
+    const d = decideResume({ endedByServer, warned: warnedRef.current, silentMs, tries: resumeTries.current, positionMs: at });
+    if (d.action === 'wait') return;
+    if (d.action === 'give-up') {
+      setMediaError(RESUME_GIVE_UP);
+      return;
+    }
+    resumeTries.current += 1;
+    setResumed(true);
+    resumeTimer.current = window.setTimeout(() => {
+      resumeTimer.current = 0;
+      stop();
+      wanted.current = { ...wanted.current, startMs: d.atMs };
+      restartedAt.current = performance.now();
+      sessionRef.current = null;
+      setSession(null);
+      setStartedIn(null);
+      setWaiting(true);
+      setMediaError(null);
+      setRestartKey((k) => k + 1);
+    }, d.delayMs);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const resumeRef = useRef(resumeSession);
+  resumeRef.current = resumeSession;
+  useEffect(() => () => window.clearTimeout(resumeTimer.current), []);
+  useEffect(() => {
+    if (restartNotice.secondsLeft !== null) warnedRef.current = true;
+  }, [restartNotice.secondsLeft]);
+  useEffect(() => {
+    if (startedIn !== null) {
+      resumeTries.current = 0;
+      setResumed(false);
+    }
+  }, [startedIn]);
+
   // While the server is away: hold the picture, check every few seconds, and when it answers
   // start a new session where it stopped (the old one died with the server).
   useEffect(() => {
@@ -378,6 +424,7 @@ export function PlayerInner({ id }: { id: string }) {
     videoRef.current?.pause();
     return waitForServer(() => {
       const at = restarting;
+      setResumed(true);
       wanted.current = { ...wanted.current, startMs: at };
       restartedAt.current = performance.now();
       sessionRef.current = null;
@@ -434,8 +481,11 @@ export function PlayerInner({ id }: { id: string }) {
   useEffect(() => {
     if (!waiting || paused || startedIn === null || restarting !== null || castingRef.current) return;
     const t = window.setTimeout(() => {
-      void serverUp().then((up) => { if (!up) setRestarting(posRef.current); });
-    }, 10_000);
+      void serverUp().then((up) => {
+        if (!up) setRestarting(posRef.current);
+        else if (warnedRef.current) resumeRef.current(false, RESUME_SILENCE_MS);
+      });
+    }, RESUME_SILENCE_MS);
     // The server is fine but the stream stopped coming: after 25 s, open it again from here
     // (a fresh session), at most twice a play.
     const reopen = window.setTimeout(() => {
@@ -505,6 +555,10 @@ export function PlayerInner({ id }: { id: string }) {
       const h = new Hls({ startPosition: session.startMs > 0 ? session.startMs / 1000 : -1, maxBufferLength: 30, backBufferLength: 30 });
       let recovered = false;
       h.on(Hls.Events.ERROR, (_e, d) => {
+        if (sessionEndedFromResponse(d.response)) {
+          resumeRef.current(true, 0);
+          return;
+        }
         if (!d.fatal) return;
         const gone = stoppedFromResponse(d.response);
         if (gone !== null) {
@@ -1307,7 +1361,12 @@ export function PlayerInner({ id }: { id: string }) {
             const why = usesHls(session) ? "This browser couldn't play the stream." : "This browser can't play this file directly. Try another browser or a native app.";
             const hls = usesHls(session) ? mediaUrl(session.hlsUrl) : null;
             if (hls) {
-              void probeStopped(hls).then((gone) => {
+              void probeSessionEnded(hls).then(async (ended) => {
+                if (ended) {
+                  resumeRef.current(true, 0);
+                  return;
+                }
+                const gone = await probeStopped(hls);
                 if (gone !== null) stoppedRef.current(gone);
                 else if (played || v?.error?.code === 2) streamFailed(why);
                 else void serverUp().then((up) => (up ? setMediaError(why) : setRestarting(posRef.current || session.startMs)));
@@ -1362,7 +1421,7 @@ export function PlayerInner({ id }: { id: string }) {
       {notice && !mediaError && <div className="pl-notice" role="status">{notice}</div>}
       {session && !noMedia && waiting && !mediaError && !ended && !castError && <div className="pl-spinner" role="status" aria-label="Buffering" />}
       {session && !noMedia && waiting && slowBuffer && startedIn !== null && !mediaError && !ended && !castError && <div className="pl-slow" role="status" aria-live="polite">{SOURCE_SLOW}</div>}
-      <SlowStartNotice starting={!mediaError && !ended && !castError && !noMedia && (!session || (waiting && startedIn === null))} heavy={sessionHeavy(session)} />
+      <SlowStartNotice resumed={resumed} starting={!mediaError && !ended && !castError && !noMedia && (!session || (waiting && startedIn === null))} heavy={sessionHeavy(session)} />
     </>
   );
 

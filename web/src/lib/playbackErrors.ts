@@ -55,3 +55,26 @@ export async function probeStopped(url: string): Promise<string | null> {
     return null;
   }
 }
+
+/** The server says this playback session no longer exists (410 `session_ended`): it restarted, or
+ *  its files are gone. From a failed hls.js request (`response.data` is the error body). */
+export function sessionEndedFromResponse(response: { code?: number; data?: unknown } | undefined): boolean {
+  if (!response || response.code !== 410) return false;
+  const d = response.data;
+  try {
+    const text = typeof d === 'string' ? d : d && typeof d === 'object' && 'byteLength' in d ? new TextDecoder().decode(d as ArrayBuffer) : '';
+    return (JSON.parse(text) as { error?: { code?: string } }).error?.code === 'session_ended';
+  } catch {
+    return false;
+  }
+}
+
+/** Safari plays HLS itself and only says "error": ask the playlist whether the session ended. */
+export async function probeSessionEnded(url: string): Promise<boolean> {
+  try {
+    const r = await fetch(url, { cache: 'no-store' });
+    return r.status === 410 && sessionEndedFromResponse({ code: 410, data: await r.text() });
+  } catch {
+    return false;
+  }
+}

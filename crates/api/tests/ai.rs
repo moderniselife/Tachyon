@@ -2848,7 +2848,7 @@ async fn dubbing_is_offered_in_the_master_playlist_and_served_through_the_api() 
         )
         .await;
     assert!(fallback.contains("NAME=\"Original\",DEFAULT=YES,AUTOSELECT=YES,CHANNELS=\"2\",URI=\"dub/original/index.m3u8\""), "{fallback}");
-    // a stranger's session id gets nothing
+    // a stranger's session id gets nothing: it says the session ended
     assert_eq!(
         t.raw(
             "GET",
@@ -2858,8 +2858,9 @@ async fn dubbing_is_offered_in_the_master_playlist_and_served_through_the_api() 
         )
         .await
         .0,
-        StatusCode::NOT_FOUND
+        StatusCode::GONE
     );
+    // (410 session_ended: no such session, so the player starts a new one)
 
     // the dub's playlist lists the whole film on its own grid (20 s = 5 segments of 4.096 s)
     let (code, h, list) = t

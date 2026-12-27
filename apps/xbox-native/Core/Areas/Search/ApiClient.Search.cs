@@ -9,9 +9,13 @@ namespace Tachyon.Core
     {
         /// <summary>GET /search: what the library has that matches.</summary>
         public async Task<List<TitleCard>> SearchTitlesAsync(string text, CancellationToken ct = default(CancellationToken), IEnumerable<string> categories = null)
+            => (await SearchAllAsync(text, ct, categories).ConfigureAwait(false)).Items;
+
+        /// <summary>GET /search with the matches in categories this profile hid kept apart (Search's collapsed "Hidden by you").</summary>
+        public async Task<SearchResult> SearchAllAsync(string text, CancellationToken ct = default(CancellationToken), IEnumerable<string> categories = null)
         {
             var r = await GetAsync<SearchResult>("/search", Query("q", text, "categories", CategoryPills.Join(categories)), ct: ct).ConfigureAwait(false);
-            return r?.Items ?? new List<TitleCard>();
+            return new SearchResult { Items = r?.Items ?? new List<TitleCard>(), Hidden = r?.Hidden ?? new List<TitleCard>() };
         }
 
         /// <summary>GET /requests/search: TMDB matches, to find what the library doesn't have (those with no TitleId).</summary>

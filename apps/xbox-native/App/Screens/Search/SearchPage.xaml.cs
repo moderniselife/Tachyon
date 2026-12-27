@@ -32,6 +32,9 @@ namespace Tachyon.XboxNative.SearchScreens
     {
         readonly SearchVm vm = new SearchVm(AppSession.Api);
         readonly ObservableCollection<CardItem> cards = new ObservableCollection<CardItem>();
+        readonly ObservableCollection<CardItem> hiddenCards = new ObservableCollection<CardItem>();
+        string hiddenFor;
+        bool hiddenOpen;
         readonly StackPanel genreRow = new StackPanel();
         readonly StackPanel kindRow = new StackPanel();
         readonly StackPanel categoryRow = new StackPanel();
@@ -47,6 +50,7 @@ namespace Tachyon.XboxNative.SearchScreens
             InitializeComponent();
             NavigationCacheMode = NavigationCacheMode.Enabled;
             Cards.ItemsSource = cards;
+            HiddenCards.ItemsSource = hiddenCards;
             GenreChips.Content = Chips.Scroller(genreRow);
             KindChips.Content = Chips.Scroller(kindRow);
             CategoryChips.Content = Chips.Scroller(categoryRow);
@@ -96,6 +100,34 @@ namespace Tachyon.XboxNative.SearchScreens
         {
             cards.Clear();
             foreach (var e in vm.Mixed) cards.Add(CardItem.Search(e, vm.PillOf(e)));
+        }
+
+        void OnToggleHidden(object sender, RoutedEventArgs e)
+        {
+            hiddenOpen = !hiddenOpen;
+            RenderHidden();
+        }
+
+        /// <summary>"Hidden by you (N)", folded by default at the very bottom of the grid; a new search folds it again.</summary>
+        void BuildHidden()
+        {
+            var signature = vm.Query.Trim() + "|" + string.Join(",", vm.Hidden.Select(c => c.Id));
+            if (signature == hiddenFor) return;
+            hiddenFor = signature;
+            hiddenOpen = false;
+            hiddenCards.Clear();
+            foreach (var e in SearchMix.Titles(vm.Hidden, null, vm.Query.Trim())) hiddenCards.Add(CardItem.Search(e, vm.PillOf(e)));
+        }
+
+        void RenderHidden()
+        {
+            var video = vm.ShownKind == SearchVm.Video;
+            HiddenPanel.Visibility = video && hiddenCards.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            NoneText.Visibility = vm.Mixed.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            NoneText.Text = "No results for \"" + vm.Query.Trim() + "\".";
+            HiddenToggle.Content = "Hidden by you (" + hiddenCards.Count + ")  " + (hiddenOpen ? "▴" : "▾");
+            AutomationProperties.SetName(HiddenToggle, "Hidden by you, " + hiddenCards.Count + (hiddenOpen ? ", expanded" : ", collapsed"));
+            HiddenBody.Visibility = hiddenOpen ? Visibility.Visible : Visibility.Collapsed;
         }
 
         void OnVm(object sender, PropertyChangedEventArgs e)
@@ -176,6 +208,8 @@ namespace Tachyon.XboxNative.SearchScreens
             Hint.Text = "Type to search " + (vm.ShownKind == SearchVm.Music ? "music" : vm.ShownKind == SearchVm.Audiobook ? "audiobooks" : "e-books") + ".";
             Notice.Text = vm.RequestError ?? "";
             Notice.Visibility = string.IsNullOrEmpty(vm.RequestError) ? Visibility.Collapsed : Visibility.Visible;
+            BuildHidden();
+            RenderHidden();
             Cards.Visibility = typed && vm.State == SearchState.Done && !vm.HasNothing ? Visibility.Visible : Visibility.Collapsed;
             Busy.Visibility = typed && vm.State == SearchState.Loading ? Visibility.Visible : Visibility.Collapsed;
             Problem.Visibility = typed && vm.State == SearchState.Failed ? Visibility.Visible : Visibility.Collapsed;

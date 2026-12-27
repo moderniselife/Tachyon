@@ -13,6 +13,7 @@ import { Link } from 'react-router-dom';
 import { MusicResults, musicHits } from './media/MusicResults';
 import { LiveSearchResults } from '../livetv/LiveSearchResults';
 import { PosterCard, PosterSkeleton } from '../components/Cards';
+import { HiddenResults } from '../components/HiddenResults';
 import { Discover, SearchKinds, useSearchKinds, type DiscoverKind } from '../components/Discover';
 import { BookTile } from './media/MediaCards';
 import { useBooks } from '../api/media';
@@ -107,7 +108,9 @@ export default function Search() {
   const items = (ask ? smart.data?.items : text.data?.items) ?? [];
   const active = (ask ? asked : debounced).trim();
   const has = active.length > 0;
-  const more = notInLibrary(tmdb.data?.items ?? [], items.map((t) => t.id));
+  // Matches in a category this profile hid: kept out of the results, listed collapsed at the very bottom.
+  const hiddenItems = (ask ? [] : text.data?.hidden) ?? [];
+  const more = notInLibrary(tmdb.data?.items ?? [], [...items, ...hiddenItems].map((t) => t.id));
   // Library and not-in-library titles share one grid, best match first (the pill says which is which).
   const mixed = ask ? [] : mixTitles(items, more, active);
   const shown = ask ? items.length : mixed.length;
@@ -180,6 +183,7 @@ export default function Search() {
       {has && q.data && shown === 0 && !tmdb.isFetching && <p className="empty">No matches.</p>}
       {has && !ask && yt?.available && <p className="search-note"><Link className="focusable" to={`/youtube?q=${encodeURIComponent(active)}`}>Search YouTube for “{active}”</Link></p>}
       {has && !ask && q.data && reqs?.canRequest && more.length === 0 && !tmdb.isFetching && <p className="search-note">Not finding it? <Link className="focusable" to={`/requests?q=${encodeURIComponent(active)}`}>Request “{active}”</Link></p>}
+      {has && !ask && <HiddenResults items={hiddenItems} resetKey={active} />}
       </>}
       {kind === 'music' && has && <>
         {music.isError && <p className="empty" role="alert">Search failed. Check the connection and try again.</p>}

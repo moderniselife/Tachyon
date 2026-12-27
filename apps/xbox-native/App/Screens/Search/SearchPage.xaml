@@ -69,6 +69,21 @@
             <!-- once something is typed: what the library has and what it doesn't, in one grid, best match first -->
             <GridView x:Name="Cards" SelectionMode="None" IsItemClickEnabled="False" IsTabStop="False" Visibility="Collapsed"
                       ItemContainerStyle="{StaticResource BareGridItemStyle}" ItemTemplate="{StaticResource CardTemplate}" Padding="96,8,0,120">
+                <!-- the very bottom: matches in a category this profile hid, folded until opened (D-pad: down to the button, A) -->
+                <GridView.Footer>
+                    <StackPanel x:Name="HiddenPanel" Margin="0,16,0,0" Spacing="16" Visibility="Collapsed">
+                        <TextBlock x:Name="NoneText" Style="{StaticResource BodyStyle}" Foreground="{StaticResource Ink2Brush}" Visibility="Collapsed" />
+                        <Button x:Name="HiddenToggle" Style="{StaticResource TButtonStyle}" Click="OnToggleHidden" HorizontalAlignment="Left" />
+                        <StackPanel x:Name="HiddenBody" Spacing="16" Visibility="Collapsed">
+                            <TextBlock Text="These match your search, but sit in a category you hid." Style="{StaticResource BodyStyle}" Foreground="{StaticResource Ink2Brush}" />
+                            <ItemsControl x:Name="HiddenCards" ItemTemplate="{StaticResource CardTemplate}" IsTabStop="False">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate><ItemsWrapGrid Orientation="Horizontal" /></ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                            </ItemsControl>
+                        </StackPanel>
+                    </StackPanel>
+                </GridView.Footer>
             </GridView>
 
             <TextBlock x:Name="Hint" Visibility="Collapsed" Margin="96,24,96,0" VerticalAlignment="Top" Style="{StaticResource BodyStyle}" Foreground="{StaticResource Ink2Brush}" />

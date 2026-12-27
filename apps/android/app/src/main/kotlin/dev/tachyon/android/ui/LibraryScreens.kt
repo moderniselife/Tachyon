@@ -18,6 +18,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,6 +90,8 @@ fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((Strin
     val tv = LocalIsTv.current
     val pad = if (tv) 48.dp else 20.dp
     LaunchedEffect(Unit) { vm.loadRequestStatus() }
+    // "Hidden by you" folds again for every new search
+    var hiddenOpen by rememberSaveable(vm.query) { mutableStateOf(false) }
     // what the library doesn't have, only where requests are on
     val outside = if (onRequestIt != null) vm.outside else emptyList()
     // What Search looks through: Music, Audiobooks and E-books only where the server has them.
@@ -124,7 +127,7 @@ fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((Strin
             null -> DiscoverSection(vm, onOpen, onPlay, onTellTaste, hasMusic, hasBooks, onOpenAlbum, onOpenBook, onOpenTmdb, kind = kind)
             is Load.Loading -> Spinner()
             is Load.Err -> ErrorView(r.message, { vm.onQuery(vm.query) })
-            is Load.Ok -> if (SearchMix.titles(r.value, outside, vm.query).isEmpty() && vm.channels.isEmpty()) Column(Modifier.padding(horizontal = pad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            is Load.Ok -> if (SearchMix.titles(r.value, outside, vm.query).isEmpty() && vm.channels.isEmpty() && vm.hiddenResults.isEmpty()) Column(Modifier.padding(horizontal = pad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("No results for \"${vm.query}\".", color = TColors.Muted)
                 if (onRequestIt != null) TButton("Request it", { onRequestIt(vm.query.trim()) }, primary = true)
             } else
@@ -149,6 +152,9 @@ fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((Strin
                             }
                         }
                     }
+                    if (SearchMix.titles(r.value, outside, vm.query).isEmpty() && vm.channels.isEmpty()) {
+                        item(key = "none", span = { GridItemSpan(maxLineSpan) }) { Text("No results for \"${vm.query}\".", color = TColors.Muted) }
+                    }
                     if (vm.channels.isNotEmpty()) {
                         item(key = "live-head", span = { GridItemSpan(maxLineSpan) }) {
                             Text(
@@ -158,6 +164,18 @@ fun SearchScreen(vm: SearchVm, onOpen: (TitleCard) -> Unit, onRequestIt: ((Strin
                         }
                         items(vm.channels, key = { "live-${it.id}" }, span = { GridItemSpan(maxLineSpan) }) { c ->
                             ChannelCard(c, onWatchChannel, Modifier.fillMaxWidth())
+                        }
+                    }
+                    // Matches in a category this profile hid: folded, the very last thing on the page.
+                    if (vm.hiddenResults.isNotEmpty()) {
+                        item(key = "hidden-head", span = { GridItemSpan(maxLineSpan) }) {
+                            Column(Modifier.padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                TButton("Hidden by you (${vm.hiddenResults.size})  " + if (hiddenOpen) "\u25B4" else "\u25BE", { hiddenOpen = !hiddenOpen })
+                                if (hiddenOpen) Text("These match your search, but sit in a category you hid.", color = TColors.Muted)
+                            }
+                        }
+                        if (hiddenOpen) items(vm.hiddenResults, key = { "h-${it.id}" }) { t ->
+                            PosterCard(t, { onOpen(t) }, Modifier.fillMaxWidth(), pill = SearchPill.Play, onPill = { chips.playTitle(t) })
                         }
                     }
                 }

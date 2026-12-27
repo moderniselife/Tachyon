@@ -253,6 +253,8 @@ mod tests {
             video_range: Some("PQ"),
             resolution: Some((1280, 720)),
             codecs: Some("avc1.64001f,mp4a.40.2".into()),
+            average_bandwidth_bps: None,
+            video_range: None,
         };
         let m = super::master_playlist_with_audio(&r, "index.m3u8", &offer);
         assert!(m.contains("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"dub\",NAME=\"Original\",DEFAULT=YES,AUTOSELECT=YES\n"));

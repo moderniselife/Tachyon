@@ -146,6 +146,17 @@ class ApiClientTest {
         assertEquals("{\"username\":\"joe\",\"password\":\"pw\"}", req.body.readUtf8())
     }
 
+    @Test fun searchHasASeparateHiddenByYouList() = runBlocking {
+        val card = """{"id":"t1","kind":"movie","title":"Wicked: For Good","meta":"","art":{"bg":"#000","ink":"#fff"}}"""
+        server.enqueue(ok("""{"items":[],"hidden":[$card]}"""))
+        val r = api.searchAll("wicked")
+        assertTrue(r.items.isEmpty())
+        assertEquals(listOf("t1"), r.hidden.map { it.id })
+        // an older server has no such list
+        server.enqueue(ok("""{"items":[$card]}"""))
+        assertTrue(api.searchAll("wicked").hidden.isEmpty())
+    }
+
     @Test fun searchAndChildren() = runBlocking {
         server.enqueue(ok("{\"items\":[]}"))
         assertTrue(api.search("one piece").isEmpty())

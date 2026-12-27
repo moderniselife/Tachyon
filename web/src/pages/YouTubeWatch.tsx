@@ -49,7 +49,7 @@ function Watch({ id }: { id: string }) {
   usePageTitle(play ? `${play.video.title} · YouTube` : 'YouTube');
 
   const durationS = play?.durationMs ? play.durationMs / 1000 : 0;
-  const restartIn = useRestartNotice(!!play);
+  const restartNotice = useRestartNotice(!!play);
 
   // a server restart: "Tachyon is restarting", then the video starts again where it was
   const [attempt, setAttempt] = useState(0);
@@ -289,7 +289,7 @@ function Watch({ id }: { id: string }) {
   const total = durationS || pos;
   return (
     <div className={`player yt-player ${active || info ? 'is-active' : 'is-idle'} ${fs ? 'is-fs' : ''}`} ref={stageRef} tabIndex={-1} onPointerMove={wake} onPointerDown={wake}>
-      <RestartNotice secondsLeft={restartIn} />
+      <RestartNotice notice={restartNotice} />
       {play && !hasHostPlayer() && (
         <video
           ref={videoRef}

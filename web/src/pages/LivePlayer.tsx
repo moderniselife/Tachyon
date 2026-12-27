@@ -99,7 +99,7 @@ function LivePlayerInner({ id }: { id: string }) {
 
   // Tuners can take a while to hand over a first picture: say so rather than leave a bare spinner.
   const [slowStart, setSlowStart] = useState(false);
-  const restartIn = useRestartNotice(!!session);
+  const restartNotice = useRestartNotice(!!session);
   // Waiting for a picture for 10 s: the source is slow.
   const [slowBuffer, setSlowBuffer] = useState(false);
   useEffect(() => {
@@ -362,7 +362,7 @@ function LivePlayerInner({ id }: { id: string }) {
   const next = session?.next ?? channel?.next ?? null;
   return (
     <div className={`player ${active || guideOpen || !session || mediaError ? 'is-active' : 'is-idle'} ${fs ? 'is-fs' : ''} ${guideOpen ? 'has-guide' : ''}`} ref={stageRef} tabIndex={-1} onPointerMove={wake} onPointerDown={wake}>
-      <RestartNotice secondsLeft={restartIn} />
+      <RestartNotice notice={restartNotice} />
       {session && !noMedia && (
         <video
           ref={videoRef}

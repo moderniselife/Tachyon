@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { api } from '../../api/client';
 import { joinLink } from '../../lib/inviteLink';
 import { QrCode } from '../../components/QrCode';
 import { usePageTitle } from '../../lib/usePageTitle';
 import {
-  useAddProfile, useClearUserEmail, useSetUserEmail, useUserEmail, useAdminLibraries, useAdminUsers, useCreateInvite, useCreateUser, useDeleteProfile, useDeleteUser, useInvites, useRenameProfile, useResetPassword,
+  useAct, useAddProfile, useClearUserEmail, useSetUserEmail, useUserEmail, useAdminLibraries, useAdminUsers, useCreateInvite, useCreateUser, useDeleteProfile, useDeleteUser, useInvites, useRenameProfile, useResetPassword,
   useRevokeInvite, useUpdateUser,
 } from '../api';
 import { fmtAccess, fmtDateTime, fmtRelative, initials } from '../format';
@@ -114,6 +116,27 @@ function UserEmailSection({ userId }: { userId: string }) {
   );
 }
 
+/** The person's Discord account, so their votes in an update poll there count as theirs. */
+function UserDiscordSection({ userId }: { userId: string }) {
+  const q = useQuery({ queryKey: ['admin', 'users', 'discord'], queryFn: ({ signal }) => api.get<{ links: Record<string, string> }>('/admin/users/discord', undefined, signal) });
+  const [id, setId] = useState('');
+  const linked = q.data?.links[userId];
+  const set = useAct((discordId: string) => api.put(`/admin/users/${userId}/discord`, { discordId }), [['admin', 'users', 'discord']], 'Discord account linked.');
+  const clear = useAct(() => api.del(`/admin/users/${userId}/discord`), [['admin', 'users', 'discord']], 'Discord account unlinked.');
+  const bad = id !== '' && !/^\d{5,32}$/.test(id.trim());
+  return (
+    <section className="ad-subsection" aria-labelledby="dc-h">
+      <h3 id="dc-h">Discord</h3>
+      <p className="ad-muted">{linked ? `Linked to Discord user ${linked}.` : 'Not linked.'} With a Discord bot set up (About), their votes in the update poll count as theirs. Right-click their name in Discord with developer mode on and choose Copy User ID.</p>
+      <div className="ad-inline">
+        <Field label="Discord user ID" error={bad ? 'A Discord user ID is only digits.' : null}><input className="field ad-input" inputMode="numeric" value={id} onChange={(e) => setId(e.target.value)} autoComplete="off" /></Field>
+        <button type="button" className="btn focusable" disabled={!id.trim() || bad || set.isPending} onClick={() => set.mutate(id.trim(), { onSuccess: () => setId('') })}>Link</button>
+        {linked && <button type="button" className="btn focusable" disabled={clear.isPending} onClick={() => clear.mutate()}>Unlink</button>}
+      </div>
+    </section>
+  );
+}
+
 function EditUser({ user, libraries, me, onClose }: { user: AdminUser; libraries: Lib[]; me: boolean; onClose: () => void }) {
   const update = useUpdateUser();
   const reset = useResetPassword();
@@ -187,6 +210,7 @@ function EditUser({ user, libraries, me, onClose }: { user: AdminUser; libraries
         </div>
       </section>
       <UserEmailSection userId={user.id} />
+      <UserDiscordSection userId={user.id} />
       <UserSessions userId={user.id} />
       <section className="ad-subsection" aria-labelledby="pr-h">
         <h3 id="pr-h">Profiles</h3>

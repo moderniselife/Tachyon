@@ -215,7 +215,7 @@ export function PlayerInner({ id }: { id: string }) {
   const [restartKey, setRestartKey] = useState(0);
   // The server went away (a restart or an update): where to carry on from when it's back.
   const [restarting, setRestarting] = useState<number | null>(null);
-  const restartIn = useRestartNotice(!!session);
+  const restartNotice = useRestartNotice(!!session);
   const posRef = useRef(0);
   const [findOpen, setFindOpen] = useState(false);
   // Opening a file on a slow remote source can take most of a minute before the first frame: the
@@ -1253,7 +1253,7 @@ export function PlayerInner({ id }: { id: string }) {
 
   const video = (
     <>
-      <RestartNotice secondsLeft={restartIn} />
+      <RestartNotice notice={restartNotice} />
       {dub.line && <p className={`pl-dub-line${dub.isError ? ' is-error' : ''}`} role="status">{dub.line}</p>}
       {session && !noMedia && (
         <video

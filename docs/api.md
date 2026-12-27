@@ -1149,6 +1149,25 @@ Clients may send `X-Tachyon-Client: <name>` on play and progress requests; it is
 
 **Updates.** `GET /admin/update` returns `{enabled, current, latest, updateAvailable, url, notes, checkedAt, error, install: {method, command, alternative?, note}}`. The server asks `https://api.github.com/repos/moderniselife/Tachyon/releases/latest` lazily, at most once every 12 hours (an hour after a failure); `update_check = false` in the file or `update_check_enabled = false` in Settings turns it off (nothing is fetched). Pre-releases and drafts are ignored. Nothing is downloaded or replaced: `install.method` is `docker` (`docker compose pull && docker compose up -d`), `script` (re-run `install.sh`) or `unknown`, from `TACHYON_INSTALL_METHOD`, set by the Docker image and `install.sh`.
 
+### Server updates decided by a poll
+
+A new server build waits for a quiet moment. With polls on (the default), Tachyon asks the people watching and the Discord channel when it should go in, so it does not wait for hours. `deploy/auto-update.sh` stages a build and writes `update-staged.json` beside the server (`{commit, stagedAt, changes[], urgent}`; `urgent` when one of the commits has an `Urgent:` line in its body). Tachyon posts a Discord poll (through the notification webhook, or as the bot) and shows the same choices in the apps' "restart coming" banner. The choices are `now`, `1h` (in 1 hour), `3h` (in 3 hours), `night` (tonight at 3 am in the admin's time zone, Australia/Sydney unless changed) and `tomorrow` (24 hours after the build was staged). The vote closes after an hour, or as soon as everyone who is watching has voted. The most votes win, a tie goes to the later time, no votes means `3h`. Nothing waits longer than 24 hours after staging, it goes in earlier when nobody is watching, and a newer build replaces a waiting one but keeps its poll and deadline. An urgent build skips the poll: it is announced and goes in five minutes later. Tachyon writes the decided time to `deploy-at` (unix seconds); `deploy/deploy-when-idle.sh` installs at that time with the usual 30 second warning.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /server/notice` | Public. `{restartAt, update}`: `restartAt` as before (unix seconds, the restart that is about to happen; also set five minutes ahead for an urgent fix), and `update`, `null` or `{state: "voting"\|"decided"\|"urgent", closesAt, installAt, summary[], choices: [{id, label, at, votes}], decided}`. `at` is when a choice would install if decided now (unix seconds): show it in the viewer's own time zone. Older servers send no `update`: show the plain notice. |
+| `GET /update/poll` | Signed in. `{update, myVote}`. |
+| `POST /update/vote` | Signed in. `{choice}`; one vote per account, changeable until the vote closes. Answers like `GET /update/poll`. `404` no update waits, `409` the vote has closed, `400` unknown choice. In-app votes count together with Discord's. |
+| `GET /update/watching` | This machine only (`404` for anyone else, and for anything that came through a proxy): `{watching, streams, quietSecs}`. `watching` stays true for three minutes after the last stream. The deploy script asks it. |
+| `GET /admin/update-poll` | `{config, waiting, poll, installAt}`: the settings (`enabled`, `timezone`, `roughMatch`, `bot: {hasToken, guildId, channelId}`, `discord: "bot"\|"webhook"\|"none"`; the token is never sent back), the build that waits (`commit`, `stagedAt`, `changes`, `urgent`), the poll (`open`, `closesAt`, `deadline`, `choices` with votes, `decided: {choice, install_at, by}`, `postedToDiscord`, `postError`, `countsUnreadable`). |
+| `PUT /admin/update-poll/config` | Any of `enabled`, `timezone` (an IANA name, `400` otherwise), `roughMatch`, `bot: {token?, guildId?, channelId?, clearToken?}`. The token is write-only. Returns the new `config`. |
+| `POST /admin/update-poll/install-now`, `POST /admin/update-poll/postpone` | Install now, or an hour later than planned (never past 24 hours after staging). `404` when nothing waits. |
+| `GET /admin/update-poll/discord/guilds`, `GET /admin/update-poll/discord/channels?guild=` | The bot's servers and a server's text channels: `{items: [{id, name}], error?}`. |
+| `POST /admin/update-poll/discord/test` | `{ok, error?, missing: [names]}`: checks the token, the channel, and that the bot may view the channel, send messages, read history and create polls. |
+| `GET /admin/users/discord`, `PUT /admin/users/{id}/discord` `{discordId}`, `DELETE /admin/users/{id}/discord` | Link a person's Discord account so their votes there match them exactly. |
+
+With a bot, Tachyon reads who voted (matched through the links above), closes the poll as soon as it is decided and edits the message with the time. With only a webhook, Discord's message carries just the number of votes per choice: those are counted against the number of people watching (`roughMatch`, on by default), Discord closes the poll itself after its hour, and Tachyon edits the message to say what was decided.
+
 ### Collections and badges
 
 | Route | |

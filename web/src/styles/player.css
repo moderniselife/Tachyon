@@ -238,3 +238,14 @@ html[data-mode='mobile'] .vdock.is-mini.above-music { bottom: calc(160px + var(-
 .stats-nerds .facts-row { font-size: 12px; gap: 12px; }
 .stats-nerds .facts-row > span:last-child { word-break: break-word; }
 .player.is-mini .stats-nerds { display: none; }
+
+/* The update vote in the same banner: the choices are buttons, reachable with the remote in TV mode */
+.pl-update-vote { pointer-events: auto; max-width: min(94vw, 640px); }
+.pl-update-vote p { margin: 0 0 6px; }
+.pl-update-changes { font-size: 12px; opacity: 0.75; }
+.pl-update-choices { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 8px; }
+.pl-update-choices .btn { padding: 6px 12px; font-size: 13px; }
+.pl-update-count { opacity: 0.7; }
+[data-mode='tv'] .pl-update-vote { max-width: 1100px; }
+[data-mode='tv'] .pl-update-changes { font-size: 1.2rem; }
+[data-mode='tv'] .pl-update-choices .btn { padding: 10px 20px; font-size: 1.4rem; }

@@ -8,6 +8,16 @@ import AVFoundation
 final class UISnapshotTests: XCTestCase {
     private let phone = CGSize(width: 402, height: 874)
 
+    func testRankNumerals() async throws {
+        try await Snapshotter.capture("ios-rank-numerals", size: CGSize(width: 402, height: 260), settle: 1, test: self) {
+            HStack(spacing: 12) {
+                ForEach([1, 4, 10], id: \.self) { RankNumeral(n: $0, height: 150) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Palette.bg)
+        }
+    }
+
     func testHome() async throws {
         try await Snapshotter.capture("ios-home", size: phone, test: self) { HomeView() }
     }

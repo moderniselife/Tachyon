@@ -1162,3 +1162,109 @@ async fn categories_drill_down_filter_hide_and_search_at_every_level() {
     assert_eq!(n(&v), 15);
     t.finish().await;
 }
+
+#[tokio::test]
+async fn tuning_asks_about_new_titles_and_saves_answers() {
+    let Some(t) = T::new().await else { return };
+    let lib = t
+        .cat
+        .upsert_library("Movies", LibraryKind::Movies, &json!({}))
+        .await
+        .unwrap();
+    let mut ids = vec![];
+    for (i, name) in ["Alien", "Alien: Romulus", "Heat", "Up", "Jaws", "Coco"]
+        .iter()
+        .enumerate()
+    {
+        let mut m = meta(&["Drama"], &[], 7.0);
+        m["videos"] = json!([{"key": "abc123", "name": "Trailer", "type": "Trailer"}]);
+        ids.push(movie(&t, lib, name, 2000, i as i64 + 1, m).await.0);
+    }
+    // one is already watched
+    sqlx::query(
+        "INSERT INTO watch_state (profile_id, title_id, played, last_played)
+         SELECT id, $1, true, now() FROM profiles",
+    )
+    .bind(ids[2])
+    .execute(t.cat.pool())
+    .await
+    .unwrap();
+
+    let names = |v: &Value| -> Vec<String> {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let (s, v) = t.call("GET", "/taste/next?count=10", None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let first = names(&v);
+    assert_eq!(first.len(), 5, "{first:?}");
+    assert!(!first.iter().any(|n| n == "Heat"), "watched: {first:?}");
+    assert!(
+        first
+            .windows(2)
+            .all(|w| !(w[0].starts_with("Alien") && w[1].starts_with("Alien"))),
+        "{first:?}"
+    );
+    assert_eq!(v["items"][0]["trailerKey"], "abc123");
+    assert_eq!(v["items"][0]["runtimeMin"], 100);
+    assert_eq!(v["items"][0]["rating"], 7.0);
+
+    for (title, rating) in [(0, "love"), (3, "dislike"), (4, "unseen"), (5, "skip")] {
+        let body = json!({"titleId": ids[title].to_string(), "rating": rating});
+        let (s, v) = t.call("POST", "/taste/rate", Some(body)).await;
+        assert_eq!(s, StatusCode::NO_CONTENT, "{v}");
+    }
+    let (_, v) = t.call("GET", "/taste/next", None).await;
+    assert_eq!(names(&v), vec!["Alien: Romulus"]);
+    let (_, taste) = t.call("GET", "/taste", None).await;
+    assert_eq!(taste["titles"][0]["title"], "Alien");
+    let rating: i16 = sqlx::query_scalar("SELECT rating FROM user_ratings WHERE title_id = $1")
+        .bind(ids[3])
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+    assert_eq!(rating, 2);
+    let watched: i64 = sqlx::query_scalar("SELECT count(*) FROM watch_state WHERE title_id = $1")
+        .bind(ids[4])
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+    assert_eq!(watched, 0, "haven't seen it doesn't count as watched");
+    let (s, _) = t
+        .call(
+            "POST",
+            "/taste/rate",
+            Some(json!({"titleId": ids[1].to_string(), "rating": "meh"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // the prompt: not on the first day, then once, then not for two weeks
+    let (_, p) = t.call("GET", "/taste/prompt", None).await;
+    assert_eq!(p["show"], false, "new profile");
+    sqlx::query("UPDATE profiles SET created_at = now() - interval '3 days'")
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    let (_, p) = t.call("GET", "/taste/prompt", None).await;
+    assert_eq!(p["show"], true, "{p}");
+    let (s, _) = t
+        .call("POST", "/taste/prompt", Some(json!({"action": "shown"})))
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (_, p) = t.call("GET", "/taste/prompt", None).await;
+    assert_eq!(p["show"], false);
+    sqlx::query("UPDATE taste_profiles SET tune_prompt_at = now() - interval '50 days'")
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    t.call("POST", "/taste/prompt", Some(json!({"action": "never"})))
+        .await;
+    let (_, p) = t.call("GET", "/taste/prompt", None).await;
+    assert_eq!(p["show"], false, "don't ask again");
+    t.finish().await;
+}

@@ -1963,22 +1963,32 @@ pub fn home_layout(
 /// is only TMDB popularity (never the billboard).
 pub type Trending = (i64, String, bool);
 
-/// The trending title (in the library, with a backdrop, not seen, allowed) that ranks best for
-/// the profile; higher chart places count a little.
+/// How well a trending title must suit the profile to take the billboard, as a share of the
+/// score of the profile's best pick. Below it, being in a Top 10 doesn't make it worth the biggest
+/// space on Home: the profile's own pick goes there instead.
+const TRENDING_FIT: f32 = 0.6;
+
+/// The trending title (in the library, with a backdrop, not seen, allowed, and suiting the
+/// profile nearly as well as its best pick) that ranks best for the profile; higher chart places
+/// count a little.
 pub fn trending_pick(
     u: &Universe,
     ranked: &[Scored],
     trending: &[Trending],
 ) -> Option<(i64, String)> {
     let scores: HashMap<i64, f32> = ranked.iter().map(|s| (s.id, s.score)).collect();
+    let top = ranked.iter().map(|s| s.score).fold(f32::MIN, f32::max);
+    let suits = |id: &i64| {
+        scores
+            .get(id)
+            .is_some_and(|s| top <= 0.0 || *s >= top * TRENDING_FIT)
+    };
     let best = |popular: bool| {
         trending
             .iter()
             .filter(|t| t.2 == popular)
             .enumerate()
-            .filter(|(_, (id, _, _))| {
-                u.get(*id).is_some_and(|it| it.backdrop) && scores.contains_key(id)
-            })
+            .filter(|(_, (id, _, _))| u.get(*id).is_some_and(|it| it.backdrop) && suits(id))
             .map(|(i, (id, label, _))| (scores[id] - 0.05 * i as f32, *id, label))
             .max_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, id, label)| (id, label.clone()))
@@ -2484,6 +2494,43 @@ mod tests {
         assert_eq!(
             trending_pick(&u, &r, &[(3, "Popular on Max".to_string(), true)]),
             None
+        );
+    }
+
+    #[test]
+    fn a_top_10_title_that_doesnt_suit_them_leaves_the_billboard_to_their_own_pick() {
+        let u = library();
+        let sig = Signals {
+            seeds: vec![(1, 3.0)],
+            exclude: [1].into(),
+            ..Default::default()
+        };
+        let r = rank(&u, &sig, &|_| true, 7);
+        let score = |id: i64| r.iter().find(|s| s.id == id).map(|s| s.score).unwrap();
+        let top = r.iter().map(|s| s.score).fold(f32::MIN, f32::max);
+        assert!(
+            score(4) < top * TRENDING_FIT,
+            "Abbott is nothing like Severance: {r:?}"
+        );
+        // #1 on a chart, but not their kind of thing
+        assert_eq!(
+            trending_pick(&u, &r, &[(4, "#1 on Netflix".to_string(), false)]),
+            None
+        );
+        let l = home_layout(
+            &u,
+            &sig,
+            &|_| true,
+            7,
+            false,
+            &[(4, "#1 on Netflix".to_string(), false)],
+            &HashMap::new(),
+        )
+        .unwrap();
+        assert_ne!(
+            l.pick.map(|p| p.0),
+            Some(4),
+            "their own pick takes the billboard"
         );
     }
 

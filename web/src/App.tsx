@@ -22,6 +22,7 @@ import Profiles from './pages/Profiles';
 import Recordings from './pages/Recordings';
 import Search from './pages/Search';
 import Taste from './pages/Taste';
+import Tune from './pages/Tune';
 import Settings from './pages/Settings';
 import Person from './pages/Person';
 import Title from './pages/Title';
@@ -115,6 +116,7 @@ export default function App() {
           <Route path="live/network/:id" element={<LiveNetwork />} />
           <Route path="live/:id" element={<LivePlayer />} />
           <Route path="recordings" element={<Recordings />} />
+          <Route path="tune" element={<Tune />} />
           <Route path="youtube" element={<YouTube />} />
           <Route path="youtube/channel/:id" element={<YouTubeChannel />} />
           <Route path="youtube/watch/:id" element={<YouTubeWatch />} />

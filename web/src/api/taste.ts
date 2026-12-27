@@ -147,3 +147,22 @@ export function useNotInterested() {
 export function recordOpen(id: string) {
   api.post('/taste/events', { titleId: id, kind: 'open', source: 'discover' }).catch(() => {});
 }
+
+/** One title to ask about on "Tune your recommendations". */
+export interface TuneCard extends TitleCard {
+  overview?: string | null;
+  runtimeMin?: number | null;
+  rating?: number | null;
+  /** YouTube video id of its trailer. */
+  trailerKey?: string | null;
+}
+
+export type TuneAnswer = 'love' | 'like' | 'dislike' | 'unseen' | 'skip';
+
+export const fetchTuneNext = () => api.get<{ items: TuneCard[] }>('/taste/next', { count: '10' });
+export const rateTitle = (titleId: string, rating: TuneAnswer) => api.post('/taste/rate', { titleId, rating });
+export const tunePromptAction = (action: 'shown' | 'never') => api.post('/taste/prompt', { action });
+
+/** Whether Home should offer the rating card; asked once a session, so it stays put once shown. */
+export const useTunePrompt = () =>
+  useQuery({ queryKey: ['tune', 'prompt'], queryFn: ({ signal }) => api.get<{ show: boolean }>('/taste/prompt', undefined, signal), staleTime: Infinity, gcTime: Infinity, retry: false });

@@ -574,3 +574,19 @@ a.ep:hover { background: rgba(255, 255, 255, 0.05); }
 .set-note.is-error { color: #ffb4b4; }
 .facts-test { margin-top: 8px; align-self: flex-start; }
 [data-mode='tv'] .conn-verdict, [data-mode='tv'] .conn-rows { font-size: 2rem; }
+
+/* ---- tune your recommendations ------------------------------------------------------------- */
+.tune { max-width: 860px; margin: 0 auto; padding: 24px 16px 96px; display: flex; flex-direction: column; gap: 20px; }
+.tune header { display: flex; gap: 12px; align-items: center; }
+.tune h1 { font-size: 1.6rem; margin: 0; }
+.tune-genres { display: flex; flex-direction: column; gap: 12px; }
+.tune-chip.is-love { background: color-mix(in srgb, var(--accent) 30%, transparent); border-color: var(--accent); color: var(--text); }
+.tune-chip.is-avoid { border-color: #e5737a; color: #e5737a; }
+.tune-kids { display: flex; gap: 10px; align-items: center; }
+.tune-card { display: flex; flex-direction: column; gap: 10px; touch-action: pan-y; }
+.tune-media { position: relative; aspect-ratio: 16 / 9; border-radius: 20px; overflow: hidden; background: #000; }
+.tune-media img, .tune-media iframe { width: 100%; height: 100%; object-fit: cover; border: 0; }
+.tune-unmute { position: absolute; right: 12px; bottom: 12px; }
+.tune-meta { color: var(--muted-2); }
+.tune-prompt { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 72px 16px 0; padding: 14px 18px; border-radius: 20px; background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.12); }
+.tune-prompt strong { margin-right: auto; }

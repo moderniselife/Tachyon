@@ -408,6 +408,15 @@ export interface TaskInfo {
   runnable: boolean;
   /** Background analysis jobs: how fast they go and what holds them back. */
   pace?: TaskPace;
+  /** Background analysis jobs: what they finished and had cut short in the last 24 hours. */
+  last24h?: TaskLast24h;
+}
+
+export interface TaskLast24h {
+  /** Items finished (sets of preview thumbnails for trickplay). */
+  made: number;
+  /** Times a running job was stopped to give way (counted since the server started). */
+  stopped: number;
 }
 
 export interface TaskPace {

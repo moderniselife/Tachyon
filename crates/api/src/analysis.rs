@@ -121,9 +121,10 @@ impl Q<'_> {
 
 impl Q<'_> {
     /// "Continue watching" cards that have no picture at all (no thumbnail, backdrop or poster:
-    /// an episode the metadata has no still for) get a frame from where the person stopped, cut
-    /// from the title's trickplay sheet, as their thumbnail. Titles without sheets (not generated
-    /// yet, or trickplay off) keep the plain colour card.
+    /// an episode the metadata has no still for) get a frame from where the person stopped as
+    /// their thumbnail: cut from the title's trickplay sheet when it has previews, else the frame
+    /// the server grabbed from the file when they stopped (`resume_frames`, the nearest to where
+    /// they are). Titles with neither keep the plain colour card.
     pub(crate) async fn add_resume_frames(
         &self,
         items: &mut [Card],
@@ -142,9 +143,57 @@ impl Q<'_> {
                 bare(card).then(|| card.id.parse().ok()).flatten()
             })
             .collect();
-        let Some(dir) = self.hooks.trickplay_dir().filter(|_| !ids.is_empty()) else {
+        if ids.is_empty() {
             return Ok(());
-        };
+        }
+        let mut urls: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        if let Some(dir) = self.hooks.trickplay_dir() {
+            self.sheet_frames(&dir, &ids, profile, &mut urls).await?;
+        }
+        // no previews: the frame grabbed when they stopped (the closest to where they are now)
+        let rest: Vec<i64> = ids
+            .iter()
+            .copied()
+            .filter(|id| !urls.contains_key(&id.to_string()))
+            .collect();
+        if !rest.is_empty() {
+            let rows: Vec<(i64, String)> = sqlx::query_as(
+                "SELECT DISTINCT ON (r.title_id) r.title_id, r.art_key
+                 FROM resume_frames r
+                 JOIN watch_state w ON w.title_id = r.title_id AND w.profile_id = $1
+                 WHERE r.title_id = ANY($2) AND NOT w.played AND w.position_ms > 0
+                 ORDER BY r.title_id, abs(r.position_ms - w.position_ms), r.created_at DESC",
+            )
+            .bind(profile.0)
+            .bind(&rest)
+            .fetch_all(self.pool)
+            .await?;
+            for (title, key) in rows {
+                urls.insert(title.to_string(), tachyon_metadata::art::url_for(&key));
+            }
+        }
+        for c in items.iter_mut() {
+            let card = match c {
+                Card::Episode(e) => &mut e.card,
+                Card::Title(t) => t,
+            };
+            if bare(card) {
+                if let Some(u) = urls.remove(&card.id) {
+                    card.art.thumb = Some(u);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The frames of `ids` (titles with previews) at the profile's position, into `urls`.
+    async fn sheet_frames(
+        &self,
+        dir: &std::path::Path,
+        ids: &[i64],
+        profile: ProfileId,
+        urls: &mut std::collections::HashMap<String, String>,
+    ) -> Result<(), ApiError> {
         // (title, file, position, interval, columns, rows, sheet count, thumb count)
         type Row = (i64, i64, i64, i32, i32, i32, i32, i32);
         let rows: Vec<Row> = sqlx::query_as(
@@ -155,10 +204,9 @@ impl Q<'_> {
              WHERE w.profile_id = $1 AND w.title_id = ANY($2) AND NOT w.played AND w.position_ms > 0",
         )
         .bind(profile.0)
-        .bind(&ids)
+        .bind(ids)
         .fetch_all(self.pool)
         .await?;
-        let mut urls: std::collections::HashMap<String, String> = std::collections::HashMap::new();
         for (title, file, pos, interval, columns, rows_, sheets, thumbs) in rows {
             let per_sheet = i64::from(columns) * i64::from(rows_);
             let idx = frame_index(pos, interval, thumbs);
@@ -173,17 +221,6 @@ impl Q<'_> {
                     title.to_string(),
                     frame_url(title, idx * i64::from(interval)),
                 );
-            }
-        }
-        for c in items.iter_mut() {
-            let card = match c {
-                Card::Episode(e) => &mut e.card,
-                Card::Title(t) => t,
-            };
-            if bare(card) {
-                if let Some(u) = urls.remove(&card.id) {
-                    card.art.thumb = Some(u);
-                }
             }
         }
         Ok(())

@@ -31,6 +31,7 @@ mod posters;
 mod predub;
 mod prefetch;
 mod readahead;
+mod resume_frames;
 mod worker;
 
 use axum::{
@@ -2359,6 +2360,19 @@ async fn main() -> anyhow::Result<()> {
                     port,
                     cfg.playback.ffmpeg_path.clone(),
                 );
+                {
+                    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+                    hooks.set_stopped_sender(tx);
+                    resume_frames::spawn(
+                        app.clone(),
+                        catalog.clone(),
+                        art.clone(),
+                        port,
+                        cfg.playback.ffmpeg_path.clone(),
+                        rx,
+                        admin.tasks.clone(),
+                    );
+                }
                 copy::spawn(app.clone(), catalog.clone(), admin.tasks.clone());
                 let server_name = cfg.server_name.clone().unwrap_or_else(|| "tachyon".into());
                 let server_id = tachyon_jellyfin_server::ids::server_id(

@@ -177,6 +177,11 @@ pub trait MediaHooks: Send + Sync + 'static {
         None
     }
 
+    /// Somebody stopped watching `title` part way, at `position_ms`: the server may prepare the
+    /// picture their Continue watching card shows (a frame from there), so it is ready the next
+    /// time they open Home. Called when the player says stop; must not block.
+    fn on_stop(&self, _title: i64, _position_ms: i64) {}
+
     /// Whether a source is down right now (its circuit breaker is open): version lists put
     /// files on such sources last, ahead of the value stored once a minute.
     fn source_down(&self, _name: &str) -> bool {
@@ -1716,6 +1721,9 @@ async fn stop(
                 done,
             )
             .await?;
+    }
+    if !done && !barely_started(p.position_ms, s.furthest_ms) && p.position_ms > 0 {
+        state.hooks.on_stop(s.title.0, p.position_ms);
     }
     state.viewers.ended(&id);
     let ended = state.sessions.lock().expect("sessions lock").remove(&id);

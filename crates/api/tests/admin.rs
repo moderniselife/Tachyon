@@ -97,6 +97,7 @@ impl AdminHooks for Admin {
                 state: "idle".into(),
                 runnable: true,
                 pace: None,
+                last_24h: None,
             },
             TaskInfo {
                 id: "markers".into(),
@@ -124,6 +125,10 @@ impl AdminHooks for Admin {
                         counted_at: None,
                     }),
                     ..Default::default()
+                }),
+                last_24h: Some(tachyon_api::admin::Last24h {
+                    made: 3,
+                    stopped: 17,
                 }),
             },
         ]
@@ -1309,6 +1314,7 @@ async fn analysis_ceilings_are_blank_zero_or_a_number() {
     assert_eq!(markers["pace"]["limit"], "viewers");
     assert_eq!(markers["pace"]["message"], "Waiting: someone is watching");
     assert_eq!(markers["pace"]["perHour"], 42.0);
+    assert_eq!(markers["last24h"], json!({"made": 3, "stopped": 17}));
     assert_eq!(markers["pace"]["backlog"]["waiting"], 2340);
     assert_eq!(markers["pace"]["backlog"]["episodes"], 2300);
     assert_eq!(markers["pace"]["backlog"]["etaSecs"], 172_800);

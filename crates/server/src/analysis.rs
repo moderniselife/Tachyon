@@ -3,7 +3,8 @@
 //! The jobs pace themselves to what the server can sustain (see `pacing.rs`): the next one starts
 //! when the last finishes unless viewers, the source's request budget, background bandwidth, the
 //! CPU or recent errors say wait, and a job in flight is dropped within seconds of a viewer
-//! starting. The `*_per_hour` settings are optional ceilings on top (blank = automatic, 0 = off).
+//! starting (the preview sheets it had cut are kept and the next run carries on after them; viewers
+//! on other sources only slow it down, see `make_sheets`). The `*_per_hour` settings are optional ceilings on top (blank = automatic, 0 = off).
 //! They only touch files whose open index is already cached (so reads are cheap to start), and
 //! look at what people are about to watch first: the next episodes of shows watched in the last
 //! 60 days, then the newest titles. ffmpeg reads the files through this server's own `/stream`.
@@ -164,7 +165,7 @@ pub fn spawn(app: Arc<App>, catalog: Catalog, port: u16, s: Settings, tasks: Arc
                 backend.clone(),
                 s.clone(),
                 tasks.clone(),
-                lane("trickplay", s.trickplay_per_hour, 0),
+                lane("trickplay", s.trickplay_per_hour, 0).slow_for_viewers(),
             ));
         }
         if s.loudness_per_hour != Some(0) {
@@ -279,6 +280,9 @@ impl Interrupts {
     }
 }
 
+/// A sheet of previews reads about 1000 seconds of the file (a second at most a quarter of an hour).
+const SHEET_TIMEOUT_SECS: u64 = 900;
+
 /// How long the intro queue waits before looking again when it has nothing to do.
 const IDLE_LOOK: Duration = Duration::from_secs(60);
 
@@ -323,6 +327,37 @@ async fn next_trickplay(catalog: &Catalog) -> Result<Option<Candidate>, sqlx::Er
     .await
 }
 
+/// Cuts the sheets of `layout` into `dir` one after the other with `cut(n, path)`, carrying on after
+/// the sheets already there, and resting for `breather` between two sheets of this run: while
+/// people watch from other sources the job goes on, slowly (from the source it reads, the pacing
+/// stops it instead). Dropping this loses only the sheet being cut.
+pub(crate) async fn make_sheets<C, Fut>(
+    layout: Layout,
+    dir: &std::path::Path,
+    breather: crate::pacing::Breather,
+    cut: C,
+) -> anyhow::Result<Layout>
+where
+    C: Fn(u32, PathBuf) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<()>>,
+{
+    let kept = trickplay::sheets_kept(dir, &layout).await;
+    trickplay::generate(layout, dir, |n, out| {
+        let breather = breather.clone();
+        let cutting = cut(n, out);
+        async move {
+            if n > kept {
+                let rest = breather.pause();
+                if !rest.is_zero() {
+                    tokio::time::sleep(rest).await;
+                }
+            }
+            cutting.await
+        }
+    })
+    .await
+}
+
 async fn trickplay_loop(
     catalog: Catalog,
     backend: Arc<LoopbackBackend>,
@@ -331,6 +366,16 @@ async fn trickplay_loop(
     mut lane: Lane,
 ) {
     tracing::info!(ceiling = ?s.trickplay_per_hour, dir = %s.dir.display(), "trickplay generation enabled");
+    // the count of the last 24 hours in the admin panel carries over a restart
+    if let Ok(ages) = sqlx::query_scalar::<_, f64>(
+        "SELECT extract(epoch FROM now() - created_at)::float8 FROM trickplay WHERE status = 'ready' AND created_at > now() - interval '24 hours'",
+    )
+    .fetch_all(catalog.pool())
+    .await
+    {
+        let ages: Vec<Duration> = ages.into_iter().map(|a| Duration::from_secs_f64(a.max(0.0))).collect();
+        tasks.seed_made("trickplay", &ages);
+    }
     // let the indexer get ahead first
     tokio::time::sleep(Duration::from_secs(60)).await;
     let mut interrupts = Interrupts::default();
@@ -361,14 +406,42 @@ async fn trickplay_loop(
         let url = crate::playback::background_url(backend.loopback_url(&source, &path));
         let started = Instant::now();
         let out_dir = s.dir.join(file.to_string());
-        let job = trickplay::generate(&s.ffmpeg, &url, layout, &out_dir, Duration::from_secs(1800));
+        // Sheets an earlier, cut-short run made are kept: this one carries on after them.
+        let kept = trickplay::sheets_kept(&out_dir, &layout).await;
+        let job = make_sheets(layout, &out_dir, lane.breather(), |n, out| {
+            let (ffmpeg, url) = (s.ffmpeg.clone(), url.clone());
+            async move {
+                trickplay::cut_sheet(
+                    &ffmpeg,
+                    &url,
+                    &layout,
+                    n,
+                    &out,
+                    Duration::from_secs(SHEET_TIMEOUT_SECS),
+                )
+                .await
+            }
+        });
         let result = match lane.run(Some(&source), job).await {
             Some(r) => {
                 interrupts.clear();
                 r
             }
             None => {
-                tasks.finish("trickplay", format!("{path}: stopped to give way"));
+                let now_kept = trickplay::sheets_kept(&out_dir, &layout).await;
+                tasks.finish(
+                    "trickplay",
+                    format!(
+                        "{path}: stopped to give way, {now_kept} of {} sheets kept",
+                        layout.sheet_count
+                    ),
+                );
+                // A run that got further than the last one has not failed: it only needs
+                // another go, and gets one.
+                if now_kept > kept {
+                    interrupts.clear();
+                    continue;
+                }
                 if !interrupts.hit(file) {
                     continue;
                 }
@@ -407,8 +480,15 @@ async fn trickplay_loop(
         .bind(&error)
         .execute(catalog.pool())
         .await;
-        if let Err(e) = stored {
-            tracing::warn!(file, "storing trickplay: {e}");
+        match stored {
+            Err(e) => tracing::warn!(file, "storing trickplay: {e}"),
+            // the frame from the previews takes over from the one grabbed when they stopped
+            Ok(_) if status == "ready" => {
+                if let Err(e) = crate::resume_frames::superseded(&catalog, title).await {
+                    tracing::warn!(file, "dropping grabbed frames: {e}");
+                }
+            }
+            Ok(_) => {}
         }
         match &error {
             None => tasks.finish(

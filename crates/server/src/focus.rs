@@ -6,7 +6,9 @@
 //! again, so new artwork and everything already in the library are handled by the same loop.
 //! A backdrop that can't be read is recorded with no point (`{for}`) and left alone until it
 //! changes. Cheap (a decode and a small face search), so no budget, but only while nobody is
-//! watching.
+//! watching. What the apps have shown most recently (the billboard, the rows people scroll) goes
+//! first, so the pictures people actually see are framed within minutes rather than after the
+//! whole library.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,7 +21,7 @@ use crate::admin_hooks::Tasks;
 use crate::App;
 
 /// Titles looked at in one go.
-const BATCH: i64 = 10;
+const BATCH: i64 = 25;
 
 pub fn spawn(app: Arc<App>, catalog: Catalog, art: ArtStore, tasks: Arc<Tasks>) {
     tasks.register(
@@ -63,10 +65,12 @@ pub fn spawn(app: Arc<App>, catalog: Catalog, art: ArtStore, tasks: Arc<Tasks>) 
 /// stores what it finds. Returns how many it handled.
 pub(crate) async fn pass(catalog: &Catalog, art: &ArtStore, limit: i64) -> anyhow::Result<usize> {
     let wanted: Vec<(i64, String)> = sqlx::query_as(
-        "SELECT id, metadata->>'backdrop' FROM titles
-         WHERE coalesce(metadata->>'backdrop', '') <> ''
-           AND metadata->'backdropFocus'->>'for' IS DISTINCT FROM metadata->>'backdrop'
-         ORDER BY id LIMIT $1",
+        "SELECT t.id, t.metadata->>'backdrop' FROM titles t
+         LEFT JOIN (SELECT title_id, max(last_shown) AS shown FROM title_impressions
+                    GROUP BY title_id) i ON i.title_id = t.id
+         WHERE coalesce(t.metadata->>'backdrop', '') <> ''
+           AND t.metadata->'backdropFocus'->>'for' IS DISTINCT FROM t.metadata->>'backdrop'
+         ORDER BY i.shown DESC NULLS LAST, t.id LIMIT $1",
     )
     .bind(limit)
     .fetch_all(catalog.pool())

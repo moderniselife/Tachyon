@@ -21,6 +21,26 @@ namespace Tachyon.Core.Tests.Playback
         }
 
         [Fact]
+        public void Without_the_4K_permission_it_asks_for_1080p_in_SDR()
+        {
+            var p = DeviceProfileBuilder.Build(new[] { "h264", "hevc" }, new[] { "ac3" }, 2160, true, fourK: false);
+            Assert.Equal(1080, p.MaxHeight);
+            Assert.False(p.Hdr);
+            Assert.Contains("hevc", p.VideoCodecs);
+            Assert.Equal(720, DeviceProfileBuilder.Build(new string[0], new string[0], 720, false, fourK: false).MaxHeight);
+        }
+
+        [Fact]
+        public void The_4K_permission_is_read_from_the_manifest()
+        {
+            const string with = "<Package xmlns='a' xmlns:rescap='b'><Capabilities><Capability Name='internetClient'/><rescap:Capability Name='hevcPlayback'/></Capabilities></Package>";
+            Assert.True(FourKPermission.In(with));
+            Assert.False(FourKPermission.In(with.Replace("<rescap:Capability Name='hevcPlayback'/>", "<!-- hevcPlayback -->")));
+            Assert.False(FourKPermission.In("not a manifest"));
+            Assert.False(FourKPermission.In(null));
+        }
+
+        [Fact]
         public void AlwaysIncludesBaseline()
         {
             var p = DeviceProfileBuilder.Build(new string[0], new string[0], 1080, false);

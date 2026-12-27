@@ -1657,6 +1657,13 @@ Categories are ways into the library the way the big streaming services do it: g
 - `moods`: `{after, title, tiles: [{category, name, color, art}]}`. The "In the mood for something…" tiles, shown after the row `after`.
 - `band`: `{after, eyebrow, title, subtitle, category, backdrop, items: Card[], details}`. "Watch in one weekend", shown big after the mood tiles. `details` maps card id → "8 episodes · 7 h".
 
+## Tune your recommendations
+
+- `GET /api/v1/taste/next?count=10` (1 to 30): `{ "items": [...] }`, films and shows the profile hasn't watched, rated or dismissed, to ask about one at a time. Each is a title card (`id`, `kind`, `title`, `year`, `art`, ...) plus `overview`, `runtimeMin`, `rating` and `trailerKey` (a YouTube video id), any of which may be null. An empty list means there is nothing left to ask. No two from one franchise come in a row.
+- `POST /api/v1/taste/rate` `{ "titleId": "123", "rating": "love" }` (204). `love` hearts the title, `like` and `dislike` rate it 8 and 2 out of 10, `unseen` ("Haven't seen it") notes mild interest without marking it watched and doesn't ask again, `skip` asks again after a month. Ratings count on the next `GET /home`.
+- `GET /api/v1/taste/prompt`: `{ "show": true }` when Home should offer the card "Help Tachyon pick better: rate a few titles". Never on a profile's first day or a kids' profile, and at most once every two weeks (usually six; two after "Not interested" or several titles dropped early).
+- `POST /api/v1/taste/prompt` `{ "action": "shown" }` when the card is put on screen, or `"never"` for "Don't ask again" (204).
+
 ## Watch history from other services
 
 A profile can bring in what it watched elsewhere so recommendations know its taste: Netflix's viewing activity download (`NetflixViewingHistory.csv` from Account, Profile, Viewing activity, or the "Download all" `ViewingActivity.csv` from Account, Download your personal information), or any CSV with a title column and, ideally, a date. Rows are matched to TMDB in the background. Films in the library are marked watched, and so are episodes the file names. Everything matched is kept as the profile's outside watches. They seed recommendations, add "Because you watched …" rows of titles to request in Search, and keep titles it has already seen out of those rows. Importing the same source again adds to it (another Netflix profile's file joins the first; a title in both keeps the larger play count and the later date), and importing one file twice changes nothing. A Trakt sync also keeps everything Trakt says was watched, as source `trakt`.

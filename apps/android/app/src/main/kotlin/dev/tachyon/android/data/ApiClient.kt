@@ -450,6 +450,10 @@ class ApiClient(
     suspend fun plexSyncNow() = postUnit("/plex-watch/sync")
     suspend fun plexWatchPrefs(sendToPlex: Boolean) = putUnit("/plex-watch/prefs", "{\"sendToPlex\":$sendToPlex}")
 
+    suspend fun tuneNext() = get("/taste/next", TuneNext.serializer(), mapOf("count" to "10")).items
+    suspend fun rateTitle(id: String, rating: String) = postUnit("/taste/rate", "{\"titleId\":\"$id\",\"rating\":\"$rating\"}")
+    suspend fun tunePrompt() = get("/taste/prompt", TunePromptState.serializer()).show
+    suspend fun tunePromptAction(action: String) = postUnit("/taste/prompt", "{\"action\":\"$action\"}")
     suspend fun taste() = get("/taste", Taste.serializer())
     suspend fun saveTaste(u: TasteUpdate) = call("PUT", "/taste", emptyMap(), json.encodeToString(TasteUpdate.serializer(), u)) { json.decodeFromString(Taste.serializer(), it) }
     suspend fun tasteGenres() = get("/taste/genres", ListSerializer(GenreOption.serializer()))

@@ -189,6 +189,15 @@ private struct TopBar: View {
             }
             .buttonStyle(FocusRingStyle(radius: 28))
             .accessibilityLabel("Switch server")
+            Button { open(.tune) } label: {
+                Image(systemName: "heart")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(Palette.ink)
+                    .frame(width: 56, height: 56)
+                    .background(Palette.surface2, in: Circle())
+            }
+            .buttonStyle(FocusRingStyle(radius: 28))
+            .accessibilityLabel("Tune your recommendations")
             Button { app.switchProfile() } label: {
                 ProfileAvatar(profile: app.profile, size: 56, fontSize: 22)
             }

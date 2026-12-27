@@ -1,3 +1,4 @@
+import { TunePrompt } from '../components/TunePrompt';
 import { Fragment, useEffect, useState } from 'react';
 import { Link, NavLink } from 'react-router-dom';
 import { useHome, useLibraries } from '../api/hooks';
@@ -161,6 +162,7 @@ export default function Home() {
   return (
     <div className="home">
       <HomeChips />
+      <TunePrompt />
       {data.hero ? <Hero hero={data.hero} /> : <div className="hero-empty" />}
       {/* Continue watching comes first, then the Top 10 */}
       {top && !afterContinue && <ChartRow chart={top} href={chartHref(top)} />}

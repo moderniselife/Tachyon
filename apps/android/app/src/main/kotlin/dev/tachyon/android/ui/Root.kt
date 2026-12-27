@@ -105,6 +105,7 @@ private object Routes {
     const val REQUESTS = "requests"
     const val REQUESTS_ROUTE = "requests?q={q}"
     const val PROFILES = "profiles"
+    const val TUNE = "tune"
     const val MORE = "more"
     const val NEWHOT = "newhot"
     const val WATCHLIST = "watchlist"
@@ -309,6 +310,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                             openCategory = { nav.navigate(Routes.category(it)) },
                             openTmdb = { media, id -> nav.navigate(Routes.tmdb(media, id)) },
                             chips = homeChips,
+                            prompt = { TunePromptCard(app, settings.profileId.toString(), onRate = { nav.navigate(Routes.TUNE) }) },
                         ),
                         header,
                     )
@@ -359,6 +361,10 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                         ),
                     )
                 }
+            }
+            composable(Routes.TUNE) {
+                val vm: TuneVm = viewModel(factory = VmFactory { TuneVm(app) })
+                shell(Routes.TUNE) { _ -> TuneScreen(vm, onTrailer = { nav.navigate(Routes.ytPlay(it)) }, onBack = { nav.popBackStack() }) }
             }
             composable(Routes.TASTE, listOf(navArgument("edit") { type = NavType.BoolType; defaultValue = false })) { e ->
                 val editing = e.arguments?.getBoolean("edit") ?: false
@@ -735,6 +741,7 @@ private fun Shell(
                     }
                 }
                 Spacer(Modifier.weight(1f))
+                androidx.compose.material3.Icon(TIcons.Heart, contentDescription = "Tune your recommendations", tint = TColors.Text, modifier = Modifier.tvClickable(999f, true) { nav.navigate(Routes.TUNE) }.padding(8.dp).size(22.dp))
                 Avatar(settings.profile?.name ?: settings.user?.name ?: "?", 34.dp, Modifier.tvClickable(999f, true) { nav.navigate(Routes.PROFILES) }, color = settings.profile?.color?.let { dev.tachyon.android.util.Format.parseColor(it, TColors.Surface2) }, icon = settings.profile?.icon)
             }
             Box(Modifier.weight(1f)) { content { } }
@@ -756,6 +763,8 @@ private fun Shell(
                     content {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Logo()
+                            Spacer(Modifier.weight(1f))
+                            androidx.compose.material3.Icon(TIcons.Heart, contentDescription = "Tune your recommendations", tint = TColors.Text, modifier = Modifier.tvClickable(999f, false) { nav.navigate(Routes.TUNE) }.padding(8.dp).size(22.dp))
                             Avatar(settings.profile?.name ?: settings.user?.name ?: "?", 40.dp, Modifier.tvClickable(999f, false) { nav.navigate(Routes.PROFILES) }, color = settings.profile?.color?.let { dev.tachyon.android.util.Format.parseColor(it, TColors.Surface2) }, icon = settings.profile?.icon)
                         }
                     }

@@ -6,6 +6,8 @@ import TachyonKit
 import Observation
 
 enum Route: Hashable {
+    /// Tune your recommendations: the heart next to the profile picture.
+    case tune
     case title(String)
     /// A movie or show the library doesn't have (a chart entry, a search result, a request): TMDB's page for it.
     case tmdbTitle(mediaType: String, tmdbId: Int)

@@ -7,6 +7,7 @@ import { useLiveStatus } from '../api/livetv';
 import { useYouTubeStatus } from '../api/youtube';
 import { useRequestsStatus } from '../api/requests';
 import { NotificationBell } from './NotificationBell';
+import { TuneLink } from './TuneLink';
 import type { Library } from '../api/types';
 import { useAuth } from '../lib/auth';
 import { useSettings } from '../lib/settings';
@@ -139,6 +140,7 @@ function TopNav({ libraries, tv = false }: { libraries: Library[] | undefined; t
       <div className="topnav-right">
         {tv && <span className="topnav-clock">{clock}</span>}
         <NotificationBell />
+        <TuneLink />
         <AccountMenu />
       </div>
     </header>
@@ -237,6 +239,7 @@ export function Shell() {
             <header className={`m-header ${scrolled ? 'is-scrolled' : ''}`}>
               <Link to="/" className="m-brand focusable"><Logo size={22} /><span>Tachyon</span></Link>
               <NotificationBell />
+              <TuneLink />
               <AccountMenu />
             </header>
           )}

@@ -80,6 +80,7 @@ mod torrents;
 pub mod trackers;
 mod trailers;
 pub mod trakt;
+mod tune;
 mod versions;
 pub mod viewers;
 mod vtt_shift;
@@ -438,6 +439,7 @@ where
         .merge(charts::router())
         .merge(wanted::router())
         .merge(trailers::router())
+        .merge(tune::router())
         .merge(parties::router())
         .merge(discord::router())
         .merge(impressions::router())

@@ -48,10 +48,15 @@
                 <design:GlassPanel x:Name="Capsule" Grid.Column="1" CornerRadius="40" Padding="8">
                     <StackPanel x:Name="Items" Orientation="Horizontal" Spacing="4" />
                 </design:GlassPanel>
-                <Button x:Name="ProfileButton" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button Style="{StaticResource RoundButtonStyle}" Click="OnTune" AutomationProperties.Name="Tune your recommendations">
+                    <TextBlock Text="♥" FontSize="32" />
+                </Button>
+                <Button x:Name="ProfileButton"
                         Style="{StaticResource RoundButtonStyle}" Click="OnProfile" AutomationProperties.Name="Profile">
                     <design:Avatar x:Name="ProfileAvatar" Diameter="64" />
                 </Button>
+                </StackPanel>
             </Grid>
 
             <!-- Room for the mini player (music keeps its controls on screen under a page) -->

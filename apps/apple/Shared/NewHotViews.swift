@@ -681,6 +681,16 @@ struct MyStuffView: View {
                     .frame(minHeight: 30)
                 }
                 .buttonStyle(.plain)
+                NavigationLink(value: Route.tune) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "heart")
+                        Text("Tune your recommendations")
+                    }
+                    .bodyText(13, weight: 500)
+                    .foregroundStyle(Palette.ink2)
+                    .frame(minHeight: 30)
+                }
+                .buttonStyle(.plain)
                 Button { app.showServers = true } label: {
                     HStack(spacing: 3) {
                         Text("Switch server")

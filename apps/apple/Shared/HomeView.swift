@@ -30,6 +30,7 @@ struct HomeView: View {
                     } else {
                         Color.clear.frame(height: Metrics.pick(120, tv: 120))
                     }
+                    TunePromptCard()
                     // One Top 10 (the server's country) under the hero, or under Continue watching
                     // when that comes first; the rest are in New & Hot.
                     let top = (data.charts ?? []).first(where: { !$0.items.isEmpty })
@@ -111,6 +112,14 @@ struct HomeHeader: View {
             HStack {
                 Wordmark()
                 Spacer()
+                NavigationLink(value: Route.tune) {
+                    Image(systemName: "heart")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(Palette.ink)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Tune your recommendations")
                 Button {
                     showSettings = true
                 } label: {

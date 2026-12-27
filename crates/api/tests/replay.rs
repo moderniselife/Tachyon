@@ -46,6 +46,9 @@ fn replay_home() {
                     r[10].as_i64().map(|x| x as i32),
                     r[11].as_str().map(str::to_string),
                     r[12].as_str().map(str::to_string),
+                    // the dump predates keywords: nothing seasonal
+                    Value::Array(vec![]),
+                    String::new(),
                 ),
                 0,
                 now,

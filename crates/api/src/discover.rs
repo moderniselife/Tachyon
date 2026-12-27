@@ -144,6 +144,8 @@ pub struct Item {
     pub refs: u32,
     /// Released (first aired, for a show).
     pub year: Option<i32>,
+    /// Seasons it belongs to (`seasons::CHRISTMAS` ...), 0 for most titles.
+    pub seasons: u8,
 }
 
 #[derive(Debug, Default)]
@@ -354,6 +356,9 @@ pub type UniverseRow = (
     Option<i32>,
     Option<String>,
     Option<String>,
+    // TMDB keywords and the title's name, for seasonal titles.
+    Value,
+    String,
 );
 
 /// The year that says how fresh a title is: a show's latest episode (South Park is still new),
@@ -389,9 +394,13 @@ pub fn item_from_row(r: UniverseRow, watchers: u32, now: DateTime<Utc>) -> Item 
         year,
         last_air,
         release,
+        keywords,
+        name,
     ) = r;
     let names: Vec<String> = serde_json::from_value(genres).unwrap_or_default();
     let show = kind == "show";
+    let keywords: Vec<String> = serde_json::from_value(keywords).unwrap_or_default();
+    let seasons = crate::seasons::seasons_of(&keywords, &names, &name);
     Item {
         id,
         show,
@@ -413,6 +422,7 @@ pub fn item_from_row(r: UniverseRow, watchers: u32, now: DateTime<Utc>) -> Item 
         watchers,
         refs: 0,
         year: fresh_year(show, year, last_air.as_deref(), release.as_deref()),
+        seasons,
     }
 }
 
@@ -425,7 +435,9 @@ async fn build_universe(pool: &PgPool) -> Result<Universe, ApiError> {
                 coalesce(t.metadata->>'backdrop', '') <> '',
                 t.added_at,
                 coalesce(t.metadata->'similar', '[]'::jsonb) || coalesce(t.metadata->'recommendations', '[]'::jsonb),
-                t.year, t.metadata->>'lastAirDate', t.metadata->>'releaseDate'
+                t.year, t.metadata->>'lastAirDate', t.metadata->>'releaseDate',
+                CASE WHEN jsonb_typeof(t.metadata->'keywords') = 'array' THEN t.metadata->'keywords' ELSE '[]'::jsonb END,
+                t.name
          FROM titles t
          WHERE t.kind IN ('movie', 'show') AND {PLAYABLE} AND coalesce(t.metadata->>'poster', '') <> ''"
     ))
@@ -493,6 +505,16 @@ pub struct Signals {
     pub outside: Vec<(bool, i64, String, f32)>,
     /// Everything watched on other services, by (show, TMDB id): never suggested to request.
     pub outside_seen: HashSet<(bool, i64)>,
+    /// Today's date for seasonal titles (`seasons`); `None` is the real date.
+    pub today: Option<chrono::NaiveDate>,
+}
+
+impl Signals {
+    /// Today's date for seasonal titles.
+    pub fn today(&self) -> chrono::NaiveDate {
+        self.today
+            .unwrap_or_else(|| crate::seasons::season_today(Utc::now()))
+    }
 }
 
 /// Morning (5-12), afternoon (12-17), evening (17-22) and late night (22-5).
@@ -1026,6 +1048,7 @@ pub fn rank(
     let mostly_grown = !kid_majority(u, sig);
     let this_year = Utc::now().year();
     let usual = usual_age(u, sig, this_year);
+    let today = sig.today();
     // How much each seed pulls up each related title, and the strongest pull.
     let mut pull: HashMap<usize, (f32, Option<(f32, i64)>)> = HashMap::new();
     let mut affinity = [0f32; 32];
@@ -1044,6 +1067,10 @@ pub fn rank(
         let Some(seed_item) = u.get(id) else { continue };
         let kid_seed = for_children(seed_item);
         if sig.no_kids && kid_seed {
+            continue;
+        }
+        // an old Christmas watch doesn't keep pulling Christmas things up in January
+        if crate::seasons::out_of_season(seed_item.seasons, today) {
             continue;
         }
         for i in 0..GENRES.len() {
@@ -1127,12 +1154,18 @@ pub fn rank(
                 None if personal => 0.1,
                 None => 0.0,
             };
+            let season = if crate::seasons::on_now(it.seasons, today) {
+                crate::seasons::BOOST
+            } else {
+                0.0
+            };
             let score = 2.2 * sim.min(6.0) + genre - avoid - off_audience
                 + release_age(it.year, this_year, usual)
                 + quality
                 + fresh
                 + known
                 + shown
+                + season
                 + now
                 + jitter * noise(it.id, seed);
             Scored {
@@ -1756,10 +1789,12 @@ pub(crate) async fn home_recs(
     q: &Q<'_>,
     profile: ProfileId,
     tz_offset: Option<i32>,
+    today: Option<chrono::NaiveDate>,
     trending: &[Trending],
 ) -> Result<Option<HomeRecs>, ApiError> {
     let u = universe(q.pool).await?;
     let mut sig = signals(q.pool, profile).await?;
+    sig.today = today;
     with_daypart(q.pool, &u, &mut sig, profile, tz_offset).await?;
     let ok = allowed_fn(q);
     let seed_ids: Vec<i64> = sig.seeds.iter().map(|s| s.0).collect();
@@ -1872,7 +1907,16 @@ pub fn home_layout(
     trending: &[Trending],
     names: &HashMap<i64, String>,
 ) -> Option<HomeLayout> {
-    let all_ranked = rank(u, sig, ok, seed);
+    // seasonal titles out of season stay in Search, My List and their own rows, not on Home's
+    // billboard, Top picks or other recommendation rows
+    let today = sig.today();
+    let all_ranked: Vec<Scored> = rank(u, sig, ok, seed)
+        .into_iter()
+        .filter(|s| {
+            !u.get(s.id)
+                .is_some_and(|it| crate::seasons::out_of_season(it.seasons, today))
+        })
+        .collect();
     // children's titles are for the billboard, Top picks and the other rows only on a child's
     // profile or one whose viewing is mostly children's; anywhere else (a family sharing a
     // profile) they get a row of their own
@@ -2209,6 +2253,7 @@ mod tests {
             watchers: 0,
             refs: 0,
             year: None,
+            seasons: 0,
         }
     }
 

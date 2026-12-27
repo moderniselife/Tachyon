@@ -34,6 +34,15 @@ The best-suited library title from today's real Top 10s (Netflix's own, MDBList'
 labelled "#2 on Netflix in Australia today". TMDB "popular" charts never count as trending. With no
 match, it's the top recommendation.
 
+## Seasonal titles
+
+Titles are marked from their TMDB keywords and genres (`christmas`, `holiday`, `halloween`, `easter`,
+`valentine's day`; a title's own words only when it has no keywords stored) in `crates/api/src/seasons.rs`.
+Christmas is on 1 Nov to 25 Dec, Halloween in October, Easter for the three weeks up to Easter Sunday,
+Valentine's 1 to 14 Feb; dates follow Australia/Sydney (`season_today`). In season a title gets a small
+boost. Out of season it leaves Home's billboard, Top picks and recommendation rows, and no longer works
+as a "because you watched" seed. Search, libraries, My List and Continue watching are untouched.
+
 ## Replaying a real profile
 
 `crates/api/tests/replay.rs` lays out Home from an export of one profile, to see what someone

@@ -8,6 +8,7 @@ struct PlayerScreen: View {
     @Environment(AppModel.self) private var app
     @Environment(\.foldPosture) private var posture
     @Environment(\.toolbarEdge) private var toolbarEdge
+    @Environment(\.verticalSizeClass) private var vSize
     let titleId: String
     var queue: QueueCursor?
     var fileId: String?
@@ -23,6 +24,9 @@ struct PlayerScreen: View {
     @State private var showConnection = false
     /// Stats for nerds: hidden until the player's stats button is pressed.
     @State private var showStats = false
+    /// The width the controls have, and whether the folded buttons ("more") are showing, for a narrow screen.
+    @State private var barWidth: CGFloat = 0
+    @State private var moreOpen = false
     @State private var pip = PiPHolder()
     @State private var autoRetried = false
     /// True when a ready-made controller is injected (UI snapshots); skips contacting the server.
@@ -72,12 +76,13 @@ struct PlayerScreen: View {
                     NextUpView(controller: controller)
                 }
                 if showStats, !mini {
+                    // as tall as the room between the top bar and the scrubber (never more), scrolling when the numbers are longer
                     PlayerStatsPanel(controller: controller) { showStats = false }
                         .frame(maxWidth: 440)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         .padding(.horizontal, 16)
-                        .padding(.top, 72)
-                        .padding(.bottom, 130)
+                        .padding(.top, collapsed && moreOpen ? 190 : 72)
+                        .padding(.bottom, vSize == .compact ? 76 : 130)
                 }
             default:
                 if mini {
@@ -177,6 +182,10 @@ struct PlayerScreen: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
         }
+        .background(GeometryReader { geo in
+            Color.clear.onChange(of: geo.size.width, initial: true) { _, w in barWidth = w }
+        })
+        .onChange(of: controlsVisible) { _, on in if !on { moreOpen = false } }
     }
 
     /// Half-folded (tabletop): the video fills the top half, the controls the bottom half, so nothing
@@ -233,9 +242,48 @@ struct PlayerScreen: View {
             || app.showCastButton || pip.isPossible
     }
 
-    private var topBar: some View {
-        HStack(alignment: .top, spacing: 8) {
-            HStack(spacing: 4) {
+    @ViewBuilder private var topBar: some View {
+        if collapsed {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top, spacing: 8) {
+                    titleCapsule
+                    Spacer(minLength: 8)
+                    Button {
+                        withAnimation { moreOpen.toggle() }
+                        holdOpen()
+                    } label: {
+                        Image(systemName: moreOpen ? "chevron.up" : "ellipsis")
+                            .frame(width: 44, height: 44).foregroundStyle(.white)
+                    }
+                    .playerChrome(Circle())
+                    .accessibilityLabel(moreOpen ? "Fewer options" : "More options")
+                }
+                if moreOpen {
+                    WrapLayout(spacing: 0) { trackButtons }
+                        .padding(4)
+                        .playerChrome(RoundedRectangle(cornerRadius: 26))
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .transition(.opacity)
+                }
+            }
+        } else {
+            HStack(alignment: .top, spacing: 8) {
+                titleCapsule
+                Spacer(minLength: 8)
+                HStack(spacing: 0) { trackButtons }
+                    .opacity(hasTrackMenus ? 1 : 0)
+                    .padding(.horizontal, hasTrackMenus ? 4 : 0)
+                    .playerChrome(Capsule())
+                    .frame(width: hasTrackMenus ? nil : 0)
+            }
+        }
+    }
+
+    /// Whether the buttons fold behind a "more" button: an iPhone held upright, or a narrow window.
+    private var collapsed: Bool { PlayerBarLayout.collapses(width: Double(barWidth)) }
+
+    private var titleCapsule: some View {
+        HStack(spacing: 4) {
             Button { minimise() } label: {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 20, weight: .semibold))
@@ -264,8 +312,9 @@ struct PlayerScreen: View {
             .padding(.trailing, 16)
             }
             .playerChrome(Capsule())
-            Spacer(minLength: 8)
-            HStack(spacing: 0) {
+    }
+
+    @ViewBuilder private var trackButtons: some View {
             if controller.versions.count > 1 {
                 let groups = VersionPicker.groups(controller.versions)
                 Menu {
@@ -411,12 +460,6 @@ struct PlayerScreen: View {
                 }
                 .accessibilityLabel("Picture in Picture")
             }
-            }
-            .opacity(hasTrackMenus ? 1 : 0)
-            .padding(.horizontal, hasTrackMenus ? 4 : 0)
-            .playerChrome(Capsule())
-            .frame(width: hasTrackMenus ? nil : 0)
-        }
     }
 
     /// Watch together: start a party, or see its code and who's here, invite, leave.

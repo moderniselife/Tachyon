@@ -107,24 +107,31 @@ internal fun StatsPanel(session: PlaySession, collector: PlayerStatsCollector, s
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) { if (copied) { delay(1500); copied = false } }
-    Column(
-        Modifier.padding(24.dp).width(if (tv) 680.dp else 360.dp).glass(RoundedCornerShape(24.dp), GlassWeight.Thick).padding(16.dp).trapFocus()
-            .pointerInput(Unit) { detectTapGestures { } },
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        // the buttons come first so a remote reaches them without scrolling
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Stats for nerds", fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, modifier = Modifier.weight(1f))
-            if (!tv) TButton(if (copied) "Copied" else "Copy", { clipboard.setText(AnnotatedString(PlaybackStats.text(sections))); copied = true })
-            TButton("Close", onClose, modifier = Modifier.focusRequester(first))
-        }
-        if (tv) {
-            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) { sections.take(2).forEach { StatsSection(it) } }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) { sections.drop(2).forEach { StatsSection(it) } }
+    // Never taller than the screen less the system bars: the title and buttons stay put, the numbers scroll.
+    BoxWithConstraints(Modifier.safeDrawingPadding()) {
+        val maxH = PlayerOverflow.statsMaxHeight(maxHeight.value).dp
+        val w = minOf(if (tv) 680.dp else 360.dp, maxWidth - 48.dp)
+        Column(
+            Modifier.padding(24.dp).width(w).heightIn(max = maxH).glass(RoundedCornerShape(24.dp), GlassWeight.Thick).padding(16.dp).trapFocus()
+                .pointerInput(Unit) { detectTapGestures { } },
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // the buttons come first so a remote reaches them without scrolling
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Stats for nerds", fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                if (!tv) TButton(if (copied) "Copied" else "Copy", { clipboard.setText(AnnotatedString(PlaybackStats.text(sections))); copied = true })
+                TButton("Close", onClose, modifier = Modifier.focusRequester(first))
             }
-        } else {
-            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) { sections.forEach { StatsSection(it) } }
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (tv) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) { sections.take(2).forEach { StatsSection(it) } }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) { sections.drop(2).forEach { StatsSection(it) } }
+                    }
+                } else {
+                    sections.forEach { StatsSection(it) }
+                }
+            }
         }
     }
 }

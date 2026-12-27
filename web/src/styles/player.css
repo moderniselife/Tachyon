@@ -21,6 +21,8 @@
 }
 .pl-row { display: flex; align-items: center; gap: 4px; margin-top: 2px; }
 .pl-spacer { flex: 1; }
+.pl-more { position: relative; display: inline-flex; }
+.pl-more-pop { position: absolute; right: 0; bottom: calc(100% + 12px); display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; padding: 6px; width: max-content; max-width: calc(100vw - 32px); border-radius: 24px; border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(20, 22, 30, 0.9); -webkit-backdrop-filter: blur(30px) saturate(170%); backdrop-filter: blur(30px) saturate(170%); z-index: 7; }
 .pl-btn { min-width: 44px; height: 44px; padding: 0 12px; border-radius: 999px; border: 0; background: transparent; color: var(--text); display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; }
 .pl-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.12); }
 .pl-btn:disabled { opacity: 0.4; cursor: default; }
@@ -224,7 +226,11 @@ html[data-mode='mobile'] .vdock.is-mini.above-music { bottom: calc(160px + var(-
 
 /* stats for nerds */
 .stats-nerds { position: absolute; left: 24px; top: 84px; bottom: 120px; width: 380px; max-width: calc(100% - 48px); overflow-y: auto; z-index: 6; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: 18px; background: rgba(10, 12, 18, 0.78); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); border: 1px solid rgba(255, 255, 255, 0.12); font-size: 12px; font-variant-numeric: tabular-nums; }
-.stats-nerds-head { display: flex; align-items: center; gap: 8px; }
+.stats-nerds-head { display: flex; align-items: center; gap: 8px; position: sticky; top: -14px; margin: -14px -16px 0; padding: 14px 16px 8px; background: rgba(10, 12, 18, 0.92); z-index: 1; }
+.stats-nerds { overscroll-behavior: contain; }
+/* a short window (a phone on its side): use the whole height, the panel scrolls */
+@media (max-height: 560px) { .stats-nerds { top: 12px; bottom: 12px; } }
+@media (max-width: 520px) { .stats-nerds { left: 12px; width: auto; max-width: none; right: 12px; } }
 .stats-nerds-head .facts-h { flex: 1; }
 .stats-nerds-head .btn { padding: 4px 12px; font-size: 12px; }
 .stats-nerds-sec { display: flex; flex-direction: column; gap: 3px; }

@@ -23,7 +23,7 @@ import { Resources } from './Course';
 import { Art } from '../components/Art';
 import { CastButtons } from '../components/CastButton';
 import { PipButton, togglePictureInPicture } from '../components/PipButton';
-import { IconAudio, IconBack, IconFullscreen, IconMinimize, IconClose, IconInfo, IconStats, IconPause, IconPlay, IconSeekBack, IconSeekFwd, IconSubtitles, IconMute, IconVolume, IconQueue, IconDownload } from '../components/Icons';
+import { IconAudio, IconBack, IconFullscreen, IconMinimize, IconClose, IconInfo, IconStats, IconPause, IconPlay, IconSeekBack, IconSeekFwd, IconSubtitles, IconMute, IconVolume, IconQueue, IconDownload, IconMore } from '../components/Icons';
 import { FindSubtitles } from '../components/FindSubtitles';
 import { Menu, type MenuItem } from '../components/Menu';
 import { TestConnectionButton } from '../components/ConnectionTest';
@@ -60,6 +60,8 @@ const COURSE_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 
 // A native host (Xbox app) plays the stream in its own full-screen player; the web page only reports progress.
 const HOSTED = hasHostPlayer();
+/** Below this width the desktop player folds its less used buttons behind "More". */
+const NARROW_QUERY = '(max-width: 860px)';
 const SEEK_MS = 10_000;
 const REPORT_MS = 10_000;
 const NEXT_CARD_MS = 30_000;
@@ -191,6 +193,16 @@ export function PlayerInner({ id }: { id: string }) {
   const [visible, setVisible] = useState(true);
   const [info, setInfo] = useState(true);
   const [nerds, setNerds] = useState(false); // Stats for nerds: hidden until asked for
+  // A narrow desktop window (a tablet held upright): the less used buttons fold behind a "More" button so none run off the edge.
+  const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(NARROW_QUERY).matches);
+  const [moreOpen, setMoreOpen] = useState(false);
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia(NARROW_QUERY);
+    const on = () => { setNarrow(mq.matches); if (!mq.matches) setMoreOpen(false); };
+    mq.addEventListener?.('change', on);
+    return () => mq.removeEventListener?.('change', on);
+  }, []);
   const [audioIdx, setAudioIdx] = useState<number | null>(null);
   const [subIdx, setSubIdx] = useState<number | null>(null);
   // Subtitles out of step with the picture: shown this many ms later (negative: earlier).
@@ -1379,6 +1391,7 @@ export function PlayerInner({ id }: { id: string }) {
           {audioMenu('pm-btn', 'Audio')}
           {subMenu('pm-btn', 'Subtitles')}
           <CastButtons media={videoRef} dep={session?.id} className="pm-btn" />
+          {!HOSTED && <button type="button" className="pm-btn focusable" aria-pressed={nerds} onClick={() => setNerds((x) => !x)}>Stats</button>}
           <button type="button" className="pm-btn focusable" onClick={toggleFs} disabled={noMedia}>Fullscreen</button>
         </div>
         {nextItem && (
@@ -1406,6 +1419,17 @@ export function PlayerInner({ id }: { id: string }) {
       </div>
     );
   }
+
+  const secondary = (
+    <>
+      {!casting && <WatchTogether party={party.party} code={party.code} ended={party.ended} start={party.start} leave={party.leave} />}
+          <CastButtons media={videoRef} dep={session?.id} />
+          <PipButton video={videoRef} dep={session?.id} />
+          {canMinimize && <button type="button" className="pl-btn focusable" aria-label="Minimise the player" onClick={minimize}><IconMinimize size={22} /></button>}
+          <button type="button" className="pl-btn focusable" aria-label="Playback info" aria-pressed={info} onClick={() => setInfo((x) => !x)}><IconInfo size={22} /></button>
+          {!HOSTED && <button type="button" className="pl-btn focusable" aria-label="Stats for nerds" aria-pressed={nerds} onClick={() => setNerds((x) => !x)}><IconStats size={22} /></button>}
+    </>
+  );
 
   return (
     <div
@@ -1459,12 +1483,13 @@ export function PlayerInner({ id }: { id: string }) {
           {subMenu('pl-btn', <><IconSubtitles size={22} /><span className="pl-btn-l">Subtitles</span></>)}
           {lessonFiles.length > 0 && mode !== 'tv' && filesMenu}
           {chapters.length > 1 && chapterMenu('pl-btn', <><IconQueue size={22} /><span className="pl-btn-l">Chapters</span></>)}
-          {!casting && <WatchTogether party={party.party} code={party.code} ended={party.ended} start={party.start} leave={party.leave} />}
-          <CastButtons media={videoRef} dep={session?.id} />
-          <PipButton video={videoRef} dep={session?.id} />
-          {canMinimize && <button type="button" className="pl-btn focusable" aria-label="Minimise the player" onClick={minimize}><IconMinimize size={22} /></button>}
-          <button type="button" className="pl-btn focusable" aria-label="Playback info" aria-pressed={info} onClick={() => setInfo((x) => !x)}><IconInfo size={22} /></button>
-          {!HOSTED && <button type="button" className="pl-btn focusable" aria-label="Stats for nerds" aria-pressed={nerds} onClick={() => setNerds((x) => !x)}><IconStats size={22} /></button>}
+          {narrow && (
+            <div className="pl-more">
+              <button type="button" className="pl-btn focusable" aria-label="More options" aria-haspopup="true" aria-expanded={moreOpen} aria-pressed={moreOpen} onClick={() => setMoreOpen((x) => !x)}><IconMore size={22} /></button>
+              {moreOpen && <div className="pl-more-pop" role="group" aria-label="More options">{secondary}</div>}
+            </div>
+          )}
+          {!narrow && secondary}
           <button type="button" className="pl-btn focusable" aria-label={fs ? 'Exit fullscreen' : 'Fullscreen'} onClick={toggleFs}><IconFullscreen size={22} /></button>
         </div>
       </div>

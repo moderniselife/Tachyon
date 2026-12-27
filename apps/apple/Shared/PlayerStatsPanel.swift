@@ -104,6 +104,32 @@ struct PlayerStatsPanel: View {
         return PlayerStats.sections(facts, PlayerStatsReader.live(controller.player))
     }
 
+    /// The sections: one column, or on the Apple TV two side by side so they fit a 1080p screen.
+    @ViewBuilder private func columns(_ sections: [PlayerStatsSection]) -> some View {
+        #if os(tvOS)
+        HStack(alignment: .top, spacing: 40) {
+            VStack(alignment: .leading, spacing: 8) { ForEach(Array(sections.prefix(2)), id: \.title) { section($0) } }
+            VStack(alignment: .leading, spacing: 8) { ForEach(Array(sections.dropFirst(2)), id: \.title) { section($0) } }
+        }
+        #else
+        VStack(alignment: .leading, spacing: 8) { ForEach(sections, id: \.title) { section($0) } }
+        #endif
+    }
+
+    private func section(_ sec: PlayerStatsSection) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(sec.title).font(.system(size: size, weight: .semibold)).foregroundStyle(Palette.accentDefault)
+            ForEach(Array(sec.rows.enumerated()), id: \.offset) { _, row in
+                HStack(alignment: .top, spacing: 10) {
+                    Text(row.label).foregroundStyle(Palette.ink2).frame(width: size * 8.5, alignment: .leading)
+                    Text(row.value).foregroundStyle(Palette.ink).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .font(.system(size: size).monospacedDigit())
+            }
+        }
+    }
+
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
             let sections = current()
@@ -116,18 +142,10 @@ struct PlayerStatsPanel: View {
                     if let onClose { Button("Close", action: onClose).buttonStyle(.bordered) }
                     #endif
                 }
-                ForEach(sections, id: \.title) { sec in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(sec.title).font(.system(size: size, weight: .semibold)).foregroundStyle(Palette.accentDefault)
-                        ForEach(Array(sec.rows.enumerated()), id: \.offset) { _, row in
-                            HStack(alignment: .top, spacing: 10) {
-                                Text(row.label).foregroundStyle(Palette.ink2).frame(width: size * 8.5, alignment: .leading)
-                                Text(row.value).foregroundStyle(Palette.ink).fixedSize(horizontal: false, vertical: true)
-                                Spacer(minLength: 0)
-                            }
-                            .font(.system(size: size).monospacedDigit())
-                        }
-                    }
+                // The title and buttons stay put; the numbers scroll when they are taller than the room the panel is given.
+                ViewThatFits(in: .vertical) {
+                    columns(sections)
+                    ScrollView(.vertical, showsIndicators: true) { columns(sections) }
                 }
             }
             .padding(size * 1.2)

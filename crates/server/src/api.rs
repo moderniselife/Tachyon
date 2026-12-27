@@ -28,6 +28,8 @@ pub struct Hooks {
     metadata_enabled: std::sync::atomic::AtomicBool,
     playback: std::sync::OnceLock<Arc<tachyon_playback::PlaybackService>>,
     trickplay_dir: std::sync::OnceLock<PathBuf>,
+    /// Where "somebody stopped watching this title at this position" goes (the resume-frame worker).
+    stopped: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<(i64, i64)>>,
     downloads_dir: std::sync::OnceLock<PathBuf>,
     sources: std::sync::OnceLock<std::collections::HashMap<String, Arc<tachyon_source::Source>>>,
     friends: std::sync::OnceLock<Arc<tachyon_plexfriends::PlexFriends>>,
@@ -47,6 +49,7 @@ impl Hooks {
             metadata_enabled: std::sync::atomic::AtomicBool::new(false),
             playback: Default::default(),
             trickplay_dir: Default::default(),
+            stopped: Default::default(),
             downloads_dir: Default::default(),
             sources: Default::default(),
             friends: Default::default(),
@@ -68,6 +71,10 @@ impl Hooks {
 
     pub fn set_trickplay_dir(&self, dir: PathBuf) {
         let _ = self.trickplay_dir.set(dir);
+    }
+
+    pub fn set_stopped_sender(&self, tx: tokio::sync::mpsc::UnboundedSender<(i64, i64)>) {
+        let _ = self.stopped.set(tx);
     }
 
     pub fn set_downloads_dir(&self, dir: PathBuf) {
@@ -190,6 +197,12 @@ impl MediaHooks for Hooks {
 
     fn downloads_dir(&self) -> Option<PathBuf> {
         self.downloads_dir.get().cloned()
+    }
+
+    fn on_stop(&self, title: i64, position_ms: i64) {
+        if let Some(tx) = self.stopped.get() {
+            let _ = tx.send((title, position_ms));
+        }
     }
 
     fn source(&self, name: &str) -> Option<Arc<tachyon_source::Source>> {

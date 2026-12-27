@@ -3,7 +3,7 @@ import { useRunTask, useTasks } from '../api';
 import { fmtDateTime, fmtRelative, fmtSchedule } from '../format';
 import { Async, Card, DataTable, Empty, PageHeader, Pill, useNow, type Column } from '../ui';
 import { fmtSeconds } from '../../lib/format';
-import type { TaskBacklog, TaskInfo, TaskPace } from '../types';
+import type { TaskBacklog, TaskInfo, TaskLast24h, TaskPace } from '../types';
 
 /** A wait in words: "about 2 days". */
 export function fmtEta(secs: number): string {
@@ -36,13 +36,21 @@ export function paceLine(p: TaskPace): string {
   return `${p.message}${rate}${cap}`;
 }
 
+/** What a job got done in the last day, so a stall shows: "3 preview sets made in the last 24 hours, 17 jobs stopped to give way". */
+export function last24hLine(id: string, l: TaskLast24h): string {
+  const what = id === 'trickplay' ? ['preview set', 'preview sets'] : ['item', 'items'];
+  const made = `${n(l.made)} ${l.made === 1 ? what[0] : what[1]} made`;
+  const stopped = `${n(l.stopped)} job${l.stopped === 1 ? '' : 's'} stopped to give way`;
+  return `${made} in the last 24 hours, ${stopped}`;
+}
+
 export default function Tasks() {
   usePageTitle('Scheduled tasks');
   const q = useTasks();
   const run = useRunTask();
   const now = useNow(5000);
   const columns: Column<TaskInfo>[] = [
-    { key: 'name', header: 'Task', cell: (t) => <div className="ad-cell-stack"><strong>{t.name}</strong><span>{t.description}</span>{t.pace && <span className="ad-pace" data-limit={t.pace.limit ?? ''}>{paceLine(t.pace)}</span>}{t.pace?.backlog && <span className="ad-pace" title={t.pace.backlog.countedAt ? `Counted ${fmtDateTime(t.pace.backlog.countedAt)}` : undefined}>{backlogLine(t.pace.backlog)}</span>}</div> },
+    { key: 'name', header: 'Task', cell: (t) => <div className="ad-cell-stack"><strong>{t.name}</strong><span>{t.description}</span>{t.pace && <span className="ad-pace" data-limit={t.pace.limit ?? ''}>{paceLine(t.pace)}</span>}{t.last24h && <span className="ad-pace">{last24hLine(t.id, t.last24h)}</span>}{t.pace?.backlog && <span className="ad-pace" title={t.pace.backlog.countedAt ? `Counted ${fmtDateTime(t.pace.backlog.countedAt)}` : undefined}>{backlogLine(t.pace.backlog)}</span>}</div> },
     { key: 'schedule', header: 'Schedule', cell: (t) => fmtSchedule(t.schedule, t.intervalSecs) },
     {
       key: 'last',

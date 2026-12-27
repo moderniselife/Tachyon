@@ -99,6 +99,20 @@ pub struct TaskInfo {
     /// For the background analysis jobs: how fast they go and what holds them back.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pace: Option<PaceInfo>,
+    /// For the background analysis jobs: what they got done and had cut short in the last 24 hours,
+    /// so a job that keeps being stopped before it finishes shows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_24h: Option<Last24h>,
+}
+
+/// What a background job did in the last 24 hours (stops are counted since the server started).
+#[derive(Debug, Clone, Copy, Serialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Last24h {
+    /// Items finished (sets of preview thumbnails made, for trickplay).
+    pub made: u64,
+    /// Times a running job was stopped to give way to a viewer or a source that pushed back.
+    pub stopped: u64,
 }
 
 /// How a background analysis job paces itself, for the admin panel.

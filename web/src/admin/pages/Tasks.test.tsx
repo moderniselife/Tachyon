@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { backlogLine, fmtEta, paceLine } from './Tasks';
+import { backlogLine, fmtEta, last24hLine, paceLine } from './Tasks';
 import type { TaskBacklog, TaskPace } from '../types';
 
 const pace = (over: Partial<TaskPace>): TaskPace => ({ mode: 'automatic', ceilingPerHour: null, state: 'running', limit: null, message: 'Running', perHour: null, ...over });
@@ -37,5 +37,14 @@ describe('backlog line', () => {
     expect(fmtEta(3 * 86400)).toBe('about 3 days');
     expect(fmtEta(90 * 86400)).toBe('about 3 months');
     expect(fmtEta(900 * 86400)).toBe('more than 2 years');
+  });
+});
+
+describe('last 24 hours line', () => {
+  it('says how many preview sets were made and how many jobs were stopped', () => {
+    expect(last24hLine('trickplay', { made: 3, stopped: 17 })).toBe('3 preview sets made in the last 24 hours, 17 jobs stopped to give way');
+    expect(last24hLine('trickplay', { made: 1, stopped: 1 })).toBe('1 preview set made in the last 24 hours, 1 job stopped to give way');
+    expect(last24hLine('trickplay', { made: 0, stopped: 0 })).toBe('0 preview sets made in the last 24 hours, 0 jobs stopped to give way');
+    expect(last24hLine('markers', { made: 12, stopped: 0 })).toBe('12 items made in the last 24 hours, 0 jobs stopped to give way');
   });
 });

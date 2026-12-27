@@ -1557,6 +1557,109 @@ async fn continue_card_without_a_picture_shows_the_frame_it_stopped_at() {
     t.finish().await;
 }
 
+/// Before a title has previews, its bare Continue watching card shows the frame the server grabbed
+/// when the person stopped (the stored one nearest to where they are); once previews exist their
+/// frame takes over; a card with a picture, or a finished title, never gets one.
+#[tokio::test]
+async fn continue_card_shows_the_grabbed_frame_until_there_are_previews() {
+    let mut t = t!();
+    let w = world(&t).await;
+    t.admin().await;
+    let profile: i64 = sqlx::query_scalar("SELECT id FROM profiles ORDER BY id LIMIT 1")
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+    let ep = w.bb_eps[0];
+    sqlx::query(
+        "UPDATE titles SET metadata = metadata || '{\"thumb\": \"/api/v1/art/own\"}' WHERE id = $1",
+    )
+    .bind(w.heat.0)
+    .execute(t.cat.pool())
+    .await
+    .unwrap();
+    for title in [ep, w.heat] {
+        sqlx::query(
+            "INSERT INTO watch_state (profile_id, title_id, position_ms, played, last_played) VALUES ($1, $2, 1234567, false, now())",
+        )
+        .bind(profile)
+        .bind(title.0)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+        // frames grabbed at two places and, for the film, one too
+        for (ms, key) in [(600_000, "a".repeat(16)), (1_230_000, "b".repeat(16))] {
+            sqlx::query(
+                "INSERT INTO resume_frames (title_id, position_ms, art_key) VALUES ($1, $2, $3)",
+            )
+            .bind(title.0)
+            .bind(ms)
+            .bind(key)
+            .execute(t.cat.pool())
+            .await
+            .unwrap();
+        }
+    }
+    let thumb_of = |home: &Value, id: TitleId| -> Value {
+        home["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["id"] == "continue")
+            .flat_map(|r| r["items"].as_array().unwrap().iter())
+            .find(|i| i["id"].as_str() == Some(id.0.to_string().as_str()))
+            .map(|i| i["art"]["thumb"].clone())
+            .unwrap_or_else(|| panic!("no card for {id:?} in {home}"))
+    };
+    let home = t.get("/home").await;
+    assert_eq!(
+        thumb_of(&home, ep),
+        json!(format!("/api/v1/art/{}", "b".repeat(16))),
+        "the frame nearest to where they stopped"
+    );
+    assert_eq!(
+        thumb_of(&home, w.heat),
+        json!("/api/v1/art/own"),
+        "a title with a picture keeps it"
+    );
+
+    // previews arrive: their frame is used, not the grabbed one
+    let file: i64 = sqlx::query_scalar("SELECT id FROM files WHERE title_id = $1 LIMIT 1")
+        .bind(ep.0)
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO trickplay (file_id, title_id, interval_ms, tile_width, tile_height, tile_columns, tile_rows, thumb_count, sheet_count)
+         VALUES ($1, $2, 10000, 160, 90, 10, 10, 200, 2)",
+    )
+    .bind(file)
+    .bind(ep.0)
+    .execute(t.cat.pool())
+    .await
+    .unwrap();
+    let dir = t._art_dir.path().join("trickplay").join(file.to_string());
+    std::fs::create_dir_all(&dir).unwrap();
+    image::RgbImage::from_pixel(1600, 900, image::Rgb([40, 40, 40]))
+        .save_with_format(dir.join("sheet-1.jpg"), image::ImageFormat::Jpeg)
+        .unwrap();
+    let home = t.get("/home").await;
+    assert_eq!(
+        thumb_of(&home, ep),
+        json!(format!("/api/v1/titles/{}/frame/1230000.jpg", ep.0)),
+        "{home}"
+    );
+
+    // a finished title has no resume card, and its stored frames are never offered
+    sqlx::query("UPDATE watch_state SET played = true, position_ms = 0 WHERE title_id = $1")
+        .bind(ep.0)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    let home = t.get("/home").await;
+    assert!(!home.to_string().contains(&"b".repeat(16)), "{home}");
+    t.finish().await;
+}
+
 #[tokio::test]
 async fn trickplay_and_markers_are_served() {
     let mut t = t!();

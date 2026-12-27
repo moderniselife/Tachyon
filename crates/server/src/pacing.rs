@@ -159,6 +159,10 @@ pub struct Inputs {
     pub viewers: usize,
     /// The lane waits while more than this many people are watching.
     pub max_viewers: usize,
+    /// Viewers above `max_viewers` slow the lane down (it takes a breather between the steps of
+    /// a job, see [`breather`]) instead of holding it back; only a viewer on the source it reads
+    /// from (`SourceState::watched`) still does.
+    pub slow_for_viewers: bool,
     /// Something someone is about to watch: while nobody is watching, it does not wait for other
     /// background work (copies, previews) to leave it a share of the line.
     pub wanted_next: bool,
@@ -191,6 +195,14 @@ const ERROR_BASE: Duration = Duration::from_secs(60);
 const ERROR_MAX: Duration = Duration::from_secs(3600);
 /// Steps of error back-off (1, 4, 16, 60 minutes, then it stays at an hour).
 const MAX_STREAK: u32 = 8;
+
+/// How long a lane that slows down (rather than stops) for viewers rests between two steps of a
+/// job, for each person watching: one viewer 20 seconds, two 40, three or more a minute. A sheet
+/// of previews takes a minute or more to read, so this at least halves what the job takes from
+/// the server while somebody is watching, and costs nothing when nobody is.
+pub fn breather(viewers: usize) -> Duration {
+    Duration::from_secs(20 * viewers.min(3) as u64)
+}
 
 /// How long to stay away after the `streak`th error step: 1, 4, 16 minutes, then an hour.
 pub fn error_backoff(streak: u32) -> Duration {
@@ -229,7 +241,7 @@ pub fn decide(i: &Inputs) -> Decision {
     if i.ceiling == Ceiling::Off {
         return wait(Limit::Off, Duration::from_secs(3600));
     }
-    if i.viewers > i.max_viewers || i.source.is_some_and(|s| s.watched) {
+    if (i.viewers > i.max_viewers && !i.slow_for_viewers) || i.source.is_some_and(|s| s.watched) {
         return wait(Limit::Viewers, VIEWER_POLL);
     }
     if let Some(last) = i.errors.last_error {
@@ -596,6 +608,7 @@ impl Pacing {
             last_limit: None,
             starts: VecDeque::new(),
             io_only: false,
+            slow_for_viewers: false,
         }
     }
 
@@ -622,6 +635,19 @@ pub struct Lane {
     starts: VecDeque<Duration>,
     /// Jobs that wait on a source's reads, not on the CPU (copies): the CPU limit does not apply.
     io_only: bool,
+    /// Viewers on other sources slow the lane down instead of stopping it (see [`breather`]).
+    slow_for_viewers: bool,
+}
+
+/// How a running job asks how long to rest between two of its steps.
+#[derive(Clone)]
+pub struct Breather(Arc<Pacing>);
+
+impl Breather {
+    /// How long to rest now: nothing while nobody is watching.
+    pub fn pause(&self) -> Duration {
+        breather((self.0.viewers)())
+    }
 }
 
 /// Most start times kept for the pace shown.
@@ -638,6 +664,20 @@ impl Lane {
     pub fn io_only(mut self) -> Self {
         self.io_only = true;
         self
+    }
+
+    /// A lane whose jobs are made of steps that can be picked up again where they stopped (the
+    /// preview sheets): viewers watching other sources do not stop it, the job rests between steps
+    /// instead (see [`Lane::breather`]). Somebody watching from the source the job reads still
+    /// stops it, as everywhere else.
+    pub fn slow_for_viewers(mut self) -> Self {
+        self.slow_for_viewers = true;
+        self
+    }
+
+    /// Asks how long a job of this lane rests between two steps while people are watching.
+    pub fn breather(&self) -> Breather {
+        Breather(self.p.clone())
     }
 
     /// Whether a job may start now, without waiting: for a worker that has its own loop. When
@@ -682,6 +722,7 @@ impl Lane {
             last_finish: self.last_finish,
             viewers: (self.p.viewers)(),
             max_viewers: self.max_viewers,
+            slow_for_viewers: self.slow_for_viewers,
             wanted_next: boost,
             source: source.and_then(|s| (self.p.sources)(s)),
             bandwidth: self.p.meter.snapshot(),
@@ -787,7 +828,7 @@ impl Lane {
         let watch = async {
             loop {
                 tokio::time::sleep(WATCH_EVERY).await;
-                if (self.p.viewers)() > self.max_viewers {
+                if (self.p.viewers)() > self.max_viewers && !self.slow_for_viewers {
                     return Limit::Viewers;
                 }
                 let state = source.and_then(|s| (self.p.sources)(s));
@@ -808,6 +849,7 @@ impl Lane {
         };
         if r.is_none() {
             self.last_finish = Some(self.p.meter.now());
+            self.p.tasks.note_stopped(self.kind);
         }
         r
     }
@@ -820,7 +862,10 @@ impl Lane {
             let mut errors = self.p.errors.lock().unwrap();
             let st = errors.entry(source.unwrap_or("").to_owned()).or_default();
             match outcome {
-                Outcome::Ok => st.success(),
+                Outcome::Ok => {
+                    st.success();
+                    self.p.tasks.note_made(self.kind);
+                }
                 Outcome::SourceError => st.error(now),
                 Outcome::FileError => {}
             }
@@ -847,6 +892,7 @@ mod tests {
 
     fn idle(now: u64) -> Inputs {
         Inputs {
+            slow_for_viewers: false,
             now: S(now),
             ceiling: Ceiling::Auto,
             last_start: None,
@@ -1168,6 +1214,7 @@ mod tests {
                 last_finish: self.last_finish,
                 viewers: self.viewers,
                 max_viewers: 0,
+                slow_for_viewers: false,
                 wanted_next: false,
                 source: Some(self.source),
                 bandwidth: self.meter.snapshot(S(self.now)),
@@ -1607,5 +1654,180 @@ mod tests {
         tasks.set_backlog(None);
         assert!(!tasks.backlog_due());
         assert!(tasks.backlog_age().is_some(), "the last good count is kept");
+    }
+
+    // ---- preview sheets: slow down for viewers elsewhere, stop for viewers on the same source ----
+
+    #[test]
+    fn viewers_elsewhere_slow_a_resumable_lane_and_the_same_source_stops_it() {
+        let mut i = idle(1000);
+        i.viewers = 2;
+        // a lane that stops for viewers (the others)
+        assert_eq!(limit(&i), Some(Limit::Viewers));
+        // one that slows down for them goes
+        i.slow_for_viewers = true;
+        assert_eq!(limit(&i), None);
+        // but not while somebody plays from the source it reads
+        i.source = Some(SourceState {
+            watched: true,
+            ..Default::default()
+        });
+        assert_eq!(limit(&i), Some(Limit::Viewers));
+        // and nobody watching: nothing in the way either way
+        i.viewers = 0;
+        i.source = Some(SourceState::default());
+        assert_eq!(limit(&i), None);
+    }
+
+    #[test]
+    fn the_rest_between_sheets_grows_with_the_viewers_up_to_a_minute() {
+        assert_eq!(breather(0), Duration::ZERO);
+        assert_eq!(breather(1), S(20));
+        assert_eq!(breather(2), S(40));
+        assert_eq!(breather(3), S(60));
+        assert_eq!(breather(40), S(60));
+    }
+
+    /// A pacing whose viewers and "someone plays from the source" are flags the test sets.
+    fn pacing_watched(
+        viewers: Arc<AtomicUsize>,
+        same_source: Arc<std::sync::atomic::AtomicBool>,
+    ) -> (Arc<Pacing>, Arc<Tasks>) {
+        let tasks = Arc::new(Tasks::default());
+        let p = Pacing::new(
+            Arc::new(BgMeter::default()),
+            Arc::new(move || viewers.load(Ordering::Relaxed)),
+            Arc::new(move |_| {
+                Some(SourceState {
+                    watched: same_source.load(Ordering::Relaxed),
+                    ..Default::default()
+                })
+            }),
+            tasks.clone(),
+        );
+        (p, tasks)
+    }
+
+    /// A fake source that is slow: every sheet takes 100 seconds to read. Records which sheets
+    /// were read, and writes them out like ffmpeg would.
+    fn slow_cut(
+        read: Arc<Mutex<Vec<u32>>>,
+    ) -> impl Fn(
+        u32,
+        std::path::PathBuf,
+    ) -> std::pin::Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>> {
+        move |n, out| {
+            let read = read.clone();
+            Box::pin(async move {
+                tokio::time::sleep(S(100)).await;
+                read.lock().unwrap().push(n);
+                tokio::fs::write(out, format!("sheet {n}")).await?;
+                Ok(())
+            })
+        }
+    }
+
+    fn temp(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("tachyon-pacing-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    /// The case from the server that made 3 preview sets in a day: a slow source, and a viewer
+    /// who starts mid-job. On another source the job goes on, slowly, and finishes; on the same
+    /// source it is stopped, keeps the sheets it made, and the next run carries on after them.
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_job_goes_on_for_viewers_elsewhere_and_is_stopped_by_the_same_source() {
+        use tachyon_analysis::trickplay::{sheets_kept, Layout};
+        let layout = Layout::plan(80 * 60_000, Some(1920), Some(1080)).unwrap();
+        assert_eq!(layout.sheet_count, 5);
+
+        // 1. someone watches something else from t = 50 s: five sheets of 100 s, with 20 s of
+        //    rest before each of the last four, and no stop
+        let viewers = Arc::new(AtomicUsize::new(0));
+        let same = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (p, tasks) = pacing_watched(viewers.clone(), same.clone());
+        let mut lane = p.lane("trickplay", Ceiling::Auto, 0).slow_for_viewers();
+        let v = viewers.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(S(50)).await;
+            v.store(1, Ordering::Relaxed);
+        });
+        let dir = temp("elsewhere");
+        let read = Arc::new(Mutex::new(Vec::new()));
+        let t = tokio::time::Instant::now();
+        let made = lane
+            .run(
+                Some("s"),
+                crate::analysis::make_sheets(layout, &dir, lane.breather(), slow_cut(read.clone())),
+            )
+            .await
+            .expect("not stopped")
+            .unwrap();
+        assert_eq!(made, layout);
+        assert_eq!(*read.lock().unwrap(), vec![0, 1, 2, 3, 4]);
+        assert_eq!(t.elapsed(), S(5 * 100 + 4 * 20), "slowed down, not stopped");
+        assert_eq!(tasks.list().len(), 0);
+        let stopped = |tasks: &Tasks| {
+            tasks.register("trickplay", "t", "d", "continuous", None, false);
+            tasks.set_pace("trickplay", PaceInfo::default());
+            tasks.list()[0].last_24h.unwrap().stopped
+        };
+        assert_eq!(stopped(&tasks), 0);
+
+        // 2. a viewer on the source the job reads, from t = 250 s into it: stopped within two
+        //    seconds; sheets 0 and 1 are on disk, the third was being read
+        viewers.store(0, Ordering::Relaxed);
+        let dir = temp("same");
+        let read = Arc::new(Mutex::new(Vec::new()));
+        let sm = same.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(S(250)).await;
+            sm.store(true, Ordering::Relaxed);
+        });
+        let t = tokio::time::Instant::now();
+        let r = lane
+            .run(
+                Some("s"),
+                crate::analysis::make_sheets(layout, &dir, lane.breather(), slow_cut(read.clone())),
+            )
+            .await;
+        assert!(r.is_none(), "stopped");
+        assert!(t.elapsed() <= S(252), "took {:?} to give way", t.elapsed());
+        assert_eq!(*read.lock().unwrap(), vec![0, 1]);
+        assert_eq!(
+            sheets_kept(&dir, &layout).await,
+            2,
+            "the sheets made are kept"
+        );
+        assert_eq!(
+            stopped(&tasks),
+            1,
+            "and the stop is counted for the admin panel"
+        );
+
+        // 3. the viewer leaves; the next run starts at the third sheet, not the first
+        same.store(false, Ordering::Relaxed);
+        read.lock().unwrap().clear();
+        let made = lane
+            .run(
+                Some("s"),
+                crate::analysis::make_sheets(layout, &dir, lane.breather(), slow_cut(read.clone())),
+            )
+            .await
+            .expect("not stopped")
+            .unwrap();
+        assert_eq!(made, layout);
+        assert_eq!(*read.lock().unwrap(), vec![2, 3, 4]);
+        assert_eq!(std::fs::read(dir.join("sheet-0.jpg")).unwrap(), b"sheet 0");
+        // a lane that does not slow down is stopped by any viewer, as before
+        let mut strict = p.lane("markers", Ceiling::Auto, 0);
+        viewers.store(1, Ordering::Relaxed);
+        assert!(strict
+            .run(Some("s"), tokio::time::sleep(S(600)))
+            .await
+            .is_none());
+        let _ = std::fs::remove_dir_all(temp("elsewhere"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

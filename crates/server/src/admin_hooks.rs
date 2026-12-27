@@ -11,8 +11,8 @@ use chrono::{DateTime, Utc};
 use futures::StreamExt;
 use serde_json::{json, Value};
 use tachyon_api::admin::{
-    record_probe, AdminHooks, BacklogInfo, ConfigEntry, PaceInfo, ProbeResult, SourceInfo, SyncJob,
-    TaskInfo,
+    record_probe, AdminHooks, BacklogInfo, ConfigEntry, Last24h, PaceInfo, ProbeResult, SourceInfo,
+    SyncJob, TaskInfo,
 };
 use tachyon_catalog::Catalog;
 use tachyon_ingest::{IngestStats, Ingester, LibraryRules};
@@ -43,6 +43,27 @@ struct TaskRec {
 pub struct Tasks {
     inner: Mutex<BTreeMap<&'static str, TaskRec>>,
     backlog: Mutex<BacklogCache>,
+    /// When each background job last finished a run or was stopped to give way, for the last 24 hours.
+    recent: Mutex<BTreeMap<String, Recent>>,
+}
+
+/// How long the counts of finished and stopped jobs reach back.
+const RECENT_FOR: Duration = Duration::from_secs(24 * 3600);
+
+#[derive(Default)]
+struct Recent {
+    made: std::collections::VecDeque<Instant>,
+    stopped: std::collections::VecDeque<Instant>,
+}
+
+impl Recent {
+    fn forget_old(&mut self) {
+        for q in [&mut self.made, &mut self.stopped] {
+            while q.front().is_some_and(|t| t.elapsed() > RECENT_FOR) {
+                q.pop_front();
+            }
+        }
+    }
 }
 
 /// The analysis backlog, counted now and then (never per job) and only while the admin panel
@@ -153,6 +174,56 @@ impl Tasks {
         }
     }
 
+    /// A background job finished one item (a set of previews, a season's markers).
+    pub fn note_made(&self, id: &str) {
+        self.recent
+            .lock()
+            .unwrap()
+            .entry(id.to_owned())
+            .or_default()
+            .made
+            .push_back(Instant::now());
+    }
+
+    /// A background job was cut off to give way to a viewer or a source that pushed back.
+    pub fn note_stopped(&self, id: &str) {
+        self.recent
+            .lock()
+            .unwrap()
+            .entry(id.to_owned())
+            .or_default()
+            .stopped
+            .push_back(Instant::now());
+    }
+
+    /// Items `id` finished before this server started, as how long ago each was (so the count of
+    /// the last 24 hours survives a restart).
+    pub fn seed_made(&self, id: &str, ages: &[Duration]) {
+        let mut r = self.recent.lock().unwrap();
+        let q = &mut r.entry(id.to_owned()).or_default().made;
+        let mut seeded: Vec<Instant> = ages
+            .iter()
+            .filter(|a| **a < RECENT_FOR)
+            .filter_map(|a| Instant::now().checked_sub(*a))
+            .collect();
+        seeded.sort();
+        for t in q.drain(..) {
+            seeded.push(t);
+        }
+        q.extend(seeded);
+    }
+
+    /// Finished and stopped in the last 24 hours.
+    fn last_day(&self, id: &str) -> Last24h {
+        let mut r = self.recent.lock().unwrap();
+        let rec = r.entry(id.to_owned()).or_default();
+        rec.forget_old();
+        Last24h {
+            made: rec.made.len() as u64,
+            stopped: rec.stopped.len() as u64,
+        }
+    }
+
     /// How a background analysis job is pacing itself (shown with the task).
     pub fn set_pace(&self, id: &str, pace: PaceInfo) {
         if let Some(t) = self.inner.lock().unwrap().get_mut(id) {
@@ -200,6 +271,7 @@ impl Tasks {
                     p.backlog = counted.and_then(|(at, b)| backlog_of(id, &p, b, at));
                     p
                 }),
+                last_24h: t.pace.is_some().then(|| self.last_day(id)),
             })
             .collect()
     }

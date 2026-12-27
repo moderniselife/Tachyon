@@ -75,6 +75,7 @@ pub mod releases;
 pub mod reqperm;
 pub mod requests;
 mod searchhealth;
+pub mod seasons;
 mod stopstream;
 mod torrents;
 pub mod trackers;
@@ -211,6 +212,8 @@ struct Session {
 
 #[derive(Clone)]
 pub struct ApiState {
+    /// Today's date for seasonal titles; `None` is the real date (tests set it).
+    pub today: Option<chrono::NaiveDate>,
     pub catalog: Catalog,
     pub tokens: auth::Tokens,
     pub hooks: Arc<dyn MediaHooks>,
@@ -261,6 +264,7 @@ impl ApiState {
 
     pub fn new(catalog: Catalog, tokens: auth::Tokens, hooks: Arc<dyn MediaHooks>) -> Self {
         Self {
+            today: None,
             catalog,
             tokens,
             hooks,
@@ -1024,7 +1028,7 @@ async fn home(
     }
     // Recommendations, like the big services: "Top picks" and "Because you watched …" follow
     // Continue watching. The full set stays on Search.
-    match discover::home_recs(&q, a.profile, a.tz_offset, &trending).await {
+    match discover::home_recs(&q, a.profile, a.tz_offset, state.today, &trending).await {
         Ok(Some(recs)) => {
             if let Some((id, reason)) = recs.pick {
                 if let Ok(d) = q.detail(TitleId(id), a.profile).await {

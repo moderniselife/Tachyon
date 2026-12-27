@@ -34,6 +34,11 @@ struct T {
 
 impl T {
     async fn new() -> Option<Self> {
+        Self::on(None).await
+    }
+
+    /// A server whose idea of today is `today` (for seasonal titles), not the wall clock.
+    async fn on(today: Option<chrono::NaiveDate>) -> Option<Self> {
         let url = match std::env::var("TACHYON_TEST_DATABASE_URL") {
             Ok(u) if !u.is_empty() => u,
             _ => {
@@ -69,11 +74,12 @@ impl T {
             .unwrap();
         let cat = Catalog::from_pool(pool);
         cat.migrate().await.unwrap();
-        let state = ApiState::new(
+        let mut state = ApiState::new(
             cat.clone(),
             Tokens::new(b"test-key".to_vec(), 3600),
             Arc::new(Hooks),
         );
+        state.today = today;
         let mut t = Self {
             app: Router::new().nest("/api/v1", router(state)),
             cat,
@@ -1267,4 +1273,115 @@ async fn tuning_asks_about_new_titles_and_saves_answers() {
     let (_, p) = t.call("GET", "/taste/prompt", None).await;
     assert_eq!(p["show"], false, "don't ask again");
     t.finish().await;
+}
+
+/// Seasonal titles fade once their season is over: a profile that watched Christmas films gets
+/// Christmas on the billboard and in Top picks before 26 December, none from the day after, and
+/// Search still finds them. `today` is injected, not the clock. Runs with rows: 4 watched and 4
+/// unwatched Christmas films (keywords `christmas` / `holiday`) among 12 ordinary ones.
+#[tokio::test]
+async fn christmas_fades_after_christmas_but_stays_in_search() {
+    use chrono::NaiveDate;
+    for (today, in_season) in [
+        (NaiveDate::from_ymd_opt(2026, 12, 20).unwrap(), true),
+        (NaiveDate::from_ymd_opt(2026, 12, 27).unwrap(), false),
+    ] {
+        let Some(t) = T::on(Some(today)).await else {
+            return;
+        };
+        let lib = t
+            .cat
+            .upsert_library("Movies", LibraryKind::Movies, &json!({}))
+            .await
+            .unwrap();
+        let mut watched = vec![];
+        let mut xmas = vec![];
+        // unwatched ones are TMDB ids 50..54; watched ones recommend them
+        for i in 0..4 {
+            let mut m = meta(&["Comedy", "Family"], &[50, 51, 52, 53], 7.5);
+            m["keywords"] = json!(["christmas", "family"]);
+            watched.push(
+                movie(
+                    &t,
+                    lib,
+                    &format!("Christmas Watched {i}"),
+                    2000 + i,
+                    40 + i as i64,
+                    m,
+                )
+                .await,
+            );
+        }
+        for i in 0..4 {
+            let mut m = meta(&["Comedy"], &[40, 41], 8.0);
+            m["keywords"] = json!(if i % 2 == 0 {
+                ["holiday", "snow"]
+            } else {
+                ["christmas", "snow"]
+            });
+            xmas.push(
+                movie(
+                    &t,
+                    lib,
+                    &format!("Christmas Cheer {i}"),
+                    2010 + i,
+                    50 + i as i64,
+                    m,
+                )
+                .await
+                .0,
+            );
+        }
+        for i in 0..12 {
+            let mut m = meta(&["Drama"], &[], 7.0);
+            m["keywords"] = json!(["courtroom"]);
+            movie(
+                &t,
+                lib,
+                &format!("Plain Drama {i}"),
+                2012 + i,
+                100 + i as i64,
+                m,
+            )
+            .await;
+        }
+        for w in &watched {
+            sqlx::query(
+                "INSERT INTO watch_state (profile_id, title_id, played, last_played)
+                 SELECT id, $1, true, now() FROM profiles",
+            )
+            .bind(w.0)
+            .execute(t.cat.pool())
+            .await
+            .unwrap();
+        }
+        let (s, h) = t.call("GET", "/home", None).await;
+        assert_eq!(s, StatusCode::OK, "{h}");
+        let xmas: Vec<String> = xmas.iter().map(|i| i.to_string()).collect();
+        let mut shown: Vec<String> = vec![];
+        if let Some(id) = h["hero"]["id"].as_str() {
+            shown.push(id.to_owned());
+        }
+        for r in h["rows"].as_array().unwrap() {
+            let id = r["id"].as_str().unwrap_or("");
+            if id == "top-picks" || id.starts_with("because") {
+                for c in r["items"].as_array().unwrap() {
+                    shown.push(c["id"].as_str().unwrap().to_owned());
+                }
+            }
+        }
+        let christmassy = shown.iter().filter(|id| xmas.contains(id)).count();
+        if in_season {
+            assert!(christmassy > 0, "before Christmas they show: {h}");
+        } else {
+            assert_eq!(christmassy, 0, "from 26 December they don't: {shown:?}");
+            assert!(!shown.is_empty(), "Home still recommends other things: {h}");
+        }
+        // Search finds them either way
+        let (s, found) = t.call("GET", "/search?q=christmas", None).await;
+        assert_eq!(s, StatusCode::OK, "{found}");
+        let hits = found["items"].as_array().unwrap().len();
+        assert!(hits >= 8, "search still finds Christmas films: {found}");
+        t.finish().await;
+    }
 }

@@ -1,3 +1,5 @@
+using Tachyon.XboxNative.Shell;
+using Tachyon.XboxNative.Titles;
 using System;
 using System.ComponentModel;
 using Tachyon.Core;
@@ -39,6 +41,7 @@ namespace Tachyon.XboxNative.Home
         protected override void OnNavigatedTo(NavigationEventArgs e)
         {
             ImpressionTracker.Start();
+            AskTune();
             _ = vm.RefreshAsync();
         }
 
@@ -78,6 +81,39 @@ namespace Tachyon.XboxNative.Home
 
         // ---- the page ----
 
+        // the occasional "rate a few titles" card; asked once per profile while the app runs
+        readonly StackPanel promptHost = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Margin = new Thickness(Gutter, 0, Gutter, 0) };
+        string promptAsked;
+
+        async void AskTune()
+        {
+            var profile = AppSession.Store.Current.Profile?.Name ?? "";
+            if (profile == promptAsked) return;
+            promptAsked = profile;
+            promptHost.Children.Clear();
+            promptHost.Visibility = Visibility.Collapsed;
+            try
+            {
+                if (!await AppSession.Api.TunePromptAsync()) return;
+                await AppSession.Api.TunePromptActionAsync("shown");
+            }
+            catch (Exception)
+            {
+                return; // an older server has no prompt
+            }
+            void Hide() => promptHost.Visibility = Visibility.Collapsed;
+            promptHost.Children.Add(new TextBlock { Text = "Help Tachyon pick better: rate a few titles", FontSize = 28, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)Application.Current.Resources["InkBrush"] });
+            promptHost.Children.Add(Parts.Secondary("Rate titles", (s, e) => { Hide(); ShellPage.Current.Go(RouteTable.Tune); }));
+            promptHost.Children.Add(Parts.Secondary("Not now", (s, e) => Hide()));
+            promptHost.Children.Add(Parts.Secondary("Don't ask again", async (s, e) =>
+            {
+                Hide();
+                try { await AppSession.Api.TunePromptActionAsync("never"); }
+                catch (Exception) { /* asked again in two weeks at the earliest */ }
+            }));
+            promptHost.Visibility = Visibility.Visible;
+        }
+
         void Build(HomeData data)
         {
             Blocks.Children.Clear();
@@ -102,6 +138,7 @@ namespace Tachyon.XboxNative.Home
                 firstFocus = categories;
             }
 
+            Blocks.Children.Add(promptHost);
             var plan = HomeLayout.Plan(data);
             if (hero == null && plan.Count == 0)
             {

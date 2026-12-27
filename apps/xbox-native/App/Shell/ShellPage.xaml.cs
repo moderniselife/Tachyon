@@ -278,6 +278,8 @@ namespace Tachyon.XboxNative.Shell
             UpdateBar(); // a click toggles the button; it stays as the page says
         }
 
+        void OnTune(object sender, RoutedEventArgs e) => Go(RouteTable.Tune);
+
         void OnProfile(object sender, RoutedEventArgs e) => Go(RouteTable.Profiles, SignIn.ProfilesPage.Switching);
 
         void FocusSelected()

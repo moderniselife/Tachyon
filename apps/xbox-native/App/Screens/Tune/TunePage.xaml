@@ -1,0 +1,5 @@
+<!-- The page is built in code (TunePage.cs). This file must exist all the same: a Frame can only open a page that has one. -->
+<Page
+    x:Class="Tachyon.XboxNative.TuneScreens.TunePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" />

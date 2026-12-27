@@ -9,3 +9,14 @@ deploy/config/
 deploy/.env
 docs/site/public/
 __pycache__/
+
+# Files auto-update.sh and deploy-when-idle.sh create when run inside deploy/
+/deploy/tachyon.new
+/deploy/tachyon.prev
+/deploy/web.pending/
+/deploy/web.old/
+/deploy/*.log
+/deploy/.auto-update.lock
+/deploy/deploy-at
+/deploy/update-staged.json*
+/deploy/deploy-status.json*

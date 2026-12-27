@@ -1,0 +1,13 @@
+name: Repro project build (temporary)
+on:
+  push:
+    branches: [tmp/respring-repro-build]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: xcodebuild build -project RespringRepro.xcodeproj -scheme RespringRepro -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO -quiet

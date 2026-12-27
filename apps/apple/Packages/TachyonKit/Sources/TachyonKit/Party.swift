@@ -82,9 +82,7 @@ public enum PartySync {
 public extension TachyonClient {
     /// When the server restarts for an update, if it's about to (unix seconds), from `/server/notice`.
     func restartNotice() async -> Int? {
-        struct Notice: Decodable { let restartAt: Int? }
-        let n: Notice? = try? await get("/server/notice")
-        return n?.restartAt
+        await serverNotice()?.restartAt
     }
 
     /// The server answers right now (a proxy's 502/503 while Tachyon restarts counts as down).

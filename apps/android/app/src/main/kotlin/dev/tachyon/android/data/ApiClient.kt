@@ -526,7 +526,15 @@ class ApiClient(
         else call("DELETE", "/wanted/${it.mediaType}/${it.tmdbId}") { }
     /** The server answers right now (a proxy's 502/503 while Tachyon restarts counts as down). */
     /** When the server restarts for an update, if it's about to (unix seconds). */
-    suspend fun restartNotice(): Long? = runCatching { get("/server/notice", ServerNotice.serializer()).restartAt }.getOrNull()
+    suspend fun restartNotice(): Long? = serverNotice()?.restartAt
+    /** The restart notice with the update vote, if the server has one (null when it can't be reached). */
+    suspend fun serverNotice(): ServerNotice? = runCatching { get("/server/notice", ServerNotice.serializer()) }.getOrNull()
+    /** The vote and what this account chose; null when signed out or nothing waits. */
+    suspend fun updatePoll(): UpdatePoll? = runCatching { get("/update/poll", UpdatePoll.serializer()) }.getOrNull()
+    /** Vote for [choice]; null when the vote has closed. */
+    suspend fun voteUpdate(choice: String): UpdatePoll? = runCatching {
+        post("/update/vote", UpdatePoll.serializer(), kotlinx.serialization.json.buildJsonObject { put("choice", kotlinx.serialization.json.JsonPrimitive(choice)) }.toString())
+    }.getOrNull()
 
     suspend fun serverUp(): Boolean = runCatching {
         val c = conn()

@@ -53,7 +53,8 @@ struct PlayerScreen: View {
                         onStats: { showStats.toggle() },
                         party: controller.party.party,
                         onPartyStart: { Task { try? await controller.party.start() } },
-                        onPartyLeave: { controller.party.leave() }
+                        onPartyLeave: { controller.party.leave() },
+                        updateMenu: updateVoteMenu(app.updateNotice, app: app)
                     ) {
                         controller.performSkip()
                     }
@@ -142,6 +143,8 @@ private struct NativePlayer: UIViewControllerRepresentable {
     let party: Party?
     let onPartyStart: () -> Void
     let onPartyLeave: () -> Void
+    /// The server update vote (while one is open), first in the menus so it is easy to find.
+    let updateMenu: UIMenu?
     let onSkip: () -> Void
 
     final class Coordinator {
@@ -181,6 +184,7 @@ private struct NativePlayer: UIViewControllerRepresentable {
         context.coordinator.label?.isHidden = (cue ?? "").isEmpty
         // Custom menus in the transport bar: Version, Chapters, Subtitles.
         var menus: [UIMenuElement] = []
+        if let updateMenu { menus.append(updateMenu) }
         if versions.count > 1 {
             let groups = VersionPicker.groups(versions)
             let sections: [UIMenuElement] = groups.map { g in

@@ -99,6 +99,8 @@ final class AppModel {
     var offlineOnly = false
     /// iPhone and iPad: a download being played from the device's own storage.
     var offlinePlaying: OfflineItem?
+    /// The server update vote shown in the player's "restart coming" banner.
+    let updateNotice = UpdateNoticeModel()
     var livePlaying: LiveTarget?
     var youtubePlaying: YouTubeTarget?
     /// YouTube on this server for this profile (signed in or not).

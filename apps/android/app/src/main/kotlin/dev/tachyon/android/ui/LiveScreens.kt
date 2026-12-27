@@ -419,13 +419,16 @@ private fun LiveContent(vm: LivePlayerVm, session: LivePlaySession, channels: Li
     }
     val root = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { root.requestFocus() } }
-    BackHandler { if (overlay && tv) overlay = false else onExit() }
+    val updateBanner = rememberUpdateBanner(vm.noticeApi)
+    BackHandler { if (updateBanner.focused) runCatching { root.requestFocus() } else if (overlay && tv) overlay = false else onExit() }
     Box(
         Modifier.fillMaxSize().background(Color.Black).focusRequester(root).focusable().onPreviewKeyEvent { e ->
             if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
             last = System.currentTimeMillis()
             when (e.key) {
-                Key.ChannelUp, Key.DirectionUp -> { if (overlay || e.key == Key.ChannelUp) zap(-1) else overlay = true; true }
+                // an update vote is open: Up lands on its choices (Back comes back here)
+                Key.DirectionUp -> if (!overlay && updateBanner.votable && !updateBanner.focused && runCatching { updateBanner.focus.requestFocus() }.isSuccess) true else { if (overlay) zap(-1) else overlay = true; true }
+                Key.ChannelUp -> { if (overlay || e.key == Key.ChannelUp) zap(-1) else overlay = true; true }
                 Key.ChannelDown, Key.DirectionDown -> { if (overlay || e.key == Key.ChannelDown) zap(1) else overlay = true; true }
                 Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { overlay = !overlay; true }
                 Key.MediaPlayPause -> { if (player.isPlaying) player.pause() else player.play(); true }
@@ -468,7 +471,7 @@ private fun LiveContent(vm: LivePlayerVm, session: LivePlaySession, channels: Li
         if (partyOpen) Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.CenterEnd) {
             LivePartyPanel(vm, media.base) { partyOpen = false }
         }
-        RestartNoticeBanner(vm::restartNotice)
+        RestartNoticeBanner(vm.noticeApi, updateBanner)
     }
 }
 

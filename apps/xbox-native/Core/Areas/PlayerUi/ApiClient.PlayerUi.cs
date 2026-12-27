@@ -24,6 +24,27 @@ namespace Tachyon.Core
             catch (Exception) when (!ct.IsCancellationRequested) { return null; }
         }
 
+        /// <summary>GET /server/notice with the update vote, or null when the server cannot be asked.</summary>
+        public async Task<Tachyon.Core.PlayerUi.ServerNoticeAnswer> PlayerServerNoticeAsync(CancellationToken ct = default(CancellationToken))
+        {
+            try { return await PlaybackSendAsync<Tachyon.Core.PlayerUi.ServerNoticeAnswer>(HttpMethod.Get, "/server/notice", null, QuickTimeout, ct).ConfigureAwait(false); }
+            catch (Exception) when (!ct.IsCancellationRequested) { return null; }
+        }
+
+        /// <summary>GET /update/poll: the vote and what this account chose. Null when signed out or nothing waits.</summary>
+        public async Task<Tachyon.Core.PlayerUi.UpdatePollAnswer> PlayerUpdatePollAsync(CancellationToken ct = default(CancellationToken))
+        {
+            try { return await PlaybackSendAsync<Tachyon.Core.PlayerUi.UpdatePollAnswer>(HttpMethod.Get, "/update/poll", null, QuickTimeout, ct).ConfigureAwait(false); }
+            catch (Exception) when (!ct.IsCancellationRequested) { return null; }
+        }
+
+        /// <summary>POST /update/vote. Null when the vote has closed.</summary>
+        public async Task<Tachyon.Core.PlayerUi.UpdatePollAnswer> PlayerUpdateVoteAsync(string choice, CancellationToken ct = default(CancellationToken))
+        {
+            try { return await PlaybackSendAsync<Tachyon.Core.PlayerUi.UpdatePollAnswer>(HttpMethod.Post, "/update/vote", new { choice }, QuickTimeout, ct).ConfigureAwait(false); }
+            catch (Exception) when (!ct.IsCancellationRequested) { return null; }
+        }
+
         /// <summary>GET /health within 4 seconds. False while the server is down or restarting (a proxy's 502 or 503 counts as down).</summary>
         public async Task<bool> PlayerServerUpAsync(CancellationToken ct = default(CancellationToken))
         {

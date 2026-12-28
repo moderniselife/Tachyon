@@ -31,6 +31,7 @@ struct HomeView: View {
                         Color.clear.frame(height: Metrics.pick(120, tv: 120))
                     }
                     TunePromptCard()
+                    WhatToWatchCard()
                     // One Top 10 (the server's country) under the hero, or under Continue watching
                     // when that comes first; the rest are in New & Hot.
                     let top = (data.charts ?? []).first(where: { !$0.items.isEmpty })

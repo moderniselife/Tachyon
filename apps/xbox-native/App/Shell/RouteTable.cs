@@ -13,6 +13,7 @@ namespace Tachyon.XboxNative.Shell
         public const string Auth = NavRoutes.Auth;
         public const string Home = NavRoutes.Home;
         public const string Title = NavRoutes.Title;
+        public const string WhatToWatch = NavRoutes.WhatToWatch;
         public const string Library = NavRoutes.Library;
         public const string Player = NavRoutes.Player;
         public const string Live = NavRoutes.Live;
@@ -49,6 +50,7 @@ namespace Tachyon.XboxNative.Shell
             RegisterAuth(r);
             RegisterHome(r);
             RegisterTitle(r);
+            RegisterWhatToWatch(r);
             RegisterLibrary(r);
             RegisterPlayer(r);
             RegisterLive(r);
@@ -67,6 +69,7 @@ namespace Tachyon.XboxNative.Shell
         static partial void RegisterAuth(Router r);
         static partial void RegisterHome(Router r);
         static partial void RegisterTitle(Router r);
+        static partial void RegisterWhatToWatch(Router r);
         static partial void RegisterLibrary(Router r);
         static partial void RegisterPlayer(Router r);
         static partial void RegisterLive(Router r);

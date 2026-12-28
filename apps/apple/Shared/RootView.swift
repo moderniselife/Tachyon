@@ -217,6 +217,7 @@ struct RouteDestination: View {
     var body: some View {
         switch route {
         case .tune: TuneView()
+        case .whatToWatch: WhatToWatchView()
         case .title(let id): TitleView(id: id).onAppear { ImpressionLog.shared.opened(titleId: id) }
         case .tmdbTitle(let mediaType, let tmdbId): TmdbTitleView(mediaType: mediaType, tmdbId: tmdbId)
         case .library(let lib): LibraryView(library: lib)

@@ -139,6 +139,7 @@ namespace Tachyon.XboxNative.Home
             }
 
             Blocks.Children.Add(promptHost);
+            Blocks.Children.Add(WhatToWatchCard());
             var plan = HomeLayout.Plan(data);
             if (hero == null && plan.Count == 0)
             {
@@ -258,6 +259,35 @@ namespace Tachyon.XboxNative.Home
                 Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x4D, (byte)(c >> 16), (byte)(c >> 8), (byte)c)),
                 Child = new TextBlock { Text = label, FontSize = 24, FontWeight = Windows.UI.Text.FontWeights.SemiBold, Foreground = (Brush)Application.Current.Resources["InkBrush"] },
             };
+        }
+
+        /// <summary>"Not sure what to watch?": a card that opens a few questions and a pick.</summary>
+        static Button WhatToWatchCard()
+        {
+            var text = new StackPanel { Spacing = 4 };
+            text.Children.Add(new TextBlock
+            {
+                Text = Tachyon.Core.WhatToWatchLogic.Title, FontSize = 34, FontWeight = Windows.UI.Text.FontWeights.SemiBold,
+                Foreground = (Brush)Application.Current.Resources["InkBrush"],
+            });
+            text.Children.Add(new TextBlock
+            {
+                Text = Tachyon.Core.WhatToWatchLogic.Subtitle, FontSize = 24, TextWrapping = TextWrapping.WrapWholeWords,
+                Foreground = (Brush)Application.Current.Resources["Ink2Brush"],
+            });
+            var b = new Button
+            {
+                Style = (Style)Application.Current.Resources["CardButtonStyle"],
+                Content = new Border
+                {
+                    Background = (Brush)Application.Current.Resources["SurfaceBrush"], CornerRadius = new CornerRadius(18),
+                    Padding = new Thickness(28, 18, 28, 20), Child = text,
+                },
+                Margin = new Thickness(Gutter, 8, Gutter, 8), HorizontalAlignment = HorizontalAlignment.Left,
+            };
+            Windows.UI.Xaml.Automation.AutomationProperties.SetName(b, Tachyon.Core.WhatToWatchLogic.Title);
+            b.Click += (s, e) => ShellPage.Current?.Go(RouteTable.WhatToWatch);
+            return b;
         }
 
         Button CategoriesButton()

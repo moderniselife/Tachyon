@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Looks for Tachyon servers on the home network (a UDP probe the server answers on port 7391; about
+     3 seconds). Use:
+       task = CreateObject("roSGNode", "DiscoverTask")
+       task.observeField("found", "onFound")          ' [{id, name, url}], updated as servers answer
+       task.control = "RUN"
+     It never fails: no answer just means an empty list, and the person types the address instead.
+     Only the same-network server that answers is listed; the address still has to be verified
+     (callSetupNeeded) before it's used. Can only be tried on a real Roku. -->
+<component name="DiscoverTask" extends="Task">
+    <script type="text/brightscript" uri="DiscoverTask.bs" />
+    <interface>
+        <field id="found" type="array" />
+    </interface>
+</component>

@@ -1,0 +1,826 @@
+' The player screen. The decisions (where to start, which button shows, which tracks the menus list) are
+' plain functions in source/player/PlayerLogic.bs, tested on a normal computer; this file holds the Roku
+' objects: the Video node, the timers, the overlay and the calls to the server.
+'
+' States of m.mode: "loading" (play call out), "playing" (a session is on the Video node), "error",
+' "leaving" (stopping the session, then going back or on to the next episode).
+
+import "pkg:/source/core/Api.bs"
+import "pkg:/source/core/Capabilities.bs"
+import "pkg:/source/core/SessionStore.bs"
+import "pkg:/source/core/Models.bs"
+import "pkg:/source/player/PlayerLogic.bs"
+import "pkg:/source/shell/Theme.bs"
+import "pkg:/components/design/UiNodes.bs"
+
+sub init()
+    m.top.showNav = false
+    m.top.focusId = "keys"
+    m.video = m.top.findNode("video")
+    m.spinner = m.top.findNode("spinner")
+    m.controls = m.top.findNode("controls")
+    m.state = m.top.findNode("state")
+    m.keys = m.top.findNode("keys")
+    m.skipCue = m.top.findNode("skipCue")
+    m.skipCueButton = m.top.findNode("skipCueButton")
+    m.nextCard = m.top.findNode("nextCard")
+    m.menu = m.top.findNode("menu")
+    m.menuList = m.top.findNode("menuList")
+    m.actions = {
+        audio: m.top.findNode("audio"),
+        subs: m.top.findNode("subs"),
+        next: m.top.findNode("next"),
+        skip: m.top.findNode("skip")
+    }
+
+    th = tTheme()
+    tStyleLabel(m.top.findNode("heading"), "pageTitle", "ink")
+    tStyleLabel(m.top.findNode("subheading"), "body", "ink2")
+    tStyleLabel(m.top.findNode("stateLabel"), "bodyStrong", "ink")
+    tStyleLabel(m.top.findNode("clockLeft"), "body", "ink")
+    tStyleLabel(m.top.findNode("clockRight"), "body", "ink2")
+    tStyleLabel(m.top.findNode("nextKicker"), "meta", "accent")
+    tStyleLabel(m.top.findNode("nextTitle"), "bodyStrong", "ink")
+    tStyleLabel(m.top.findNode("nextHint"), "meta", "ink2")
+    tStyleLabel(m.top.findNode("menuTitle"), "rowTitle", "ink")
+    m.top.findNode("nextBg").blendColor = th.color.frost
+    m.top.findNode("menuPanel").blendColor = th.color.frost
+    m.top.findNode("barFill").color = th.color.accent
+    m.menuList.color = th.color.ink2
+    m.menuList.focusedColor = th.color.ground
+    m.menuList.focusBitmapUri = "pkg:/images/ui/fill_r32.9.png"
+    m.menuList.observeField("itemSelected", "onMenuPicked")
+    m.spinner.translation = [960 - 48, 540 - 48]
+
+    m.video.observeField("state", "onVideoState")
+    m.skipCueButton.observeField("buttonSelected", "onSkipCue")
+    for each id in ["audio", "subs", "next", "skip"]
+        m.actions[id].observeField("buttonSelected", "onAction_" + id)
+    end for
+    m.state.observeField("actionSelected", "onRetry")
+
+    m.tick = CreateObject("roSGNode", "Timer")
+    m.tick.duration = 1
+    m.tick.repeat = true
+    m.tick.observeField("fire", "onTick")
+    m.hideTimer = CreateObject("roSGNode", "Timer")
+    m.hideTimer.repeat = false
+    m.hideTimer.observeField("fire", "onHideControls")
+    m.stopGuard = CreateObject("roSGNode", "Timer")
+    m.stopGuard.duration = 4
+    m.stopGuard.repeat = false
+    m.stopGuard.observeField("fire", "onStopped")
+    m.countdownTimer = CreateObject("roSGNode", "Timer")
+    m.countdownTimer.duration = 1
+    m.countdownTimer.repeat = true
+    m.countdownTimer.observeField("fire", "onCountdown")
+
+    m.mode = "loading"
+    m.session = invalid
+    m.conn = invalid
+    m.titleId = ""
+    m.fileId = invalid
+    m.startMs = invalid
+    m.audioIndex = invalid
+    m.subChoice = { kind: "off", index: -1 }
+    m.controlsMode = "hidden" ' "hidden", "peek" (shows the bar, keys still seek) or "full" (the buttons have focus)
+    m.menuKind = ""
+    m.menuItems = []
+    m.lastPosMs = 0
+    m.lastProgressAt = 0
+    m.clockMs = 0
+    m.firstPlaying = false
+    m.afterStop = ""
+    m.stopping = false
+    m.countdown = -1
+    m.finished = false
+    m.hadChoice = false
+    m.nextId = ""
+    m.skipKindNow = ""
+    m.clock = invalid
+    m.tasks = []
+    m.top.observeField("params", "onParams")
+end sub
+
+' ---- start ----
+
+sub onParams()
+    p = playerStartParams(m.top.params)
+    m.titleId = p.id
+    m.fileId = p.fileId
+    m.startMs = p.startMs
+    m.conn = connFromSession(loadSession())
+    if m.titleId = "" then
+        showError("There is nothing to play here.", false)
+        return
+    end if
+    startPlay()
+end sub
+
+sub startPlay()
+    m.mode = "loading"
+    m.session = invalid
+    m.firstPlaying = false
+    m.countdown = -1
+    m.countdownTimer.control = "stop"
+    m.video.control = "stop"
+    m.video.visible = false
+    m.controls.visible = false
+    m.nextCard.visible = false
+    m.skipCue.visible = false
+    m.menu.visible = false
+    m.controlsMode = "hidden"
+    m.state.title = "Starting"
+    m.state.body = ""
+    m.state.actionText = ""
+    m.state.mode = "loading"
+    m.keys.setFocus(true)
+    fire(callPlay(m.titleId, currentDeviceProfile(), m.audioIndex, subtitleIndexForPlay(), m.startMs, m.fileId), "onPlayResult")
+end sub
+
+' Only picture subtitles go to the server (it burns them in); text subtitles are shown by the Roku.
+function subtitleIndexForPlay() as dynamic
+    if m.subChoice.kind = "burn" then return m.subChoice.index
+    return invalid
+end function
+
+sub onPlayResult(event as object)
+    r = event.getData()
+    forget(event.getRoSGNode())
+    if m.mode <> "loading" then
+        ' the person already left; give the session straight back
+        if r.ok and r.data <> invalid and m.mode = "leaving" then fire(callStop(r.data.id, 0), "onIgnore")
+        return
+    end if
+    if not r.ok then
+        if r.error.signedOut = true then
+            tscreenAsk({ action: "signOut" })
+            return
+        end if
+        showError(playerErrorText(r.error.friendly), true)
+        return
+    end if
+    if r.data = invalid then
+        showError(playerErrorText(invalid), true)
+        return
+    end if
+    m.session = r.data
+    begin()
+end sub
+
+sub begin()
+    s = m.session
+    server = m.conn.server
+    url = mediaUrl(server, s.playbackUrl, m.conn.token)
+    if url = invalid then
+        stopThen("error")
+        showError(playerErrorText(invalid), true)
+        return
+    end if
+    content = CreateObject("roSGNode", "ContentNode")
+    content.url = url
+    if s.title <> invalid then content.title = jStr(s.title.title)
+    fmt = playerStreamFormat(s)
+    if fmt <> "" then content.streamFormat = fmt
+    startMs = s.startMs
+    if startMs = 0 and m.startMs <> invalid then startMs = m.startMs
+    if startMs > 0 then content.playStart = startMs / 1000
+    m.startMs = invalid
+    if s.durationMs > 0 then content.length = s.durationMs / 1000
+    subs = contentSubtitleTracks(s, server, m.conn.token)
+    if subs.count() > 0 then content.subtitleTracks = subs
+    ' the first time, start with a forced or default subtitle; after a reload keep what the person chose
+    if m.hadChoice <> true then m.subChoice = defaultSubtitleChoice(s)
+    m.hadChoice = true
+    m.lastPosMs = startMs
+    m.clockMs = startMs
+    m.mode = "playing"
+    m.firstPlaying = false
+    m.finished = false
+    m.video.visible = true
+    m.video.globalCaptionMode = "Off"
+    m.video.content = content
+    m.video.control = "play"
+    m.state.mode = "hidden"
+    m.spinner.visible = true
+    m.spinner.control = "start"
+    m.tick.control = "start"
+    m.lastProgressAt = 0
+    m.keys.setFocus(true)
+    refreshControls()
+    peekControls()
+end sub
+
+' ---- the Video node ----
+
+sub onVideoState()
+    if m.mode <> "playing" then return
+    st = m.video.state
+    if st = "buffering" or st = "none" then
+        m.spinner.visible = true
+        m.spinner.control = "start"
+    else
+        m.spinner.visible = false
+        m.spinner.control = "stop"
+    end if
+    if st = "playing" then
+        if not m.firstPlaying then
+            m.firstPlaying = true
+            applySubtitle()
+        end if
+        m.top.findNode("stateLabel").text = ""
+        sendProgress(false)
+        if m.controlsMode = "peek" then armHide(3)
+    else if st = "paused" then
+        m.top.findNode("stateLabel").text = "Paused"
+        sendProgress(true)
+        m.hideTimer.control = "stop"
+        if m.controlsMode = "hidden" then peekControls()
+    else if st = "finished" then
+        onFinished()
+    else if st = "error" then
+        onVideoError()
+    end if
+end sub
+
+sub onVideoError()
+    code = m.video.errorCode
+    print "player: video error " + code.toStr()
+    at = currentPosMs()
+    m.startMs = at
+    stopThen("error")
+    showError(videoErrorText(code), true)
+end sub
+
+sub onFinished()
+    m.finished = true
+    hasNext = m.session <> invalid and m.session.next <> invalid
+    m.lastPosMs = m.session.durationMs
+    if hasNext then
+        m.countdown = 10
+        showNextCard()
+        m.countdownTimer.control = "start"
+    else
+        leave("")
+    end if
+end sub
+
+sub onCountdown()
+    if m.countdown < 0 then return
+    m.countdown = m.countdown - 1
+    if m.countdown <= 0 then
+        m.countdownTimer.control = "stop"
+        playNext()
+    else
+        showNextCard()
+    end if
+end sub
+
+sub applySubtitle()
+    if m.subChoice.kind = "text" then
+        for each s in m.session.subtitles
+            if s.index = m.subChoice.index then
+                url = mediaUrl(m.conn.server, s.url, m.conn.token)
+                m.video.globalCaptionMode = "On"
+                if url <> invalid then m.video.subtitleTrack = url
+            end if
+        end for
+    else
+        m.video.globalCaptionMode = "Off"
+    end if
+end sub
+
+function currentPosMs() as integer
+    if m.mode = "playing" and not m.finished and m.video.position <> invalid then
+        p = Int(m.video.position * 1000)
+        if p > 0 or m.firstPlaying then m.lastPosMs = p
+    end if
+    return m.lastPosMs
+end function
+
+function durationMs() as integer
+    if m.session <> invalid and m.session.durationMs > 0 then return m.session.durationMs
+    if m.video.duration <> invalid and m.video.duration > 0 then return Int(m.video.duration * 1000)
+    return 0
+end function
+
+' ---- once a second ----
+
+sub onTick()
+    if m.mode <> "playing" then return
+    currentPosMs()
+    if m.video.state = "playing" then
+        if progressDue(nowMs(), m.lastProgressAt) then sendProgress(false)
+    end if
+    if m.controls.visible then refreshBar()
+    refreshCues()
+end sub
+
+function nowMs() as integer
+    if m.clock = invalid then m.clock = CreateObject("roTimespan")
+    return m.clock.totalMilliseconds()
+end function
+
+sub refreshBar()
+    at = currentPosMs()
+    dur = durationMs()
+    m.top.findNode("clockLeft").text = clockText(at)
+    m.top.findNode("clockRight").text = clockText(dur)
+    m.top.findNode("barFill").width = Int(1728 * playedFraction(at, dur))
+end sub
+
+sub refreshCues()
+    if m.session = invalid then return
+    at = currentPosMs()
+    dur = durationMs()
+    hasNext = m.session.next <> invalid
+    kind = skipKind(m.session.markers, at, dur, hasNext)
+    showSkip = kind <> "" and not m.menu.visible and m.mode = "playing"
+    if kind = "intro" then
+        m.skipCueButton.text = "Skip intro"
+        m.actions.skip.text = "Skip intro"
+    else if kind = "credits" then
+        m.skipCueButton.text = "Skip credits"
+        m.actions.skip.text = "Skip credits"
+    end if
+    m.skipKindNow = kind
+    m.skipCue.visible = showSkip and m.controlsMode <> "full"
+    m.actions.skip.visible = kind <> ""
+    m.actions.next.visible = hasNext
+    wantCard = hasNext and (promptNextNow(m.session.markers, at, dur, true) or m.countdown >= 0)
+    if wantCard and not m.menu.visible then
+        showNextCard()
+    else
+        m.nextCard.visible = false
+    end if
+    layoutActions()
+end sub
+
+sub layoutActions()
+    x = 96
+    for each id in ["audio", "subs", "next"]
+        b = m.actions[id]
+        if b.visible then
+            b.translation = [x, 964]
+            x += b.measuredWidth + 24
+        end if
+    end for
+    s = m.actions.skip
+    s.translation = [1824 - s.measuredWidth, 964]
+end sub
+
+sub showNextCard()
+    item = m.session.next
+    m.top.findNode("nextTitle").text = playerHeading(item)
+    if m.countdown >= 0 then
+        m.top.findNode("nextKicker").text = "Next episode in " + m.countdown.toStr()
+        m.top.findNode("nextHint").text = "Press OK to play it now. Back to stop."
+    else
+        m.top.findNode("nextKicker").text = "Up next"
+        m.top.findNode("nextHint").text = "Press OK to play it now."
+    end if
+    m.nextCard.visible = true
+    ' keep it clear of the bar when the controls are showing
+    if m.controls.visible then
+        m.nextCard.translation = [1176, 500]
+    else
+        m.nextCard.translation = [1176, 860]
+    end if
+end sub
+
+' ---- controls ----
+
+sub refreshControls()
+    s = m.session
+    if s = invalid then return
+    m.top.findNode("heading").text = playerHeading(s.title)
+    subline = ""
+    if s.title <> invalid and s.title.showTitle <> invalid then subline = s.title.showTitle
+    m.top.findNode("subheading").text = subline
+    refreshBar()
+    refreshCues()
+end sub
+
+sub peekControls()
+    m.controlsMode = "peek"
+    m.controls.visible = true
+    refreshControls()
+    if m.video.state = "playing" then armHide(4) else m.hideTimer.control = "stop"
+end sub
+
+sub fullControls()
+    refreshControls()
+    m.controlsMode = "full"
+    m.controls.visible = true
+    m.skipCue.visible = false
+    m.actions.audio.setFocus(true)
+    armHide(10)
+end sub
+
+sub armHide(seconds as integer)
+    m.hideTimer.control = "stop"
+    m.hideTimer.duration = seconds
+    m.hideTimer.control = "start"
+end sub
+
+sub onHideControls()
+    if m.menu.visible then return
+    if m.video.state <> "playing" then return
+    hideControls()
+end sub
+
+sub hideControls()
+    m.controlsMode = "hidden"
+    m.controls.visible = false
+    m.hideTimer.control = "stop"
+    m.keys.setFocus(true)
+    refreshCues()
+end sub
+
+' Which buttons of the bar are showing, left to right.
+function visibleActions() as object
+    out = []
+    for each id in ["audio", "subs", "next", "skip"]
+        if m.actions[id].visible then out.push(id)
+    end for
+    return out
+end function
+
+sub moveActionFocus(dir as integer)
+    ids = visibleActions()
+    current = -1
+    for i = 0 to ids.count() - 1
+        if m.actions[ids[i]].isInFocusChain() then current = i
+    end for
+    if current < 0 then current = 0
+    n = current + dir
+    if n < 0 then n = 0
+    if n > ids.count() - 1 then n = ids.count() - 1
+    m.actions[ids[n]].setFocus(true)
+end sub
+
+sub onAction_audio()
+    openMenu("audio")
+end sub
+
+sub onAction_subs()
+    openMenu("subs")
+end sub
+
+sub onAction_next()
+    playNext()
+end sub
+
+sub onAction_skip()
+    doSkip()
+end sub
+
+sub onSkipCue()
+    doSkip()
+end sub
+
+sub doSkip()
+    if m.session = invalid then return
+    if m.skipKindNow = "intro" then
+        seekToMs(m.session.markers.introEndMs)
+    else if m.skipKindNow = "credits" then
+        target = creditsSkipTarget(durationMs())
+        if target <> invalid then seekToMs(target)
+    end if
+    if m.controlsMode = "full" then hideControls()
+    refreshCues()
+end sub
+
+sub seekToMs(ms as integer)
+    if ms < 0 then ms = 0
+    m.lastPosMs = ms
+    m.video.seek = ms / 1000
+end sub
+
+sub seekBy(deltaMs as integer)
+    target = seekTarget(currentPosMs(), durationMs(), deltaMs)
+    seekToMs(target)
+    if m.controlsMode = "hidden" then peekControls() else refreshBar()
+    if m.controlsMode = "peek" then armHide(3)
+end sub
+
+sub togglePause()
+    if m.video.state = "paused" then
+        m.video.control = "resume"
+    else if m.video.state = "playing" or m.video.state = "buffering" then
+        m.video.control = "pause"
+    end if
+end sub
+
+' ---- menus (audio, subtitles) ----
+
+sub openMenu(kind as string)
+    if m.session = invalid then return
+    m.menuKind = kind
+    items = []
+    if kind = "audio" then
+        m.top.findNode("menuTitle").text = "Audio"
+        items = audioMenu(m.session, m.audioIndex)
+    else
+        m.top.findNode("menuTitle").text = "Subtitles"
+        items = subtitleMenu(m.session, m.subChoice)
+    end if
+    m.menuItems = items
+    root = CreateObject("roSGNode", "ContentNode")
+    selected = 0
+    for i = 0 to items.count() - 1
+        c = root.createChild("ContentNode")
+        label = items[i].label
+        if items[i].selected then
+            label = label + "  (on)"
+            selected = i
+        end if
+        c.title = label
+    end for
+    if items.count() = 0 then
+        c = root.createChild("ContentNode")
+        c.title = "Nothing to choose from"
+    end if
+    m.menuList.content = root
+    m.menuList.jumpToItem = selected
+    m.menu.visible = true
+    m.skipCue.visible = false
+    m.hideTimer.control = "stop"
+    m.menuList.setFocus(true)
+end sub
+
+sub closeMenu()
+    m.menu.visible = false
+    m.menuKind = ""
+    if m.controlsMode = "full" then
+        m.actions.audio.setFocus(true)
+        armHide(10)
+    else
+        m.keys.setFocus(true)
+    end if
+end sub
+
+sub onMenuPicked()
+    i = m.menuList.itemSelected
+    if i < 0 or i >= m.menuItems.count() then
+        closeMenu()
+        return
+    end if
+    pick = m.menuItems[i]
+    kind = m.menuKind
+    closeMenu()
+    if kind = "audio" then
+        if pick.selected then return
+        m.audioIndex = pick.index
+        reloadAt(currentPosMs())
+    else
+        if pick.selected then return
+        if pick.kind = "burn" then
+            ' a picture subtitle: the server has to put it on the video
+            m.subChoice = { kind: "burn", index: pick.index }
+            reloadAt(currentPosMs())
+        else
+            wasBurn = m.subChoice.kind = "burn"
+            m.subChoice = { kind: pick.kind, index: pick.index }
+            if wasBurn then
+                reloadAt(currentPosMs())
+            else
+                applySubtitle()
+            end if
+        end if
+    end if
+end sub
+
+' A new play call from here (another sound track, or a picture subtitle burned in).
+sub reloadAt(posMs as integer)
+    m.startMs = posMs
+    stopThen("play")
+end sub
+
+' ---- the next episode ----
+
+sub playNext()
+    if m.session = invalid or m.session.next = invalid then return
+    leave("next")
+end sub
+
+' ---- talking to the server ----
+
+' Runs one call on its own task; handler is called with the answer.
+sub fire(call as object, handler as string)
+    task = CreateObject("roSGNode", "ApiTask")
+    task.conn = m.conn
+    task.request = call
+    task.observeField("result", handler)
+    m.tasks.push(task)
+    if m.tasks.count() > 12 then m.tasks.shift()
+    task.control = "RUN"
+end sub
+
+sub forget(task as object)
+    for i = m.tasks.count() - 1 to 0 step -1
+        if m.tasks[i].isSameNode(task) then m.tasks.delete(i)
+    end for
+end sub
+
+sub onIgnore(event as object)
+    forget(event.getRoSGNode())
+end sub
+
+sub sendProgress(paused as boolean)
+    if m.session = invalid or m.mode <> "playing" then return
+    m.lastProgressAt = nowMs()
+    fire(callProgress(m.session.id, currentPosMs(), paused), "onProgressResult")
+end sub
+
+sub onProgressResult(event as object)
+    r = event.getData()
+    forget(event.getRoSGNode())
+    if r.ok or m.mode <> "playing" then return
+    if r.error.signedOut = true then
+        tscreenAsk({ action: "signOut" })
+    else if r.status = 410 then
+        ' an admin stopped the stream (the server's words say so)
+        m.video.control = "stop"
+        m.session = invalid
+        m.tick.control = "stop"
+        showError(playerErrorText(r.error.friendly), true)
+    end if
+end sub
+
+' End the session on the server (the position is saved), then do `what`: "" go back, "next" the next
+' episode, "play" a fresh play call, "error" nothing more (an error is showing).
+sub stopThen(what as string)
+    m.tick.control = "stop"
+    m.hideTimer.control = "stop"
+    m.countdownTimer.control = "stop"
+    m.countdown = -1
+    at = currentPosMs()
+    m.video.control = "stop"
+    sess = m.session
+    m.session = invalid
+    m.afterStop = what
+    m.stopping = true
+    m.mode = "leaving"
+    if what = "play" then
+        m.mode = "loading"
+        m.video.visible = false
+        m.controls.visible = false
+        m.nextCard.visible = false
+        m.skipCue.visible = false
+        m.state.title = "Starting"
+        m.state.body = ""
+        m.state.actionText = ""
+        m.state.mode = "loading"
+    end if
+    if sess = invalid then
+        onStopped()
+        return
+    end if
+    m.stopGuard.control = "stop"
+    m.stopGuard.control = "start"
+    fire(callStop(sess.id, at), "onStopResult")
+end sub
+
+sub onStopResult(event as object)
+    forget(event.getRoSGNode())
+    onStopped()
+end sub
+
+sub onStopped()
+    if not m.stopping then return
+    m.stopGuard.control = "stop"
+    m.stopping = false
+    what = m.afterStop
+    m.afterStop = ""
+    if what = "play" then
+        startPlay()
+    else if what = "next" then
+        m.top.request = { action: "open", route: "player", params: { id: m.nextId }, replace: true }
+    else if what = "" then
+        tscreenAsk({ action: "back" })
+    end if
+end sub
+
+' Leave the player: stop the session, then go back ("") or on to the next episode ("next").
+sub leave(what as string)
+    if m.mode = "leaving" and m.stopping then return
+    if what = "next" and m.session <> invalid and m.session.next <> invalid then m.nextId = m.session.next.id
+    m.video.visible = false
+    m.controls.visible = false
+    m.nextCard.visible = false
+    m.skipCue.visible = false
+    m.menu.visible = false
+    stopThen(what)
+end sub
+
+' ---- errors ----
+
+sub showError(text as string, canRetry as boolean)
+    m.mode = "error"
+    m.tick.control = "stop"
+    m.spinner.visible = false
+    m.spinner.control = "stop"
+    m.video.visible = false
+    m.controls.visible = false
+    m.nextCard.visible = false
+    m.skipCue.visible = false
+    m.menu.visible = false
+    m.state.title = "Can't play this"
+    m.state.body = text
+    if canRetry then m.state.actionText = "Try again" else m.state.actionText = ""
+    m.state.mode = "error"
+    m.state.setFocus(true)
+end sub
+
+sub onRetry()
+    if m.mode <> "error" then return
+    startPlay()
+end sub
+
+' ---- the remote ----
+
+function onKeyEvent(key as string, press as boolean) as boolean
+    if not press then return false
+    if m.mode = "leaving" then return true
+    if m.mode = "error" or m.mode = "loading" then
+        if key = "back" then
+            ' a play call may still be out: onPlayResult gives its session back
+            leave("")
+            return true
+        end if
+        return false
+    end if
+
+    if m.menu.visible then
+        if key = "back" then
+            closeMenu()
+            return true
+        end if
+        return false
+    end if
+
+    if key = "back" then
+        if m.controlsMode = "full" then
+            hideControls()
+            return true
+        end if
+        leave("")
+        return true
+    end if
+
+    if key = "play" then
+        togglePause()
+        return true
+    end if
+    if key = "rewind" or key = "replay" then
+        seekBy(0 - playerSkipMs())
+        return true
+    end if
+    if key = "fastforward" then
+        seekBy(playerSkipMs())
+        return true
+    end if
+
+    if m.controlsMode = "full" then
+        armHide(10)
+        if key = "left" then
+            moveActionFocus(-1)
+            return true
+        else if key = "right" then
+            moveActionFocus(1)
+            return true
+        else if key = "up" then
+            m.keys.setFocus(true)
+            peekControls()
+            return true
+        end if
+        return false ' OK reaches the focused button
+    end if
+
+    ' controls hidden or only peeking: the keys act on the picture
+    if key = "left" then
+        seekBy(0 - playerSkipMs())
+        return true
+    else if key = "right" then
+        seekBy(playerSkipMs())
+        return true
+    else if key = "up" or key = "down" then
+        fullControls()
+        return true
+    else if key = "OK" then
+        if m.nextCard.visible then
+            playNext()
+        else if m.skipCue.visible then
+            doSkip()
+        else
+            togglePause()
+            if m.controlsMode = "hidden" then peekControls()
+        end if
+        return true
+    else if key = "options" then
+        openMenu("subs")
+        return true
+    end if
+    return false
+end function

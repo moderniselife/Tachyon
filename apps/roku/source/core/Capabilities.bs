@@ -1,0 +1,34 @@
+' Asks the Roku what it can play and builds the playback profile for POST /titles/{id}/play.
+' Use from a component with:  import "pkg:/source/core/Capabilities.bs"
+'   profile = currentDeviceProfile()      ' then callPlay(titleId, profile, ...)
+' The decision logic is source/core/DeviceProfile.bs (tested on a normal computer); only the
+' questions to roDeviceInfo are here, and they can only be checked on a real Roku.
+
+import "pkg:/source/core/Models.bs"
+import "pkg:/source/core/DeviceProfile.bs"
+
+function gatherCapabilities() as object
+    di = CreateObject("roDeviceInfo")
+    video = []
+    for each name in ["h264", "hevc", "vp9", "av1"]
+        r = di.canDecodeVideo({ Codec: name })
+        if r <> invalid and r.result = true then video.push(name)
+    end for
+    audio = []
+    for each name in ["aac", "ac3", "eac3", "mp3", "opus", "flac"]
+        r = di.canDecodeAudio({ Codec: name, Passthru: 0 })
+        if r <> invalid and r.result = true then audio.push(name)
+    end for
+    hdrTypes = []
+    if FindMemberFunction(di, "GetSupportedHdrTypes") <> invalid then hdrTypes = di.getSupportedHdrTypes()
+    return {
+        videoCodecs: video,
+        audioCodecs: audio,
+        maxHeight: heightOfVideoMode(di.getVideoMode()),
+        hdr: supportsHdr10(hdrTypes)
+    }
+end function
+
+function currentDeviceProfile() as object
+    return buildDeviceProfile(gatherCapabilities())
+end function

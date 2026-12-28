@@ -1,0 +1,187 @@
+' Pure rules for the Home screen (WP4): what a row looks like, the words on cards and buttons, where focus
+' goes after the rows were reloaded. No Roku objects, so tests/logic/HomeTests.bs runs them with brs.
+' Cards and the home model are the ones from source/core/Models.bs (mapHome).
+
+' "poster", "landscape" or "square" for a row. The server says (style); category rows are wide stills on a
+' TV like the Android TV app's Home.
+function homeRowKind(row as object) as string
+    style = row.style
+    if style = "landscape" or style = "square" then return style
+    if Left(row.id, 9) = "category:" then return "landscape"
+    return "poster"
+end function
+
+function homeBadgeLabel(badge as dynamic) as string
+    if badge = invalid then return ""
+    if badge = "binge-ready" then return "Binge ready"
+    if badge = "new-episode" then return "New episode"
+    if badge = "new-series" then return "New series"
+    if badge = "returning" then return "Returning"
+    if badge = "ended" then return "Ended"
+    return ""
+end function
+
+' "14 min left" from the length and position in milliseconds, or "".
+function homeTimeLeft(durationMs as dynamic, positionMs as dynamic) as string
+    if durationMs = invalid or positionMs = invalid then return ""
+    if durationMs <= 0 or positionMs <= 0 then return ""
+    mins = Int((durationMs - positionMs + 59999) / 60000)
+    if mins < 1 then mins = 1
+    return mins.toStr() + " min left"
+end function
+
+' The two lines under a card. An episode shows its show, then "S02 E05 · 14 min left"; anything else
+' shows its name and the server's own line (year, "2h 5m"...), with the badge in front when it has one.
+function homeCardLines(card as object) as object
+    title = card.title
+    meta = card.meta
+    if card.isEpisode then
+        if card.showTitle <> invalid and card.showTitle <> "" then title = card.showTitle
+        parts = []
+        if card.code <> invalid and card.code <> "" then parts.push(card.code)
+        left = homeTimeLeft(card.durationMs, card.positionMs)
+        if left <> "" then parts.push(left)
+        if parts.count() > 0 then
+            meta = homeJoin(parts, " · ")
+        end if
+    else
+        badge = homeBadgeLabel(card.badge)
+        if badge <> "" then
+            if meta = "" then
+                meta = badge
+            else
+                meta = badge + " · " + meta
+            end if
+        end if
+    end if
+    return { title: title, meta: meta }
+end function
+
+function homeJoin(parts as object, sep as string) as string
+    out = ""
+    for i = 0 to parts.count() - 1
+        if i > 0 then out = out + sep
+        out = out + parts[i]
+    end for
+    return out
+end function
+
+' Which of a card's pictures to ask for: wide stills for landscape rows (an episode's own still first),
+' the poster otherwise. Returns "poster", "backdrop" or "thumb" for cardImageUrl().
+function homeArtKey(card as object, kind as string) as string
+    art = card.art
+    if art = invalid then return "poster"
+    if kind = "landscape" then
+        if card.isEpisode and art.thumb <> invalid then return "thumb"
+        if art.backdrop <> invalid then return "backdrop"
+        if art.thumb <> invalid then return "thumb"
+        return "poster"
+    end if
+    if art.poster <> invalid then return "poster"
+    if art.thumb <> invalid then return "thumb"
+    return "backdrop"
+end function
+
+' Progress line on a card: 0..1, or 0 for nothing.
+function homeProgress(card as object) as float
+    p = card.progress
+    if p = invalid then return 0.0
+    if p <= 0 then return 0.0
+    if p > 1 then return 1.0
+    return p
+end function
+
+' What OK on a card does: a half-watched episode plays from where it stopped; everything else opens its page.
+' { route: "title", params: {id, kind} } or { route: "player", params: {id, startMs} }.
+function homeCardAction(card as object) as object
+    if card.isEpisode and card.playable and card.positionMs > 0 then
+        return { route: "player", params: { id: card.id, startMs: card.positionMs } }
+    end if
+    return { route: "title", params: { id: card.id, kind: card.kind } }
+end function
+
+' The "info" key (*) on a card: the show's page for an episode, the title's page otherwise.
+function homeCardInfoAction(card as object) as object
+    id = card.id
+    kind = card.kind
+    if card.isEpisode and card.showId <> invalid then
+        id = card.showId
+        kind = "show"
+    end if
+    return { route: "title", params: { id: id, kind: kind } }
+end function
+
+' The billboard's main button: what it says and what it plays. The next episode when the server names one
+' ("Resume S02 E05 · 14 min left", "Play S02 E06"), the film itself for a film, otherwise the page opens.
+' { text, playId (or invalid), startMs }
+function homeHeroPlay(hero as object) as object
+    n = hero.next
+    if n <> invalid then
+        text = "Play"
+        if n.code <> invalid and n.code <> "" then text = text + " " + n.code
+        startMs = 0
+        if n.positionMs > 0 then
+            text = "Resume"
+            if n.code <> invalid and n.code <> "" then text = text + " " + n.code
+            left = homeTimeLeft(n.durationMs, n.positionMs)
+            if left <> "" then text = text + " · " + left
+            startMs = n.positionMs
+        end if
+        return { text: text, playId: n.id, startMs: startMs }
+    end if
+    if hero.kind = "movie" and hero.playable then return { text: "Play", playId: hero.id, startMs: 0 }
+    return { text: "Play", playId: invalid, startMs: 0 }
+end function
+
+' The line under the billboard's title: the server's label and meta joined.
+function homeHeroMeta(hero as object) as string
+    parts = []
+    if hero.label <> "" then parts.push(hero.label)
+    if hero.meta <> "" then parts.push(hero.meta)
+    return homeJoin(parts, " · ")
+end function
+
+' Where focus goes after the rows were replaced by fresh ones: the same card when it is still there, else
+' the same row at the same place, else the first card. Returns [row, column].
+function homeFindFocus(rows as object, rowId as string, itemId as string, rowIdx as integer, colIdx as integer) as object
+    if rows.count() = 0 then return [0, 0]
+    for r = 0 to rows.count() - 1
+        if rows[r].id = rowId then
+            items = rows[r].items
+            for c = 0 to items.count() - 1
+                if items[c].id = itemId then return [r, c]
+            end for
+            if colIdx >= items.count() then colIdx = items.count() - 1
+            if colIdx < 0 then colIdx = 0
+            return [r, colIdx]
+        end if
+    end for
+    if rowIdx >= rows.count() then rowIdx = rows.count() - 1
+    if rowIdx < 0 then rowIdx = 0
+    if colIdx >= rows[rowIdx].items.count() then colIdx = rows[rowIdx].items.count() - 1
+    if colIdx < 0 then colIdx = 0
+    return [rowIdx, colIdx]
+end function
+
+' A short text that changes when what Home shows changes (so a refresh that found nothing new redraws nothing).
+function homeSignature(home as object) as string
+    s = ""
+    if home.hero <> invalid then
+        s = s + "h:" + home.hero.id
+        if home.hero.next <> invalid then s = s + ":" + home.hero.next.id + ":" + home.hero.next.positionMs.toStr()
+        s = s + ";"
+    end if
+    for each r in home.rows
+        s = s + r.id + "["
+        for each c in r.items
+            s = s + c.id + ":" + homeProgress(c).toStr() + ","
+        end for
+        s = s + "]"
+    end for
+    return s
+end function
+
+' Words for the empty state: nothing to show (an empty library) in plain language.
+function homeEmptyText() as object
+    return { title: "Nothing here yet", body: "Add a library on your Tachyon server and what you can watch will show up here." }
+end function

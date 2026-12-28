@@ -1,0 +1,106 @@
+' Logic checks for the design and shell helpers (source/shell). Run by tools/rokucheck.sh with brs.
+
+function shellLogicTests() as integer
+    f = 0
+    ' --- focus maths
+    f += shellEq("right moves", focusNextIndex(0, 5, "right"), 1)
+    f += shellEq("right at end stays", focusNextIndex(4, 5, "right"), 4)
+    f += shellEq("left at start stays", focusNextIndex(0, 5, "left"), 0)
+    f += shellEq("left moves", focusNextIndex(3, 5, "left"), 2)
+    f += shellEq("empty row", focusNextIndex(0, 0, "right"), -1)
+    f += shellEq("bad index clamps", focusNextIndex(9, 5, "left"), 4)
+    f += shellEq("unknown key stays", focusNextIndex(2, 5, "play"), 2)
+    f += shellEq("edge key is eaten", focusKeyStaysInRow(4, 5, "right"), true)
+    f += shellEq("up is not eaten", focusKeyStaysInRow(4, 5, "up"), false)
+    f += shellEq("mid key moves", focusKeyStaysInRow(2, 5, "right"), false)
+    ' 5 posters (200 wide, gap 24) in 1920 with a 96 gutter: 1728 visible
+    f += shellEq("fits", cardsThatFit(200, 24, 1920, 96), 7)
+    f += shellEq("fits at least one", cardsThatFit(5000, 24, 1920, 96), 1)
+    f += shellEq("no scroll at start", rowScrollOffset(0, 200, 24, 1920, 96, 20), 0)
+    f += shellEq("no scroll while visible", rowScrollOffset(5, 200, 24, 1920, 96, 20), 0)
+    ' card 7: left 1568, right 1768 <= 1824: still fits; card 8: right 1992 -> 168
+    f += shellEq("scroll starts when it leaves", rowScrollOffset(8, 200, 24, 1920, 96, 20), 168)
+    f += shellEq("never past the last card", rowScrollOffset(19, 200, 24, 1920, 96, 20), 19 * 224 + 200 - 1824)
+    f += shellEq("short row never scrolls", rowScrollOffset(2, 200, 24, 1920, 96, 3), 0)
+    f += shellEq("poster size", cardSize("poster").h, 300)
+    f += shellEq("landscape is 16 by 9", cardSize("landscape").w * 9, cardSize("landscape").h * 16)
+    f += shellEq("poster is 2 by 3", cardSize("poster").w * 3, cardSize("poster").h * 2)
+    f += shellEq("ring x", ringRect(200, 300, 6).x, -6)
+    f += shellEq("ring w", ringRect(200, 300, 6).w, 212)
+    f += shellEq("button min width", buttonWidth("OK", 26, 36, 200), 200)
+    f += shellEq("button grows", buttonWidth("Add to my list and keep going", 26, 36, 200) > 200, true)
+    f += shellEq("progress half", progressWidth(0.5, 200), 100)
+    f += shellEq("progress over", progressWidth(7, 200), 200)
+    f += shellEq("progress negative", progressWidth(-1, 200), 0)
+    f += shellEq("progress invalid", progressWidth(invalid, 200), 0)
+    f += shellEq("progress string", progressWidth("x", 200), 0)
+    ' --- theme
+    f += shellEq("alpha half", tWithAlpha("0xF2F3F5FF", 0.5), "0xF2F3F580")
+    f += shellEq("alpha none", tWithAlpha("0xF2F3F5FF", 0), "0xF2F3F500")
+    f += shellEq("alpha bad input", tWithAlpha("red", 0.5), "red")
+    f += shellEq("ink2 is 68 percent", tWithAlpha(tTheme().color.ink, 0.68), tTheme().color.ink2)
+    f += shellEq("ink3 is 50 percent", tWithAlpha(tTheme().color.ink, 0.5), tTheme().color.ink3)
+    f += shellEq("accent default", tAccentFor("nope"), "0xA8B8FFFF")
+    f += shellEq("accent mint", tAccentFor("mint"), "0x7FE3CCFF")
+    f += shellEq("tv gutter is the safe area", tTheme().space.gutter, 96)
+    f += shellEq("tv focus target", tTheme().control.height >= 64, true)
+    ' --- router
+    f += shellEq("tabs", routerTabs().count(), 5)
+    f += shellEq("home is a tab", routerIsTab("home"), true)
+    f += shellEq("title is not a tab", routerIsTab("title"), false)
+    f += shellEq("component name", routerComponentName("home"), "HomeScreen")
+    f += shellEq("component name dashes", routerComponentName("live-tv"), "LiveTvScreen")
+    f += shellEq("component name empty", routerComponentName(""), "")
+    st = routerNewStack("home", {})
+    f += shellEq("back on home asks", routerBackAction(st), "confirm")
+    st = routerOpen(st, "title", { id: "a" }, false)
+    f += shellEq("opened", st.count(), 2)
+    f += shellEq("opened keeps tab", st[1].tab, "home")
+    f += shellEq("back pops", routerBackAction(st), "pop")
+    st2 = routerOpen(st, "title", { id: "a" }, false)
+    f += shellEq("same page twice is one", st2.count(), 2)
+    st2 = routerOpen(st, "title", { id: "b" }, false)
+    f += shellEq("other title stacks", st2.count(), 3)
+    st2 = routerOpen(st, "title", { id: "b" }, true)
+    f += shellEq("replace swaps top", st2.count(), 2)
+    f += shellEq("replace swaps top id", st2[1].params.id, "b")
+    f += shellEq("replace keeps the tab entry", st2[0].route, "home")
+    st3 = routerPop(st)
+    f += shellEq("pop", st3.count(), 1)
+    f += shellEq("pop at bottom stays", routerPop(st3).count(), 1)
+    f += shellEq("original stack not changed", st.count(), 2)
+    otherTab = routerOpen(st, "livetv", {}, false)
+    f += shellEq("tab resets the stack", otherTab.count(), 1)
+    f += shellEq("tab route", otherTab[0].route, "livetv")
+    f += shellEq("back on other tab goes home", routerBackAction(otherTab), "home")
+    f += shellEq("empty route ignored", routerOpen(st, "", {}, false).count(), 2)
+    f += shellEq("params equal", routerSameParams({ a: 1, b: "x" }, { a: 1, b: "x" }), true)
+    f += shellEq("params differ", routerSameParams({ a: 1 }, { a: 2 }), false)
+    f += shellEq("params differ keys", routerSameParams({ a: 1 }, { b: 1 }), false)
+    ' --- flow
+    f += shellEq("flow server", flowRouteFor("needServer"), "server")
+    f += shellEq("flow signin", flowRouteFor("needSignIn"), "signin")
+    f += shellEq("flow profiles", flowRouteFor("needProfile"), "profiles")
+    f += shellEq("flow ready", flowRouteFor("ready"), "home")
+    f += shellEq("flow unknown", flowRouteFor("whatever"), "boot")
+    f += shellEq("signin back to server", flowSetupBack("signin"), "server")
+    f += shellEq("profiles back asks to leave", flowSetupBack("profiles"), "confirm")
+    f += shellEq("setup route", flowIsSetupRoute("signin"), true)
+    f += shellEq("home is not setup", flowIsSetupRoute("home"), false)
+    ' --- messages
+    f += shellEq("loading", msgLoading("Home"), "Loading Home...")
+    f += shellEq("loading bare", msgLoading(""), "Loading...")
+    f += shellEq("error title", msgError("load Home", "").title, "Couldn't load Home")
+    f += shellEq("error uses reason", msgError("load Home", "The server is restarting.").body, "The server is restarting.")
+    f += shellEq("empty list words", msgEmpty("mylist").title, "Your list is empty")
+    return f
+end function
+
+function shellEq(name as string, actual as dynamic, expected as dynamic) as integer
+    if actual = expected then
+        print "PASS " + name
+        return 0
+    end if
+    print "FAIL " + name + ": got '" + Str(actual) + "' wanted '" + Str(expected) + "'"
+    return 1
+end function

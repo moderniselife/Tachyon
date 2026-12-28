@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- A centred question with up to three buttons, over a dark scrim. Set title, body and buttons
+     (an array of words), then open(). The first button is the white one unless primaryIndex says
+     otherwise. buttonSelected is the index chosen, or -1 for Back. The dialog closes itself, then
+     tells you. Take focus with setFocus(true) after open() (open() does it). -->
+<component name="TDialog" extends="Group">
+  <script type="text/brightscript" uri="TDialog.bs" />
+  <interface>
+    <field id="title" type="string" />
+    <field id="body" type="string" />
+    <field id="buttons" type="stringarray" />
+    <field id="primaryIndex" type="integer" value="0" />
+    <field id="buttonSelected" type="integer" alwaysNotify="true" />
+    <function name="open" />
+  </interface>
+  <children>
+    <Rectangle id="scrim" width="1920" height="1080" />
+    <Poster id="panel" uri="pkg:/images/ui/fill_r12.9.png" />
+    <Label id="titleLabel" wrap="true" />
+    <Label id="bodyLabel" wrap="true" />
+    <LayoutGroup id="row" layoutDirection="horiz" itemSpacings="[24]" horizAlignment="center" vertAlignment="top" />
+  </children>
+</component>

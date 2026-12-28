@@ -1,0 +1,26 @@
+' Plain-words text for the states every screen has: loading, nothing here, something went wrong.
+' (WP1's Friendly turns server errors into sentences; these are the shell's own frames around them.)
+
+function msgLoading(what as string) as string
+    if what = "" then return "Loading..."
+    return "Loading " + what + "..."
+end function
+
+' kind: "list" | "search" | "mylist" | "downloads" | "generic"
+function msgEmpty(kind as string) as object
+    if kind = "mylist" then return { title: "Your list is empty", body: "Add films and shows from their pages and they show up here." }
+    if kind = "search" then return { title: "Nothing found", body: "Try a different spelling, or fewer words." }
+    if kind = "list" then return { title: "Nothing here yet", body: "When there is something to show, it appears here." }
+    return { title: "Nothing here", body: "" }
+end function
+
+' what: what we were trying to do ("load Home"). reason: a sentence from the core, or "".
+function msgError(what as string, reason as string) as object
+    body = reason
+    if body = "" then body = "Check that your server is on and this Roku is online, then try again."
+    return { title: "Couldn't " + what, body: body }
+end function
+
+function msgExitDialog() as object
+    return { title: "Leave Tachyon?", body: "", yes: "Leave", no: "Stay" }
+end function

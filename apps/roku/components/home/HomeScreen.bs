@@ -1,0 +1,329 @@
+' Home (WP4). The rules (words, which card does what, where focus goes) are in source/home/HomeLogic.bs
+' (tested with brs); this file wires them to nodes. Nothing here has been seen on a Roku.
+import "pkg:/source/shell/Theme.bs"
+import "pkg:/source/shell/Messages.bs"
+import "pkg:/source/core/SessionStore.bs"
+import "pkg:/source/core/Api.bs"
+import "pkg:/source/core/Models.bs"
+import "pkg:/source/home/HomeLogic.bs"
+import "pkg:/components/design/UiNodes.bs"
+
+sub init()
+    m.hero = m.top.findNode("hero")
+    m.rows = m.top.findNode("rows")
+    m.state = m.top.findNode("state")
+    m.play = m.top.findNode("play")
+    m.info = m.top.findNode("info")
+    m.home = invalid
+    m.signature = ""
+    m.conn = invalid
+    m.mode = "none" ' "none" | "billboard" | "browse"
+    m.away = false
+    m.loading = false
+    m.pendingFocus = invalid
+    m.playTarget = invalid
+
+    tStyleLabel(m.top.findNode("heroBadge"), "meta", "accent")
+    tStyleLabel(m.top.findNode("heroTitle"), "hero", "ink")
+    tStyleLabel(m.top.findNode("heroMeta"), "body", "ink2")
+    tStyleLabel(m.top.findNode("heroOverview"), "body", "ink2")
+    m.top.findNode("heroMeta").text = ""
+
+    m.rows.observeField("rowItemSelected", "onCardSelected")
+    m.play.observeField("buttonSelected", "onPlay")
+    m.info.observeField("buttonSelected", "onInfo")
+    m.state.observeField("actionSelected", "onRetry")
+    m.top.observeField("focusedChild", "onFocusMoved")
+    m.top.observeField("topInset", "onInset")
+    m.top.observeField("params", "onParams")
+    m.top.focusId = ""
+end sub
+
+sub onParams()
+    if m.home = invalid and not m.loading then loadHome(false)
+end sub
+
+sub onInset()
+    if m.home <> invalid then applyMode(m.mode)
+end sub
+
+' ---------------------------------------------------------------- loading
+
+' quiet: a refresh behind what is already on screen (no spinner, errors ignored).
+sub loadHome(quiet as boolean)
+    if m.loading then return
+    session = loadSession()
+    if not isSignedIn(session) then
+        m.top.request = { action: "signOut" }
+        return
+    end if
+    m.conn = connFromSession(session)
+    m.loading = true
+    if not quiet then
+        m.state.mode = "loading"
+        m.state.title = msgLoading("Home")
+        m.state.body = ""
+        m.state.actionText = ""
+    end if
+    task = CreateObject("roSGNode", "ApiTask")
+    task.conn = m.conn
+    task.request = callHome()
+    task.observeField("result", "onHomeResult")
+    m.task = task
+    m.quietLoad = quiet
+    task.control = "RUN"
+end sub
+
+sub onRetry()
+    loadHome(false)
+end sub
+
+sub onHomeResult(event as object)
+    m.loading = false
+    result = event.getData()
+    if result = invalid then return
+    quiet = m.quietLoad = true
+    if not result.ok then
+        if result.error <> invalid and result.error.signedOut = true then
+            m.top.request = { action: "signOut" }
+            return
+        end if
+        if quiet and m.home <> invalid then return
+        reason = ""
+        if result.error <> invalid and result.error.friendly <> invalid then reason = result.error.friendly
+        e = msgError("load Home", reason)
+        showState("error", e.title, e.body, "Try again")
+        return
+    end if
+    home = result.data
+    if home = invalid then return
+    sig = homeSignature(home)
+    if m.home <> invalid and sig = m.signature then return
+    show(home, sig)
+end sub
+
+sub showState(mode as string, title as string, body as string, action as string)
+    m.hero.visible = false
+    m.rows.visible = false
+    m.state.title = title
+    m.state.body = body
+    m.state.actionText = action
+    m.state.mode = mode
+    m.mode = "none"
+    m.top.focusId = "state"
+    if m.top.isInFocusChain() then m.state.setFocus(true)
+end sub
+
+' Draw fresh data. Focus stays on the same card when it is still there (after a refresh behind the page).
+sub show(home as object, sig as string)
+    wasFocused = m.rows.isInFocusChain()
+    keep = invalid
+    if m.home <> invalid and wasFocused then
+        keep = homeFindFocus(home.rows, focusRowId(), focusItemId(), m.rows.rowItemFocused[0], m.rows.rowItemFocused[1])
+    end if
+    hadHome = m.home <> invalid
+    m.home = home
+    m.signature = sig
+
+    if home.hero = invalid and home.rows.count() = 0 then
+        e = homeEmptyText()
+        showState("empty", e.title, e.body, "")
+        m.home = home
+        return
+    end if
+    m.state.mode = "hidden"
+
+    kinds = []
+    root = CreateObject("roSGNode", "ContentNode")
+    server = m.conn.server
+    token = m.conn.token
+    for each r in home.rows
+        kind = homeRowKind(r)
+        kinds.push(kind)
+        row = root.createChild("ContentNode")
+        row.title = r.title
+        width = 320
+        if kind = "poster" then width = 240
+        for each card in r.items
+            c = row.createChild("ContentNode")
+            lines = homeCardLines(card)
+            c.title = lines.title
+            c.shortDescriptionLine1 = lines.meta
+            c.hdPosterUrl = cardImageUrl(server, token, card.art, homeArtKey(card, kind), width)
+            p = homeProgress(card)
+            if p > 0 then
+                c.playStart = Int(p * 1000)
+                c.length = 1000
+            end if
+        end for
+    end for
+    m.rows.callFunc("setKinds", kinds)
+    m.rows.content = root
+
+    hero = home.hero
+    if hero <> invalid then
+        fillHero(hero)
+    end if
+
+    if keep <> invalid then
+        m.rows.jumpToRowItem = keep
+        applyMode("browse")
+        if m.top.isInFocusChain() then m.rows.setFocus(true)
+    else if hero <> invalid then
+        applyMode("billboard")
+        if not hadHome then focusIfOurs(m.play)
+    else
+        applyMode("browse")
+        if not hadHome then focusIfOurs(m.rows)
+    end if
+end sub
+
+' Give focus to a control, unless the person went up to the top bar while this loaded.
+sub focusIfOurs(node as object)
+    if m.top.isInFocusChain() then node.setFocus(true)
+end sub
+
+function focusRowId() as string
+    idx = m.rows.rowItemFocused
+    if idx = invalid or m.home = invalid then return ""
+    if idx[0] < 0 or idx[0] >= m.home.rows.count() then return ""
+    return m.home.rows[idx[0]].id
+end function
+
+function focusItemId() as string
+    idx = m.rows.rowItemFocused
+    if idx = invalid or m.home = invalid then return ""
+    if idx[0] < 0 or idx[0] >= m.home.rows.count() then return ""
+    items = m.home.rows[idx[0]].items
+    if idx[1] < 0 or idx[1] >= items.count() then return ""
+    return items[idx[1]].id
+end function
+
+sub fillHero(hero as object)
+    m.top.findNode("heroTitle").text = hero.title
+    m.top.findNode("heroMeta").text = homeHeroMeta(hero)
+    overview = hero.overview
+    if overview = invalid then overview = ""
+    m.top.findNode("heroOverview").text = overview
+    m.top.findNode("heroBadge").text = UCase(homeBadgeLabel(hero.badge))
+    m.top.findNode("heroArt").uri = cardImageUrl(m.conn.server, m.conn.token, hero.art, "backdrop", 1920)
+    m.playTarget = homeHeroPlay(hero)
+    m.play.text = m.playTarget.text
+    m.info.translation = [96 + m.play.measuredWidth + 24, 560]
+end sub
+
+' "billboard": the billboard, with the first row peeking under it. "browse": the rows only, from the top.
+sub applyMode(mode as string)
+    m.mode = mode
+    hasHero = m.home <> invalid and m.home.hero <> invalid
+    if mode = "billboard" and not hasHero then mode = "browse"
+    m.mode = mode
+    if mode = "billboard" then
+        m.hero.visible = true
+        m.rows.translation = [0, 690]
+        m.rows.numRows = 1
+        m.top.focusId = "play"
+    else
+        m.hero.visible = false
+        m.rows.translation = [0, m.top.topInset + 8]
+        m.rows.numRows = 2
+        m.top.focusId = "rows"
+    end if
+    m.rows.visible = true
+end sub
+
+' ---------------------------------------------------------------- coming back
+
+' When this page gets focus again after a title or the player was opened on top, ask the server for fresh
+' rows (Continue watching moves on). The old rows stay up; the new ones replace them if anything changed.
+sub onFocusMoved()
+    if m.away and m.top.isInFocusChain() then
+        m.away = false
+        loadHome(true)
+    end if
+end sub
+
+sub open(route as string, params as object)
+    m.away = true
+    m.top.request = { action: "open", route: route, params: params }
+end sub
+
+' ---------------------------------------------------------------- keys and buttons
+
+sub onCardSelected()
+    sel = m.rows.rowItemSelected
+    card = cardAt(sel[0], sel[1])
+    if card = invalid then return
+    a = homeCardAction(card)
+    open(a.route, a.params)
+end sub
+
+function cardAt(rowIdx as integer, colIdx as integer) as dynamic
+    if m.home = invalid then return invalid
+    if rowIdx < 0 or rowIdx >= m.home.rows.count() then return invalid
+    items = m.home.rows[rowIdx].items
+    if colIdx < 0 or colIdx >= items.count() then return invalid
+    return items[colIdx]
+end function
+
+sub onPlay()
+    t = m.playTarget
+    if t <> invalid and t.playId <> invalid then
+        open("player", { id: t.playId, startMs: t.startMs })
+    else
+        onInfo()
+    end if
+end sub
+
+sub onInfo()
+    if m.home = invalid or m.home.hero = invalid then return
+    open("title", { id: m.home.hero.id, kind: m.home.hero.kind })
+end sub
+
+function onKeyEvent(key as string, press as boolean) as boolean
+    if not press then return false
+    if m.mode = "billboard" then
+        if m.play.isInFocusChain() then
+            if key = "right" then
+                m.info.setFocus(true)
+                return true
+            else if key = "left" then
+                return true
+            else if key = "down" then
+                goToRows()
+                return true
+            end if
+        else if m.info.isInFocusChain() then
+            if key = "left" then
+                m.play.setFocus(true)
+                return true
+            else if key = "right" then
+                return true
+            else if key = "down" then
+                goToRows()
+                return true
+            end if
+        end if
+    else if m.rows.isInFocusChain() then
+        if key = "up" and m.rows.rowItemFocused[0] = 0 and m.home <> invalid and m.home.hero <> invalid then
+            applyMode("billboard")
+            m.play.setFocus(true)
+            return true
+        else if key = "options" then
+            card = cardAt(m.rows.rowItemFocused[0], m.rows.rowItemFocused[1])
+            if card <> invalid then
+                a = homeCardInfoAction(card)
+                open(a.route, a.params)
+                return true
+            end if
+        end if
+    end if
+    return false
+end function
+
+sub goToRows()
+    if m.home = invalid or m.home.rows.count() = 0 then return
+    applyMode("browse")
+    m.rows.jumpToRowItem = [0, 0]
+    m.rows.setFocus(true)
+end sub

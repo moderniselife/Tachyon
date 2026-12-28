@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- The My List tab (route "mylist"): the watchlist, newest first, with All, Films and Shows chips. -->
+<component name="MylistScreen" extends="TScreen">
+  <script type="text/brightscript" uri="MylistScreen.bs" />
+  <children>
+    <Label id="heading" translation="[96,112]" width="1728" />
+    <ChipBar id="chips" translation="[96,196]" />
+    <CardGrid id="grid" translation="[0,300]" perRow="7" gridWidth="1920" />
+    <TStateView id="state" mode="loading" title="Loading My List" />
+  </children>
+</component>

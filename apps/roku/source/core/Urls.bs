@@ -1,0 +1,208 @@
+' Server addresses and media addresses. Pure (no Roku objects), so the logic tests run it.
+' Ported from apps/xbox-native/Core/Urls.cs.
+
+function defaultServerPort() as integer
+    return 8790
+end function
+
+' "192.168.1.5" -> "http://192.168.1.5:8790"; an explicit scheme or port is kept; https without a
+' port stays on 443; paths, queries and trailing slashes are dropped. invalid when it isn't an address.
+function normalizeServer(input as dynamic) as dynamic
+    if input = invalid or type(input) <> "roString" and type(input) <> "String" then return invalid
+    s = input.trim()
+    if s = "" then return invalid
+    scheme = "http"
+    marker = s.instr("://")
+    if marker >= 0 then
+        scheme = lCase(s.left(marker))
+        s = s.mid(marker + 3)
+    end if
+    if scheme <> "http" and scheme <> "https" then return invalid
+    ' drop path, query and fragment
+    for each stopper in ["/", "?", "#"]
+        cut = s.instr(stopper)
+        if cut >= 0 then s = s.left(cut)
+    end for
+    if s = "" or s.instr("@") >= 0 or s.instr(" ") >= 0 then return invalid
+
+    host = s
+    port = 0
+    if s.left(1) = "[" then
+        close = s.instr("]")
+        if close < 0 then return invalid
+        host = s.left(close + 1)
+        rest = s.mid(close + 1)
+        if rest <> "" then
+            if rest.left(1) <> ":" then return invalid
+            port = parsePort(rest.mid(1))
+            if port <= 0 then return invalid
+        end if
+    else
+        colon = s.instr(":")
+        if colon >= 0 then
+            host = s.left(colon)
+            port = parsePort(s.mid(colon + 1))
+            if port <= 0 then return invalid
+        end if
+    end if
+    host = lCase(host)
+    if host = "" or host = "[]" then return invalid
+    if not isHostName(host) then return invalid
+
+    if port > 0 then return scheme + "://" + host + ":" + port.toStr()
+    if scheme = "https" then return "https://" + host
+    return "http://" + host + ":" + defaultServerPort().toStr()
+end function
+
+' 1..65535 from digits only, else 0.
+function parsePort(text as string) as integer
+    if text = "" or text.len() > 5 then return 0
+    for i = 0 to text.len() - 1
+        c = Asc(text.mid(i, 1))
+        if c < 48 or c > 57 then return 0
+    end for
+    n = text.toInt()
+    if n < 1 or n > 65535 then return 0
+    return n
+end function
+
+function isHostName(host as string) as boolean
+    if host.left(1) = "[" then return true
+    for i = 0 to host.len() - 1
+        c = Asc(host.mid(i, 1))
+        isDigit = c >= 48 and c <= 57
+        isLetter = c >= 97 and c <= 122
+        if not (isDigit or isLetter or c = 45 or c = 46 or c = 95) then return false
+    end for
+    return true
+end function
+
+' Percent-encodes text as UTF-8 for a query value or path segment (what encodeURIComponent does).
+function urlEncode(text as dynamic) as string
+    if text = invalid then return ""
+    if type(text) <> "roString" and type(text) <> "String" then text = text.toStr()
+    hex = "0123456789ABCDEF"
+    out = ""
+    for i = 0 to text.len() - 1
+        ch = text.mid(i, 1)
+        c = Asc(ch)
+        isSafe = (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c = 45 or c = 46 or c = 95 or c = 126
+        if isSafe then
+            out += ch
+        else
+            bytes = utf8Bytes(c)
+            for each b in bytes
+                out += "%" + hex.mid(Int(b / 16), 1) + hex.mid(b mod 16, 1)
+            end for
+        end if
+    end for
+    return out
+end function
+
+function utf8Bytes(c as integer) as object
+    if c < 128 then return [c]
+    if c < 2048 then return [192 + Int(c / 64), 128 + (c mod 64)]
+    if c < 65536 then return [224 + Int(c / 4096), 128 + (Int(c / 64) mod 64), 128 + (c mod 64)]
+    return [240 + Int(c / 262144), 128 + (Int(c / 4096) mod 64), 128 + (Int(c / 64) mod 64), 128 + (c mod 64)]
+end function
+
+' {a: "x y", b: 3, c: ""} -> "?a=x%20y&b=3" (keys in alphabetical order; empty and invalid values are left out).
+function queryString(query as dynamic) as string
+    if query = invalid then return ""
+    keys = []
+    for each key in query
+        keys.push(key)
+    end for
+    keys.sort()
+    out = ""
+    for each key in keys
+        value = query[key]
+        if value <> invalid then
+            if type(value) <> "roString" and type(value) <> "String" then value = value.toStr()
+            if value <> "" then
+                out += iif(out = "", "?", "&") + urlEncode(key) + "=" + urlEncode(value)
+            end if
+        end if
+    end for
+    return out
+end function
+
+function iif(cond as boolean, a as string, b as string) as string
+    if cond then return a
+    return b
+end function
+
+' The address of an API route: apiUrl("http://x:8790", "/titles", {q: "a"}) -> "http://x:8790/api/v1/titles?q=a".
+function apiUrl(server as string, path as string, query = invalid as dynamic) as string
+    root = server
+    while root.len() > 0 and root.right(1) = "/"
+        root = root.left(root.len() - 1)
+    end while
+    p = path
+    if p.left(1) <> "/" then p = "/" + p
+    return root + "/api/v1" + p + queryString(query)
+end function
+
+' scheme://host[:port] of an address, lower case; "" when it has none.
+function originOf(url as string) as string
+    marker = url.instr("://")
+    if marker < 0 then return ""
+    rest = url.mid(marker + 3)
+    for each stopper in ["/", "?", "#"]
+        cut = rest.instr(stopper)
+        if cut >= 0 then rest = rest.left(cut)
+    end for
+    return lCase(url.left(marker)) + "://" + lCase(rest)
+end function
+
+' True when the address is on the same host and port as the server (so the token may go with it).
+function isSameServer(server as string, url as string) as boolean
+    a = originOf(server)
+    return a <> "" and a = originOf(url)
+end function
+
+' An address from the API (usually "/api/v1/art/<key>") made absolute, with the image width and, for the
+' person's own server only, the token (a Poster node can't send headers). Never log the result.
+function mediaUrl(server as string, url as dynamic, token as dynamic, width = 0 as integer) as dynamic
+    if url = invalid or type(url) <> "roString" and type(url) <> "String" then return invalid
+    if url.trim() = "" then return invalid
+    absolute = url
+    if url.left(7) <> "http://" and url.left(8) <> "https://" then
+        root = server
+        while root.len() > 0 and root.right(1) = "/"
+            root = root.left(root.len() - 1)
+        end while
+        if url.left(1) <> "/" then url = "/" + url
+        absolute = root + url
+    end if
+    fragment = ""
+    hash = absolute.instr("#")
+    if hash >= 0 then
+        fragment = absolute.mid(hash)
+        absolute = absolute.left(hash)
+    end if
+    query = ""
+    qmark = absolute.instr("?")
+    path = absolute
+    if qmark >= 0 then
+        query = absolute.mid(qmark)
+        path = absolute.left(qmark)
+    end if
+    extra = ""
+    if width > 0 and path.instr("/art/") >= 0 and not hasParam(query, "w") then extra = "w=" + width.toStr()
+    if token <> invalid and token <> "" and isSameServer(server, absolute) and not hasParam(query, "token") then
+        extra += iif(extra = "", "", "&") + "token=" + urlEncode(token)
+    end if
+    if extra = "" then return absolute + query + fragment
+    return path + iif(query = "", "?", query + "&") + extra + fragment
+end function
+
+' What the sign-in QR code holds: tachyon://pair?s=<server>&c=<code> (same as the other apps).
+function pairLink(server as string, code as string) as string
+    return "tachyon://pair?s=" + urlEncode(server) + "&c=" + urlEncode(code)
+end function
+
+' True when a query string ("?a=1&b=2") already has that parameter.
+function hasParam(query as string, name as string) as boolean
+    return query.instr("?" + name + "=") >= 0 or query.instr("&" + name + "=") >= 0
+end function

@@ -1,0 +1,83 @@
+' The Tachyon "Quiet glass" tokens (docs/design.md, apps/android/.../ui/Theme.kt) at the 1080p
+' canvas the app uses (manifest ui_resolutions=fhd). Pure data, no Roku objects, so the logic tests can
+' read it. Colours are Roku's 0xRRGGBBAA strings.
+'
+' Rules from the design: ground is near-black, ink is white; ink-2 and ink-3 are ink at 68 % and 50 %;
+' the accent is for progress and focus glow only, never large areas; the one solid white button is
+' the main action of a screen; everything else is a 10 % white pill or plain text.
+
+function tTheme() as object
+    t = {
+        color: {
+            ground: "0B0C10FF",
+            ink: "F2F3F5FF",
+            ink2: "F2F3F5AD",
+            ink3: "F2F3F580",
+            hairline: "FFFFFF14",
+            fill: "FFFFFF0D",
+            fill2: "FFFFFF1A",
+            fill2Focus: "FFFFFF38",
+            frost: "121319E0",
+            accent: "A8B8FFFF",
+            ready: "7BD8A4FF",
+            wait: "E9C46AFF",
+            live: "FF5A4EFF",
+            danger: "FF5A4EFF",
+            scrim: "000000B3",
+            trackOnPoster: "FFFFFF29"
+        },
+        space: {
+            gutter: 96,
+            safeTop: 54,
+            rowGap: 44,
+            titleGap: 20,
+            cardGap: 24,
+            pad: 24,
+            navHeight: 96
+        },
+        radius: { card: 12, pill: 32 },
+        ' Focus: the white edge (3 px, 6 px off the art) and a small lift; Right at the end of a row stays put
+        focus: { ringWidth: 3, ringGap: 6, lift: 0.06, pillGap: 4 },
+        card: {
+            posterW: 200, posterH: 300,
+            landscapeW: 320, landscapeH: 180,
+            squareW: 220, squareH: 220,
+            captionH: 64
+        },
+        control: { height: 64, minWidth: 200, padX: 36 },
+        ' Roku draws text with fixed system font sizes: [size in px at 1080p, bold]
+        type: {
+            hero: { size: 80, bold: true },
+            pageTitle: { size: 56, bold: true },
+            rowTitle: { size: 30, bold: true },
+            body: { size: 24, bold: false },
+            bodyStrong: { size: 24, bold: true },
+            meta: { size: 20, bold: false },
+            button: { size: 26, bold: true },
+            nav: { size: 26, bold: true }
+        }
+    }
+    ' Roku wants "0x" in front of a colour; written here without it so the lint's colour style is happy.
+    for each name in t.color
+        t.color[name] = "0x" + t.color[name]
+    end for
+    return t
+end function
+
+' "F2F3F5FF" + 0.5 -> "F2F3F580": the same colour at a different alpha (0 to 1).
+function tWithAlpha(color as string, alpha as float) as string
+    if Len(color) <> 10 then return color
+    a = Int(alpha * 255 + 0.5)
+    if a < 0 then a = 0
+    if a > 255 then a = 255
+    hex = "0123456789ABCDEF"
+    return Left(color, 8) + Mid(hex, Int(a / 16) + 1, 1) + Mid(hex, (a mod 16) + 1, 1)
+end function
+
+' The accents a person may pick (docs/design.md). Unknown -> the default.
+function tAccentFor(name as dynamic) as string
+    if name = "mint" then return "0x" + "7FE3CCFF"
+    if name = "peach" then return "0x" + "FFC48AFF"
+    if name = "pink" then return "0x" + "FF9CCBFF"
+    return "0x" + "A8B8FFFF"
+end function

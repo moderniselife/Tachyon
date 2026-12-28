@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Signs this Roku in from a phone. Use:
+       task = CreateObject("roSGNode", "PairTask")
+       task.server = "http://192.168.1.5:8790"
+       task.observeField("state", "onPairState")
+       task.control = "RUN"
+     `state` changes whenever something does: {stage, code, secret, link, expiresIn, login, error}
+       stage "waiting": show prettyCode(state.code) and a QR code of state.link (tachyon://pair?s=..&c=..)
+       stage "approved": state.login is {token, user, profiles}: hand it to saveLogin() (SessionStore.bs)
+       stage "failed": show friendlyMessage(state.error)
+     A code that runs out is replaced by a new one by itself (stage "waiting" again with a new code).
+     Set cancel to true when the screen goes away: the task then stops asking. -->
+<component name="PairTask" extends="Task">
+    <script type="text/brightscript" uri="PairTask.bs" />
+    <interface>
+        <field id="server" type="string" />
+        <field id="state" type="assocarray" /> <!-- bs:disable-line -->
+        <field id="cancel" type="boolean" value="false" />
+    </interface>
+</component>

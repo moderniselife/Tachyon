@@ -1,0 +1,77 @@
+import "pkg:/source/shell/Theme.bs"
+import "pkg:/components/design/UiNodes.bs"
+
+sub init()
+    m.bg = m.top.findNode("bg")
+    m.ring = m.top.findNode("ring")
+    m.label = m.top.findNode("label")
+    tStyleLabel(m.label, "body", "ink")
+    m.top.observeField("focusedChild", "tfieldPaint")
+    tfieldRender()
+end sub
+
+sub tfieldRender()
+    th = tTheme()
+    w = m.top.fieldWidth
+    h = th.control.height
+    m.bg.width = w
+    m.bg.height = h
+    m.label.translation = [th.control.padX, 0]
+    m.label.width = w - 2 * th.control.padX
+    m.label.height = h
+    gap = th.focus.pillGap
+    m.ring.translation = [-gap, -gap]
+    m.ring.width = w + 2 * gap
+    m.ring.height = h + 2 * gap
+    m.ring.blendColor = th.color.ink
+    if m.top.text = "" then
+        m.label.text = m.top.hint
+        m.label.color = th.color.ink3
+    else
+        if m.top.secure then
+            m.label.text = String(Len(m.top.text), Chr(8226))
+        else
+            m.label.text = m.top.text
+        end if
+        m.label.color = th.color.ink
+    end if
+    tfieldPaint()
+end sub
+
+sub tfieldPaint()
+    th = tTheme()
+    focused = m.top.hasFocus()
+    m.ring.visible = focused
+    m.bg.blendColor = th.color.fill2
+    if focused then m.bg.blendColor = th.color.fill2Focus
+end sub
+
+function onKeyEvent(key as string, press as boolean) as boolean
+    if press and key = "OK" then
+        tfieldOpenKeyboard()
+        return true
+    end if
+    return false
+end function
+
+sub tfieldOpenKeyboard()
+    dlg = CreateObject("roSGNode", "StandardKeyboardDialog")
+    dlg.title = m.top.title
+    dlg.text = m.top.text
+    dlg.buttons = ["OK", "Cancel"]
+    if m.top.secure and dlg.textEditBox <> invalid then dlg.textEditBox.secureMode = true
+    dlg.observeFieldScoped("buttonSelected", "tfieldDialogButton")
+    m.dialog = dlg
+    m.top.getScene().dialog = dlg
+end sub
+
+sub tfieldDialogButton()
+    dlg = m.dialog
+    if dlg = invalid then return
+    if dlg.buttonSelected = 0 then
+        m.top.text = dlg.text
+        m.top.entered = true
+    end if
+    dlg.close = true
+    m.dialog = invalid
+end sub

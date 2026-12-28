@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Cards as a grid, built from the design's TRows: rows of `perRow` poster cards, Up and Down between rows.
+       reset()                          empty it
+       addCards(cards)                  more cards at the end (cards from source/core/Models.bs mapCard)
+       addSection(title, cards)         a titled row (or rows) after the others
+       focusedRow() -> integer, rowCount() -> integer, cardCount() -> integer
+     Set perRow and gridWidth first (the screen's pane, in pixels). cardSelected is {id, kind, card} when OK is
+     pressed on a card. needMore fires when the person is near the end (load the next page). -->
+<component name="CardGrid" extends="Group">
+  <script type="text/brightscript" uri="CardGrid.bs" />
+  <interface>
+    <field id="perRow" type="integer" value="7" />
+    <field id="gridWidth" type="integer" value="1920" />
+    <field id="gridHeight" type="integer" value="660" />
+    <field id="cardSelected" type="assocarray" alwaysNotify="true" /> <!-- bs:disable-line -->
+    <field id="needMore" type="boolean" alwaysNotify="true" />
+    <field id="focusedRowIndex" type="integer" value="0" />
+    <function name="reset" />
+    <function name="addCards" />
+    <function name="addSection" />
+    <function name="focusedRow" />
+    <function name="rowCount" />
+    <function name="cardCount" />
+  </interface>
+  <children>
+    <TRows id="rows" />
+  </children>
+</component>

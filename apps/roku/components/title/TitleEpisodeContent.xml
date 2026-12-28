@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- One episode of the title page's list. A ContentNode with the extra fields the row needs
+     (title = the episode's name, hdPosterUrl = its picture). -->
+<component name="TitleEpisodeContent" extends="ContentNode">
+  <interface>
+    <field id="episodeId" type="string" />
+    <field id="meta" type="string" />
+    <field id="overview" type="string" />
+    <field id="fraction" type="float" value="0" />
+    <field id="watched" type="boolean" value="false" />
+  </interface>
+</component>

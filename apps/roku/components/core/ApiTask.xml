@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- One call to the Tachyon server on a background thread. Use:
+       task = CreateObject("roSGNode", "ApiTask")
+       task.conn = conn                       ' {server, token, profileId, tzOffsetMinutes}, see SessionStore.bs
+       task.request = callHome()              ' any callXxx() from source/core/Api.bs
+       task.observeField("result", "onResult")
+       task.control = "RUN"
+     result is {ok, status, error, data}: data is the model the call's kind maps to; on failure
+     error.friendly is a sentence to show, and error.signedOut is true when the session ended (401).
+     One task per call; make a new one for the next call. -->
+<component name="ApiTask" extends="Task">
+    <script type="text/brightscript" uri="ApiTask.bs" />
+    <interface>
+        <field id="conn" type="assocarray" /> <!-- bs:disable-line -->
+        <field id="request" type="assocarray" /> <!-- bs:disable-line -->
+        <field id="result" type="assocarray" /> <!-- bs:disable-line -->
+    </interface>
+</component>

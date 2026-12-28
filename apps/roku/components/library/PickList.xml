@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- A list to choose from, over everything else. open(title, options, selectedIds, multi):
+       options: [{id, label}], selectedIds: ids that are on.
+     One choice (multi false): OK sets `chosen` to the id and closes. Several (multi true): OK switches the
+     item on or off, Back closes. Either way `closed` fires when it goes away and `selectedIds` holds what is
+     on. Back always closes. -->
+<component name="PickList" extends="Group">
+  <script type="text/brightscript" uri="PickList.bs" />
+  <interface>
+    <field id="chosen" type="string" alwaysNotify="true" />
+    <field id="selectedIds" type="array" />
+    <field id="closed" type="boolean" alwaysNotify="true" />
+    <function name="open" />
+  </interface>
+  <children>
+    <Rectangle id="scrim" translation="[0,0]" width="1920" height="1080" />
+    <Rectangle id="panel" translation="[560,120]" width="800" height="840" />
+    <Label id="heading" translation="[600,150]" width="720" />
+    <Label id="hint" translation="[600,208]" width="720" />
+    <LabelList id="list" translation="[600,260]" itemSize="[720,60]" numRows="10" vertFocusAnimationStyle="floatingFocus" />
+  </children>
+</component>

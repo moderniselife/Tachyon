@@ -1,0 +1,53 @@
+import "pkg:/source/shell/Theme.bs"
+import "pkg:/components/design/UiNodes.bs"
+
+sub init()
+    m.spinner = m.top.findNode("spinner")
+    m.titleLabel = m.top.findNode("titleLabel")
+    m.bodyLabel = m.top.findNode("bodyLabel")
+    m.action = m.top.findNode("action")
+    tStyleLabel(m.titleLabel, "pageTitle", "ink")
+    tStyleLabel(m.bodyLabel, "body", "ink2")
+    m.action.observeField("buttonSelected", "tstateAction")
+    m.top.observeField("focusedChild", "tstateFocus")
+    tstateRender()
+end sub
+
+sub tstateRender()
+    mode = m.top.mode
+    m.top.visible = mode <> "hidden"
+    loading = mode = "loading"
+    ' the stack, centred around y = 540
+    y = 400
+    m.spinner.visible = loading
+    if loading then
+        m.spinner.translation = [960 - 48, y]
+        m.spinner.control = "start"
+        y = y + 120
+    else
+        m.spinner.control = "stop"
+    end if
+    m.titleLabel.translation = [460, y]
+    m.titleLabel.text = m.top.title
+    if loading and m.top.title = "" then m.titleLabel.text = ""
+    y = y + 80
+    m.bodyLabel.translation = [460, y]
+    m.bodyLabel.text = m.top.body
+    y = y + 40 + 28 * (Len(m.top.body) \ 70 + 1)
+    hasAction = m.top.actionText <> "" and not loading
+    m.action.visible = hasAction
+    if hasAction then
+        m.action.text = m.top.actionText
+        m.action.kind = "primary"
+        m.action.translation = [960 - m.action.measuredWidth / 2, y + 24]
+    end if
+end sub
+
+sub tstateAction()
+    m.top.actionSelected = true
+end sub
+
+' Give the button focus when this view is given it.
+sub tstateFocus()
+    if m.top.hasFocus() and m.action.visible then m.action.setFocus(true)
+end sub

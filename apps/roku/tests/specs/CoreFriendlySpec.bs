@@ -1,0 +1,27 @@
+' Rooibos specs for the core package (for a real Roku); tests/logic/CoreLogic.bs runs the same ideas on a
+' normal computer with many more cases.
+
+@suite("Friendly errors")
+class CoreFriendlySpec extends rooibos.BaseTestSuite
+
+    @describe("makeApiError")
+
+    @it("says a restart in plain words")
+    function _()
+        m.assertEqual(makeApiError(503, "").friendly, "Tachyon is restarting or having trouble. Try again in a moment.")
+    end function
+
+    @it("uses the server's own words and code")
+    function _()
+        err = makeApiError(401, FormatJson({ error: { code: "two_factor_required", message: "Enter the code." } }))
+        m.assertEqual(err.friendly, "Enter the code.")
+        m.assertTrue(needsTwoFactorCode(err))
+    end function
+
+    @it("tells an unreachable server from an unknown one")
+    function _()
+        m.assertEqual(makeApiError(0, "", 7).friendly, "Can't reach the server.")
+        m.assertEqual(makeApiError(0, "", 6).friendly, "Can't find that server. Check the address.")
+    end function
+
+end class

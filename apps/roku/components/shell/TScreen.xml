@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- The base of every screen. A screen is a component that extends TScreen, named by the route
+     (route "title" -> component TitleScreen); the shell creates it when the route is opened and needs
+     no registration. See README.md in this folder.
+     The screen draws on the full 1920x1080 canvas; `topInset` is how much of the top the nav bar covers
+     (0 when the bar is hidden), so art can run underneath it and rows can start below it. -->
+<component name="TScreen" extends="Group">
+  <script type="text/brightscript" uri="TScreen.bs" />
+  <interface>
+    <!-- in: what the opener passed (for the title page, { id: "..." }), set before the screen is shown -->
+    <field id="params" type="assocarray" />
+    <!-- in: height of the nav bar over this screen; 0 when the bar is hidden -->
+    <field id="topInset" type="integer" value="0" />
+    <!-- out: false hides the nav bar for this screen (setup, player). Set it in init(); it may change later -->
+    <field id="showNav" type="boolean" value="true" />
+    <!-- the id of the child that gets focus when the shell gives the screen focus -->
+    <field id="focusId" type="string" />
+    <!-- out: ask the shell for something, see README.md ("open", "back", "toast", "signOut", "exit") -->
+    <field id="request" type="assocarray" alwaysNotify="true" />
+  </interface>
+</component>

@@ -1,0 +1,26 @@
+' Which screen the app opens first, from what the core knows about the person.
+' `state` is AppServices.state (see components/shell/AppServices.bs):
+'   "unknown"      not asked yet (show the loading screen)
+'   "needServer"   no server address saved
+'   "needSignIn"   a server, no signed-in account
+'   "needProfile"  signed in, a profile has to be chosen
+'   "ready"        profile chosen: open Home
+function flowRouteFor(state as string) as string
+    if state = "needServer" then return "server"
+    if state = "needSignIn" then return "signin"
+    if state = "needProfile" then return "profiles"
+    if state = "ready" then return "home"
+    return "boot"
+end function
+
+' The screens that are shown without the top bar and where Back does not leave to Home.
+function flowIsSetupRoute(route as string) as boolean
+    return route = "server" or route = "signin" or route = "profiles" or route = "boot"
+end function
+
+' Back on a setup screen: signin goes back to the server address; profiles to sign in is NOT offered
+' (that would sign out by accident); server and boot ask to leave.
+function flowSetupBack(route as string) as string
+    if route = "signin" then return "server"
+    return "confirm"
+end function

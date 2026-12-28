@@ -140,6 +140,9 @@ impl std::error::Error for StartError {}
 #[derive(Debug)]
 pub enum FetchError {
     NotFound,
+    /// The session is over: the server was restarted (sessions live in memory) or its files were
+    /// removed. The player should start a new session where it left off.
+    SessionEnded,
     /// Image subtitles can't be turned into text.
     Unsupported(String),
     Timeout,
@@ -150,6 +153,7 @@ impl std::fmt::Display for FetchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotFound => write!(f, "not found"),
+            Self::SessionEnded => write!(f, "session ended"),
             Self::Unsupported(s) | Self::Failed(s) => write!(f, "{s}"),
             Self::Timeout => write!(f, "timed out waiting for ffmpeg"),
         }
@@ -926,7 +930,7 @@ impl PlaybackService {
     // ---- HLS ----
 
     fn hls_session(&self, id: &str) -> Result<Arc<Session>, FetchError> {
-        let s = self.session(id).ok_or(FetchError::NotFound)?;
+        let s = self.session(id).ok_or(FetchError::SessionEnded)?;
         if !s.is_hls() {
             return Err(FetchError::NotFound);
         }
@@ -1178,8 +1182,14 @@ impl PlaybackService {
             out_dir: &s.dir,
         };
         let args = build_args(&self.cfg.ffmpeg, &job);
-        let log = std::fs::File::create(s.dir.join("ffmpeg.log"))
-            .map_err(|e| FetchError::Failed(e.to_string()))?;
+        let log = std::fs::File::create(s.dir.join("ffmpeg.log")).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                // The session's folder is gone (cleaned up under it): the session is over.
+                FetchError::SessionEnded
+            } else {
+                FetchError::Failed(e.to_string())
+            }
+        })?;
         tracing::info!(session = %s.id, segment = from, method = ?cur.decision.method, input = %format!("{}:{}", cur.source, cur.path), "starting ffmpeg");
         s.starts.fetch_add(1, Ordering::Relaxed);
         let child = Command::new(&self.cfg.ffmpeg.path)
@@ -1404,6 +1414,9 @@ impl PlaybackService {
         if n >= s.plan.len() {
             return Err(FetchError::NotFound);
         }
+        if !s.dir.is_dir() {
+            return Err(FetchError::SessionEnded);
+        }
         s.last_segment.store(n, Ordering::Relaxed);
         if let (Some(h), Some(seg)) = (self.dub.get(), s.plan.segments.get(n)) {
             h.video_position(id, seg.start);
@@ -1543,7 +1556,7 @@ impl PlaybackService {
 
     /// A subtitle track as WebVTT.
     pub async fn subtitle_vtt(&self, id: &str, index: i32) -> Result<String, FetchError> {
-        let s = self.session(id).ok_or(FetchError::NotFound)?;
+        let s = self.session(id).ok_or(FetchError::SessionEnded)?;
         let Some(entry) = s.subs.iter().find(|e| e.index == index) else {
             return Err(FetchError::NotFound);
         };

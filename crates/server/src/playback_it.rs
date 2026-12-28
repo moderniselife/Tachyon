@@ -417,7 +417,8 @@ async fn remux_and_transcode_through_the_real_router() {
         )
         .await
         .0,
-        404
+        // the server restarted, or the session ended: players start a new one (410 session_ended)
+        410
     );
 
     // ---- transcode: HEVC + AC-3 for a browser ----

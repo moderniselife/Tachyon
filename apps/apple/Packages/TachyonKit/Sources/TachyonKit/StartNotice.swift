@@ -14,7 +14,9 @@ public enum StartNotice {
 
     /// The notice for `elapsed` seconds of waiting, or nil while it is too early.
     /// `heavy`: the file is known to be 4K or HDR / Dolby Vision.
-    public static func message(elapsed: Double, heavy: Bool) -> String? {
+    /// `resumed`: the new session after a server restart, explained from the first second.
+    public static func message(elapsed: Double, heavy: Bool, resumed: Bool = false) -> String? {
+        if resumed { return ResumeAfterRestart.notice }
         if elapsed >= secondAfter { return second }
         if elapsed >= firstAfter { return heavy ? firstHeavy : first }
         return nil

@@ -216,7 +216,7 @@ final class PlaybackController {
                 case .loading, .playing where self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate:
                     // loading, or the stream is open but no picture has arrived yet
                     let heavy = self.session.map { StartNotice.isHeavy(session: $0) } ?? false
-                    self.startNotice = StartNotice.message(elapsed: Date().timeIntervalSince(began), heavy: heavy)
+                    self.startNotice = StartNotice.message(elapsed: Date().timeIntervalSince(began), heavy: heavy, resumed: self.resumed)
                 default:
                     self.startNotice = nil
                     return
@@ -261,6 +261,46 @@ final class PlaybackController {
     @ObservationIgnored private var stallTask: Task<Void, Never>?
     @ObservationIgnored private var resumeTask: Task<Void, Never>?
     @ObservationIgnored private var lastControlStatus: AVPlayer.TimeControlStatus = .paused
+    /// After a restart the new session starts at the same place: `StartNotice` says so instead of "Still starting".
+    @ObservationIgnored private var resumed = false
+    @ObservationIgnored private var resumeTries = 0
+    @ObservationIgnored private var reopenTask: Task<Void, Never>?
+    /// A restart warning was shown during this play: silence from the player then means the session is gone.
+    @ObservationIgnored private var warnedOfRestart = false
+    @ObservationIgnored private var warnTask: Task<Void, Never>?
+    @ObservationIgnored private var streamURL: URL?
+
+    /// The session is gone (the server said `session_ended`, or nothing came for 10 s after a restart warning):
+    /// open a new one at the same place, backing off, and give up after a few tries.
+    private func resumeSession(endedByServer: Bool, silent: Double) {
+        guard reopenTask == nil else { return }
+        switch ResumeAfterRestart.decide(endedByServer: endedByServer, warned: warnedOfRestart, silent: silent, tries: resumeTries, positionMs: positionMs) {
+        case .wait: return
+        case .giveUp:
+            phase = .failed(ResumeAfterRestart.giveUp)
+        case .restart(let atMs, let delay):
+            resumeTries += 1
+            resumed = true
+            reopenTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                guard let self, !Task.isCancelled else { return }
+                self.reopenTask = nil
+                guard let app = self.app, let id = self.currentTitleId else { return }
+                await self.start(titleId: id, app: app, queue: self.queue, fileId: self.currentFileId, startMs: atMs)
+            }
+        }
+    }
+
+    /// While playing: ask now and then whether a restart is coming, and remember that it was.
+    private func watchForRestartWarning(client: TachyonClient) {
+        warnTask?.cancel()
+        warnTask = Task { [weak self] in
+            while !Task.isCancelled {
+                if let n = await client.serverNotice(), n.restartAt != nil { self?.warnedOfRestart = true }
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+            }
+        }
+    }
     /// Times this play was reopened after the stream stopped coming (see the stall watch).
     @ObservationIgnored private var stallReloads = 0
 
@@ -277,6 +317,7 @@ final class PlaybackController {
                 guard let self, let client = self.client, let app = self.app, let id = self.currentTitleId else { return }
                 if await client.serverUp() {
                     let file = self.currentFileId
+                    self.resumed = true
                     await self.start(titleId: id, app: app, queue: self.queue, fileId: file, startMs: atMs)
                     return
                 }
@@ -285,11 +326,13 @@ final class PlaybackController {
     }
 
     /// The stream failed: a restart if the server isn't answering, otherwise a real failure.
-    private func failedOrRestarting(_ reason: String, atMs: Int) {
+    private func failedOrRestarting(_ reason: String, atMs: Int, streamURL url: URL? = nil) {
         guard let client else { phase = .failed(reason); return }
         let failedFile = currentFileId
         Task {
             guard await client.serverUp() else { serverGone(atMs: atMs); return }
+            // the server is there but this stream's session died with the last run: a new one, same place
+            if let url, await client.sessionEnded(forStream: url) { resumeSession(endedByServer: true, silent: 0); return }
             lastFailureMs = atMs
             recovery.recordFailure(fileId: failedFile)
             // once on its own, with a lighter version and the same position, before showing the failure
@@ -340,6 +383,7 @@ final class PlaybackController {
         if let note = startNotes.text(episode: skippedNote, conversion: s.note) { showEpisodeNote(note) }
         skippedNote = nil
         PlaybackDiagnostics.shared.episodeBegan()
+        watchForRestartWarning(client: client)
         PlaybackDiagnostics.shared.startSampling(owner: self) { [weak self] in self?.diagnosticsSnapshot() }
         next = queue == nil ? s.next : nil
         externalSubtitles = (s.subtitles ?? []).filter { ($0.url ?? "").isEmpty == false }
@@ -435,6 +479,7 @@ final class PlaybackController {
     }
 
     private func attach(url: URL) {
+        streamURL = url
         let item = AVPlayerItem(url: url)
         item.audioTimePitchAlgorithm = .spectral
         player.defaultRate = speed
@@ -468,6 +513,12 @@ final class PlaybackController {
                             try? await Task.sleep(nanoseconds: 10_000_000_000)
                             guard let self, !Task.isCancelled, self.isBuffering, let client = self.client else { return }
                             if !(await client.serverUp()) { self.serverGone(atMs: self.positionMs); return }
+                            // the session died with the server's restart: the stream's address says so, or a restart was announced
+                            if let url = self.streamURL, await client.sessionEnded(forStream: url) {
+                                self.resumeSession(endedByServer: true, silent: 0)
+                                return
+                            }
+                            if self.warnedOfRestart { self.resumeSession(endedByServer: false, silent: ResumeAfterRestart.silence); return }
                             // the server is fine but the stream has stopped coming: after 25 s in all,
                             // open it again from here (a fresh session), at most twice a play
                             try? await Task.sleep(nanoseconds: 15_000_000_000)
@@ -479,6 +530,7 @@ final class PlaybackController {
                         }
                     }
                     self.refreshNowPlaying()
+                    if status == .playing { self.resumed = false; self.resumeTries = 0 }
                     if status == .playing, self.startedInMs == nil {
                         self.startedInMs = Int(Date().timeIntervalSince(self.requestedAt) * 1000)
                     }
@@ -526,6 +578,7 @@ final class PlaybackController {
             let ns = item.error as NSError?
             let reason = PlaybackErrorText.streamFailed(domain: ns?.domain, code: ns?.code)
             let at = positionMs
+            let failedURL = streamURL
             // let go of the failed stream: nothing for the lock screen, PiP or AirPlay to hold on to
             player.pause()
             player.replaceCurrentItem(with: nil)
@@ -535,7 +588,7 @@ final class PlaybackController {
                 nowPlayingInstalled = false
             }
             #endif
-            failedOrRestarting(reason, atMs: at)
+            failedOrRestarting(reason, atMs: at, streamURL: failedURL)
         default:
             break
         }
@@ -800,6 +853,7 @@ final class PlaybackController {
         waitTask?.cancel()
         stallTask?.cancel()
         resumeTask?.cancel()
+        reopenTask?.cancel(); reopenTask = nil
         teardownPlayback()
         slowTask?.cancel()
         startNotice = nil
@@ -839,6 +893,9 @@ final class PlaybackController {
         waitTask?.cancel()
         stallTask?.cancel()
         resumeTask?.cancel()
+        reopenTask?.cancel(); reopenTask = nil
+        warnTask?.cancel(); warnTask = nil
+        warnedOfRestart = false; resumed = false; resumeTries = 0
         if let client, let s = session {
             let pos = finished ? (s.durationMs ?? positionMs) : positionMs
             let id = s.id

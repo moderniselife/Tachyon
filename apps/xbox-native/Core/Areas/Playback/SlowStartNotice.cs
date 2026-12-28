@@ -22,8 +22,9 @@ namespace Tachyon.Core.Playback
         }
 
         /// <summary>The sentence for this long a wait, or null while nothing needs saying yet.</summary>
-        public static string Message(long waitedMs, bool heavy)
+        public static string Message(long waitedMs, bool heavy, bool resumed = false)
         {
+            if (resumed) return ResumeAfterRestart.Notice;   // after a server restart the wait is explained from the first second
             if (waitedMs >= SecondAfterMs) return SecondText;
             if (waitedMs >= FirstAfterMs) return heavy ? FirstHeavyText : FirstText;
             return null;

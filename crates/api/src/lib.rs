@@ -552,6 +552,7 @@ where
 pub(crate) fn fetch_err(e: FetchError) -> ApiError {
     match e {
         FetchError::NotFound => ApiError::not_found("no such session or file"),
+        FetchError::SessionEnded => ApiError::session_ended(),
         FetchError::Unsupported(m) => ApiError::bad_request(&m),
         FetchError::Timeout => ApiError::timeout("ffmpeg did not produce the segment in time"),
         FetchError::Failed(m) => ApiError::bad_gateway(&m),
@@ -576,7 +577,7 @@ async fn dub_file(
     let hook = svc
         .dub_hook()
         .filter(|_| svc.is_hls_session(&session))
-        .ok_or_else(|| ApiError::not_found("no such session or file"))?
+        .ok_or_else(ApiError::session_ended)?
         .clone();
     let media = |body: bytes::Bytes| {
         (

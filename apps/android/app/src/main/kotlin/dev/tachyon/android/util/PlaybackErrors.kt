@@ -36,6 +36,16 @@ object PlaybackErrors {
         return if (err == null || err.code == "stream_stopped") stopped(err?.message) else null
     }
 
+    /** The server says this playback session no longer exists (410 `session_ended`): it restarted, or its files are gone. */
+    fun sessionEndedFromResponse(status: Int, body: ByteArray?): Boolean {
+        if (status != 410) return false
+        val text = body?.toString(Charsets.UTF_8).orEmpty()
+        val err = runCatching {
+            dev.tachyon.android.data.TachyonJson.decodeFromString(dev.tachyon.android.data.ApiErrorEnvelope.serializer(), text).error
+        }.getOrNull()
+        return err?.code == "session_ended"
+    }
+
     /** Times a dropped connection is tried again by itself before the viewer is shown an error. */
     const val AUTO_RETRIES = 3
 
@@ -54,5 +64,19 @@ object PlaybackErrors {
         androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> httpStatus >= 500 || httpStatus == 408 || httpStatus == 429
         androidx.media3.common.PlaybackException.ERROR_CODE_IO_UNSPECIFIED -> httpStatus == 0
         else -> false
+    }
+}
+
+/**
+ * ExoPlayer's usual retries, except for a session the server says is over (410 `session_ended`): asking again can
+ * never work, so the error goes straight to the player, which opens a new session at the same place
+ * ([ResumeAfterRestart]) instead of waiting a minute first.
+ */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+class SessionAwareLoadErrorPolicy(minRetries: Int) : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(minRetries) {
+    override fun getRetryDelayMsFor(info: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+        val http = info.exception as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
+        if (http != null && PlaybackErrors.sessionEndedFromResponse(http.responseCode, http.responseBody)) return androidx.media3.common.C.TIME_UNSET
+        return super.getRetryDelayMsFor(info)
     }
 }

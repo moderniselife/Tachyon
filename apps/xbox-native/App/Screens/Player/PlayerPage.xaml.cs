@@ -107,6 +107,11 @@ namespace Tachyon.XboxNative.Player
 
         // restarts and stalls
         bool restartLoop;
+        // after a restart: a new session at the same place ("Tachyon restarted, picking up where you left off")
+        bool resumed;
+        int resumeTries;
+        bool resumeBusy;
+        bool warnedOfRestart;
         long? restartAtUnix;
         long lastNoticePollMs, bufferingSinceMs;
         bool noticePolling, stallChecking;
@@ -496,7 +501,7 @@ namespace Tachyon.XboxNative.Player
             var waiting = st == PlayerState.Opening || st == PlayerState.Buffering;
             spinner.Visibility = waiting ? Visibility.Visible : Visibility.Collapsed;
             if (st == PlayerState.Opening && waitingSinceMs < 0) { startedPlaying = false; heavyFile = false; }
-            if (st == PlayerState.Playing) startedPlaying = true;
+            if (st == PlayerState.Playing) { startedPlaying = true; resumed = false; resumeTries = 0; }
             if (!waiting) { waitingSinceMs = -1; slowNotice.Visibility = Visibility.Collapsed; }
             else if (waitingSinceMs < 0) waitingSinceMs = clock.ElapsedMilliseconds;
             if (st == PlayerState.Failed) { var _ = HandleFailureAsync(); }
@@ -595,7 +600,7 @@ namespace Tachyon.XboxNative.Player
         {
             if (gone || engine == null) return;
             var now = clock.ElapsedMilliseconds;
-            var slowText = waitingSinceMs >= 0 && !startedPlaying && spinner.Visibility == Visibility.Visible ? SlowStartNotice.Message(now - waitingSinceMs, heavyFile) : null;
+            var slowText = waitingSinceMs >= 0 && !startedPlaying && spinner.Visibility == Visibility.Visible ? SlowStartNotice.Message(now - waitingSinceMs, heavyFile, resumed) : null;
             if (slowText != null && slowNotice.Text != slowText) slowNotice.Text = slowText;
             slowNotice.Visibility = slowText != null ? Visibility.Visible : Visibility.Collapsed;
             if (controls.Tick(now, engine.State == PlayerState.Playing, PlayerSheet.IsOpen)) ApplyControls();
@@ -646,6 +651,7 @@ namespace Tachyon.XboxNative.Player
             {
                 var n = await api.PlayerServerNoticeAsync(life.Token);
                 restartAtUnix = n == null ? null : n.RestartAt;
+                if (restartAtUnix.HasValue) warnedOfRestart = true;   // from now on, silence from the player means the session may be gone
                 var u = n == null ? null : n.Update;
                 if (u != null && u.State == "voting")
                 {
@@ -666,6 +672,9 @@ namespace Tachyon.XboxNative.Player
                 var at = lastPos;
                 if (!await api.PlayerServerUpAsync(life.Token)) { if (!gone) BeginRestart(at); return; }
                 if (engine != null && await engine.FailIfStoppedAsync()) return;   // an admin ended it: say so, don't open it again
+                // the session died with the server's restart: a new one at the same place
+                if (engine != null && await engine.SessionEndedAsync()) { await ResumeSessionAsync(true, 0, at); return; }
+                if (warnedOfRestart) { await ResumeSessionAsync(false, ResumeAfterRestart.SilenceMs, at); return; }
                 await Task.Delay(15_000, life.Token);
                 if (!gone && engine != null && engine.State == PlayerState.Buffering && stallReopens < 2)
                 {
@@ -686,6 +695,7 @@ namespace Tachyon.XboxNative.Player
             else try { up = await api.PlayerServerUpAsync(life.Token); } catch (Exception) { up = true; }
             if (gone) return;
             if (!up) { BeginRestart(at > 0 ? at : (args.StartMs ?? 0)); return; }
+            if (!IsOffline && engine != null && await engine.SessionEndedAsync()) { await ResumeSessionAsync(true, 0, at > 0 ? at : (args.StartMs ?? 0)); return; }
             status.Show(engine != null && !string.IsNullOrEmpty(engine.FailureMessage) ? engine.FailureMessage : "Something went wrong while playing this.", engine?.FailureCode, engine != null && engine.CanTryAnotherVersion);
             ApplyControls();
         }
@@ -705,6 +715,33 @@ namespace Tachyon.XboxNative.Player
             var id = lastTitleId ?? args.TitleId;
             if (string.IsNullOrEmpty(id)) return;
             await engine.OpenAsync(id, new OpenOptions { StartMs = startMs });
+        }
+
+        /// <summary>
+        /// The session is gone (the server said session_ended, or nothing came for 10 s after a restart warning): open a new
+        /// one at the same place, backing off, and give up with a clear message after a few tries.
+        /// </summary>
+        async Task ResumeSessionAsync(bool endedByServer, long silentMs, long atMs)
+        {
+            if (resumeBusy || gone || engine == null) return;
+            var d = ResumeAfterRestart.Decide(endedByServer, warnedOfRestart, silentMs, resumeTries, engine.PositionMs > 0 ? engine.PositionMs : atMs);
+            if (d.Action == ResumeAfterRestart.Action.Wait) return;
+            if (d.Action == ResumeAfterRestart.Action.GiveUp)
+            {
+                status.Show(ResumeAfterRestart.GiveUpText, null, false);
+                ApplyControls();
+                return;
+            }
+            resumeBusy = true;
+            try
+            {
+                resumeTries++;
+                resumed = true;
+                if (d.DelayMs > 0) await Task.Delay((int)d.DelayMs, life.Token);
+                if (!gone) await ReopenAsync(d.AtMs);
+            }
+            catch (Exception) { }
+            resumeBusy = false;
         }
 
         /// <summary>The server went away (a restart or an update): say so calmly and carry on from here when it answers.</summary>
@@ -730,6 +767,7 @@ namespace Tachyon.XboxNative.Player
                         restarting.Hide();
                         restartLoop = false;
                         stallReopens = 0;
+                        resumed = true;
                         ApplyControls();
                         await ReopenAsync(atMs);
                         return;

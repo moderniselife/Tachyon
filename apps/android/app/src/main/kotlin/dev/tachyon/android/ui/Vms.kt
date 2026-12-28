@@ -708,13 +708,43 @@ class PlayerVm(
                 if (app.api.serverUp()) {
                     val at = restartingAt ?: 0L
                     restartingAt = null
+                    resumed = true
                     load(currentId, startMs = at)
                     return@launch
                 }
             }
         }
     }
-    fun stayAway() { waitJob?.cancel(); restartingAt = null }
+    fun stayAway() { waitJob?.cancel(); restartingAt = null; resumeJob?.cancel() }
+
+    /** The new session after a restart is starting: "Tachyon restarted, picking up where you left off" replaces "Still starting". */
+    var resumed by mutableStateOf(false)
+    /** A restart warning was shown during this play (so silence from the player means the session is gone). */
+    var warned = false
+    /** Set when starting new sessions after a restart kept failing: the screen shows it as the playback error. */
+    var resumeError by mutableStateOf<String?>(null)
+    private var resumeTries = 0
+    private var resumeJob: Job? = null
+    /** A picture is on screen again: the next trouble starts the count afresh. */
+    fun resumeDone() { resumeTries = 0; resumed = false; resumeError = null }
+
+    /**
+     * The session is gone (the server said `session_ended`, or nothing came for 10 s after a restart warning): open a new
+     * one at [positionMs], backing off; the words to show once it gives up, else null.
+     */
+    fun resumeSession(positionMs: Long, endedByServer: Boolean, silentMs: Long): String? {
+        if (resumeJob?.isActive == true) return null
+        return when (val d = dev.tachyon.android.util.ResumeAfterRestart.decide(endedByServer, warned, silentMs, resumeTries, positionMs)) {
+            is dev.tachyon.android.util.ResumeAfterRestart.Decision.Wait -> null
+            is dev.tachyon.android.util.ResumeAfterRestart.Decision.GiveUp -> dev.tachyon.android.util.ResumeAfterRestart.GIVE_UP
+            is dev.tachyon.android.util.ResumeAfterRestart.Decision.Restart -> {
+                resumeTries++
+                resumed = true
+                resumeJob = viewModelScope.launch { delay(d.delayMs); load(currentId, startMs = d.atMs) }
+                null
+            }
+        }
+    }
 
     /** Watch together: in step with [ActiveParty] when there is one. */
     val party = PartyLink(app.api, viewModelScope, { currentId }, { load(it) })

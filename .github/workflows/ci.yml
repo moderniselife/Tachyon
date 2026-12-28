@@ -30,7 +30,8 @@ jobs:
             apps/apple/Signing apps/apple/Config 'apps/apple/project.yml' 'apps/android/app/build.gradle*' \
             'apps/android/build.gradle*' 'apps/android/settings.gradle*' 'apps/android/gradle' 'apps/xbox/*.csproj' \
             'apps/xbox-native/*.csproj' 'apps/xbox-native/Core/*.csproj' 'apps/xbox-native/tests/*/*.csproj' \
-            'web/package.json' 'web/package-lock.json' Cargo.lock | head -60)
+            'web/package.json' 'web/package-lock.json' 'apps/roku/package.json' 'apps/roku/package-lock.json' \
+            'apps/roku/bsconfig*.json' Cargo.lock | head -60)
           if [ -n "$changed" ]; then
             echo "::error::This pull request changes how Tachyon is built, signed or deployed. Read these closely before merging:"
             printf '%s\n' "$changed" | sed 's/^/  /'
@@ -47,6 +48,7 @@ jobs:
       apple: ${{ steps.detect.outputs.apple }}
       xbox: ${{ steps.detect.outputs.xbox }}
       xbox_native: ${{ steps.detect.outputs.xbox_native }}
+      roku: ${{ steps.detect.outputs.roku }}
     steps:
       - uses: actions/checkout@v4
       - id: detect
@@ -55,6 +57,8 @@ jobs:
           apple=false
           xbox=false
           xbox_native=false
+          roku=false
+          if [ -f apps/roku/manifest ]; then roku=true; fi
           if [ -f apps/xbox/Tachyon.Xbox.csproj ]; then xbox=true; fi
           if [ -f apps/xbox-native/Tachyon.XboxNative.csproj ]; then xbox_native=true; fi
           if [ -f apps/android/gradlew ]; then android=true; fi
@@ -66,6 +70,7 @@ jobs:
           echo "apple=$apple" >> "$GITHUB_OUTPUT"
           echo "xbox=$xbox" >> "$GITHUB_OUTPUT"
           echo "xbox_native=$xbox_native" >> "$GITHUB_OUTPUT"
+          echo "roku=$roku" >> "$GITHUB_OUTPUT"
 
   rust:
     name: Rust (build, lint, test)
@@ -139,6 +144,26 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+
+  roku:
+    name: Roku (compile, lint, logic tests)
+    needs: detect
+    if: needs.detect.outputs.roku == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/roku/package-lock.json
+      - run: apps/roku/tools/rokucheck.sh
+      - run: apps/roku/tools/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: roku-app
+          path: apps/roku/out/tachyon-roku.zip
+          if-no-files-found: error
 
   installer:
     name: Installer (shellcheck, dry run)

@@ -225,7 +225,11 @@ struct YouTubePlayerScreen: View {
             Color.black.ignoresSafeArea()
             switch controller.phase {
             case .playing:
+                #if os(tvOS)
+                NativeVideo(player: controller.player, menu: updateVoteMenuItems(app.updateNotice, app: app)).ignoresSafeArea()
+                #else
                 NativeVideo(player: controller.player).ignoresSafeArea()
+                #endif
                 #if os(iOS)
                 VStack {
                     HStack(alignment: .top) {

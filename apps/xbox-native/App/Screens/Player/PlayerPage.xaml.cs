@@ -80,6 +80,10 @@ namespace Tachyon.XboxNative.Player
         // the dub's state line ("Dub starting, about 20 s"); under the restart banner, over the video
         readonly PlayerBanner dubBanner = new PlayerBanner { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 110, 0, 0) };
         readonly PlayerBanner restartBanner = new PlayerBanner { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 28, 0, 0) };
+        // the update vote (Now, In 1 hour ...), in the same place as the restart banner
+        readonly UpdateVoteBanner voteBanner = new UpdateVoteBanner { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 28, 0, 0) };
+        UpdateNotice updateNotice;
+        string myUpdateVote;
         readonly RestartingView restarting = new RestartingView();
         readonly PlayerStatusView status = new PlayerStatusView();
 
@@ -148,6 +152,15 @@ namespace Tachyon.XboxNative.Player
             Root.Children.Add(toast);
             Root.Children.Add(noteBanner);
             Root.Children.Add(restartBanner);
+            Root.Children.Add(voteBanner);
+            voteBanner.ChoiceClicked += async id =>
+            {
+                var before = myUpdateVote;
+                myUpdateVote = id;
+                var r = await api.PlayerUpdateVoteAsync(id, life.Token);
+                if (r == null) myUpdateVote = before;
+                else { if (r.Update != null) updateNotice = r.Update; myUpdateVote = r.MyVote ?? id; }
+            };
             Root.Children.Add(dubBanner);
             Root.Children.Add(restarting);
             Root.Children.Add(status);
@@ -608,14 +621,40 @@ namespace Tachyon.XboxNative.Player
             else bufferingSinceMs = 0;
 
             if (!IsOffline && now - lastNoticePollMs > 15_000 && !noticePolling) { lastNoticePollMs = now; noticePolling = true; var _ = PollNoticeAsync(); }
+            var nowSecs = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             if (restartAtUnix.HasValue)
-                restartBanner.Show(RestartText.Banner(RestartText.SecondsLeft(restartAtUnix.Value, DateTimeOffset.UtcNow.ToUnixTimeSeconds())));
-            else restartBanner.Hide();
+            {
+                voteBanner.Hide();
+                restartBanner.Show(RestartText.Banner(RestartText.SecondsLeft(restartAtUnix.Value, nowSecs)));
+            }
+            else if (updateNotice != null && UpdateVoteLogic.CanVote(updateNotice, nowSecs))
+            {
+                restartBanner.Hide();
+                voteBanner.Show(updateNotice, myUpdateVote, nowSecs);
+            }
+            else if (updateNotice != null)
+            {
+                voteBanner.Hide();
+                restartBanner.Show(UpdateVoteLogic.Line(updateNotice, nowSecs));
+            }
+            else { voteBanner.Hide(); restartBanner.Hide(); }
         }
 
         async Task PollNoticeAsync()
         {
-            try { restartAtUnix = await api.PlayerRestartNoticeAsync(life.Token); }
+            try
+            {
+                var n = await api.PlayerServerNoticeAsync(life.Token);
+                restartAtUnix = n == null ? null : n.RestartAt;
+                var u = n == null ? null : n.Update;
+                if (u != null && u.State == "voting")
+                {
+                    // signed in: our own vote, and fresh counts
+                    var mine = await api.PlayerUpdatePollAsync(life.Token);
+                    if (mine != null) { if (mine.Update != null) u = mine.Update; myUpdateVote = mine.MyVote; }
+                }
+                updateNotice = u;
+            }
             catch (Exception) { restartAtUnix = null; }
             noticePolling = false;
         }
@@ -771,6 +810,8 @@ namespace Tachyon.XboxNative.Player
         {
             var blocked = status.Visibility == Visibility.Visible || restarting.Visibility == Visibility.Visible;
             if (gone || engine == null) return false;
+            // Back inside the update vote gives the focus back to the video, it doesn't leave
+            if (voteBanner.HasFocus()) { Focus(FocusState.Programmatic); return true; }
             if (!PromptFocus.ShowsAlone(controls.Visible, PlayerSheet.IsOpen, blocked, skipButton.Visibility == Visibility.Visible, nextCard.Visibility == Visibility.Visible)) return false;
             if (skipButton.Visibility == Visibility.Visible) skipDismissed = engine.CurrentSkip.Kind;
             else { nextDismissed = true; countdown = -1; UpdateNextCard(); }
@@ -840,6 +881,12 @@ namespace Tachyon.XboxNative.Player
                     if (CanMinimise && !PcInput.IsTextEntryFocused()) { Minimise(); e.Handled = true; }
                     return;
             }
+
+            // the update vote has the focus: Left/Right move between its choices, A picks one (Back comes back to the video)
+            if (voteBanner.HasFocus()) return;
+            // the update vote is open and nothing else is up: Up goes to its choices
+            if (onPage && keyFoundControlsHidden && voteBanner.Votable && (k == VirtualKey.Up || k == VirtualKey.GamepadDPadUp || k == VirtualKey.GamepadLeftThumbstickUp))
+            { if (voteBanner.FocusFirst()) { e.Handled = true; return; } }
 
             // winding: after a Left/Right skip, every further Left/Right (tapped or held) keeps skipping while the bar
             // shows, instead of moving focus between the buttons; Up/Down/Select and 3 s of quiet end it

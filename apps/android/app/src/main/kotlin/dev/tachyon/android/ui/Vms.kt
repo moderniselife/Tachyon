@@ -697,7 +697,7 @@ class PlayerVm(
         private set
     private var waitJob: Job? = null
     suspend fun serverUp() = app.api.serverUp()
-    suspend fun restartNotice() = app.api.restartNotice()
+    val noticeApi: dev.tachyon.android.data.ApiClient get() = app.api
     fun serverGone(positionMs: Long) {
         if (restartingAt != null) return
         restartingAt = positionMs

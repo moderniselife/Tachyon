@@ -3,6 +3,7 @@
 // Ported from apps/android .../ui/PlayerScreen.kt (skip, next card, EpisodeNoteBanner, RestartNoticeBanner,
 // ServerRestarting) and apps/apple Shared/NextUpView.swift. UNVERIFIED locally: UWP builds only in CI.
 using System;
+using System.Linq;
 using Tachyon.Core.Playback;
 using Tachyon.Core.PlayerUi;
 using Tachyon.XboxNative.Design;
@@ -82,6 +83,100 @@ namespace Tachyon.XboxNative.Player.Controls
         }
 
         public void Hide() { timer.Stop(); Visibility = Visibility.Collapsed; }
+    }
+
+    /// <summary>
+    /// The server update vote in the "restart coming" banner: what waits, and the choices (Now, In 1 hour ...) in the
+    /// viewer's own time as buttons. Never takes focus by itself (A would pause the video); the page sends Up here
+    /// while the vote is open and Back brings the focus back.
+    /// </summary>
+    public sealed class UpdateVoteBanner : Grid
+    {
+        public event Action<string> ChoiceClicked;
+
+        readonly TextBlock line = Kit.Text("", 24, "InkBrush");
+        readonly TextBlock changes = Kit.Text("", 20, "Ink2Brush");
+        readonly VariableSizedWrapGrid choices = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 330, ItemHeight = 76, HorizontalAlignment = HorizontalAlignment.Center };
+        string signature = "";
+
+        public UpdateVoteBanner()
+        {
+            Background = Ui.Brush(0xE60E1018);
+            CornerRadius = new CornerRadius(16);
+            Padding = new Thickness(24, 14, 24, 14);
+            HorizontalAlignment = HorizontalAlignment.Center;
+            MaxWidth = 1100;
+            var column = new StackPanel { Spacing = 10 };
+            foreach (var t in new[] { line, changes })
+            {
+                t.TextWrapping = TextWrapping.Wrap;
+                t.TextAlignment = TextAlignment.Center;
+                t.MaxWidth = 1000;
+            }
+            column.Children.Add(line);
+            column.Children.Add(changes);
+            column.Children.Add(choices);
+            Children.Add(column);
+            Visibility = Visibility.Collapsed;
+        }
+
+        /// <summary>Shows the vote. The buttons are only rebuilt when a count, the pick or the choices change, so a focused one stays focused.</summary>
+        public void Show(UpdateNotice update, string myVote, long nowSecs)
+        {
+            line.Text = UpdateVoteLogic.Line(update, nowSecs);
+            var summary = update.Summary == null ? "" : string.Join(" \u00B7 ", update.Summary.Take(2));
+            changes.Text = summary;
+            changes.Visibility = summary.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            var picked = UpdateVoteLogic.Selected(update, myVote);
+            var sig = (picked ?? "-") + "|" + string.Join(",", update.Choices.Select(c => c.Id + ":" + c.Votes + ":" + c.At));
+            if (sig != signature)
+            {
+                var hadFocus = HasFocus();
+                signature = sig;
+                choices.Children.Clear();
+                foreach (var c in update.Choices)
+                {
+                    var id = c.Id;
+                    var b = Kit.Button(UpdateVoteLogic.ButtonText(c, picked == id));
+                    b.Margin = new Thickness(0, 0, 10, 10);
+                    b.HorizontalAlignment = HorizontalAlignment.Stretch;
+                    b.Tag = id;
+                    b.Click += (s, e) => { var h = ChoiceClicked; if (h != null) h(id); };
+                    choices.Children.Add(b);
+                }
+                if (hadFocus) FocusFirst();
+            }
+            Visibility = Visibility.Visible;
+        }
+
+        public void Hide() { signature = ""; Visibility = Visibility.Collapsed; }
+
+        public bool Votable { get { return Visibility == Visibility.Visible && choices.Children.Count > 0; } }
+
+        /// <summary>The picked choice's button (or the first) takes the focus.</summary>
+        public bool FocusFirst()
+        {
+            Button first = null;
+            foreach (var child in choices.Children)
+            {
+                var b = child as Button;
+                if (b == null) continue;
+                if (first == null) first = b;
+                if (b.Content is string && ((string)b.Content).StartsWith("\u2713")) { first = b; break; }
+            }
+            return first != null && first.Focus(FocusState.Programmatic);
+        }
+
+        public bool HasFocus()
+        {
+            var d = Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() as DependencyObject;
+            while (d != null)
+            {
+                if (ReferenceEquals(d, this)) return true;
+                d = VisualTreeHelper.GetParent(d);
+            }
+            return false;
+        }
     }
 
     /// <summary>The Up next card at the bottom right: what comes next, a countdown once the item is over, Play next and Dismiss.</summary>

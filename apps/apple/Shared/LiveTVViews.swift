@@ -295,7 +295,7 @@ struct LivePlayerScreen: View {
                 #if os(tvOS)
                 NativeVideo(player: controller.player, menu: [
                     UIAction(title: controller.party.map { "Watch party \($0.code)" } ?? "Watch together", image: UIImage(systemName: "person.2")) { _ in partyOpen = true },
-                ]).ignoresSafeArea()
+                ] + updateVoteMenuItems(app.updateNotice, app: app)).ignoresSafeArea()
                 #else
                 NativeVideo(player: controller.player).ignoresSafeArea()
                 #endif
@@ -401,45 +401,153 @@ struct LivePlayerScreen: View {
     }
 }
 
+/// What the "restart coming" banner knows: the restart that is about to happen, the update vote and our own vote.
+/// One per app (`AppModel.updateNotice`), so the Apple TV player's menu and the banner read the same thing.
+@Observable @MainActor
+final class UpdateNoticeModel {
+    var restartAt: Date?
+    var update: UpdateNotice?
+    var myVote: String?
+
+    /// Asks the server every 15 s while something plays; ends when the player goes away.
+    func run(_ app: AppModel) async {
+        while !Task.isCancelled {
+            if let client = app.client { await refresh(client) }
+            try? await Task.sleep(for: .seconds(15))
+        }
+    }
+
+    func refresh(_ client: TachyonClient) async {
+        guard let n = await client.serverNotice() else { return }
+        restartAt = n.restartAt.map { Date(timeIntervalSince1970: TimeInterval($0)) }
+        var u = n.update
+        if u?.state == "voting", let mine = await client.updatePoll() {
+            u = mine.update ?? u
+            myVote = mine.myVote
+        }
+        update = u
+    }
+
+    func vote(_ choice: String, app: AppModel) {
+        guard let client = app.client else { return }
+        let before = myVote
+        myVote = choice
+        Task {
+            if let r = await client.voteUpdate(choice) {
+                if let u = r.update { update = u }
+                myVote = r.myVote ?? choice
+            } else {
+                myVote = before // closed a moment ago: the next look at the server says so
+            }
+        }
+    }
+
+    /// Whether the choices are open right now.
+    var votable: Bool { restartAt == nil && UpdateVoteLogic.canVote(update, now: Int(Date().timeIntervalSince1970)) }
+}
+
 /// While something plays: asks the server every 15 s whether it's about to restart for an update,
 /// and if so says how long until it does (after that, "Tachyon is restarting" and it carries on).
+/// While an update waits for a decision it shows the choices in the viewer's own time; a vote counts
+/// together with Discord's. On iPhone and iPad they are buttons; on Apple TV the system player owns the
+/// remote, so the same choices are in the player's "Server update" menu and the banner says so.
 struct RestartNoticeBanner: View {
     @Environment(AppModel.self) private var app
-    @State private var at: Date?
+
+    private var model: UpdateNoticeModel { app.updateNotice }
 
     var body: some View {
         // The once-a-second clock only exists while there is a notice to show: an always-on
         // TimelineView re-rendered this banner every second of every film and episode for nothing.
         Group {
-            if let at {
+            if model.restartAt != nil || model.update != nil {
                 TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                    let left = max(0, Int(at.timeIntervalSince(ctx.date).rounded()))
-                    Text(left > 0
-                         ? "Tachyon restarts for an update in \(left) s. You'll carry on right where you are."
-                         : "Tachyon is restarting for an update. You'll carry on right where you are.")
-                        .bodyText(Metrics.pick(14, tv: 24))
-                        .foregroundStyle(Palette.text)
-                        .multilineTextAlignment(.center)
+                    content(now: ctx.date)
                         .padding(.horizontal, Metrics.pick(16, tv: 28))
                         .padding(.vertical, Metrics.pick(10, tv: 16))
                         .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .frame(maxWidth: Metrics.isTV ? 900 : 560)
+                        .padding(.horizontal, Metrics.pick(12, tv: 0))
                         .padding(.top, Metrics.pick(16, tv: 40))
+                        .accessibilityElement(children: .contain)
                         .accessibilityAddTraits(.updatesFrequently)
                 }
             }
         }
-        .allowsHitTesting(false)
-        .task {
-            while !Task.isCancelled {
-                if let client = app.client {
-                    at = await client.restartNotice().map { Date(timeIntervalSince1970: TimeInterval($0)) }
+        .allowsHitTesting(!Metrics.isTV && model.votable)
+        .task { await model.run(app) }
+    }
+
+    @ViewBuilder
+    private func content(now: Date) -> some View {
+        let nowSecs = Int(now.timeIntervalSince1970)
+        if let at = model.restartAt {
+            let left = max(0, Int(at.timeIntervalSince(now).rounded()))
+            note(left > 0
+                 ? "Tachyon restarts for an update in \(left) s. You'll carry on right where you are."
+                 : "Tachyon is restarting for an update. You'll carry on right where you are.")
+        } else if let u = model.update, !UpdateVoteLogic.canVote(u, now: nowSecs) {
+            note(UpdateVoteLogic.line(u, now: nowSecs))
+        } else if let u = model.update {
+            let picked = UpdateVoteLogic.selected(u, myVote: model.myVote)
+            VStack(spacing: Metrics.pick(8, tv: 12)) {
+                note(UpdateVoteLogic.line(u, now: nowSecs))
+                if !u.summary.isEmpty {
+                    Text(u.summary.prefix(2).joined(separator: " \u{00B7} "))
+                        .bodyText(Metrics.pick(12, tv: 20)).foregroundStyle(Palette.muted)
+                        .multilineTextAlignment(.center).lineLimit(2)
                 }
-                try? await Task.sleep(for: .seconds(15))
+                #if os(tvOS)
+                Text("Open Server update in the player's menu to choose. Your vote counts with Discord's.")
+                    .bodyText(20).foregroundStyle(Palette.soft).multilineTextAlignment(.center)
+                #else
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8)], spacing: 8) {
+                    ForEach(u.choices, id: \.id) { c in
+                        let on = picked == c.id
+                        Button { model.vote(c.id, app: app) } label: {
+                            Text(UpdateVoteLogic.buttonText(c))
+                                .bodyText(13, weight: 600)
+                                .lineLimit(1).minimumScaleFactor(0.8)
+                                .foregroundStyle(on ? Color.black : Palette.text)
+                                .frame(maxWidth: .infinity, minHeight: 36)
+                                .padding(.horizontal, 8)
+                                .background(on ? Palette.text : Color.white.opacity(0.14), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                }
+                #endif
             }
         }
     }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .bodyText(Metrics.pick(14, tv: 24))
+            .foregroundStyle(Palette.text)
+            .multilineTextAlignment(.center)
+    }
 }
+
+#if os(tvOS)
+/// The vote as a menu in the Apple TV player's transport bar (the system player owns the remote, so a
+/// button on the picture can't take focus). nil while there is nothing to vote on.
+@MainActor func updateVoteMenu(_ model: UpdateNoticeModel, app: AppModel) -> UIMenu? {
+    guard model.votable, let u = model.update else { return nil }
+    let picked = UpdateVoteLogic.selected(u, myVote: model.myVote)
+    let rows: [UIMenuElement] = u.choices.map { c in
+        UIAction(title: UpdateVoteLogic.buttonText(c), state: picked == c.id ? .on : .off) { _ in model.vote(c.id, app: app) }
+    }
+    return UIMenu(title: "Server update", image: UIImage(systemName: "arrow.triangle.2.circlepath"), children: rows)
+}
+
+/// [updateVoteMenu] as a list for `NativeVideo(menu:)`: empty while nothing is open for a vote.
+@MainActor func updateVoteMenuItems(_ model: UpdateNoticeModel, app: AppModel) -> [UIMenuElement] {
+    guard let m = updateVoteMenu(model, app: app) else { return [] }
+    return [m]
+}
+#endif
 
 /// Watch together on Live TV: start a party, invite friends, see who's here, leave.
 struct LivePartySheet: View {

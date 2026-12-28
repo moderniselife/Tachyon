@@ -442,7 +442,7 @@ class LivePlayerVm(private val app: AppContainer, var channelId: String) : ViewM
     fun streamStopped(message: String?) { if (stoppedMessage == null) stoppedMessage = dev.tachyon.android.util.PlaybackErrors.stopped(message) }
 
     fun stayAway() { waitJob?.cancel(); restarting = false }
-    suspend fun restartNotice() = app.api.restartNotice()
+    val noticeApi: dev.tachyon.android.data.ApiClient get() = app.api
 
     // ---- watch together on Live TV: everyone on the same channel; changing channel moves everyone ----
 

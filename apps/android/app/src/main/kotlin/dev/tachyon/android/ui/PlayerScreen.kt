@@ -615,10 +615,13 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         vm.hold.park()
         onMinimise?.invoke()
     }
+    val updateBanner = rememberUpdateBanner(vm.noticeApi)
     fun back() { if (canMinimise) minimise() else stopAndLeave(onExit) }
     BackHandler {
         when {
             menu != Menu.None -> menu = Menu.None
+            // Back inside the update vote gives focus back to the player, it doesn't leave
+            updateBanner.focused -> runCatching { rootFocus.requestFocus() }
             // Back on the lone prompt dismisses it and hands the player back (it stays dismissed)
             promptAlone -> if (skip != Skip.None) skipDismissed = skip else { nextDismissed = true; countdown = -1 }
             tv && controls && playing -> controls = false
@@ -670,7 +673,8 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                                 Key.DirectionLeft -> { seekBurstAt = now; seekBy(-10_000); true }
                                 Key.DirectionRight -> { seekBurstAt = now; seekBy(10_000); true }
                                 // the Next episode card is showing: Up lands on it, one Select plays it
-                                Key.DirectionUp -> { if (promptNext && next != null && skip == Skip.None && runCatching { skipFocus.requestFocus() }.isSuccess) true else { poke(); true } }
+                                // an update vote is open: Up lands on its choices (Back comes back here)
+                                Key.DirectionUp -> { if (updateBanner.votable && runCatching { updateBanner.focus.requestFocus() }.isSuccess) true else if (promptNext && next != null && skip == Skip.None && runCatching { skipFocus.requestFocus() }.isSuccess) true else { poke(); true } }
                                 Key.DirectionDown -> { poke(); true }
                                 else -> false
                             } else { lastInteraction = now; false }
@@ -826,7 +830,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                 }
             }
         }
-        RestartNoticeBanner(vm::restartNotice)
+        RestartNoticeBanner(vm.noticeApi, updateBanner)
         DubStateBanner(vm.dubNote ?: if (dubPlaying) DubLogic.line(vm.dubStatus) else null, vm.dubNote != null) { vm.dubNote = null }
         EpisodeNoteBanner(vm.episodeNote) { vm.episodeNote = null }
     }
@@ -1371,25 +1375,98 @@ internal fun ServerRestarting(atMs: Long, onLeave: () -> Unit, live: Boolean = f
     }
 }
 
-/** While something plays: asks the server every 15 s whether it's about to restart for an update,
- *  and if so says how long until it does (after that, "Tachyon is restarting" and it carries on). */
+/** What the "restart coming" banner knows: the restart that is about to happen, the update vote, and our own vote.
+ *  Hoisted so a screen can send the TV remote into the banner ([focus]) and take Back out of it ([focused]). */
+internal class UpdateBannerState(val api: dev.tachyon.android.data.ApiClient, private val scope: kotlinx.coroutines.CoroutineScope) {
+    var restartAt by mutableStateOf<Long?>(null)
+    var update by mutableStateOf<dev.tachyon.android.data.UpdateNotice?>(null)
+    var myVote by mutableStateOf<String?>(null)
+    var nowMs by mutableLongStateOf(System.currentTimeMillis())
+    var focused by mutableStateOf(false)
+    val focus = androidx.compose.ui.focus.FocusRequester()
+    /** The vote is open: the choices are showing (and can take focus). */
+    val votable: Boolean get() = restartAt == null && dev.tachyon.android.util.UpdateVote.canVote(update, nowMs / 1000)
+
+    suspend fun refresh() {
+        val n = api.serverNotice() ?: return
+        restartAt = n.restartAt?.let { it * 1000 }
+        var u = n.update
+        if (u?.state == "voting") api.updatePoll()?.let { u = it.update ?: u; myVote = it.myVote }
+        update = u
+    }
+
+    fun vote(choice: String) {
+        val before = myVote
+        myVote = choice
+        scope.launch {
+            val r = api.voteUpdate(choice)
+            if (r == null) myVote = before else { r.update?.let { update = it }; myVote = r.myVote ?: choice }
+        }
+    }
+}
+
 @Composable
-internal fun RestartNoticeBanner(ask: suspend () -> Long?) {
+internal fun rememberUpdateBanner(api: dev.tachyon.android.data.ApiClient): UpdateBannerState {
+    val scope = rememberCoroutineScope()
+    val st = remember(api) { UpdateBannerState(api, scope) }
+    LaunchedEffect(st) { while (true) { st.refresh(); delay(15_000) } }
+    val active = st.restartAt != null || st.update != null
+    LaunchedEffect(active) { while (active) { st.nowMs = System.currentTimeMillis(); delay(1000) } }
+    return st
+}
+
+/** While something plays: asks the server every 15 s whether it's about to restart for an update,
+ *  and if so says how long until it does (after that, "Tachyon is restarting" and it carries on).
+ *  While an update waits for a decision it also shows the choices (Now, In 1 hour ...) in the viewer's own
+ *  time: a vote counts together with Discord's. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+internal fun RestartNoticeBanner(api: dev.tachyon.android.data.ApiClient, state: UpdateBannerState = rememberUpdateBanner(api)) {
     val tv = LocalIsTv.current
-    var at by remember { mutableStateOf<Long?>(null) }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { at = ask()?.let { it * 1000 }; delay(15_000) } }
-    LaunchedEffect(at) { while (at != null) { now = System.currentTimeMillis(); delay(1000) } }
-    val a = at ?: return
-    val left = ((a - now) / 1000).coerceAtLeast(0)
+    val textSize = if (tv) 20.sp else 14.sp
+    val box = Modifier.widthIn(max = if (tv) 900.dp else 560.dp).padding(horizontal = 16.dp)
+    val plain = androidx.compose.ui.text.style.TextAlign.Center
+    val at = state.restartAt
+    val u = state.update
+    val nowSecs = state.nowMs / 1000
     Box(Modifier.fillMaxWidth().padding(top = if (tv) 28.dp else 16.dp), contentAlignment = Alignment.TopCenter) {
-        Text(
-            if (left > 0) "Tachyon restarts for an update in $left s. You'll carry on right where you are."
-            else "Tachyon is restarting for an update. You'll carry on right where you are.",
-            color = TColors.Text, fontSize = if (tv) 20.sp else 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            modifier = Modifier.widthIn(max = if (tv) 900.dp else 560.dp).padding(horizontal = 16.dp)
-                .background(Color(0xD10E1018), RoundedCornerShape(14.dp)).padding(horizontal = 16.dp, vertical = 10.dp),
-        )
+        if (at != null) {
+            val left = ((at - state.nowMs) / 1000).coerceAtLeast(0)
+            Text(
+                if (left > 0) "Tachyon restarts for an update in $left s. You'll carry on right where you are."
+                else "Tachyon is restarting for an update. You'll carry on right where you are.",
+                color = TColors.Text, fontSize = textSize, textAlign = plain,
+                modifier = box.background(Color(0xD10E1018), RoundedCornerShape(14.dp)).padding(horizontal = 16.dp, vertical = 10.dp),
+            )
+        } else if (u != null && !dev.tachyon.android.util.UpdateVote.canVote(u, nowSecs)) {
+            Text(
+                dev.tachyon.android.util.UpdateVote.line(u, nowSecs), color = TColors.Text, fontSize = textSize, textAlign = plain,
+                modifier = box.background(Color(0xD10E1018), RoundedCornerShape(14.dp)).padding(horizontal = 16.dp, vertical = 10.dp),
+            )
+        } else if (u != null) {
+            val picked = dev.tachyon.android.util.UpdateVote.selected(u, state.myVote)
+            Column(
+                // room inside for the focus ring of a choice on a TV
+                box.background(Color(0xD10E1018), RoundedCornerShape(14.dp)).padding(horizontal = if (tv) 24.dp else 16.dp, vertical = if (tv) 20.dp else 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(dev.tachyon.android.util.UpdateVote.line(u, nowSecs), color = TColors.Text, fontSize = textSize, textAlign = plain)
+                if (u.summary.isNotEmpty()) Text(u.summary.take(2).joinToString(" · "), color = TColors.Muted2, fontSize = if (tv) 16.sp else 12.sp, textAlign = plain, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                FlowRow(
+                    Modifier.focusGroup().onFocusChanged { state.focused = it.hasFocus },
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    u.choices.forEachIndexed { i, c ->
+                        val first = if (picked != null) c.id == picked else i == 0
+                        TButton(
+                            dev.tachyon.android.util.UpdateVote.buttonText(c), { state.vote(c.id) },
+                            if (first) Modifier.focusRequester(state.focus) else Modifier,
+                            selected = picked == c.id,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

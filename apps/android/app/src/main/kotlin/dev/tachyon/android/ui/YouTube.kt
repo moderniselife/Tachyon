@@ -2,6 +2,13 @@ package dev.tachyon.android.ui
 
 import android.app.Activity
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
@@ -146,7 +153,7 @@ class YouTubePlayerVm(private val app: AppContainer, val videoId: String, privat
     /** Something failed: if the server is gone, wait for it; else [orElse] (show the failure). */
     fun checkServer(orElse: () -> Unit) { viewModelScope.launch { if (app.api.serverUp()) orElse() else serverGone() } }
     fun stayAway() { waitJob?.cancel(); restarting = false }
-    suspend fun restartNotice() = app.api.restartNotice()
+    val noticeApi: dev.tachyon.android.data.ApiClient get() = app.api
     fun report(positionS: Double, durationS: Double?) {
         if (positionS > 0) lastPosS = positionS
         app.scope.launch {
@@ -434,8 +441,14 @@ private fun YouTubeContent(vm: YouTubePlayerVm, play: YouTubePlay, onExit: () ->
             if (player.isPlaying && (System.currentTimeMillis() / 5000) % 3 == 0L) report()
         }
     }
-    BackHandler { onExit() }
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    val updateBanner = rememberUpdateBanner(vm.noticeApi)
+    val ytRoot = remember { FocusRequester() }
+    BackHandler { if (updateBanner.focused) { runCatching { ytRoot.requestFocus() } } else onExit() }
+    Box(
+        Modifier.fillMaxSize().background(Color.Black).focusRequester(ytRoot)
+            // an update vote is open: Up lands on its choices (Back goes back to the video)
+            .onPreviewKeyEvent { e -> e.type == KeyEventType.KeyDown && e.key == Key.DirectionUp && !updateBanner.focused && updateBanner.votable && runCatching { updateBanner.focus.requestFocus() }.isSuccess },
+    ) {
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
@@ -466,6 +479,6 @@ private fun YouTubeContent(vm: YouTubePlayerVm, play: YouTubePlay, onExit: () ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { TButton("Retry", vm::start, primary = true); TButton("Back", onExit) }
             }
         }
-        RestartNoticeBanner(vm::restartNotice)
+        RestartNoticeBanner(vm.noticeApi, updateBanner)
     }
 }

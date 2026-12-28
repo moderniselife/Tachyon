@@ -1,0 +1,115 @@
+import "pkg:/source/core/Models.bs"
+
+' The playback profile sent with POST /titles/{id}/play: what this Roku can play, so the server
+' only converts what it has to. Mirrors crates/playback/src/profile.rs (ClientProfile) and the other
+' apps' builders (apps/xbox-native/Core/Areas/Playback/DeviceProfileBuilder.cs, Android's Capabilities.kt).
+' Pure (names and numbers in), so the logic tests run it; source/core/Capabilities.bs asks the
+' Roku (roDeviceInfo) and calls this.
+
+' The names the server uses, from whatever a Roku reports ("H.265", "AVC", "E-AC-3"...). "" when unknown.
+function normVideoCodec(name as dynamic) as string
+    if not isTxt(name) then return ""
+    n = lCase(name.trim())
+    if n = "h264" or n = "h.264" or n = "avc" or n = "avc1" then return "h264"
+    if n = "hevc" or n = "h265" or n = "h.265" or n = "hvc1" or n = "hev1" then return "hevc"
+    if n = "vp9" then return "vp9"
+    if n = "av1" then return "av1"
+    if n = "mpeg2" or n = "mpeg2video" then return "mpeg2video"
+    return ""
+end function
+
+function normAudioCodec(name as dynamic) as string
+    if not isTxt(name) then return ""
+    n = lCase(name.trim())
+    if n = "aac" then return "aac"
+    if n = "ac3" or n = "ac-3" then return "ac3"
+    if n = "eac3" or n = "e-ac-3" or n = "ec-3" then return "eac3"
+    if n = "mp3" then return "mp3"
+    if n = "opus" then return "opus"
+    if n = "flac" then return "flac"
+    if n = "vorbis" then return "vorbis"
+    if n = "pcm" then return "pcm"
+    if n = "dts" or n = "dts-hd" or n = "truehd" then return n
+    return ""
+end function
+
+function listHas(list as object, value as string) as boolean
+    for each item in list
+        if item = value then return true
+    end for
+    return false
+end function
+
+' caps: {videoCodecs: [names the Roku can decode], audioCodecs: [...], maxHeight: 2160|1080|720, hdr: boolean}.
+' Any field may be missing. Returns the JSON object of ClientProfile.
+function buildDeviceProfile(caps as dynamic) as object
+    if not isObj(caps) then caps = {}
+    video = []
+    for each name in jList(caps.videoCodecs)
+        c = normVideoCodec(name)
+        if c <> "" and not listHas(video, c) then video.push(c)
+    end for
+    ' every Roku plays H.264, even if asking it failed
+    if not listHas(video, "h264") then video.unshift("h264")
+
+    audio = []
+    for each name in jList(caps.audioCodecs)
+        c = normAudioCodec(name)
+        ' DTS and TrueHD are left to the server to convert (the Roku passes them to a receiver at best)
+        if c <> "" and c <> "dts" and c <> "dts-hd" and c <> "truehd" and not listHas(audio, c) then audio.push(c)
+    end for
+    for each c in ["aac", "mp3"]
+        if not listHas(audio, c) then audio.push(c)
+    end for
+
+    containers = ["mp4", "mkv", "ts"]
+    if listHas(video, "vp9") or listHas(video, "av1") then containers.push("webm")
+
+    height = jInt(caps.maxHeight, 1080)
+    if height < 480 then height = 480
+
+    return {
+        containers: containers,
+        videoCodecs: video,
+        audioCodecs: audio,
+        maxHeight: height,
+        hdr: jBool(caps.hdr),
+        ' the Roku's hardware decoder takes plain 8-bit H.264 only: 10-bit, 4:2:2 and 4:4:4 are converted
+        hardwareH264Only: true,
+        ' text subtitles only: picture ones (PGS) are burned in by the server
+        subtitles: ["vtt", "srt"],
+        hls: true
+    }
+end function
+
+' The "2160p60", "1080p", "720p" or "hd1080p"... a Roku gives as its video mode -> 2160, 1080 or 720.
+function heightOfVideoMode(mode as dynamic) as integer
+    if not isTxt(mode) then return 1080
+    text = lCase(mode)
+    if text.instr("2160") >= 0 or text.instr("4k") >= 0 then return 2160
+    if text.instr("1080") >= 0 then return 1080
+    if text.instr("720") >= 0 then return 720
+    if text.instr("480") >= 0 or text.instr("576") >= 0 then return 480
+    return 1080
+end function
+
+' Does a list of HDR type names a Roku gives ("HDR10", "DolbyVision", "HLG") include HDR10? (Dolby Vision alone does not count: its profile 5 needs the Dolby layer.)
+function supportsHdr10(types as dynamic) as boolean
+    for each t in jList(types)
+        if isTxt(t) then
+            n = lCase(t)
+            if n = "hdr10" or n = "hdr10+" then return true
+        end if
+    end for
+    return false
+end function
+
+' The body of POST /titles/{id}/play.
+function buildPlayBody(profile as object, audioIndex = invalid as dynamic, subtitleIndex = invalid as dynamic, startMs = invalid as dynamic, fileId = invalid as dynamic) as object
+    body = { profile: profile }
+    if isNbr(audioIndex) then body.audioIndex = Int(audioIndex)
+    if isNbr(subtitleIndex) then body.subtitleIndex = Int(subtitleIndex)
+    if isNbr(startMs) then body.startMs = Int(startMs)
+    if isTxt(fileId) and fileId <> "" then body.fileId = fileId
+    return body
+end function

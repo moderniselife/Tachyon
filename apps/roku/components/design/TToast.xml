@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- A short message at the bottom of the screen ("Added to My List"). Set `message` to show it; it
+     goes away by itself after `seconds`. It never takes focus. -->
+<component name="TToast" extends="Group">
+  <script type="text/brightscript" uri="TToast.bs" />
+  <interface>
+    <field id="message" type="string" alwaysNotify="true" onChange="ttoastShow" />
+    <field id="seconds" type="float" value="3" />
+  </interface>
+  <children>
+    <Poster id="bg" uri="pkg:/images/ui/fill_r32.9.png" />
+    <Label id="label" vertAlign="center" horizAlign="center" />
+    <Timer id="timer" repeat="false" />
+  </children>
+</component>

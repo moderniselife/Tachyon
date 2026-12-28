@@ -1,0 +1,30 @@
+' Small helpers the design components share. Not pure (they make Roku nodes), so they are not in the
+' brs tests; the sizes and colours come from source/shell/Theme.bs, which is.
+import "pkg:/source/shell/Theme.bs"
+
+' A Font node for a type style from tTheme().type, e.g. tFont(tTheme().type.body). Roku has only its
+' system font files; the size is set here.
+function tFont(style as object) as object
+    f = CreateObject("roSGNode", "Font")
+    if style.bold then
+        f.uri = "font:BoldSystemFontFile"
+    else
+        f.uri = "font:SystemFontFile"
+    end if
+    f.size = style.size
+    return f
+end function
+
+' Style a Label: tStyleLabel(label, "body", "ink2")
+sub tStyleLabel(label as object, styleName as string, colorName as string)
+    th = tTheme()
+    label.font = tFont(th.type[styleName])
+    label.color = th.color[colorName]
+end sub
+
+' Width of text in a Label, measured by Roku after the font is set; 0 if it can't say.
+function tTextWidth(label as object) as integer
+    r = label.boundingRect()
+    if r = invalid then return 0
+    return Int(r.width + 0.99)
+end function

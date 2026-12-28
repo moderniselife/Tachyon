@@ -1,0 +1,103 @@
+import "pkg:/source/shell/Theme.bs"
+import "pkg:/source/shell/FocusMath.bs"
+import "pkg:/source/shell/Router.bs"
+import "pkg:/components/design/UiNodes.bs"
+
+sub init()
+    th = tTheme()
+    m.frost = m.top.findNode("frost")
+    m.line = m.top.findNode("line")
+    m.frost.color = th.color.frost
+    m.line.color = th.color.hairline
+    m.tabsGroup = m.top.findNode("tabs")
+    m.items = []
+    m.index = 0
+    x = th.space.gutter + 48 + 48
+    tabs = routerTabs()
+    h = th.control.height
+    y = (th.space.navHeight - h) / 2
+    for each t in tabs
+        g = CreateObject("roSGNode", "Group")
+        bg = CreateObject("roSGNode", "Poster")
+        bg.uri = "pkg:/images/ui/fill_r32.9.png"
+        bg.blendColor = th.color.fill2Focus
+        bg.visible = false
+        ring = CreateObject("roSGNode", "Poster")
+        ring.uri = "pkg:/images/ui/ring_r32.9.png"
+        ring.blendColor = th.color.ink
+        ring.visible = false
+        label = CreateObject("roSGNode", "Label")
+        tStyleLabel(label, "nav", "ink3")
+        label.text = t.label
+        label.vertAlign = "center"
+        label.horizAlign = "center"
+        textW = tTextWidth(label)
+        if textW <= 0 then textW = Int(Len(t.label) * th.type.nav.size * 0.55)
+        w = textW + 56
+        bg.width = w
+        bg.height = h
+        ring.width = w
+        ring.height = h
+        label.width = w
+        label.height = h
+        bar = CreateObject("roSGNode", "Rectangle")
+        bar.color = th.color.ink
+        bar.width = textW
+        bar.height = 2
+        bar.translation = [28, h - 8]
+        bar.visible = false
+        g.appendChild(bg)
+        g.appendChild(ring)
+        g.appendChild(label)
+        g.appendChild(bar)
+        g.translation = [x, y]
+        m.tabsGroup.appendChild(g)
+        m.items.push({ route: t.route, bg: bg, ring: ring, label: label, bar: bar })
+        x = x + w + 8
+    end for
+    m.top.observeField("focusedChild", "tnavFocusChanged")
+    tnavPaint()
+end sub
+
+sub tnavIndexOfCurrent()
+    for i = 0 to m.items.count() - 1
+        if m.items[i].route = m.top.current then m.index = i
+    end for
+end sub
+
+sub tnavFocusChanged()
+    if m.top.hasFocus() then tnavIndexOfCurrent()
+    tnavPaint()
+end sub
+
+sub tnavPaint()
+    th = tTheme()
+    focused = m.top.hasFocus()
+    for i = 0 to m.items.count() - 1
+        it = m.items[i]
+        selected = it.route = m.top.current
+        hot = focused and i = m.index
+        it.bg.visible = hot
+        it.ring.visible = hot
+        it.bar.visible = selected
+        if hot or selected then
+            it.label.color = th.color.ink
+        else
+            it.label.color = th.color.ink3
+        end if
+    end for
+end sub
+
+function onKeyEvent(key as string, press as boolean) as boolean
+    if not press then return false
+    if key = "left" or key = "right" then
+        m.index = focusNextIndex(m.index, m.items.count(), key)
+        tnavPaint()
+        return true
+    end if
+    if key = "OK" then
+        if m.index >= 0 and m.index < m.items.count() then m.top.tabSelected = m.items[m.index].route
+        return true
+    end if
+    return false
+end function

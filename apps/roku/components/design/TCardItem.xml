@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- One card in a TRows row: art (a poster 2:3, a landscape 16:9 or a square, from the item's size),
+     a caption under it, a progress line for "continue watching", and the focus ring.
+     Content fields used: title, shortDescriptionLine1 (the small line), hdPosterUrl, playStart and
+     length (seconds, for the progress line). -->
+<component name="TCardItem" extends="Group">
+  <script type="text/brightscript" uri="TCardItem.bs" />
+  <interface>
+    <field id="itemContent" type="node" onChange="tcardContent" />
+    <field id="width" type="float" onChange="tcardLayout" />
+    <field id="height" type="float" onChange="tcardLayout" />
+    <field id="rowListHasFocus" type="boolean" onChange="tcardFocus" />
+    <field id="rowHasFocus" type="boolean" onChange="tcardFocus" />
+    <field id="itemHasFocus" type="boolean" onChange="tcardFocus" />
+    <field id="focusPercent" type="float" onChange="tcardFocus" />
+  </interface>
+  <children>
+    <Group id="lift">
+      <Poster id="back" uri="pkg:/images/ui/fill_r12.9.png" />
+      <Poster id="art" loadDisplayMode="scaleToZoom" />
+      <Poster id="mask" uri="pkg:/images/ui/mask_r12.9.png" />
+      <Poster id="track" uri="pkg:/images/ui/fill_r12.9.png" visible="false" />
+      <Poster id="fillbar" uri="pkg:/images/ui/fill_r12.9.png" visible="false" />
+      <Poster id="ring" uri="pkg:/images/ui/ring_r18.9.png" opacity="0" />
+    </Group>
+    <Label id="title" wrap="false" />
+    <Label id="meta" wrap="false" />
+  </children>
+</component>

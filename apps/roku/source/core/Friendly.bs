@@ -1,0 +1,109 @@
+' Turns failures into sentences a person can act on ("Tachyon is restarting", not "Error 503").
+' Same words as the other apps (apps/xbox-native/Core/Friendly.cs, Android's friendly()).
+' Pure, so the logic tests run it.
+
+function friendlyCantFind() as string
+    return "Can't find that server. Check the address."
+end function
+
+function friendlyCantReach() as string
+    return "Can't reach the server."
+end function
+
+function friendlyNotTachyon() as string
+    return "That address answered, but it doesn't look like a Tachyon server."
+end function
+
+function friendlySecure() as string
+    return "Can't make a secure connection to that server. Check the address and its certificate."
+end function
+
+function friendlyTimeout() as string
+    return "The server took too long to answer."
+end function
+
+function friendlyRestarting() as string
+    return "Tachyon is restarting or having trouble. Try again in a moment."
+end function
+
+' What to say for an HTTP status when the server sent no words of its own.
+function friendlyForStatus(status as integer) as string
+    if status = 401 then return "You're signed out. Sign in again."
+    if status = 403 then return "You don't have permission to do that."
+    if status = 404 then return "The server doesn't have that."
+    if status = 408 then return friendlyTimeout()
+    if status = 429 then return "Too many attempts. Wait a few minutes and try again."
+    if status >= 500 then return friendlyRestarting()
+    return "The request didn't work."
+end function
+
+' What to say when no answer came at all. `curl` is the number roUrlTransfer gives as the response
+' code when the request failed before any answer (negative: minus libcurl's error number).
+function friendlyForTransfer(curl as integer) as string
+    n = Abs(curl)
+    if n = 6 then return friendlyCantFind()
+    if n = 28 then return friendlyTimeout()
+    ' TLS: handshake, certificate, CA file, peer and host verification
+    if n = 35 or n = 51 or n = 53 or n = 54 or n = 58 or n = 59 or n = 60 or n = 64 or n = 66 or n = 77 or n = 83 then return friendlySecure()
+    return friendlyCantReach()
+end function
+
+' An error made by makeApiError (below) as a sentence.
+function friendlyMessage(err as dynamic) as string
+    if err = invalid then return "Something went wrong."
+    if err.friendly <> invalid and err.friendly <> "" then return err.friendly
+    return "Something went wrong."
+end function
+
+' Builds the error the app passes around: {status, code, message, friendly, choices, curl}.
+'   status  the HTTP status, or 0 when no answer came
+'   body    the answer's text (the server's {"error": {"code", "message"}} when it is Tachyon)
+'   curl    the transfer failure number when status is 0
+' `message` and `friendly` are plain words that can be shown as is; `code` is for the program
+' ("two_factor_required", "choose_profile", ...).
+function makeApiError(status as integer, body as dynamic, curl = 0 as integer) as object
+    err = { status: status, code: "", message: "", friendly: "", choices: [], curl: curl }
+    if status = 0 then
+        err.code = "no_answer"
+        err.message = friendlyForTransfer(curl)
+        err.friendly = err.message
+        return err
+    end if
+    err.code = "http_" + status.toStr()
+    serverMessage = ""
+    if body <> invalid and (type(body) = "roString" or type(body) = "String") and body <> "" then
+        parsed = ParseJson(body)
+        if type(parsed) = "roAssociativeArray" and type(parsed.error) = "roAssociativeArray" then
+            e = parsed.error
+            if type(e.code) = "roString" or type(e.code) = "String" then
+                if e.code <> "" then err.code = e.code
+            end if
+            if type(e.message) = "roString" or type(e.message) = "String" then serverMessage = e.message.trim()
+            if type(e.data) = "roAssociativeArray" and type(e.data.profiles) = "roArray" then
+                for each name in e.data.profiles
+                    if type(name) = "roString" or type(name) = "String" then err.choices.push(name)
+                end for
+            end if
+        end if
+    end if
+    ' A proxy's 502/503/504 while Tachyon restarts says nothing useful: use our sentence.
+    useServerWords = serverMessage <> "" and status <> 502 and status <> 503 and status <> 504
+    if useServerWords then
+        err.message = serverMessage
+    else
+        err.message = friendlyForStatus(status)
+    end if
+    err.friendly = err.message
+    return err
+end function
+
+' The account has two-step sign-in: ask for the code from the authenticator app.
+function needsTwoFactorCode(err as dynamic) as boolean
+    return err <> invalid and err.code = "two_factor_required"
+end function
+
+' 401 on a signed-in call means the session ended (not for /auth/ calls, where it is a wrong password).
+function isSignedOut(err as dynamic, path as string) as boolean
+    if err = invalid or err.status <> 401 then return false
+    return path.left(6) <> "/auth/"
+end function

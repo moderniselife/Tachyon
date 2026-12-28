@@ -1,0 +1,99 @@
+import "pkg:/source/shell/Theme.bs"
+import "pkg:/source/shell/FocusMath.bs"
+import "pkg:/components/design/UiNodes.bs"
+
+sub init()
+    m.scrim = m.top.findNode("scrim")
+    m.panel = m.top.findNode("panel")
+    m.titleLabel = m.top.findNode("titleLabel")
+    m.bodyLabel = m.top.findNode("bodyLabel")
+    m.row = m.top.findNode("row")
+    th = tTheme()
+    m.scrim.color = th.color.scrim
+    m.panel.blendColor = th.color.frost
+    tStyleLabel(m.titleLabel, "pageTitle", "ink")
+    m.titleLabel.font = tFont({ size: 40, bold: true })
+    tStyleLabel(m.bodyLabel, "body", "ink2")
+    m.index = 0
+    m.buttons = []
+    m.top.visible = false
+end sub
+
+sub open()
+    th = tTheme()
+    panelW = 880
+    pad = 56
+    innerW = panelW - 2 * pad
+    y = pad
+    m.titleLabel.translation = [pad, y]
+    m.titleLabel.width = innerW
+    m.titleLabel.text = m.top.title
+    y = y + 56
+    if m.top.body <> "" then
+        m.bodyLabel.visible = true
+        m.bodyLabel.translation = [pad, y + 8]
+        m.bodyLabel.width = innerW
+        m.bodyLabel.text = m.top.body
+        lines = Len(m.top.body) \ 52 + 1
+        y = y + 8 + 34 * lines
+    else
+        m.bodyLabel.visible = false
+    end if
+    y = y + 40
+    ' buttons
+    while m.row.getChildCount() > 0
+        m.row.removeChildIndex(0)
+    end while
+    m.buttons = []
+    labels = m.top.buttons
+    for i = 0 to labels.count() - 1
+        b = CreateObject("roSGNode", "TButton")
+        b.text = labels[i]
+        b.minWidth = 160
+        if i = m.top.primaryIndex then b.kind = "primary" else b.kind = "secondary"
+        b.observeField("buttonSelected", "tdialogPicked")
+        m.row.appendChild(b)
+        m.buttons.push(b)
+    end for
+    m.row.translation = [panelW / 2, y]
+    panelH = y + th.control.height + pad
+    m.panel.translation = [(1920 - panelW) / 2, (1080 - panelH) / 2]
+    m.panel.width = panelW
+    m.panel.height = panelH
+    for each n in [m.titleLabel, m.bodyLabel, m.row]
+        t = n.translation
+        n.translation = [t[0] + m.panel.translation[0], t[1] + m.panel.translation[1]]
+    end for
+    m.index = m.top.primaryIndex
+    if m.index >= m.buttons.count() then m.index = 0
+    m.top.visible = true
+    if m.buttons.count() > 0 then m.buttons[m.index].setFocus(true)
+end sub
+
+sub tdialogPicked(event as object)
+    chosen = -1
+    for i = 0 to m.buttons.count() - 1
+        if m.buttons[i].isSameNode(event.getRoSGNode()) then chosen = i
+    end for
+    tdialogClose(chosen)
+end sub
+
+sub tdialogClose(index as integer)
+    m.top.visible = false
+    m.top.buttonSelected = index
+end sub
+
+function onKeyEvent(key as string, press as boolean) as boolean
+    if not press or not m.top.visible then return false
+    if key = "back" then
+        tdialogClose(-1)
+        return true
+    end if
+    if key = "left" or key = "right" then
+        m.index = focusNextIndex(m.index, m.buttons.count(), key)
+        if m.index >= 0 then m.buttons[m.index].setFocus(true)
+        return true
+    end if
+    ' a dialog keeps focus until it is answered
+    return true
+end function

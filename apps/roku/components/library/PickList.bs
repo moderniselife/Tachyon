@@ -1,0 +1,102 @@
+import "pkg:/source/shell/Theme.bs"
+import "pkg:/components/design/UiNodes.bs"
+
+sub init()
+    th = tTheme()
+    m.list = m.top.findNode("list")
+    m.options = []
+    m.on = []
+    m.multi = false
+    m.top.visible = false
+    m.top.findNode("scrim").color = th.color.scrim
+    m.top.findNode("panel").color = th.color.frost
+    tStyleLabel(m.top.findNode("heading"), "rowTitle", "ink")
+    tStyleLabel(m.top.findNode("hint"), "meta", "ink3")
+    m.list.font = tFont(th.type.body)
+    m.list.focusedFont = tFont(th.type.bodyStrong)
+    m.list.color = th.color.ink2
+    m.list.focusedColor = th.color.ink
+    m.list.focusBitmapUri = "pkg:/images/ui/fill_r12.9.png"
+    m.list.textHorizOffset = 20
+    m.list.observeField("itemSelected", "pickChosen")
+end sub
+
+sub open(title as string, options as object, selectedIds as object, multi as boolean)
+    m.options = options
+    m.multi = multi
+    m.on = []
+    for each id in selectedIds
+        m.on.push(id)
+    end for
+    m.top.findNode("heading").text = title
+    hint = "OK to choose, Back to cancel"
+    if multi then hint = "OK switches one on or off, Back when you are done"
+    m.top.findNode("hint").text = hint
+    pickBuild()
+    start = 0
+    if not multi and m.on.count() > 0 then
+        for i = 0 to options.count() - 1
+            if options[i].id = m.on[0] then start = i
+        end for
+    end if
+    m.top.visible = true
+    m.list.jumpToItem = start
+    m.list.setFocus(true)
+end sub
+
+sub pickBuild()
+    root = CreateObject("roSGNode", "ContentNode")
+    for each o in m.options
+        c = root.createChild("ContentNode")
+        mark = "      "
+        if pickIsOn(o.id) then mark = chr(8226) + "   "
+        c.title = mark + o.label
+    end for
+    m.list.content = root
+end sub
+
+function pickIsOn(id as string) as boolean
+    for each x in m.on
+        if x = id then return true
+    end for
+    return false
+end function
+
+sub pickChosen()
+    i = m.list.itemSelected
+    if i < 0 or i >= m.options.count() then return
+    id = m.options[i].id
+    if m.multi then
+        kept = []
+        found = false
+        for each x in m.on
+            if x = id then
+                found = true
+            else
+                kept.push(x)
+            end if
+        end for
+        if not found then kept.push(id)
+        m.on = kept
+        pickBuild()
+        m.list.jumpToItem = i
+    else
+        m.on = [id]
+        m.top.chosen = id
+        pickClose()
+    end if
+end sub
+
+sub pickClose()
+    m.top.selectedIds = m.on
+    m.top.visible = false
+    m.top.closed = true
+end sub
+
+function onKeyEvent(key as string, press as boolean) as boolean
+    if press and key = "back" then
+        pickClose()
+        return true
+    end if
+    return false
+end function

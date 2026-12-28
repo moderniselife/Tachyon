@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- A row of the episode list (a MarkupList item): picture, "S01E02 and the name", length, two lines of the
+     story, a progress line and "Watched". The row is 1728 wide and 152 high. -->
+<component name="TitleEpisodeItem" extends="Group">
+  <script type="text/brightscript" uri="TitleEpisodeItem.bs" />
+  <interface>
+    <field id="itemContent" type="node" onChange="titemContent" />
+    <field id="width" type="float" onChange="titemLayout" />
+    <field id="height" type="float" onChange="titemLayout" />
+    <field id="itemHasFocus" type="boolean" onChange="titemFocus" />
+    <field id="listHasFocus" type="boolean" onChange="titemFocus" />
+  </interface>
+  <children>
+    <Poster id="panel" uri="pkg:/images/ui/fill_r12.9.png" />
+    <Poster id="thumb" loadDisplayMode="scaleToZoom" />
+    <Poster id="thumbMask" uri="pkg:/images/ui/mask_r12.9.png" />
+    <Poster id="track" uri="pkg:/images/ui/fill_r12.9.png" visible="false" />
+    <Poster id="fillbar" uri="pkg:/images/ui/fill_r12.9.png" visible="false" />
+    <Label id="name" wrap="false" />
+    <Label id="meta" wrap="false" />
+    <Label id="overview" wrap="true" lineSpacing="2" maxLines="2" ellipsisText="..." />
+    <Label id="watched" horizAlign="right" wrap="false" />
+    <Poster id="ring" uri="pkg:/images/ui/ring_r18.9.png" visible="false" />
+  </children>
+</component>

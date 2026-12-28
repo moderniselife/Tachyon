@@ -1,0 +1,75 @@
+import "pkg:/source/shell/Theme.bs"
+import "pkg:/source/shell/FocusMath.bs"
+import "pkg:/components/design/UiNodes.bs"
+
+sub init()
+    m.bg = m.top.findNode("bg")
+    m.ring = m.top.findNode("ring")
+    m.label = m.top.findNode("label")
+    tStyleLabel(m.label, "button", "ink")
+    m.top.observeField("focusedChild", "tbuttonFocusChanged")
+    tbuttonRender()
+end sub
+
+sub tbuttonRender()
+    th = tTheme()
+    h = th.control.height
+    m.label.text = m.top.text
+    w = tTextWidth(m.label) + 2 * th.control.padX
+    if w <= 2 * th.control.padX then w = buttonWidth(m.top.text, th.type.button.size, th.control.padX, 0)
+    if w < m.top.minWidth then w = m.top.minWidth
+    m.top.measuredWidth = w
+    m.bg.width = w
+    m.bg.height = h
+    m.label.width = w
+    m.label.height = h
+    gap = th.focus.pillGap
+    m.ring.translation = [-gap, -gap]
+    m.ring.width = w + 2 * gap
+    m.ring.height = h + 2 * gap
+    m.ring.blendColor = th.color.ink
+    tbuttonPaint()
+end sub
+
+sub tbuttonPaint()
+    th = tTheme()
+    focused = m.top.hasFocus()
+    m.ring.visible = focused
+    kind = m.top.kind
+    if kind = "primary" then
+        m.bg.visible = true
+        m.bg.blendColor = th.color.ink
+        m.label.color = th.color.ground
+    else if kind = "chipOn" then
+        m.bg.visible = true
+        m.bg.blendColor = th.color.ink
+        m.label.color = th.color.ground
+    else if kind = "chip" then
+        m.bg.visible = true
+        m.bg.blendColor = th.color.fill2
+        if focused then m.bg.blendColor = th.color.fill2Focus
+        m.label.color = th.color.ink2
+        if focused then m.label.color = th.color.ink
+    else if kind = "text" then
+        m.bg.visible = false
+        m.label.color = th.color.ink2
+        if focused then m.label.color = th.color.ink
+    else
+        m.bg.visible = true
+        m.bg.blendColor = th.color.fill2
+        if focused then m.bg.blendColor = th.color.fill2Focus
+        m.label.color = th.color.ink
+    end if
+end sub
+
+sub tbuttonFocusChanged()
+    tbuttonPaint()
+end sub
+
+function onKeyEvent(key as string, press as boolean) as boolean
+    if press and key = "OK" then
+        m.top.buttonSelected = true
+        return true
+    end if
+    return false
+end function

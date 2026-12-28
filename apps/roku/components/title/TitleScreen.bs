@@ -1,0 +1,864 @@
+import "pkg:/source/core/Api.bs"
+import "pkg:/source/core/Models.bs"
+import "pkg:/source/core/Friendly.bs"
+import "pkg:/source/core/SessionStore.bs"
+import "pkg:/source/shell/Theme.bs"
+import "pkg:/source/title/TitleLogic.bs"
+import "pkg:/components/design/UiNodes.bs"
+
+' The title page. The rules (words, what Play does, where each part of the page sits) are plain
+' functions in source/title/TitleLogic.bs, checked by tests/logic/TitleTests.bs; this file wires them to
+' nodes. Focus moves between "zones" from top to bottom: buttons, about, seasons, episodes, more like this,
+' cast. Down from the buttons always goes to About (a big panel, never a small button).
+
+sub init()
+    th = tTheme()
+    m.top.showNav = true
+    m.top.focusId = "state"
+    m.backdrop = m.top.findNode("backdrop")
+    m.page = m.top.findNode("page")
+    m.pageScrim = m.top.findNode("pageScrim")
+    m.state = m.top.findNode("state")
+    m.picker = m.top.findNode("picker")
+    m.logo = m.top.findNode("logo")
+    m.heroTitle = m.top.findNode("heroTitle")
+    m.metaLine = m.top.findNode("metaLine")
+    m.genresLine = m.top.findNode("genresLine")
+    m.heroOverview = m.top.findNode("heroOverview")
+    m.noteLine = m.top.findNode("noteLine")
+    m.buttons = m.top.findNode("buttons")
+    m.btnPlay = m.top.findNode("btnPlay")
+    m.btnStart = m.top.findNode("btnStart")
+    m.btnWatched = m.top.findNode("btnWatched")
+    m.btnList = m.top.findNode("btnList")
+    m.btnVersion = m.top.findNode("btnVersion")
+    m.aboutPanel = m.top.findNode("aboutPanel")
+    m.aboutRing = m.top.findNode("aboutRing")
+    m.aboutFocus = m.top.findNode("aboutFocus")
+    m.aboutHead = m.top.findNode("aboutHead")
+    m.aboutText = m.top.findNode("aboutText")
+    m.facts = m.top.findNode("facts")
+    m.chipsGroup = m.top.findNode("chips")
+    m.episodes = m.top.findNode("episodes")
+    m.episodesNote = m.top.findNode("episodesNote")
+    m.episodesHint = m.top.findNode("episodesHint")
+    m.similar = m.top.findNode("similar")
+    m.cast = m.top.findNode("cast")
+    m.scrollAnim = m.top.findNode("scrollAnim")
+    m.scrollInterp = m.top.findNode("scrollInterp")
+
+    m.page.visible = false
+    m.pageScrim.color = th.color.ground
+    m.backdrop.visible = false
+    m.aboutPanel.blendColor = th.color.fill
+    m.aboutRing.blendColor = th.color.ink
+    gap = th.focus.ringGap
+    m.aboutRing.translation = [96 - gap, titleAboutTop() - gap]
+    m.aboutRing.width = 1728 + 2 * gap
+    m.aboutRing.height = 380 + 2 * gap
+    m.aboutFocus.focusable = true
+
+    tStyleLabel(m.heroTitle, "pageTitle", "ink")
+    tStyleLabel(m.metaLine, "body", "ink2")
+    tStyleLabel(m.genresLine, "meta", "ink3")
+    tStyleLabel(m.heroOverview, "body", "ink2")
+    tStyleLabel(m.noteLine, "meta", "ink2")
+    tStyleLabel(m.aboutHead, "rowTitle", "ink")
+    tStyleLabel(m.aboutText, "body", "ink2")
+    tStyleLabel(m.episodesNote, "body", "ink2")
+    tStyleLabel(m.episodesHint, "meta", "ink3")
+    m.episodesHint.text = "Press * (options) on an episode to mark it watched or not watched"
+    m.similar.setKinds(["poster"])
+    m.similar.numRows = 1
+    m.cast.setKinds(["poster"])
+    m.cast.numRows = 1
+    buildFades()
+
+    m.state.observeField("actionSelected", "onRetry")
+    m.picker.observeField("chosen", "onVersionChosen")
+    m.btnPlay.observeField("buttonSelected", "onPlayPressed")
+    m.btnStart.observeField("buttonSelected", "onStartOverPressed")
+    m.btnWatched.observeField("buttonSelected", "onWatchedPressed")
+    m.btnList.observeField("buttonSelected", "onListPressed")
+    m.btnVersion.observeField("buttonSelected", "onVersionPressed")
+    m.episodes.observeField("itemSelected", "onEpisodePicked")
+    m.similar.observeField("rowItemSelected", "onSimilarPicked")
+    m.aboutFocus.observeField("focusedChild", "paintFocus")
+
+    m.conn = connFromSession(loadSession())
+    m.country = ""
+    di = CreateObject("roDeviceInfo")
+    if di <> invalid then m.country = di.getUserCountryCode()
+    m.calls = {}
+    m.seq = 0
+    m.id = ""
+    m.d = invalid
+    m.target = invalid
+    m.watched = false
+    m.onList = false
+    m.versionIdx = 0
+    m.isShowKind = false
+    m.seasons = []
+    m.seasonIdx = 0
+    m.chipNodes = []
+    m.episodeCards = []
+    m.episodesFor = ""
+    m.zones = []
+    m.shownButtons = []
+    m.scrollY = 0
+    m.busy = false
+    m.loaded = false
+    m.lastButton = invalid
+    m.top.observeField("params", "onParams")
+end sub
+
+' The soft dark edge on the left (for the words) and at the bottom (for the About panel peeking in), made of strips.
+sub buildFades()
+    th = tTheme()
+    fades = m.top.findNode("fades")
+    stripW = 90
+    for i = 0 to 14
+        r = CreateObject("roSGNode", "Rectangle")
+        r.color = th.color.ground
+        r.translation = [i * stripW, 0]
+        r.width = stripW
+        r.height = 1080
+        r.opacity = 0.94 - i * 0.065
+        if r.opacity < 0 then r.opacity = 0
+        fades.appendChild(r)
+    end for
+    for i = 0 to 7
+        r = CreateObject("roSGNode", "Rectangle")
+        r.color = th.color.ground
+        r.translation = [0, 700 + i * 48]
+        r.width = 1920
+        r.height = 48
+        r.opacity = 0.1 + i * 0.11
+        fades.appendChild(r)
+    end for
+end sub
+
+' ---------------------------------------------------------------- loading
+
+sub onParams()
+    p = m.top.params
+    if p = invalid or p.id = invalid then
+        showError("Couldn't open this title", "Nothing told this page which title to show. Go back and try again.")
+        return
+    end if
+    m.id = p.id.toStr()
+    load()
+end sub
+
+sub onRetry()
+    load()
+end sub
+
+sub load()
+    m.state.mode = "loading"
+    m.state.title = ""
+    m.state.body = ""
+    m.state.actionText = ""
+    m.page.visible = false
+    m.top.focusId = "state"
+    runCall(callTitleFull(m.id), "onDetail", { first: true })
+end sub
+
+sub showError(title as string, body as string)
+    m.state.mode = "error"
+    m.state.title = title
+    m.state.body = body
+    m.state.actionText = "Try again"
+    m.top.focusId = "state"
+    if m.top.isInFocusChain() then m.state.setFocus(true)
+end sub
+
+' One call on a background task; `handler` is called with the task's result. ctx comes back with it.
+sub runCall(call as object, handler as string, ctx as dynamic)
+    task = CreateObject("roSGNode", "ApiTask")
+    m.seq = m.seq + 1
+    key = "c" + m.seq.toStr()
+    task.id = key
+    m.calls[key] = { task: task, ctx: ctx }
+    task.conn = m.conn
+    task.request = call
+    task.observeField("result", handler)
+    task.control = "RUN"
+end sub
+
+' The finished call's {result, ctx}; the task is let go.
+function takeCall(event as object) as object
+    task = event.getRoSGNode()
+    entry = m.calls[task.id]
+    m.calls.delete(task.id)
+    ctx = invalid
+    if entry <> invalid then ctx = entry.ctx
+    return { result: event.getData(), ctx: ctx }
+end function
+
+' A failed call: leave the page when the session ended, else say what happened.
+function callFailed(result as object) as boolean
+    if result.ok then return false
+    if result.error <> invalid and result.error.signedOut = true then
+        tscreenAsk({ action: "signOut" })
+    end if
+    return true
+end function
+
+sub onDetail(event as object)
+    got = takeCall(event)
+    result = got.result
+    first = got.ctx <> invalid and got.ctx.first = true
+    if callFailed(result) then
+        if first then
+            showError("Couldn't load this title", friendlyMessage(result.error))
+        else
+            toast(friendlyMessage(result.error))
+        end if
+        return
+    end if
+    d = titleParseDetail(result.data)
+    if d = invalid then
+        if first then showError("Couldn't load this title", "The server's answer wasn't something Tachyon could read. Try again in a moment.")
+        return
+    end if
+    if first then
+        show(d)
+    else
+        refresh(d)
+    end if
+end sub
+
+' ---------------------------------------------------------------- building the page
+
+sub show(d as object)
+    m.d = d
+    m.loaded = true
+    m.isShowKind = d.kind = "show"
+    m.watched = titleIsWatched(d)
+    m.onList = d.inWatchlist
+    m.versionIdx = titleDefaultVersion(d.versions)
+    m.target = titlePlayTarget(d)
+    m.state.mode = "hidden"
+    m.page.visible = true
+
+    m.backdrop.uri = imageUrl(d.art, "backdrop", 1920)
+    m.backdrop.visible = true
+    logoUrl = invalid
+    if d.logo <> invalid then logoUrl = mediaUrl(m.conn.server, d.logo, m.conn.token, 800)
+    m.logo.visible = logoUrl <> invalid
+    m.heroTitle.visible = logoUrl = invalid
+    if logoUrl <> invalid then m.logo.uri = logoUrl
+    m.heroTitle.text = d.title
+    fillTexts()
+    fillAbout()
+    fillButtons()
+
+    ' rows of cards
+    if d.similar.count() > 0 then
+        fillRow(m.similar, "More like this", d.similar, true)
+    end if
+    if d.cast.count() > 0 then
+        fillRow(m.cast, "Cast", d.cast, false)
+    end if
+    m.similar.visible = d.similar.count() > 0
+    m.cast.visible = d.cast.count() > 0
+
+    ' seasons and episodes
+    m.seasons = []
+    m.seasonIdx = 0
+    m.episodeCards = []
+    m.episodesFor = ""
+    if m.isShowKind then
+        m.seasons = d.seasons
+        if m.seasons.count() = 0 then
+            runCall(callChildren(d.id), "onSeasons", {})
+        else
+            m.seasonIdx = titleStartSeason(d, m.seasons)
+            buildChips()
+            loadEpisodes()
+        end if
+    else if d.kind = "season" then
+        m.episodesFor = d.id
+        runCall(callChildren(d.id), "onEpisodes", { season: d.id })
+    end if
+    layoutZones()
+    scrollTo(0, false)
+    ' take focus only if the screen has it (the person may have moved up to the bar while it loaded)
+    if m.top.isInFocusChain() then
+        focusZone("buttons")
+    else if m.shownButtons.count() > 0 then
+        m.lastButton = m.shownButtons[0]
+        m.top.focusId = m.lastButton.id
+    end if
+
+    ' let the server get the file ready
+    if m.target.id <> invalid then runCall(callWarm(m.target.id), "onIgnored", invalid)
+end sub
+
+sub onIgnored(event as object)
+    takeCall(event)
+end sub
+
+' The words that change when something is watched or the next episode moves on.
+sub fillTexts()
+    d = m.d
+    m.metaLine.text = titleMetaLine(d, m.country)
+    m.genresLine.text = titleGenresLine(d)
+    overview = "No description yet."
+    if d.overview <> invalid then overview = d.overview
+    m.heroOverview.text = overview
+    m.noteLine.text = m.target.note
+    if m.target.id = invalid and m.target.note = "" then
+        if titleIsShow(d) then
+            m.noteLine.text = "No episodes are ready to play yet."
+        else
+            m.noteLine.text = "This isn't ready to play yet."
+        end if
+    end if
+end sub
+
+sub fillAbout()
+    d = m.d
+    overview = "No description yet."
+    if d.overview <> invalid then overview = d.overview
+    m.aboutText.text = overview
+    while m.facts.getChildCount() > 0
+        m.facts.removeChildIndex(0)
+    end while
+    y = 0
+    for each line in titleFacts(d, m.country)
+        if y < 8 * 42 then
+            l = CreateObject("roSGNode", "Label")
+            tStyleLabel(l, "meta", "ink2")
+            l.text = line
+            l.width = 570
+            l.height = 36
+            l.translation = [0, y]
+            m.facts.appendChild(l)
+            y = y + 42
+        end if
+    end for
+end sub
+
+' Which buttons are there, and in what words; then lay them out left to right.
+sub fillButtons()
+    d = m.d
+    t = m.target
+    m.btnPlay.text = t.label
+    m.btnWatched.text = titleMarkLabel(d, m.watched)
+    if m.watched then m.btnWatched.kind = "chipOn" else m.btnWatched.kind = "secondary"
+    m.btnList.text = titleListLabel(m.onList)
+    if d.versions.count() > 1 and not titleIsShow(d) then
+        m.btnVersion.text = "Version: " + Left(d.versions[m.versionIdx].label, 22)
+    end if
+    all = []
+    if t.id <> invalid then all.push(m.btnPlay)
+    if t.resumable then all.push(m.btnStart)
+    all.push(m.btnWatched)
+    all.push(m.btnList)
+    showVersion = d.versions.count() > 1 and not titleIsShow(d)
+    if showVersion then all.push(m.btnVersion)
+    for each b in [m.btnPlay, m.btnStart, m.btnWatched, m.btnList, m.btnVersion]
+        b.visible = false
+        for each a in all
+            if a.isSameNode(b) then b.visible = true
+        end for
+    end for
+    x = 0
+    for each b in all
+        b.translation = [x, 0]
+        x = x + b.measuredWidth + 24
+    end for
+    m.shownButtons = all
+end sub
+
+sub fillRow(rows as object, heading as string, items as object, isTitles as boolean)
+    root = CreateObject("roSGNode", "ContentNode")
+    row = root.createChild("ContentNode")
+    row.title = heading
+    for each c in items
+        item = row.createChild("ContentNode")
+        if isTitles then
+            item.title = c.title
+            if c.year <> invalid then item.shortDescriptionLine1 = c.year.toStr()
+            item.hdPosterUrl = imageUrl(c.art, "poster", 400)
+        else
+            item.title = c.name
+            if c.character <> invalid then item.shortDescriptionLine1 = c.character
+            item.hdPosterUrl = personUrl(c.photo)
+        end if
+    end for
+    rows.content = root
+end sub
+
+function imageUrl(art as dynamic, which as string, width as integer) as string
+    u = cardImageUrl(m.conn.server, m.conn.token, art, which, width)
+    if u = invalid then return ""
+    return u
+end function
+
+function personUrl(photo as dynamic) as string
+    u = mediaUrl(m.conn.server, photo, m.conn.token, 400)
+    if u = invalid then return ""
+    return u
+end function
+
+' A later answer for the same title (after marking something): update words and buttons, leave the rest.
+sub refresh(d as object)
+    m.d = d
+    m.watched = titleIsWatched(d)
+    m.onList = d.inWatchlist
+    m.target = titlePlayTarget(d)
+    fillTexts()
+    fillButtons()
+end sub
+
+' ---------------------------------------------------------------- seasons and episodes
+
+sub onSeasons(event as object)
+    got = takeCall(event)
+    if callFailed(got.result) then
+        toast(friendlyMessage(got.result.error))
+        return
+    end if
+    m.seasons = got.result.data
+    if m.seasons = invalid then m.seasons = []
+    m.seasonIdx = titleStartSeason(m.d, m.seasons)
+    buildChips()
+    loadEpisodes()
+    layoutZones()
+end sub
+
+sub buildChips()
+    while m.chipsGroup.getChildCount() > 0
+        m.chipsGroup.removeChildIndex(0)
+    end while
+    m.chipNodes = []
+    x = 96
+    for i = 0 to m.seasons.count() - 1
+        b = CreateObject("roSGNode", "TButton")
+        b.id = "chip" + i.toStr()
+        b.minWidth = 120
+        b.text = titleSeasonLabel(m.seasons[i])
+        b.translation = [x, 0]
+        b.observeField("buttonSelected", "onChipPressed")
+        m.chipsGroup.appendChild(b)
+        m.chipNodes.push(b)
+        x = x + b.measuredWidth + 16
+    end for
+    paintChips()
+end sub
+
+sub paintChips()
+    for i = 0 to m.chipNodes.count() - 1
+        if i = m.seasonIdx then m.chipNodes[i].kind = "chipOn" else m.chipNodes[i].kind = "chip"
+    end for
+end sub
+
+sub onChipPressed(event as object)
+    node = event.getRoSGNode()
+    for i = 0 to m.chipNodes.count() - 1
+        if m.chipNodes[i].isSameNode(node) then
+            if i <> m.seasonIdx then
+                m.seasonIdx = i
+                paintChips()
+                loadEpisodes()
+            end if
+        end if
+    end for
+end sub
+
+sub loadEpisodes()
+    if m.seasonIdx >= m.seasons.count() then return
+    id = m.seasons[m.seasonIdx].id
+    m.episodesFor = id
+    m.episodeCards = []
+    m.episodes.content = invalid
+    m.episodes.visible = false
+    m.episodesHint.visible = false
+    m.episodesNote.visible = true
+    m.episodesNote.text = "Loading episodes..."
+    runCall(callChildren(id), "onEpisodes", { season: id })
+    layoutZones()
+end sub
+
+sub onEpisodes(event as object)
+    got = takeCall(event)
+    if got.ctx = invalid or got.ctx.season <> m.episodesFor then return
+    if callFailed(got.result) then
+        m.episodesNote.visible = true
+        m.episodesNote.text = "Couldn't load the episodes: " + friendlyMessage(got.result.error)
+        return
+    end if
+    cards = got.result.data
+    if cards = invalid then cards = []
+    m.episodeCards = cards
+    root = CreateObject("roSGNode", "ContentNode")
+    for each c in cards
+        root.appendChild(episodeContent(c))
+    end for
+    m.episodes.content = root
+    m.episodes.visible = cards.count() > 0
+    m.episodesHint.visible = cards.count() > 0
+    m.episodesNote.visible = cards.count() = 0
+    m.episodesNote.text = "No episodes in this season yet."
+    rows = cards.count()
+    if rows > 5 then rows = 5
+    if rows > 0 then m.episodes.numRows = rows
+    layoutZones()
+    ' the next episode is where the list starts
+    if m.d <> invalid and m.d.next <> invalid then
+        for i = 0 to cards.count() - 1
+            if cards[i].id = m.d.next.id then m.episodes.jumpToItem = i
+        end for
+    end if
+end sub
+
+function episodeContent(c as object) as object
+    n = CreateObject("roSGNode", "TitleEpisodeContent")
+    n.episodeId = c.id
+    name = c.title
+    if c.episodeNumber <> invalid then name = c.episodeNumber.toStr() + ". " + name
+    n.title = name
+    n.meta = titleEpisodeMeta(c)
+    if c.overview <> invalid then n.overview = c.overview
+    n.hdPosterUrl = imageUrl(c.art, "thumb", 480)
+    n.fraction = titleEpisodeProgress(c)
+    n.watched = c.watched
+    return n
+end function
+
+' ---------------------------------------------------------------- layout, focus and scrolling
+
+' Put each zone at its place on the page.
+sub layoutZones()
+    d = m.d
+    if d = invalid then return
+    m.zones = titleZones(titleIsShow(d), d.similar.count() > 0, d.cast.count() > 0, m.episodeCards.count())
+    z = titleZoneByName(m.zones, "seasons")
+    if z <> invalid then
+        m.chipsGroup.translation = [0, z.top]
+        e = titleZoneByName(m.zones, "episodes")
+        m.episodes.translation = [96, e.top]
+        m.episodesNote.translation = [96, e.top + 8]
+        m.episodesHint.translation = [96, e.top + e.height + 4]
+    end if
+    z = titleZoneByName(m.zones, "similar")
+    if z <> invalid then m.similar.translation = [0, z.top]
+    z = titleZoneByName(m.zones, "cast")
+    if z <> invalid then m.cast.translation = [0, z.top]
+end sub
+
+' Which zone has focus now ("" if none).
+function currentZone() as string
+    for each b in m.shownButtons
+        if b.isInFocusChain() then return "buttons"
+    end for
+    if m.aboutFocus.isInFocusChain() then return "about"
+    for each c in m.chipNodes
+        if c.isInFocusChain() then return "seasons"
+    end for
+    if m.episodes.isInFocusChain() then return "episodes"
+    if m.similar.isInFocusChain() then return "similar"
+    if m.cast.isInFocusChain() then return "cast"
+    return ""
+end function
+
+' The node that takes focus when a zone is entered.
+function zoneNode(id as string) as dynamic
+    if id = "buttons" then
+        if m.lastButton <> invalid then
+            for each b in m.shownButtons
+                if b.isSameNode(m.lastButton) then return b
+            end for
+        end if
+        if m.shownButtons.count() > 0 then return m.shownButtons[0]
+        return invalid
+    end if
+    if id = "about" then return m.aboutFocus
+    if id = "seasons" then
+        if m.chipNodes.count() = 0 then return invalid
+        return m.chipNodes[m.seasonIdx]
+    end if
+    if id = "episodes" then
+        if m.episodeCards.count() = 0 then return invalid
+        return m.episodes
+    end if
+    if id = "similar" then return m.similar
+    if id = "cast" then return m.cast
+    return invalid
+end function
+
+sub focusZone(id as string)
+    n = zoneNode(id)
+    if n = invalid then return
+    n.setFocus(true)
+    afterFocus()
+end sub
+
+' After focus moved: remember where it is (so coming back from the player restores it), scroll, paint.
+sub afterFocus()
+    zone = currentZone()
+    if zone = "" then return
+    if zone = "buttons" then
+        for each b in m.shownButtons
+            if b.isInFocusChain() then m.lastButton = b
+        end for
+    end if
+    focused = m.top.focusedChild
+    ' the node whose id screens give back when they are shown again
+    if zone = "buttons" and m.lastButton <> invalid then
+        m.top.focusId = m.lastButton.id
+    else if zone = "about" then
+        m.top.focusId = "aboutFocus"
+    else if zone = "seasons" then
+        for each c in m.chipNodes
+            if c.isInFocusChain() then m.top.focusId = c.id
+        end for
+    else
+        m.top.focusId = zone
+    end if
+    if focused = invalid then return
+    scrollTo(titleScrollFor(m.zones, zone, 1080), true)
+    slideChips()
+    paintFocus()
+end sub
+
+sub paintFocus()
+    m.aboutRing.visible = m.aboutFocus.hasFocus()
+end sub
+
+' Chips wider than the screen slide so the focused one is in view.
+sub slideChips()
+    if m.chipNodes.count() = 0 then return
+    scroll = 0
+    for each c in m.chipNodes
+        if c.isInFocusChain() then
+            right = c.translation[0] + c.measuredWidth
+            scroll = titleChipScroll(right, 1920, 96)
+        end if
+    end for
+    t = m.chipsGroup.translation
+    m.chipsGroup.translation = [0 - scroll, t[1]]
+end sub
+
+sub scrollTo(target as integer, animate as boolean)
+    if target = m.scrollY then return
+    from = m.scrollY
+    m.scrollY = target
+    fade = target / 700
+    if fade > 0.9 then fade = 0.9
+    m.pageScrim.opacity = fade
+    if animate then
+        m.scrollAnim.control = "stop"
+        m.scrollInterp.keyValue = [[0.0, 0.0 - from], [0.0, 0.0 - target]]
+        m.scrollAnim.control = "start"
+    else
+        m.page.translation = [0, 0 - target]
+    end if
+end sub
+
+function onKeyEvent(key as string, press as boolean) as boolean
+    if not press or not m.loaded then return false
+    zone = currentZone()
+    if zone = "" then return false
+    if key = "play" then
+        if m.target <> invalid and m.target.id <> invalid then startPlay(invalid)
+        return true
+    end if
+    if key = "options" and zone = "episodes" then
+        toggleEpisodeWatched()
+        return true
+    end if
+    if key = "left" or key = "right" then
+        if zone = "buttons" then return moveInRow(m.shownButtons, key)
+        if zone = "seasons" then return moveInRow(m.chipNodes, key)
+        return false
+    end if
+    if key = "up" or key = "down" then
+        ids = titleZoneIds(m.zones)
+        idx = -1
+        for i = 0 to ids.count() - 1
+            if ids[i] = zone then idx = i
+        end for
+        if idx < 0 then return false
+        if key = "up" then
+            if idx = 0 then return false
+            idx = idx - 1
+        else
+            if idx = ids.count() - 1 then return true
+            idx = idx + 1
+        end if
+        ' skip a zone with nothing to focus (an empty episode list)
+        while zoneNode(ids[idx]) = invalid
+            if key = "up" then idx = idx - 1 else idx = idx + 1
+            if idx < 0 then return false
+            if idx >= ids.count() then return true
+        end while
+        focusZone(ids[idx])
+        return true
+    end if
+    return false
+end function
+
+' Left and Right along a row of buttons; the ends stay put.
+function moveInRow(nodes as object, key as string) as boolean
+    cur = -1
+    for i = 0 to nodes.count() - 1
+        if nodes[i].isInFocusChain() then cur = i
+    end for
+    if cur < 0 then return false
+    nx = cur
+    if key = "left" and cur > 0 then nx = cur - 1
+    if key = "right" and cur < nodes.count() - 1 then nx = cur + 1
+    if nx <> cur then
+        nodes[nx].setFocus(true)
+        afterFocus()
+    end if
+    return true
+end function
+
+' ---------------------------------------------------------------- actions
+
+sub toast(text as string)
+    tscreenAsk({ action: "toast", text: text })
+end sub
+
+' Open the player. The route "player" takes { id, startMs (optional), fileId (optional) }.
+sub startPlay(startMs as dynamic)
+    t = m.target
+    if t = invalid or t.id = invalid then return
+    sendMs = startMs
+    if sendMs = invalid then sendMs = t.startMs
+    fileId = invalid
+    if not titleIsShow(m.d) then fileId = titleFileIdToSend(m.d.versions, m.versionIdx)
+    tscreenAsk({ action: "open", route: "player", params: titlePlayParams(t.id, sendMs, fileId) })
+end sub
+
+sub onPlayPressed()
+    ' resume where the person stopped: the server knows, so no position is sent unless we have one
+    startPlay(invalid)
+end sub
+
+sub onStartOverPressed()
+    startPlay(0)
+end sub
+
+sub onVersionPressed()
+    m.picker.title = "Choose a version"
+    m.picker.options = titleVersionLines(m.d.versions)
+    m.picker.current = m.versionIdx
+    m.picker.callFunc("open")
+end sub
+
+sub onVersionChosen()
+    i = m.picker.chosen
+    if i >= 0 and i < m.d.versions.count() then
+        m.versionIdx = i
+        fillButtons()
+    end if
+    m.btnVersion.setFocus(true)
+    afterFocus()
+end sub
+
+sub onWatchedPressed()
+    if m.busy then return
+    m.busy = true
+    runCall(callMarkWatched(m.d.id, not m.watched), "onWatchedDone", { id: m.d.id, watched: not m.watched, episode: false })
+end sub
+
+sub onWatchedDone(event as object)
+    got = takeCall(event)
+    m.busy = false
+    if callFailed(got.result) then
+        toast("Couldn't change that: " + friendlyMessage(got.result.error))
+        return
+    end if
+    now = got.ctx.watched
+    m.d.watched = now
+    if not now then
+        m.d.progress = invalid
+        m.d.positionMs = 0&
+    end if
+    m.watched = now
+    m.target = titlePlayTarget(m.d)
+    fillTexts()
+    fillButtons()
+    toast(titleWatchedToast(now))
+    ' the episodes of a show take the same mark: ask again for fresh marks and the next episode
+    if titleIsShow(m.d) then
+        if m.seasons.count() > 0 then loadEpisodes()
+        runCall(callTitleFull(m.id), "onDetail", { first: false })
+    end if
+end sub
+
+sub onListPressed()
+    if m.busy then return
+    m.busy = true
+    runCall(callWatchlist(m.d.id, not m.onList), "onListDone", { onList: not m.onList })
+end sub
+
+sub onListDone(event as object)
+    got = takeCall(event)
+    m.busy = false
+    if callFailed(got.result) then
+        toast("Couldn't change My List: " + friendlyMessage(got.result.error))
+        return
+    end if
+    m.onList = got.ctx.onList
+    m.d.inWatchlist = m.onList
+    fillButtons()
+    toast(titleListToast(m.onList))
+end sub
+
+sub onEpisodePicked()
+    i = m.episodes.itemSelected
+    if i < 0 or i >= m.episodeCards.count() then return
+    tscreenAsk({ action: "open", route: "player", params: titlePlayParams(m.episodeCards[i].id, invalid, invalid) })
+end sub
+
+' The Options (*) key on an episode: watched or not watched.
+sub toggleEpisodeWatched()
+    if m.busy then return
+    i = m.episodes.itemFocused
+    if i < 0 or i >= m.episodeCards.count() then return
+    c = m.episodeCards[i]
+    m.busy = true
+    runCall(callMarkWatched(c.id, not c.watched), "onEpisodeWatchedDone", { index: i, season: m.episodesFor, watched: not c.watched })
+end sub
+
+sub onEpisodeWatchedDone(event as object)
+    got = takeCall(event)
+    m.busy = false
+    if callFailed(got.result) then
+        toast("Couldn't change that: " + friendlyMessage(got.result.error))
+        return
+    end if
+    i = got.ctx.index
+    if got.ctx.season = m.episodesFor and i < m.episodeCards.count() then
+        c = m.episodeCards[i]
+        c.watched = got.ctx.watched
+        if got.ctx.watched then
+            c.progress = invalid
+            c.positionMs = 0&
+        end if
+        node = m.episodes.content.getChild(i)
+        if node <> invalid then
+            node.watched = c.watched
+            node.fraction = titleEpisodeProgress(c)
+        end if
+    end if
+    toast(titleWatchedToast(got.ctx.watched))
+    ' the show's own state (all watched, the next episode) may have changed
+    runCall(callTitleFull(m.id), "onDetail", { first: false })
+end sub
+
+sub onSimilarPicked()
+    pick = m.similar.rowItemSelected
+    if pick = invalid or pick.count() < 2 then return
+    i = pick[1]
+    if i < 0 or i >= m.d.similar.count() then return
+    c = m.d.similar[i]
+    tscreenAsk({ action: "open", route: "title", params: { id: c.id, kind: c.kind } })
+end sub

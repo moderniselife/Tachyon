@@ -1,0 +1,62 @@
+import "pkg:/source/shell/FocusMath.bs"
+
+sub init()
+    m.index = 0
+    m.buttons = []
+    m.top.observeField("focusedChild", "chipsFocusChanged")
+end sub
+
+sub chipsRender()
+    for each b in m.buttons
+        m.top.removeChild(b)
+    end for
+    m.buttons = []
+    x = 0
+    for each item in m.top.items
+        b = CreateObject("roSGNode", "TButton")
+        b.id = item.id
+        b.minWidth = 120
+        b.kind = "chip"
+        if item.on = true then b.kind = "chipOn"
+        b.text = item.label
+        b.translation = [x, 0]
+        b.observeFieldScoped("buttonSelected", "chipsPressed")
+        m.top.appendChild(b)
+        m.buttons.push(b)
+        x = x + b.measuredWidth + 20
+    end for
+    if m.index >= m.buttons.count() then m.index = 0
+end sub
+
+sub chipsPressed(msg as object)
+    m.top.chipSelected = msg.getRoSGNode().id
+end sub
+
+' When the bar itself is given focus, pass it to the chip last used.
+sub chipsFocusChanged()
+    if m.top.hasFocus() and m.buttons.count() > 0 then m.buttons[m.index].setFocus(true)
+end sub
+
+sub focusChip(id as string)
+    for i = 0 to m.buttons.count() - 1
+        if m.buttons[i].id = id then m.index = i
+    end for
+    if m.buttons.count() > 0 then m.buttons[m.index].setFocus(true)
+end sub
+
+function onKeyEvent(key as string, press as boolean) as boolean
+    if not press then return false
+    if key = "left" or key = "right" then
+        cur = m.index
+        for i = 0 to m.buttons.count() - 1
+            if m.buttons[i].hasFocus() then cur = i
+        end for
+        nextIdx = focusNextIndex(cur, m.buttons.count(), key)
+        if nextIdx >= 0 then
+            m.index = nextIdx
+            m.buttons[nextIdx].setFocus(true)
+        end if
+        return true
+    end if
+    return false
+end function

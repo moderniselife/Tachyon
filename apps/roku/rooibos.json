@@ -1,0 +1,7 @@
+{
+  "rooibos": {
+    "showOnlyFailures": true,
+    "catchCrashes": true,
+    "lineWidth": 70
+  }
+}

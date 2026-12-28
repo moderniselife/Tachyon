@@ -1,0 +1,394 @@
+import "pkg:/source/core/Urls.bs"
+
+' Turns the server's JSON (already parsed with ParseJson) into the plain associative arrays the
+' screens use. Tolerant on purpose: unknown fields are ignored, missing ones get a default, so an
+' older or newer server never crashes the app. Pure, so the logic tests run it.
+'
+' Image addresses stay as the server sent them (usually "/api/v1/art/<key>"); turn one into something a
+' Poster can load with mediaUrl() from Urls.bs (see cardPosterUrl below).
+
+function isTxt(v as dynamic) as boolean
+    return v <> invalid and (type(v) = "roString" or type(v) = "String")
+end function
+
+function isNbr(v as dynamic) as boolean
+    if v = invalid then return false
+    t = type(v)
+    return t = "roInt" or t = "Integer" or t = "roFloat" or t = "Float" or t = "roDouble" or t = "Double" or t = "roLongInteger" or t = "LongInteger"
+end function
+
+function isObj(v as dynamic) as boolean
+    return v <> invalid and type(v) = "roAssociativeArray"
+end function
+
+function isArr(v as dynamic) as boolean
+    return v <> invalid and type(v) = "roArray"
+end function
+
+function jStr(v as dynamic, fallback = "" as string) as string
+    if isTxt(v) then return v
+    return fallback
+end function
+
+' A string, or invalid when absent or empty.
+function jStrOrInvalid(v as dynamic) as dynamic
+    if isTxt(v) and v <> "" then return v
+    return invalid
+end function
+
+' An id: the server sends them as strings; a number is turned into text.
+function jId(v as dynamic) as string
+    if isTxt(v) then return v
+    if isNbr(v) then return Int(v).toStr()
+    return ""
+end function
+
+function jInt(v as dynamic, fallback = 0 as integer) as integer
+    if isNbr(v) then return Int(v)
+    return fallback
+end function
+
+' A whole number or invalid (years, season numbers).
+function jIntOrInvalid(v as dynamic) as dynamic
+    if isNbr(v) then return Int(v)
+    return invalid
+end function
+
+function jNum(v as dynamic, fallback = 0.0 as float) as float
+    if isNbr(v) then return v
+    return fallback
+end function
+
+function jBool(v as dynamic, fallback = false as boolean) as boolean
+    if v <> invalid then
+        if type(v) = "roBoolean" or type(v) = "Boolean" then return v
+    end if
+    return fallback
+end function
+
+' Milliseconds can pass 2^31 (a long film in a long position): keep them as a LongInteger.
+function jLong(v as dynamic) as longinteger
+    if isNbr(v) then
+        if v >= 2147483647 then return 2147483647&
+        if v >= 0 then return Int(v) * 1&
+    end if
+    return 0&
+end function
+
+function jList(v as dynamic) as object
+    if isArr(v) then return v
+    return []
+end function
+
+function jStrList(v as dynamic) as object
+    out = []
+    for each item in jList(v)
+        if isTxt(item) then out.push(item)
+    end for
+    return out
+end function
+
+function mapArt(a as dynamic) as object
+    if not isObj(a) then return { poster: invalid, backdrop: invalid, thumb: invalid, bg: "#1A1E2A", ink: "#F2F4F8" }
+    return {
+        poster: jStrOrInvalid(a.poster),
+        backdrop: jStrOrInvalid(a.backdrop),
+        thumb: jStrOrInvalid(a.thumb),
+        bg: jStr(a.bg, "#1A1E2A"),
+        ink: jStr(a.ink, "#F2F4F8")
+    }
+end function
+
+' A card: what a row, a search result, a season or an episode shows.
+function mapCard(c as dynamic) as object
+    if not isObj(c) then return invalid
+    kind = jStr(c.kind, "movie")
+    return {
+        id: jId(c.id),
+        kind: kind,
+        title: jStr(c.title),
+        year: jIntOrInvalid(c.year),
+        badge: jStrOrInvalid(c.badge),
+        art: mapArt(c.art),
+        meta: jStr(c.meta),
+        progress: iff(isNbr(c.progress), c.progress, invalid),
+        playable: jBool(c.playable, true),
+        number: jIntOrInvalid(c.number),
+        isEpisode: kind = "episode",
+        showId: jStrOrInvalid(c.showId),
+        showTitle: jStrOrInvalid(c.showTitle),
+        seasonNumber: jIntOrInvalid(c.seasonNumber),
+        episodeNumber: jIntOrInvalid(c.episodeNumber),
+        code: jStrOrInvalid(c.code),
+        durationMs: jLong(c.durationMs),
+        positionMs: jLong(c.positionMs),
+        watched: jBool(c.watched),
+        ready: jBool(c.ready),
+        overview: jStrOrInvalid(c.overview),
+        reason: jStrOrInvalid(c.reason)
+    }
+end function
+
+function iff(cond as boolean, a as dynamic, b as dynamic) as dynamic
+    if cond then return a
+    return b
+end function
+
+function mapCards(list as dynamic) as object
+    out = []
+    for each c in jList(list)
+        card = mapCard(c)
+        if card <> invalid and card.id <> "" then out.push(card)
+    end for
+    return out
+end function
+
+' GET /search -> a list of cards.
+function mapSearch(json as dynamic) as object
+    if isObj(json) then return mapCards(json.items)
+    return []
+end function
+
+' GET /titles/{id}/children (a show's seasons, a season's episodes) -> a list of cards.
+function mapChildren(json as dynamic) as object
+    return mapCards(json)
+end function
+
+function mapHero(h as dynamic) as dynamic
+    if not isObj(h) then return invalid
+    return {
+        id: jId(h.id),
+        kind: jStr(h.kind, "movie"),
+        title: jStr(h.title),
+        year: jIntOrInvalid(h.year),
+        badge: jStrOrInvalid(h.badge),
+        art: mapArt(h.art),
+        meta: jStr(h.meta),
+        progress: iff(isNbr(h.progress), h.progress, invalid),
+        playable: jBool(h.playable, true),
+        overview: jStrOrInvalid(h.overview),
+        label: jStr(h.label),
+        next: mapCard(h.next)
+    }
+end function
+
+' GET /home -> {hero, rows: [{id, title, style, items}]}. Rows with nothing in them are left out.
+function mapHome(json as dynamic) as object
+    home = { hero: invalid, rows: [] }
+    if not isObj(json) then return home
+    home.hero = mapHero(json.hero)
+    for each r in jList(json.rows)
+        if isObj(r) then
+            items = mapCards(r.items)
+            if items.count() > 0 then
+                home.rows.push({ id: jId(r.id), title: jStr(r.title), style: jStr(r.style, "poster"), items: items })
+            end if
+        end if
+    end for
+    return home
+end function
+
+function mapVersion(v as dynamic) as object
+    return {
+        fileId: jId(v.fileId),
+        label: jStr(v.label),
+        resolution: jIntOrInvalid(v.resolution),
+        hdr: jStrOrInvalid(v.hdr),
+        videoCodec: jStrOrInvalid(v.videoCodec),
+        preferred: jBool(v.preferred)
+    }
+end function
+
+' GET /titles/{id}: the title page.
+function mapTitleDetail(t as dynamic) as dynamic
+    if not isObj(t) then return invalid
+    versions = []
+    for each v in jList(t.versions)
+        if isObj(v) then versions.push(mapVersion(v))
+    end for
+    return {
+        id: jId(t.id),
+        kind: jStr(t.kind, "movie"),
+        title: jStr(t.title),
+        year: jIntOrInvalid(t.year),
+        badge: jStrOrInvalid(t.badge),
+        art: mapArt(t.art),
+        meta: jStr(t.meta),
+        progress: iff(isNbr(t.progress), t.progress, invalid),
+        playable: jBool(t.playable, true),
+        overview: jStrOrInvalid(t.overview),
+        genres: jStrList(t.genres),
+        runtimeMs: jLong(t.runtimeMs),
+        seasonCount: jIntOrInvalid(t.seasonCount),
+        episodeCount: jIntOrInvalid(t.episodeCount),
+        next: mapCard(t.next),
+        seasons: mapCards(t.seasons),
+        inWatchlist: jBool(t.inWatchlist),
+        watched: jBool(t.watched),
+        favorite: jBool(t.favorite),
+        rating: iff(isNbr(t.rating), t.rating, invalid),
+        versions: versions
+    }
+end function
+
+function mapProfile(p as dynamic) as object
+    return {
+        id: jId(p.id),
+        name: jStr(p.name),
+        color: jStrOrInvalid(p.color),
+        icon: jStrOrInvalid(p.icon),
+        hasPin: jBool(p.hasPin),
+        maxRating: jStrOrInvalid(p.maxRating),
+        isDefault: jBool(p.isDefault)
+    }
+end function
+
+' POST /auth/login, /auth/profile, GET /auth/me and the "login" of a finished pairing.
+function mapLogin(json as dynamic) as dynamic
+    if not isObj(json) or not isTxt(json.token) or json.token = "" then return invalid
+    profiles = []
+    for each p in jList(json.profiles)
+        if isObj(p) then profiles.push(mapProfile(p))
+    end for
+    user = { id: "", name: "", admin: false }
+    if isObj(json.user) then user = { id: jId(json.user.id), name: jStr(json.user.name), admin: jBool(json.user.admin) }
+    return { token: json.token, user: user, profiles: profiles }
+end function
+
+' POST /auth/pair/start -> {code, secret, expiresIn}.
+function mapPairStart(json as dynamic) as dynamic
+    if not isObj(json) or not isTxt(json.code) or not isTxt(json.secret) then return invalid
+    return { code: json.code, secret: json.secret, expiresIn: jInt(json.expiresIn, 600) }
+end function
+
+' GET /auth/pair/{code} -> {status: "pending"} or {status: "approved", login}.
+function mapPairPoll(json as dynamic) as object
+    if isObj(json) and json.status = "approved" then
+        login = mapLogin(json.login)
+        if login <> invalid then return { status: "approved", login: login }
+    end if
+    return { status: "pending", login: invalid }
+end function
+
+function mapTrack(t as dynamic) as object
+    return {
+        index: jInt(t.index),
+        type: jStr(t.type),
+        codec: jStr(t.codec),
+        language: jStrOrInvalid(t.language),
+        title: jStrOrInvalid(t.title),
+        isDefault: jBool(t["default"])
+    }
+end function
+
+function mapSubtitle(s as dynamic) as object
+    return {
+        index: jInt(s.index),
+        language: jStrOrInvalid(s.language),
+        title: jStrOrInvalid(s.title),
+        codec: jStr(s.codec),
+        url: jStr(s.url),
+        external: jBool(s.external),
+        forced: jBool(s.forced),
+        isDefault: jBool(s["default"])
+    }
+end function
+
+function mapPlayItem(i as dynamic) as dynamic
+    if not isObj(i) then return invalid
+    return {
+        id: jId(i.id),
+        kind: jStr(i.kind, "movie"),
+        title: jStr(i.title),
+        year: jIntOrInvalid(i.year),
+        showId: jStrOrInvalid(i.showId),
+        showTitle: jStrOrInvalid(i.showTitle),
+        seasonNumber: jIntOrInvalid(i.seasonNumber),
+        episodeNumber: jIntOrInvalid(i.episodeNumber),
+        code: jStrOrInvalid(i.code),
+        durationMs: jLong(i.durationMs),
+        positionMs: jLong(i.positionMs)
+    }
+end function
+
+' POST /titles/{id}/play. `playbackUrl` is the HLS address when the server converts the file, else the
+' file itself; `isHls` says which (the Video node needs streamFormat "hls" for the first).
+function mapPlaySession(s as dynamic) as dynamic
+    if not isObj(s) or not isTxt(s.id) then return invalid
+    method = jStr(s.method, "direct")
+    hlsUrl = jStrOrInvalid(s.hlsUrl)
+    isHls = method <> "direct" and hlsUrl <> invalid
+    url = jStr(s.url)
+    if isHls then url = hlsUrl
+    tracks = []
+    for each t in jList(s.tracks)
+        if isObj(t) then tracks.push(mapTrack(t))
+    end for
+    subs = []
+    for each st in jList(s.subtitles)
+        if isObj(st) then subs.push(mapSubtitle(st))
+    end for
+    markers = invalid
+    if isObj(s.markers) then
+        markers = {
+            introStartMs: jIntOrInvalid(s.markers.introStartMs),
+            introEndMs: jIntOrInvalid(s.markers.introEndMs),
+            creditsStartMs: jIntOrInvalid(s.markers.creditsStartMs)
+        }
+    end if
+    return {
+        id: s.id,
+        title: mapPlayItem(s.title),
+        next: mapPlayItem(s.next),
+        playbackUrl: url,
+        isHls: isHls,
+        mime: jStr(s.mime, "video/mp4"),
+        container: jStr(s.container, "other"),
+        method: method,
+        startMs: jLong(s.startMs),
+        durationMs: jLong(s.durationMs),
+        ready: jBool(s.ready),
+        tracks: tracks,
+        subtitles: subs,
+        markers: markers,
+        fileId: jStrOrInvalid(s.fileId),
+        note: jStrOrInvalid(s.note)
+    }
+end function
+
+' Turns an answer into the model the caller asked for. `kind` is what the request builder put in
+' its request (see Api.bs); an unknown kind gives the parsed JSON back as is.
+function mapResponse(kind as string, json as dynamic) as dynamic
+    if kind = "home" then return mapHome(json)
+    if kind = "search" then return mapSearch(json)
+    if kind = "title" then return mapTitleDetail(json)
+    if kind = "children" then return mapChildren(json)
+    if kind = "login" then return mapLogin(json)
+    if kind = "pairStart" then return mapPairStart(json)
+    if kind = "pairPoll" then return mapPairPoll(json)
+    if kind = "play" then return mapPlaySession(json)
+    if kind = "playItem" then return mapPlayItem(json)
+    return json
+end function
+
+' Poster, backdrop or thumbnail of a card made ready for a Poster node: server address, width, token.
+' which: "poster", "backdrop" or "thumb"; falls back to another one the card has.
+function cardImageUrl(server as string, token as dynamic, art as dynamic, which as string, width as integer) as dynamic
+    if not isObj(art) then return invalid
+    pick = art[which]
+    if pick = invalid then pick = art.poster
+    if pick = invalid then pick = art.backdrop
+    if pick = invalid then pick = art.thumb
+    return mediaUrl(server, pick, token, width)
+end function
+
+' Which profile to open without asking: the only one, or the account's default one, when it has no
+' PIN. invalid means "show the who's watching screen".
+function profileToAutoSelect(profiles as dynamic) as dynamic
+    list = jList(profiles)
+    if list.count() = 1 and not list[0].hasPin then return list[0]
+    for each p in list
+        if p.isDefault and not p.hasPin then return p
+    end for
+    return invalid
+end function

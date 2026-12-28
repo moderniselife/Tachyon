@@ -1,0 +1,18 @@
+{
+  "rootDir": ".",
+  "files": [
+    "manifest",
+    "source/**/*.bs",
+    "components/**/*.bs",
+    "components/**/*.xml",
+    "images/**/*",
+    "fonts/**/*"
+  ],
+  "stagingDir": "out/staging",
+  "retainStagingDir": true,
+  "sourceMap": false,
+  "diagnosticFilters": [],
+  "plugins": [
+    "@rokucommunity/bslint"
+  ]
+}

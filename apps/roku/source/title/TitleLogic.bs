@@ -1,0 +1,390 @@
+import "pkg:/source/core/Api.bs"
+import "pkg:/source/core/Models.bs"
+import "pkg:/source/core/TimeFormat.bs"
+
+' Plain logic for the title page (components/title/). No Roku objects, so tests/logic/TitleTests.bs runs
+' it with brs on a normal computer.
+
+' ---- calls the core doesn't have a builder for (the answers are read here, kind "raw") ----
+
+' GET /titles/{id} as the server sent it: the title page needs cast, "more like this", the logo and the
+' age ratings, which the core's title model leaves out. Read the answer with titleParseDetail().
+function callTitleFull(id as string) as object
+    return makeCall("raw", "GET", "/titles/" + pathId(id))
+end function
+
+' Add to or remove from My List (an episode or season maps to its show on the server).
+function callWatchlist(id as string, add as boolean) as object
+    if add then return makeCall("raw", "PUT", "/titles/" + pathId(id) + "/watchlist", invalid, {})
+    return makeCall("raw", "DELETE", "/titles/" + pathId(id) + "/watchlist")
+end function
+
+' ---- reading the answer ----
+
+' The server's JSON of GET /titles/{id} -> the title page model, or invalid.
+function titleParseDetail(json as dynamic) as dynamic
+    d = mapTitleDetail(json)
+    if d = invalid or d.id = "" then return invalid
+    card = mapCard(json)
+    d.showId = card.showId
+    d.showTitle = card.showTitle
+    d.code = card.code
+    d.seasonNumber = card.seasonNumber
+    d.episodeNumber = card.episodeNumber
+    d.positionMs = card.positionMs
+    d.durationMs = card.durationMs
+    d.versions = titleVersions(json.versions)
+    d.cast = titleCredits(json.cast)
+    d.similar = mapCards(json.moreLikeThis)
+    d.logo = jStrOrInvalid(json.logo)
+    d.certifications = {}
+    if isObj(json.certifications) then d.certifications = json.certifications
+    d.firstAired = jStrOrInvalid(json.firstAired)
+    d.tags = jStrList(json.tags)
+    return d
+end function
+
+function titleVersions(list as dynamic) as object
+    out = []
+    for each v in jList(list)
+        if isObj(v) then
+            out.push({
+                fileId: jId(v.fileId),
+                label: jStr(v.label, "Version"),
+                edition: jStrOrInvalid(v.edition),
+                size: jNum(v.size),
+                preferred: jBool(v.preferred)
+            })
+        end if
+    end for
+    return out
+end function
+
+' [{personId, name, photo, character}] for the cast row.
+function titleCredits(list as dynamic) as object
+    out = []
+    for each c in jList(list)
+        if isObj(c) and jStr(c.name) <> "" then
+            out.push({ personId: jStrOrInvalid(c.personId), name: jStr(c.name), photo: jStrOrInvalid(c.photo), character: jStrOrInvalid(c.character) })
+        end if
+    end for
+    return out
+end function
+
+' ---- words ----
+
+' The age rating to show: this country's, else US, GB, else any. country is "AU", "US"... (may be "").
+function titleCertification(certs as dynamic, country as string) as dynamic
+    if not isObj(certs) then return invalid
+    order = [UCase(country), "US", "GB"]
+    for each c in order
+        v = certs[c]
+        if isTxt(v) and v <> "" then return v
+    end for
+    for each key in certs
+        v = certs[key]
+        if isTxt(v) and v <> "" then return v
+    end for
+    return invalid
+end function
+
+' 7.84 -> "7.8"
+function titleScore(r as dynamic) as dynamic
+    if not isNbr(r) or r <= 0 then return invalid
+    n = Int(r * 10 + 0.5)
+    return (n \ 10).toStr() + "." + (n mod 10).toStr()
+end function
+
+function titleIsShow(d as object) as boolean
+    return d.kind = "show" or d.kind = "season"
+end function
+
+' "2019  ·  15  ·  1h 52m  ·  TMDB 7.8" (a show: "3 seasons" instead of the runtime).
+function titleMetaLine(d as object, country as string) as string
+    parts = []
+    if d.year <> invalid then parts.push(d.year.toStr())
+    cert = titleCertification(d.certifications, country)
+    if cert <> invalid then parts.push(cert)
+    if d.kind = "show" and d.seasonCount <> invalid and d.seasonCount > 0 then
+        parts.push(d.seasonCount.toStr() + iif(d.seasonCount = 1, " season", " seasons"))
+    else if d.runtimeMs > 0 then
+        parts.push(formatRuntime(d.runtimeMs / 1000))
+    end if
+    score = titleScore(d.rating)
+    if score <> invalid then parts.push("TMDB " + score)
+    return titleJoin(parts, "  " + chr(183) + "  ")
+end function
+
+function titleJoin(parts as object, sep as string) as string
+    out = ""
+    for i = 0 to parts.count() - 1
+        if i > 0 then out += sep
+        out += parts[i]
+    end for
+    return out
+end function
+
+function titleGenresLine(d as object) as string
+    parts = []
+    for each g in d.genres
+        if parts.count() < 4 then parts.push(g)
+    end for
+    return titleJoin(parts, ", ")
+end function
+
+function titleBytes(n as dynamic) as string
+    if not isNbr(n) or n <= 0 then return ""
+    units = ["B", "KB", "MB", "GB", "TB", "PB"]
+    v = n * 1.0
+    i = 0
+    while v >= 1000 and i < units.count() - 1
+        v = v / 1000
+        i += 1
+    end while
+    if i = 0 then return Int(v).toStr() + " B"
+    tenths = Int(v * 10 + 0.5)
+    return (tenths \ 10).toStr() + "." + (tenths mod 10).toStr() + " " + units[i]
+end function
+
+' ---- play, resume, watched ----
+
+' Is it watched? A film or episode is when the server says so or it is nearly finished.
+function titleIsWatched(d as object) as boolean
+    if d.watched then return true
+    if not titleIsShow(d) and d.progress <> invalid and d.progress >= 0.9 then return true
+    return false
+end function
+
+' What the big button does. Returns {id, label, startMs, resumable, note}; id is invalid when nothing can be played.
+'   startMs  where to resume from in ms (invalid: let the server decide); note: a line under the title.
+function titlePlayTarget(d as object) as object
+    out = { id: invalid, label: "Play", startMs: invalid, resumable: false, note: "" }
+    if titleIsShow(d) then
+        nx = d.next
+        if nx = invalid then return out
+        out.id = nx.id
+        code = ""
+        if nx.code <> invalid then code = " " + nx.code
+        if nx.positionMs > 0 then
+            out.label = "Resume" + code
+            out.resumable = true
+            out.startMs = nx.positionMs
+            out.note = "Up next: " + titleEpisodeName(nx) + ", from " + formatRuntime(nx.positionMs / 1000)
+        else
+            out.label = "Play" + code
+            out.note = "Up next: " + titleEpisodeName(nx)
+        end if
+        return out
+    end if
+    if not d.playable then return out
+    out.id = d.id
+    at = titlePositionMs(d)
+    if at > 0 and not titleIsWatched(d) then
+        out.label = "Resume"
+        out.resumable = true
+        out.startMs = at
+        out.note = "Resume from " + formatRuntime(at / 1000)
+    end if
+    return out
+end function
+
+' Where the person stopped, in ms: the saved position (episodes) or progress of the length (films).
+function titlePositionMs(d as object) as longinteger
+    if d.positionMs <> invalid and d.positionMs > 0 then return d.positionMs
+    if d.progress <> invalid and d.progress > 0.01 and d.runtimeMs > 0 then return Int(d.progress * d.runtimeMs) * 1&
+    return 0&
+end function
+
+function titleEpisodeName(c as object) as string
+    name = c.title
+    if c.code <> invalid then
+        if name = "" then return c.code
+        return c.code + " " + name
+    end if
+    return name
+end function
+
+function titleMarkLabel(d as object, watched as boolean) as string
+    if titleIsShow(d) then return iif(watched, "All watched", "Mark all watched")
+    return iif(watched, "Watched", "Mark watched")
+end function
+
+function titleListLabel(onList as boolean) as string
+    return iif(onList, "In My List", "Add to My List")
+end function
+
+function titleWatchedToast(watched as boolean) as string
+    return iif(watched, "Marked as watched", "Marked as not watched")
+end function
+
+function titleListToast(onList as boolean) as string
+    return iif(onList, "Added to My List", "Removed from My List")
+end function
+
+' ---- versions ----
+
+' One line per version for the picker: "4K HDR10 - Remux - 58.2 GB".
+function titleVersionLines(versions as object) as object
+    out = []
+    for each v in versions
+        line = v.label
+        size = titleBytes(v.size)
+        if size <> "" then line += "  " + chr(183) + "  " + size
+        out.push(line)
+    end for
+    return out
+end function
+
+' Index of the version the server plays by default (preferred, else the first).
+function titleDefaultVersion(versions as object) as integer
+    for i = 0 to versions.count() - 1
+        if versions[i].preferred then return i
+    end for
+    return 0
+end function
+
+' The file to ask for when playing: only a version that is not the default one needs to be named.
+function titleFileIdToSend(versions as object, picked as integer) as dynamic
+    if versions.count() < 2 then return invalid
+    if picked < 0 or picked >= versions.count() then return invalid
+    if picked = titleDefaultVersion(versions) then return invalid
+    id = versions[picked].fileId
+    if id = "" then return invalid
+    return id
+end function
+
+' ---- the about panel ----
+
+' Short "Label: value" lines for the right side of the About section.
+function titleFacts(d as object, country as string) as object
+    facts = []
+    if d.genres.count() > 0 then facts.push("Genres: " + titleJoin(d.genres, ", "))
+    cert = titleCertification(d.certifications, country)
+    if cert <> invalid then facts.push("Age rating: " + cert)
+    if d.runtimeMs > 0 and not titleIsShow(d) then facts.push("Length: " + formatRuntime(d.runtimeMs / 1000))
+    if d.seasonCount <> invalid and d.seasonCount > 0 then facts.push("Seasons: " + d.seasonCount.toStr())
+    if d.episodeCount <> invalid and d.episodeCount > 0 then facts.push("Episodes: " + d.episodeCount.toStr())
+    if d.firstAired <> invalid then facts.push("First aired: " + Left(d.firstAired, 10))
+    score = titleScore(d.rating)
+    if score <> invalid then facts.push("TMDB score: " + score + " out of 10")
+    if d.tags.count() > 0 then facts.push("Files: " + titleJoin(d.tags, ", "))
+    if d.versions.count() > 1 then facts.push("Versions: " + d.versions.count().toStr())
+    return facts
+end function
+
+' ---- layout of the page (1080p, y from the top of the page) ----
+
+function titleAboutTop() as integer
+    return 840
+end function
+
+function titleRowZoneHeight() as integer
+    return 470
+end function
+
+' The zones from top to bottom: [{id, top, height}]. episodeRows is how many episode rows the list shows
+' (0 while loading: room is kept for a spinner).
+function titleZones(isShowKind as boolean, hasSimilar as boolean, hasCast as boolean, episodeRows as integer) as object
+    zones = []
+    zones.push({ id: "buttons", top: 0, height: 840 })
+    aboutTop = titleAboutTop()
+    zones.push({ id: "about", top: aboutTop, height: 380 })
+    y = aboutTop + 380 + 60
+    if isShowKind then
+        zones.push({ id: "seasons", top: y, height: 64 })
+        y = y + 64 + 28
+        rows = episodeRows
+        if rows > 5 then rows = 5
+        if rows < 2 then rows = 2
+        h = rows * 168
+        zones.push({ id: "episodes", top: y, height: h })
+        y = y + h + 60
+    end if
+    if hasSimilar then
+        zones.push({ id: "similar", top: y, height: titleRowZoneHeight() })
+        y = y + titleRowZoneHeight() + 20
+    end if
+    if hasCast then
+        zones.push({ id: "cast", top: y, height: titleRowZoneHeight() })
+    end if
+    return zones
+end function
+
+function titleZoneByName(zones as object, id as string) as dynamic
+    for each z in zones
+        if z.id = id then return z
+    end for
+    return invalid
+end function
+
+' How far to scroll the page so zone `id` is in view: the first zone sits at the very top; the next ones
+' just under the nav bar. The seasons and the episodes scroll together (chips stay in view above the list).
+function titleScrollFor(zones as object, id as string, viewH as integer) as integer
+    last = zones[zones.count() - 1]
+    total = last.top + last.height + 60
+    key = id
+    if key = "episodes" then key = "seasons"
+    z = titleZoneByName(zones, key)
+    if z = invalid or key = "buttons" then return 0
+    y = z.top - 130
+    maxScroll = total - viewH
+    if y > maxScroll then y = maxScroll
+    if y < 0 then y = 0
+    return y
+end function
+
+' Zone ids in order, for Up and Down.
+function titleZoneIds(zones as object) as object
+    ids = []
+    for each z in zones
+        ids.push(z.id)
+    end for
+    return ids
+end function
+
+' A row of chips wider than the screen: how far to slide it left so a chip ending at x = right is in view.
+function titleChipScroll(right as integer, viewW as integer, gutter as integer) as integer
+    limit = viewW - gutter
+    if right <= limit then return 0
+    return right - limit
+end function
+
+' Which season to show first: the one the next episode is in, else the first.
+function titleStartSeason(d as object, seasons as object) as integer
+    if d.next <> invalid and d.next.seasonNumber <> invalid then
+        for i = 0 to seasons.count() - 1
+            if seasons[i].number <> invalid and seasons[i].number = d.next.seasonNumber then return i
+        end for
+    end if
+    return 0
+end function
+
+function titleSeasonLabel(c as object) as string
+    if c.title <> "" then return c.title
+    if c.number <> invalid then return "Season " + c.number.toStr()
+    return "Season"
+end function
+
+' One line for an episode's list row: "S01E02  ·  45m".
+function titleEpisodeMeta(c as object) as string
+    parts = []
+    if c.code <> invalid then parts.push(c.code)
+    if c.durationMs > 0 then parts.push(formatRuntime(c.durationMs / 1000))
+    if c.meta <> "" and c.durationMs <= 0 then parts.push(c.meta)
+    return titleJoin(parts, "  " + chr(183) + "  ")
+end function
+
+function titleEpisodeProgress(c as object) as float
+    if c.watched then return 0.0
+    if c.progress <> invalid and c.progress > 0 then return c.progress
+    if c.positionMs > 0 and c.durationMs > 0 then return c.positionMs / c.durationMs
+    return 0.0
+end function
+
+' The player route's params for something to play (documented in components/title/README.md).
+function titlePlayParams(id as string, startMs as dynamic, fileId as dynamic) as object
+    p = { id: id }
+    if startMs <> invalid then p.startMs = startMs
+    if fileId <> invalid then p.fileId = fileId
+    return p
+end function

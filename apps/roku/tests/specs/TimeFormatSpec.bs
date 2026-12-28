@@ -1,0 +1,24 @@
+' Rooibos spec for the same helper, for running on a real Roku (see README: "Tests on a device").
+' tools/rokucheck.sh compiles it with the rooibos plugin; the logic tests in tests/logic run
+' the same checks on a normal computer.
+
+@suite("formatRuntime")
+class TimeFormatSpec extends rooibos.BaseTestSuite
+
+    @describe("formatRuntime")
+
+    @it("shows hours and minutes")
+    function _()
+        m.assertEqual(formatRuntime(5025), "1h 23m")
+        m.assertEqual(formatRuntime(3600), "1h")
+        m.assertEqual(formatRuntime(3540), "59m")
+    end function
+
+    @it("handles short and bad values")
+    function _()
+        m.assertEqual(formatRuntime(20), "under a minute")
+        m.assertEqual(formatRuntime(-1), "")
+        m.assertEqual(formatRuntime(invalid), "")
+    end function
+
+end class

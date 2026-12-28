@@ -1,0 +1,19 @@
+import "pkg:/source/core/SessionStore.bs"
+
+' Send one call to the server on a background thread. `callback` is the name of a sub in the calling component
+' that takes the message: msg.getRoSGNode().id is `tag` (so a stale answer can be told from the current one) and
+' msg.getData() is {ok, status, error, data}. Keep the returned task in a field of the component.
+function libFetch(call as object, callback as string, tag as string) as object
+    task = CreateObject("roSGNode", "ApiTask")
+    task.id = tag
+    task.conn = connFromSession(loadSession())
+    task.request = call
+    task.observeFieldScoped("result", callback)
+    task.control = "RUN"
+    return task
+end function
+
+' The conn (server and token) images are loaded with.
+function libConn() as object
+    return connFromSession(loadSession())
+end function

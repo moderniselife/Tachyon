@@ -399,6 +399,18 @@ struct TmdbTitleView: View {
 
     @ViewBuilder
     private func requestControl(done: Bool, key: String, label: String, action: @escaping () async -> Void) -> some View {
+        #if os(tvOS)
+        // One button for all three states, never disabled: a button that goes disabled or is swapped for text drops
+        // the Apple TV remote's focus back to the top of the page. Pressing it while busy or done does nothing.
+        Button {
+            if !done && model.busy == nil { Task { await action() } }
+        } label: {
+            Text(done ? "Requested" : (model.busy == key ? "Requesting\u{2026}" : "Request"))
+        }
+        .buttonStyle(SecondaryButtonStyle())
+        .opacity(done ? 0.6 : 1)
+        .accessibilityLabel(done ? "\(label), requested" : "Request \(label)")
+        #else
         if done {
             Text("Requested")
                 .bodyText(Metrics.pick(13, tv: 18), weight: 600, style: .footnote)
@@ -412,6 +424,7 @@ struct TmdbTitleView: View {
             .disabled(model.busy != nil)
             .accessibilityLabel("Request \(label)")
         }
+        #endif
     }
 
     // MARK: People, facts, more

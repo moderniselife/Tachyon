@@ -340,6 +340,7 @@ namespace Tachyon.XboxNative.Titles
     {
         readonly Dictionary<string, Control> controls = new Dictionary<string, Control>();
         readonly List<string> order = new List<string>();
+        List<string> before = new List<string>(); // the order of the page that was just replaced
 
         public string Current()
         {
@@ -358,13 +359,15 @@ namespace Tachyon.XboxNative.Titles
             return control;
         }
 
-        public void Clear() { controls.Clear(); order.Clear(); }
+        public void Clear() { before = new List<string>(order); controls.Clear(); order.Clear(); }
 
         /// <summary>Puts focus back on what had it; otherwise on the fallback key; otherwise on nothing.</summary>
         public bool Restore(string key, string fallback = null)
         {
             Control c;
-            if (key != null && controls.TryGetValue(key, out c) && c.IsEnabled) return c.Focus(FocusState.Programmatic);
+            // the control is gone (a Request button became "Requested"): the next one down, not back up to the top
+            var kept = TitleLogic.FocusKeyAfterRebuild(before, key, k => controls.TryGetValue(k, out var x) && x.IsEnabled);
+            if (kept != null && controls.TryGetValue(kept, out c)) return c.Focus(FocusState.Programmatic);
             if (fallback != null && controls.TryGetValue(fallback, out c) && c.IsEnabled) return c.Focus(FocusState.Programmatic);
             return false;
         }

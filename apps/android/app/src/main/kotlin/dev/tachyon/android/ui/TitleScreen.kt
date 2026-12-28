@@ -115,10 +115,14 @@ internal fun SeasonRequestRow(
             Text(title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             if (detail.isNotBlank()) Text(detail, color = TColors.Ink2, fontSize = 13.sp)
         }
-        if (requested) Text("Requested", color = TColors.Ink2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-        else if (showRequest) {
-            val label = if (busy) "Requesting…" else "Request"
-            if (compact) SmallPill(label, false, onRequest) else TButton(label, onRequest)
+        // On a TV the button stays one focusable thing through Request, Requesting and Requested (one call site,
+        // never swapped for text), so the D-pad's focus stays on it and the person can keep going down the list.
+        val tv = LocalIsTv.current
+        if (requested && !tv) Text("Requested", color = TColors.Ink2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        else if (showRequest || requested) {
+            val label = if (requested) "Requested" else if (busy) "Requesting…" else "Request"
+            val click = if (requested || busy) ({}) else onRequest
+            if (compact) SmallPill(label, false, click) else TButton(label, click, enabled = !requested)
         }
     }
 }

@@ -722,6 +722,17 @@ struct TitleView: View {
                 Text(detail).bodyText(Metrics.pick(13, tv: 18), style: .footnote).foregroundStyle(Palette.muted)
             }
             Spacer(minLength: 8)
+            #if os(tvOS)
+            // One button for every state, never disabled, so the remote's focus stays on it (see requestControl in TmdbTitleView).
+            Button {
+                if !done && model.requesting == nil { Task { await model.requestSeason(number, app: app) } }
+            } label: {
+                Text(done ? "Requested" : (model.requesting == number ? "Requesting…" : "Request"))
+            }
+            .buttonStyle(SecondaryButtonStyle())
+            .opacity(done ? 0.6 : 1)
+            .accessibilityLabel(done ? "\(title), requested" : "Request \(title)")
+            #else
             if done {
                 Text("Requested").bodyText(Metrics.pick(13, tv: 18), weight: 600, style: .footnote).foregroundStyle(Palette.soft)
             } else {
@@ -734,6 +745,7 @@ struct TitleView: View {
                 .disabled(model.requesting != nil)
                 .accessibilityLabel("Request \(title)")
             }
+            #endif
         }
         .padding(Metrics.pick(14, tv: 22))
         .glassSurface(shape: RoundedRectangle(cornerRadius: Metrics.pick(16, tv: 22)), weight: .thin)
@@ -1042,6 +1054,15 @@ struct MissingEpisodeRow: View {
                 Text("Not in your library").bodyText(Metrics.pick(12, tv: 18), style: .caption1).foregroundStyle(Palette.muted)
             }
             Spacer(minLength: 4)
+            #if os(tvOS)
+            // One button for every state, never disabled, so the remote's focus stays on it.
+            Button(requested ? "Requested" : (busy ? "Requesting…" : "Request")) {
+                if !requested && !busy { onRequest() }
+            }
+            .buttonStyle(SecondaryButtonStyle())
+            .opacity(requested ? 0.6 : 1)
+            .accessibilityLabel(requested ? "\(code), \(episode.name ?? ""), requested" : "Request \(code), \(episode.name ?? "")")
+            #else
             if requested {
                 Text("Requested").bodyText(Metrics.pick(12, tv: 16), weight: 600, style: .caption1).foregroundStyle(Palette.muted)
             } else {
@@ -1050,6 +1071,7 @@ struct MissingEpisodeRow: View {
                     .disabled(busy)
                     .accessibilityLabel("Request \(code), \(episode.name ?? "")")
             }
+            #endif
         }
         .padding(Metrics.pick(6, tv: 14))
         .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: Radius.landscape, style: .continuous))

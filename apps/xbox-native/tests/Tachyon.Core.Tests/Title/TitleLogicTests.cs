@@ -11,6 +11,27 @@ namespace Tachyon.Core.Tests.Title
         static TitleMissingEpisode Gap(int n) => new TitleMissingEpisode { Episode = n };
 
         [Fact]
+        public void Focus_stays_on_the_control_that_is_still_there()
+        {
+            var order = new[] { "play", "season:1:request", "season:2:request" };
+            Assert.Equal("season:1:request", TitleLogic.FocusKeyAfterRebuild(order, "season:1:request", order.Contains));
+        }
+
+        [Fact]
+        public void Focus_moves_down_to_the_next_control_when_a_Request_button_turns_into_Requested()
+        {
+            var order = new[] { "play", "season:1:request", "season:2:request", "about" };
+            var now = new[] { "play", "season:2:request", "about" };
+            Assert.Equal("season:2:request", TitleLogic.FocusKeyAfterRebuild(order, "season:1:request", now.Contains));
+            // the last one before the end of the list: whatever is left below it
+            Assert.Equal("about", TitleLogic.FocusKeyAfterRebuild(order, "season:2:request", new[] { "play", "about" }.Contains));
+            // nothing below survives, or the key was never known: no answer, the caller uses its default
+            Assert.Null(TitleLogic.FocusKeyAfterRebuild(order, "about", new[] { "play" }.Contains));
+            Assert.Null(TitleLogic.FocusKeyAfterRebuild(order, "nope", now.Contains));
+            Assert.Null(TitleLogic.FocusKeyAfterRebuild(order, null, now.Contains));
+        }
+
+        [Fact]
         public void Missing_episodes_are_placed_before_the_first_later_episode()
         {
             var slots = TitleLogic.Slots(new[] { Ep(1), Ep(3), Ep(6) }, new[] { Gap(7), Gap(2), Gap(4), Gap(3) });

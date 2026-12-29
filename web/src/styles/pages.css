@@ -74,8 +74,12 @@
 .search-music { display: flex; flex-direction: column; gap: 12px; }
 .searchbox-page { max-width: 640px; height: 52px; flex: 0 0 auto; }
 .searchbox-page input { font-size: 17px; }
-/* Desktop searches from the header; a page-specific search (requests) keeps its own box. */
+/* Desktop searches from the header (NavSearch); Ask mode and page-specific searches (requests) keep their own box. */
 [data-mode='desktop'] .searchbox-page:not(.searchbox-own) { display: none; }
+/* What to search, categories and Titles/Ask share one row; the header's search icon only opens this page, the header box writes into this page's address. */
+.search-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.search-filters .cat-picker { margin: 0; }
+.search-filters .disc-chips { flex-wrap: nowrap; }
 .search-status { color: var(--muted); font-size: 14px; min-height: 20px; }
 
 /* ---- title -------------------------------------------------------------------------------- */

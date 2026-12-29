@@ -131,7 +131,7 @@ export default function Search() {
 
   return (
     <div className="search-page">
-      <form className="searchbox searchbox-page" role="search" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+      <form className={`searchbox searchbox-page ${ask ? 'searchbox-own' : ''}`} role="search" onSubmit={(e) => { e.preventDefault(); submit(); }}>
         <IconSearch size={20} />
         <label className="sr-only" htmlFor="page-search">{ask ? 'Describe what you want to watch' : 'Search titles'}</label>
         <input
@@ -144,15 +144,17 @@ export default function Search() {
           
         />
       </form>
-      {!ask && <SearchKinds kinds={kinds} kind={kind} onKind={setKind} />}
-      {!ask && video && <CategoryPicker kind="all" selected={cats} onChange={setCats} match={match} onMatch={setMatch} />}
-      {canAsk && video && (
-        <div className="search-modes" role="group" aria-label="Search mode">
-          <button type="button" className={`chip focusable ${!ask ? 'is-on' : ''}`} aria-pressed={!ask} onClick={() => setMode('text')}>Titles</button>
-          <button type="button" className={`chip focusable ${ask ? 'is-on' : ''}`} aria-pressed={ask} onClick={() => setMode('ask')}>Ask</button>
-          {ask && <span className="search-hint">Press Enter to ask</span>}
-        </div>
-      )}
+      <div className="search-filters">
+        {!ask && <SearchKinds kinds={kinds} kind={kind} onKind={setKind} />}
+        {!ask && video && <CategoryPicker kind="all" selected={cats} onChange={setCats} match={match} onMatch={setMatch} />}
+        {canAsk && video && (
+          <div className="search-modes" role="group" aria-label="Search mode">
+            <button type="button" className={`chip focusable ${!ask ? 'is-on' : ''}`} aria-pressed={!ask} onClick={() => setMode('text')}>Titles</button>
+            <button type="button" className={`chip focusable ${ask ? 'is-on' : ''}`} aria-pressed={ask} onClick={() => setMode('ask')}>Ask</button>
+            {ask && <span className="search-hint">Press Enter to ask</span>}
+          </div>
+        )}
+      </div>
       <div aria-live="polite" className="search-status">
         {has && video && q.data && `${shown} result${shown === 1 ? '' : 's'} for “${active}”`}
         {has && kind === 'music' && music.data && `${musicCount} result${musicCount === 1 ? '' : 's'} for “${active}”`}

@@ -27,6 +27,12 @@
 .topnav-link:hover { color: var(--ink); }
 .topnav-link.active { background: var(--ink); color: var(--ground); font-weight: 600; }
 .topnav-search { padding: 0 12px; }
+.topnav-searchbox { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px; border-radius: 999px; color: var(--ink-2); width: 190px; transition: width var(--t-fast) var(--ease), background var(--t-fast) var(--ease); }
+.topnav-searchbox:focus-within, .topnav-searchbox.active { width: 280px; background: var(--fill-2); color: var(--ink); }
+.topnav-searchbox input { flex: 1; min-width: 0; height: 100%; background: transparent; border: 0; outline: none; color: var(--ink); font-size: 14.5px; }
+.topnav-searchbox input::placeholder { color: var(--ink-2); }
+.topnav-searchbox input::-webkit-search-cancel-button { display: none; }
+.topnav-searchbox input:focus-visible { box-shadow: none; }
 .topnav-search.active { background: var(--fill-2); color: var(--ink); }
 .topnav-more svg { opacity: 0.7; }
 .topnav-more.is-open { color: var(--ink); }

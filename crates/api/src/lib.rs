@@ -88,6 +88,7 @@ mod versions;
 pub mod viewers;
 mod vtt_shift;
 mod wanted;
+pub mod whattowatch;
 pub mod youtube;
 mod youtube_reco;
 pub use analysis::{analysis_backlog, chapters_of_file, next_film_for_markers, AnalysisBacklog};
@@ -465,6 +466,7 @@ where
         .merge(people::router())
         .merge(discover::router())
         .merge(categories::router())
+        .merge(whattowatch::router())
         .merge(courses::router())
         .merge(newhot::router())
         .merge(missing::router())

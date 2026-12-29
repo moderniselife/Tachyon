@@ -1659,6 +1659,29 @@ Scrobbling: the progress and stop reports of both the Tachyon API (`/sessions/{i
 
 Sync (on demand, and every 12 hours for each linked profile): Trakt's watched movies and episodes are marked watched here for titles in the library, matched by tmdb, imdb or tvdb id; what is watched here and missing on Trakt is sent with `/sync/history`; and, when `syncWatchlist` is on, the Trakt watchlist is added to the Tachyon watchlist. It is idempotent. `lastSync` is `{importedMovies, importedEpisodes, exportedMovies, exportedEpisodes, watchlistAdded, notInLibrary, skipped}` or `{error}`.
 
+## What to watch
+
+"I don't know what to watch": a few questions and a pick. It is Discover's ranking (taste, history, what the apps showed) narrowed by the answers; only titles the profile hasn't watched, and only what its libraries and rating limit allow. Every app opens it from a card on Home ("Not sure what to watch?").
+
+`GET /what-to-watch` takes, all optional:
+
+| Query | Values |
+|-------|--------|
+| `kind` | `movie`, `show`, or nothing for either |
+| `mood` | `cozy`, `feel-good`, `laugh`, `edge`, `mind-bending`, `date-night`, `scary`, `adventure` |
+| `time` | `quick` (a film of 90 minutes or less, a show with episodes of 30 minutes or less), `evening` (a film up to 2 h 30), `weekend` (a show that has ended and takes 14 hours or less), `long` (a bigger show), or nothing |
+| `audience` | `solo` (default), `partner` (nothing made for children), `family` (rated for 12 and under, no horror) |
+| `like` | title ids, comma separated: "More like this" |
+| `exclude` | title ids, comma separated: "Not this" |
+
+An id or word it doesn't know is a `400` with a sentence to show. Answer: `{picks, loosened, shelves, personalised}`.
+
+- `picks`: up to 12, best first. A title card (as in `GET /discover`) plus `reason` (a sentence: "Because you loved X. A cozy pick, easy to settle into."), `detail` ("1 h 24 min", "8 episodes · 7 h") and `overview`. The first is the big pick; "Something else" shows the next. The poster taps send the ids back in `like` and `exclude`.
+- `loosened`: `"time"` and/or `"mood"` when fewer than two titles fit all the answers, so they were set aside (the film-or-show and who's-watching answers never are). Say so: "Nothing fit that exactly, so I loosened the time."
+- `shelves`: rows like Discover's (`id`, `title`, `subtitle`, `items` with an optional `reason`), left out when they have under three titles: `started` ("Ones you started and forgot"), `rewatch` ("Rewatch comfort"), `gems` ("Hidden gems you never opened"). They follow `kind` and `audience` only.
+
+The mood and time buttons are the same in every app; the words are in the table above (Cozy, Feel-good, Make me laugh, Edge of my seat, Mind-bending, Date night, Scary, Big adventure).
+
 ## Categories and New & Hot
 
 Categories are ways into the library the way the big streaming services do it: genres, moods (from TMDB's tone keywords: "suspenseful", "hilarious"), where it was made, how long it is, decades and collections (book adaptations, true crime, hidden gems). Counts and items respect the profile's libraries and rating limit.

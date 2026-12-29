@@ -459,6 +459,7 @@ class ApiClient(
     suspend fun tasteGenres() = get("/taste/genres", ListSerializer(GenreOption.serializer()))
     suspend fun tasteCandidates(kind: String, q: String) = get("/taste/titles", SearchResult.serializer(), mapOf("kind" to kind, "q" to q.trim().ifEmpty { null })).items
     suspend fun discover(pick: Int, genre: String?) = get("/discover", DiscoverPage.serializer(), mapOf("pick" to pick.takeIf { it > 0 }?.toString(), "genre" to genre))
+    suspend fun whatToWatch(c: WtwChoices) = get("/what-to-watch", WhatToWatchPage.serializer(), c.query())
     suspend fun notInterested(id: String) = postUnit("/titles/$id/not-interested")
     suspend fun recordDiscoverOpen(id: String) = runCatching { postUnit("/taste/events", "{\"titleId\":\"$id\",\"kind\":\"open\",\"source\":\"discover\"}") }
     /** What this profile hearted, newest first. */

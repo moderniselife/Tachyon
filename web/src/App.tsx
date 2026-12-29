@@ -30,6 +30,7 @@ import Watchlist from './pages/Watchlist';
 import JoinParty from './pages/JoinParty';
 import Category from './pages/Category';
 import NewHot from './pages/NewHot';
+import WhatToWatch from './pages/WhatToWatch';
 import MyStuff from './pages/MyStuff';
 import Requests from './pages/Requests';
 import Issues from './pages/Issues';
@@ -102,6 +103,7 @@ export default function App() {
           <Route path="party" element={<JoinParty />} />
           <Route path="party/:code" element={<JoinParty />} />
           <Route path="new" element={<NewHot />} />
+          <Route path="what-to-watch" element={<WhatToWatch />} />
           <Route path="category/:id" element={<Category />} />
           <Route path="mine" element={<MyStuff />} />
           <Route path="downloads" element={<Downloads />} />

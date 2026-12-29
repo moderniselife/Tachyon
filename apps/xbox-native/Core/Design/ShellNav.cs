@@ -30,6 +30,8 @@ namespace Tachyon.Core.Design
         /// <summary>One Home category's page (the "category" route of the Home area); it belongs to Home, not to Browse.</summary>
         public const string Category = "category";
         public const string Title = "title";
+        /// <summary>"Not sure what to watch?": a few questions and a pick (opened from a card on Home).</summary>
+        public const string WhatToWatch = "what-to-watch";
         public const string Player = "player";
         public const string Auth = "auth";
         public const string Gallery = "gallery";

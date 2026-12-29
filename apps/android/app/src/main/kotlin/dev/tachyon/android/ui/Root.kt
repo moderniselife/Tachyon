@@ -106,6 +106,7 @@ private object Routes {
     const val REQUESTS_ROUTE = "requests?q={q}"
     const val PROFILES = "profiles"
     const val TUNE = "tune"
+    const val WHATTOWATCH = "whattowatch"
     const val MORE = "more"
     const val NEWHOT = "newhot"
     const val WATCHLIST = "watchlist"
@@ -310,6 +311,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                             openCategory = { nav.navigate(Routes.category(it)) },
                             openTmdb = { media, id -> nav.navigate(Routes.tmdb(media, id)) },
                             chips = homeChips,
+                            notSure = { nav.navigate(Routes.WHATTOWATCH) },
                             prompt = { TunePromptCard(app, settings.profileId.toString(), onRate = { nav.navigate(Routes.TUNE) }) },
                         ),
                         header,
@@ -365,6 +367,10 @@ private fun MainNav(app: AppContainer, settings: Settings) {
             composable(Routes.TUNE) {
                 val vm: TuneVm = viewModel(factory = VmFactory { TuneVm(app) })
                 shell(Routes.TUNE) { _ -> TuneScreen(vm, onTrailer = { nav.navigate(Routes.ytPlay(it)) }, onBack = { nav.popBackStack() }) }
+            }
+            composable(Routes.WHATTOWATCH) {
+                val vm: WhatToWatchVm = viewModel(key = "wtw-${settings.profileId}", factory = VmFactory { WhatToWatchVm(app) })
+                shell(Routes.WHATTOWATCH) { _ -> WhatToWatchScreen(vm, onOpenTitle = { nav.navigate(Routes.title(it)) }, onClose = { nav.popBackStack() }) }
             }
             composable(Routes.TASTE, listOf(navArgument("edit") { type = NavType.BoolType; defaultValue = false })) { e ->
                 val editing = e.arguments?.getBoolean("edit") ?: false

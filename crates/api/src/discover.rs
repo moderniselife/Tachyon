@@ -261,7 +261,7 @@ impl Universe {
         self.by_id.get(&id).map(|&i| &self.items[i])
     }
 
-    fn related_of<'a>(&'a self, it: &'a Item) -> impl Iterator<Item = usize> + 'a {
+    pub(crate) fn related_of<'a>(&'a self, it: &'a Item) -> impl Iterator<Item = usize> + 'a {
         let show = it.show;
         it.related
             .iter()

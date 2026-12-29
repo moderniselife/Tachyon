@@ -20,6 +20,7 @@ import './styles/ai.css';
 import './styles/discover.css';
 import './styles/youtube.css';
 import './styles/categories.css';
+import './styles/whattowatch.css';
 import App from './App';
 import { trackInputModality } from './lib/inputModality';
 import { installHoldToAdd } from './lib/holdToAdd';

@@ -1385,3 +1385,414 @@ async fn christmas_fades_after_christmas_but_stays_in_search() {
         t.finish().await;
     }
 }
+
+/// A film with its running time (minutes) and age rating.
+#[allow(clippy::too_many_arguments)]
+async fn film(
+    t: &T,
+    lib: LibraryId,
+    name: &str,
+    tmdb: i64,
+    genres: &[&str],
+    minutes: i64,
+    rated: &str,
+    rating: f64,
+    similar: &[i64],
+) -> TitleId {
+    let mut m = meta(genres, similar, rating);
+    m["runtimeMs"] = json!(minutes * 60_000);
+    m["contentRating"] = json!(rated);
+    movie(t, lib, name, 2015, tmdb, m).await
+}
+
+/// A show with one season and one playable episode, `episodes` long in the metadata.
+async fn series(
+    t: &T,
+    lib: LibraryId,
+    name: &str,
+    tmdb: i64,
+    minutes: i64,
+    episodes: i64,
+    status: &str,
+) -> TitleId {
+    let show = t
+        .cat
+        .upsert_show(&NewTitle {
+            library_id: Some(lib),
+            tmdb_id: Some(tmdb),
+            ..NewTitle::new(name)
+        })
+        .await
+        .unwrap();
+    let season = t
+        .cat
+        .upsert_season(show, 1, &NewTitle::new(""))
+        .await
+        .unwrap();
+    let ep = t
+        .cat
+        .upsert_episode(season, 1, &NewTitle::new("Pilot"))
+        .await
+        .unwrap();
+    let src = t
+        .cat
+        .upsert_source("s", SourceKind::Local, &json!({}))
+        .await
+        .unwrap();
+    let f = t
+        .cat
+        .upsert_file(src, &format!("s/{name}.mkv"), 1000, None, None, &json!({}))
+        .await
+        .unwrap();
+    t.cat.attach_file_to_title(f, ep).await.unwrap();
+    let mut m = meta(&["Drama"], &[], 7.4);
+    m["runtimeMs"] = json!(minutes * 60_000);
+    m["tmdbEpisodes"] = json!(episodes);
+    m["status"] = json!(status);
+    m["contentRating"] = json!("TV-14");
+    sqlx::query("UPDATE titles SET metadata = metadata || $2::jsonb WHERE id = $1")
+        .bind(show.0)
+        .bind(m)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    show
+}
+
+#[tokio::test]
+async fn what_to_watch_narrows_by_the_answers_and_has_its_shelves() {
+    let Some(t) = T::new().await else { return };
+    let lib = t
+        .cat
+        .upsert_library("Movies", LibraryKind::Movies, &json!({}))
+        .await
+        .unwrap();
+    let shows = t
+        .cat
+        .upsert_library("Shows", LibraryKind::Shows, &json!({}))
+        .await
+        .unwrap();
+    let pup = film(
+        &t,
+        lib,
+        "Cozy Pup",
+        1,
+        &["Family", "Animation", "Comedy"],
+        80,
+        "G",
+        7.0,
+        &[],
+    )
+    .await;
+    film(&t, lib, "Laugh Riot", 2, &["Comedy"], 85, "PG-13", 7.0, &[]).await;
+    film(
+        &t,
+        lib,
+        "Laugh Again",
+        3,
+        &["Comedy"],
+        100,
+        "PG-13",
+        6.8,
+        &[],
+    )
+    .await;
+    film(
+        &t,
+        lib,
+        "Laugh Once More",
+        4,
+        &["Comedy"],
+        110,
+        "R",
+        6.5,
+        &[],
+    )
+    .await;
+    let tense = film(&t, lib, "Tense One", 5, &["Thriller"], 100, "R", 7.0, &[6]).await;
+    film(&t, lib, "Dark Night", 6, &["Horror"], 95, "R", 6.6, &[]).await;
+    film(
+        &t,
+        lib,
+        "Date Film",
+        7,
+        &["Romance"],
+        105,
+        "PG-13",
+        7.1,
+        &[],
+    )
+    .await;
+    film(&t, lib, "Long Epic", 8, &["Action"], 170, "PG-13", 7.2, &[]).await;
+    // never watched by anyone, well reviewed
+    for (i, n) in ["Gem One", "Gem Two", "Gem Three"].iter().enumerate() {
+        film(
+            &t,
+            lib,
+            n,
+            20 + i as i64,
+            &["Drama"],
+            100,
+            "PG-13",
+            8.4,
+            &[],
+        )
+        .await;
+    }
+    // begun and left a month ago
+    let mut half = vec![];
+    for (i, n) in ["Half One", "Half Two", "Half Three"].iter().enumerate() {
+        half.push(
+            film(
+                &t,
+                lib,
+                n,
+                30 + i as i64,
+                &["Drama"],
+                100,
+                "PG-13",
+                7.0,
+                &[],
+            )
+            .await,
+        );
+    }
+    // finished comedies, one of them hearted
+    let mut seen = vec![];
+    for (i, n) in ["Seen One", "Seen Two", "Seen Three"].iter().enumerate() {
+        seen.push(
+            film(
+                &t,
+                lib,
+                n,
+                40 + i as i64,
+                &["Comedy"],
+                95,
+                "PG-13",
+                7.0,
+                &[],
+            )
+            .await,
+        );
+    }
+    let short = series(&t, shows, "Short Series", 50, 25, 8, "Ended").await;
+    let long = series(&t, shows, "Long Series", 51, 45, 60, "Ended").await;
+    series(&t, shows, "Quick Series", 52, 30, 6, "Ended").await;
+    series(&t, shows, "Going Series", 53, 45, 10, "Returning Series").await;
+    for id in &half {
+        sqlx::query(
+            "INSERT INTO watch_state (profile_id, title_id, position_ms, played, last_played)
+             SELECT id, $1, 2400000, false, now() - interval '30 days' FROM profiles",
+        )
+        .bind(id.0)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    }
+    for id in &seen {
+        sqlx::query(
+            "INSERT INTO watch_state (profile_id, title_id, played, last_played)
+             SELECT id, $1, true, now() - interval '200 days' FROM profiles",
+        )
+        .bind(id.0)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    }
+    sqlx::query("INSERT INTO user_favorites (profile_id, title_id) SELECT id, $1 FROM profiles")
+        .bind(seen[0].0)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+
+    let titles = |v: &Value| -> Vec<String> {
+        v["picks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["title"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    // no answers: unwatched titles only, with a reason each, and the three shelves
+    let (s, v) = t.call("GET", "/what-to-watch", None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let all = titles(&v);
+    assert!(all.len() >= 8, "{all:?}");
+    for gone in ["Half One", "Seen One", "Seen Two"] {
+        assert!(
+            !all.contains(&gone.to_string()),
+            "{gone} was watched: {all:?}"
+        );
+    }
+    assert!(v["picks"][0]["reason"].as_str().unwrap().len() > 5, "{v}");
+    let shelf = |v: &Value, id: &str| -> Vec<String> {
+        v["shelves"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == id)
+            .map(|r| {
+                r["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|i| i["title"].as_str().unwrap().to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut started = shelf(&v, "started");
+    started.sort();
+    assert_eq!(started, vec!["Half One", "Half Three", "Half Two"], "{v}");
+    let mut again = shelf(&v, "rewatch");
+    again.sort();
+    assert_eq!(again, vec!["Seen One", "Seen Three", "Seen Two"], "{v}");
+    let rewatch = v["shelves"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "rewatch")
+        .unwrap();
+    let loved = rewatch["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["title"] == "Seen One")
+        .unwrap();
+    assert_eq!(loved["reason"], "You loved this");
+    let gems = shelf(&v, "gems");
+    for g in ["Gem One", "Gem Two", "Gem Three"] {
+        assert!(gems.contains(&g.to_string()), "{gems:?}");
+    }
+    assert!(
+        !gems.contains(&"Half One".to_string()),
+        "watched titles aren't hidden gems"
+    );
+
+    // films that make you laugh, under two hours: comedies only, nothing watched
+    let (s, v) = t
+        .call(
+            "GET",
+            "/what-to-watch?kind=movie&mood=laugh&time=evening",
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let got = titles(&v);
+    assert_eq!(got.len(), 4, "{got:?}");
+    assert!(
+        got.iter()
+            .all(|n| n.starts_with("Laugh") || n == "Cozy Pup"),
+        "{got:?}"
+    );
+    assert_eq!(v["loosened"], json!([]));
+    assert!(
+        v["picks"][0]["detail"].as_str().unwrap().contains("min"),
+        "{v}"
+    );
+    assert!(
+        v["picks"][0]["reason"].as_str().unwrap().contains("laugh"),
+        "{v}"
+    );
+
+    // a show to finish this weekend, and a long one
+    let (_, v) = t
+        .call("GET", "/what-to-watch?kind=show&time=weekend", None)
+        .await;
+    let mut weekend = titles(&v);
+    weekend.sort();
+    assert_eq!(weekend, ["Quick Series", "Short Series"], "{v}");
+    assert_eq!(v["loosened"], json!([]));
+    let short_pick = v["picks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["title"] == "Short Series")
+        .unwrap();
+    assert_eq!(short_pick["detail"], "8 episodes \u{00B7} 3 h");
+    let (_, v) = t
+        .call("GET", "/what-to-watch?kind=show&time=long", None)
+        .await;
+    let mut longer = titles(&v);
+    longer.sort();
+    assert_eq!(longer, ["Going Series", "Long Series"], "{v}");
+    let _ = (short, long);
+
+    // with the family, only what's rated for children
+    let (_, v) = t
+        .call("GET", "/what-to-watch?kind=movie&audience=family", None)
+        .await;
+    assert_eq!(titles(&v), ["Cozy Pup"], "{v}");
+    assert_eq!(v["picks"][0]["id"], pup.0.to_string());
+
+    // an answer nothing fits is loosened, and the app is told
+    let (_, v) = t
+        .call(
+            "GET",
+            "/what-to-watch?kind=movie&mood=laugh&time=weekend",
+            None,
+        )
+        .await;
+    assert_eq!(v["loosened"], json!(["time"]), "{v}");
+    assert!(titles(&v).iter().any(|n| n == "Laugh Riot"), "{v}");
+    let (_, v) = t
+        .call(
+            "GET",
+            "/what-to-watch?kind=movie&mood=scary&time=quick",
+            None,
+        )
+        .await;
+    assert_eq!(v["loosened"], json!(["time", "mood"]), "{v}");
+    assert!(!titles(&v).is_empty());
+
+    // "Not this" removes a title, "More like this" lifts what is close to it, with the reason
+    let (_, v) = t
+        .call("GET", "/what-to-watch?kind=movie&mood=laugh", None)
+        .await;
+    let first = v["picks"][0]["id"].as_str().unwrap().to_string();
+    let (_, v) = t
+        .call(
+            "GET",
+            &format!("/what-to-watch?kind=movie&mood=laugh&exclude={first}"),
+            None,
+        )
+        .await;
+    assert!(
+        !v["picks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == first.as_str()),
+        "{v}"
+    );
+    let (_, v) = t
+        .call(
+            "GET",
+            &format!("/what-to-watch?kind=movie&like={}", tense.0),
+            None,
+        )
+        .await;
+    let dark = v["picks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["title"] == "Dark Night")
+        .expect("what's close to Tense One is offered");
+    assert!(
+        dark["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("Like Tense One, which you liked"),
+        "{dark}"
+    );
+    assert!(
+        !titles(&v).contains(&"Tense One".to_string()),
+        "the liked title isn't offered back"
+    );
+
+    // answers it doesn't know are refused in plain words
+    let (s, v) = t.call("GET", "/what-to-watch?mood=spooky", None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    t.finish().await;
+}

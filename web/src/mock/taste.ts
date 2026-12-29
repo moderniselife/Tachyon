@@ -56,6 +56,14 @@ function discover(pick: number, genre: string | null) {
   };
 }
 
+function whatToWatch(q: URLSearchParams) {
+  const gone = (q.get('exclude') ?? '').split(',');
+  const kind = q.get('kind');
+  const all = cards(kind ?? undefined).filter((c) => !gone.includes(c.id));
+  const picks = all.slice(0, 12).map((c) => ({ ...c, reason: 'Picked for you. A cozy pick, easy to settle into.', detail: c.kind === 'show' ? '8 episodes \u00B7 7 h' : '1 h 24 min', overview: 'A pick from the mock library.' }));
+  return { picks, loosened: [], shelves: [{ id: 'gems', title: 'Hidden gems you never opened', subtitle: 'Well reviewed, and nobody here has played them', items: all.slice(12, 20) }].filter((r) => r.items.length >= 3), personalised: true };
+}
+
 export function handleTaste(method: string, path: string, q: URLSearchParams, body: unknown): Response | null {
   if (method === 'GET' && path === '/taste') return ok(taste());
   if (method === 'GET' && path === '/taste/genres') return ok(genres());
@@ -75,6 +83,7 @@ export function handleTaste(method: string, path: string, q: URLSearchParams, bo
     return ok(taste());
   }
   if (method === 'GET' && path === '/discover') return ok(discover(Number(q.get('pick') ?? 0), q.get('genre')));
+  if (method === 'GET' && path === '/what-to-watch') return ok(whatToWatch(q));
   if (method === 'POST' && path === '/taste/events') return empty();
   if (method === 'POST' && /^\/titles\/[^/]+\/not-interested$/.test(path)) return empty();
   return null;

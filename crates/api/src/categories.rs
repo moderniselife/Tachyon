@@ -406,7 +406,7 @@ impl Facet {
         self.rating.is_some_and(|r| r >= at_least)
     }
     /// Hours to watch all of a show.
-    fn hours(&self) -> Option<f32> {
+    pub(crate) fn hours(&self) -> Option<f32> {
         Some(self.episodes? as f32 * self.runtime_min? as f32 / 60.0)
     }
     fn in_years(&self, from: i32, to: i32) -> bool {
@@ -2236,7 +2236,7 @@ const TASTE_ROWS: [&str; 8] = [
 const ROW_SIZE: usize = 15;
 const ROW_MIN: usize = 6;
 
-fn hours_label(f: &Facet) -> Option<String> {
+pub(crate) fn hours_label(f: &Facet) -> Option<String> {
     let eps = f.episodes?;
     let h = f.hours()?.round().max(1.0) as i64;
     Some(format!("{eps} episodes \u{00B7} {h} h"))

@@ -46,6 +46,8 @@ data class HomeActions(
     val chips: (@Composable () -> Unit)? = null,
     /** The occasional "rate a few titles" card, under the billboard. */
     val prompt: (@Composable () -> Unit)? = null,
+    /** "Not sure what to watch?": opens the questions. */
+    val notSure: (() -> Unit)? = null,
 )
 
 @Composable
@@ -85,6 +87,7 @@ internal fun HomeContent(state: Load<HomeData>, onRetry: () -> Unit, actions: Ho
             // One Top 10 (the server's country) under the billboard, or under Continue watching when
             // that comes first; the rest are in New & Hot. The mood tiles and the weekend band follow
             // the row they name (the first category row).
+            actions.notSure?.let { open -> item(key = "not-sure") { NotSureCard(open) } }
             actions.prompt?.let { item(key = "tune-prompt") { it() } }
             val chartRow = actions.chartRow
             val top = data.charts.firstOrNull { it.items.isNotEmpty() }
@@ -216,5 +219,23 @@ private fun Billboard(hero: Hero, a: HomeActions, focus: FocusRequester?, header
             if (!tv) a.chips?.let { chips -> Box(Modifier.padding(horizontal = pad, vertical = 4.dp)) { chips() } }
         }
         if (tv) a.chips?.let { chips -> Box(Modifier.align(Alignment.TopEnd).padding(end = pad, top = 24.dp)) { chips() } }
+    }
+}
+
+/** The way into "Not sure what to watch?": a card between the billboard and the rows. */
+@Composable
+private fun NotSureCard(onOpen: () -> Unit) {
+    val tv = LocalIsTv.current
+    val pad = if (tv) 48.dp else 20.dp
+    Row(
+        Modifier.padding(horizontal = pad, vertical = if (tv) 8.dp else 0.dp).fillMaxWidth().tvClickable(18f, tv, onOpen).glass(RoundedCornerShape(18.dp), GlassWeight.Regular).padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("Not sure what to watch?", color = TColors.Text, fontSize = if (tv) 20.sp else 17.sp, fontWeight = FontWeight.SemiBold)
+            Text("Answer a few quick questions and we'll pick something for you.", color = TColors.Ink2, fontSize = if (tv) 15.sp else 13.sp)
+        }
+        androidx.compose.material3.Icon(TIcons.Chevron, contentDescription = null, tint = TColors.Ink3)
     }
 }

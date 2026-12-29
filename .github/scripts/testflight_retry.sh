@@ -6,8 +6,13 @@
 #   testflight_retry.sh <run id>      (GH_REPO names the repository)
 set -euo pipefail
 run="$1"
-retries="${RETRIES:-2}"
+retries="${RETRIES:-5}"
 poll="${POLL_SECONDS:-60}"
+# Minutes to wait before each retry. The xcode-27 runners are few and CI's Apple jobs use them
+# too, so retrying straight away often lands in the same busy spell (iOS missed TestFlight on
+# 29 December after two back-to-back retries while tvOS had built). Waiting longer each time
+# gives a runner a chance to come free.
+read -ra waits <<< "${RETRY_WAIT_MINUTES:-5 10 20 30 30}"
 
 never_got_a_runner() {
   local job
@@ -38,7 +43,13 @@ for ((try = 1; try <= retries; try++)); do
     echo "::notice::Run $run: a newer TestFlight run exists; not retrying."
     exit 0
   fi
-  echo "::notice::Run $run: a job never got a runner; retry $try of $retries."
+  wait="${waits[$((try - 1))]:-30}"
+  echo "::notice::Run $run: a job never got a runner; retry $try of $retries in $wait minutes."
+  sleep $((wait * 60))
+  if superseded; then
+    echo "::notice::Run $run: a newer TestFlight run started while waiting; not retrying."
+    exit 0
+  fi
   gh run rerun "$run" --failed
   # the run takes a moment to leave "completed"
   sleep "$poll"

@@ -24,6 +24,21 @@ namespace Tachyon.Core
     /// <summary>Pure helpers behind the title pages (Android's TitleLogic, Versions, Format, Stars and TmdbLogic).</summary>
     public static class TitleLogic
     {
+        /// <summary>
+        /// Where focus goes after the page is rebuilt and the control that had it is gone (a Request button turns into
+        /// "Requested"): the same one if it is still there, otherwise the next one down the old order that is, so the
+        /// person can keep going down the list. Null when nothing after it survives.
+        /// </summary>
+        public static string FocusKeyAfterRebuild(IList<string> before, string key, Func<string, bool> exists)
+        {
+            if (key == null || before == null) return null;
+            if (exists(key)) return key;
+            var at = before.IndexOf(key);
+            if (at < 0) return null;
+            for (var i = at + 1; i < before.Count; i++) if (exists(before[i])) return before[i];
+            return null;
+        }
+
         /// <summary>"Not for me" is stored as a rating of 2 of 10 (one star).</summary>
         public const int DislikeRating = 2;
 

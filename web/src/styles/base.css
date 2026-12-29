@@ -185,3 +185,8 @@ select.input option { background: #16171C; color: #F2F3F5; }
 .health-bar.unchecked { background: rgba(242, 243, 245, 0.16); }
 .health-bar b { position: absolute; top: 50%; width: 9px; height: 9px; border-radius: 50%; transform: translate(-50%, -50%);
   box-shadow: 0 0 0 2px #0b0c10; }
+
+/* Name popover for icon-only buttons (lib/tooltips.ts). */
+.tooltip { position: fixed; z-index: 2147483000; pointer-events: none; max-width: 260px; padding: 6px 10px; border-radius: 8px; background: rgba(20, 22, 30, 0.96); border: 1px solid rgba(255, 255, 255, 0.14); color: #fff; font-size: 12.5px; font-weight: 500; line-height: 1.3; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); animation: tooltip-in 0.12s ease-out; }
+@keyframes tooltip-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .tooltip { animation: none; } }

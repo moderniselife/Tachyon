@@ -29,6 +29,7 @@ import { ApiError } from './api/client';
 import { AuthProvider } from './lib/auth';
 import { MusicPlayerProvider } from './lib/musicPlayer';
 import { SettingsProvider } from './lib/settings';
+import { installTooltips } from './lib/tooltips';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -59,6 +60,7 @@ async function boot() {
     const { installMockApi } = await import('./mock');
     installMockApi();
   }
+  installTooltips();
   createRoot(document.getElementById('root')!).render(
     <QueryClientProvider client={queryClient}>
       <SettingsProvider>

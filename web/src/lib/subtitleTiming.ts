@@ -36,3 +36,22 @@ export function applyTiming(video: HTMLVideoElement, ms: number) {
     applied.set(tt, ms);
   }
 }
+
+/**
+ * Shows the subtitle track `chosen` (the server's track index, null for none) and turns every other text track off,
+ * including any the browser switched on by itself. Tracks are matched through their <track data-sub="index"> element.
+ */
+export function syncSubtitleTracks(video: HTMLVideoElement, chosen: number | null) {
+  const mine = new Set<TextTrack>();
+  video.querySelectorAll<HTMLTrackElement>('track[data-sub]').forEach((el) => {
+    const tt = el.track;
+    if (!tt) return;
+    mine.add(tt);
+    const want = chosen !== null && Number(el.dataset.sub) === chosen ? 'showing' : 'disabled';
+    if (tt.mode !== want) tt.mode = want;
+  });
+  for (let i = 0; i < video.textTracks.length; i++) {
+    const tt = video.textTracks[i];
+    if (!mine.has(tt) && tt.mode === 'showing') tt.mode = 'disabled';
+  }
+}

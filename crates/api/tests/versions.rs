@@ -329,6 +329,11 @@ async fn play_picks_by_health_then_capability_then_score_and_honours_file_id() {
     // worse copy that nobody has looked at yet
     let (_, p) = t.call("POST", &path, Some(json!({"profile": {"containers": ["mkv", "mp4"], "videoCodecs": ["h264", "hevc"], "audioCodecs": ["ac3"], "hdr": true, "hls": true}}))).await;
     assert_eq!(p["fileId"], s.remux.0.to_string(), "{p}");
+    // a lower copy that plays as it is (the 1080p WEB-DL: mp4, h264, aac) does not replace the best
+    // copy just because it only needs its TrueHD sound converted: the pick must not change when
+    // the other copy gets probed (it was probed here before, which is what flipped real plays)
+    let (_, p) = t.call("POST", &path, Some(json!({"profile": {"containers": ["mkv", "mp4"], "videoCodecs": ["h264", "hevc"], "audioCodecs": ["aac"], "hdr": true, "hls": true}}))).await;
+    assert_eq!(p["fileId"], s.remux.0.to_string(), "{p}");
     // an explicit fileId wins over everything, as a string or a number
     let (st, p) = t
         .call("POST", &path, Some(json!({"fileId": s.low.0.to_string()})))

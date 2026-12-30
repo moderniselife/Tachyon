@@ -1978,9 +1978,8 @@ impl Q<'_> {
         let versions = &owned[..];
         let profile = req.and_then(|r| r.profile.as_ref());
         let mut direct: HashMap<i64, bool> = HashMap::new();
-        let mut copied: Vec<i64> = Vec::new(); // looked at, and only repackaged for this client
-        let mut known_direct = false;
         if let (Some(profile), true) = (profile, versions.len() > 1) {
+            let mut methods: Vec<(i64, i32, Option<tachyon_playback::Method>)> = Vec::new();
             for v in versions {
                 let streams = self.track_rows(v.file_id).await?;
                 // not probed yet: nothing known against it
@@ -1998,23 +1997,9 @@ impl Q<'_> {
                     )
                     .method
                 });
-                known_direct |= method == Some(tachyon_playback::Method::Direct);
-                if method == Some(tachyon_playback::Method::Remux) {
-                    copied.push(v.file_id);
-                }
-                direct.insert(
-                    v.file_id,
-                    matches!(method, None | Some(tachyon_playback::Method::Direct)),
-                );
+                methods.push((v.file_id, v.score, method));
             }
-            // No copy known to play as it is: one that only needs repackaging (its picture is
-            // untouched) counts as much as one nobody has looked at yet. Preferring the unseen one
-            // passed over the best copy for a worse one, and made the player wait for its probe.
-            if !known_direct {
-                for id in copied {
-                    direct.insert(id, true);
-                }
-            }
+            direct = as_is_flags(&methods);
         }
         // A limit the app sent (older apps send none, and nothing changes for them).
         let (cap_kbps, cap_height) =
@@ -2205,9 +2190,60 @@ pub fn probed_to_info(p: &tachyon_playback::probe::ProbedStream) -> tachyon_cata
     }
 }
 
+/// Which versions count as "plays as it is" when the best one is picked. `versions` is
+/// (file id, score, what the decision engine says for this client; None while the file has not
+/// been probed).
+///
+/// A copy that plays as it is beats a better-scored one that has to be converted, and one nobody
+/// has probed yet counts as playing as it is. A copy that only needs repackaging (its picture is
+/// untouched; often just DTS or TrueHD sound turned into AC-3) counts the same as long as no
+/// copy that plays as it is scores as high: before, it counted only while no other copy was
+/// *known* to play as it is, so the choice changed by itself once a second copy had been probed
+/// (a 27 Mbit/s Blu-ray remux was replaced by a 4 Mbit/s encode of the same episode in the middle of
+/// an evening).
+fn as_is_flags(versions: &[(i64, i32, Option<tachyon_playback::Method>)]) -> HashMap<i64, bool> {
+    use tachyon_playback::Method;
+    let best_as_is = versions
+        .iter()
+        .filter(|(_, _, m)| *m == Some(Method::Direct))
+        .map(|(_, score, _)| *score)
+        .max();
+    versions
+        .iter()
+        .map(|(id, score, m)| {
+            let ok = match m {
+                None | Some(Method::Direct) => true,
+                Some(Method::Remux) => best_as_is.is_none_or(|b| *score > b),
+                Some(Method::Transcode) => false,
+            };
+            (*id, ok)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_remux_is_not_passed_over_for_a_worse_copy_that_was_probed_later() {
+        use tachyon_playback::Method::{Direct, Remux, Transcode};
+        // the best copy only needs its DTS sound converted; a smaller encode plays as it is
+        let best = (1, 512, Some(Remux));
+        let encode_unprobed = (2, 464, None);
+        let encode = (2, 464, Some(Direct));
+        // before and after the second copy was probed: the same copy is picked
+        for rows in [[best, encode_unprobed], [best, encode]] {
+            let flags = as_is_flags(&rows);
+            assert!(flags[&1] && flags[&2], "{rows:?}");
+        }
+        // a copy that plays as it is and scores as high still wins over a remux
+        let flags = as_is_flags(&[(1, 464, Some(Remux)), (2, 464, Some(Direct))]);
+        assert!(!flags[&1] && flags[&2]);
+        // a transcode never counts
+        let flags = as_is_flags(&[(1, 900, Some(Transcode)), (2, 100, Some(Direct))]);
+        assert!(!flags[&1] && flags[&2]);
+    }
 
     #[test]
     fn skips_and_new_seasons_are_told() {

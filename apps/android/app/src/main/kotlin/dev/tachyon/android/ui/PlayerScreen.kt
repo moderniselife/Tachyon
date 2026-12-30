@@ -262,6 +262,26 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
 
     // swiping home while it plays shrinks it into Picture in Picture
     PipWhilePlaying(player, tv)
+    // A quiet title (the server measured it below the target, with peak room to spare) is turned up
+    // with a LoudnessEnhancer: the player's own volume cannot go above 100%.
+    val boostMb = LoudnessLogic.boostMillibels(session.loudness, vm.evenOutVolume)
+    if (boostMb > 0) {
+        DisposableEffect(player, boostMb) {
+            var fx: android.media.audiofx.LoudnessEnhancer? = null
+            fun attach(id: Int) {
+                runCatching { fx?.release() }
+                fx = if (id == 0) null else runCatching {
+                    android.media.audiofx.LoudnessEnhancer(id).also { it.setTargetGain(boostMb); it.enabled = true }
+                }.getOrNull()
+            }
+            val l = object : Player.Listener {
+                override fun onAudioSessionIdChanged(audioSessionId: Int) = attach(audioSessionId)
+            }
+            player.addListener(l)
+            attach(player.audioSessionId)
+            onDispose { player.removeListener(l); runCatching { fx?.release() } }
+        }
+    }
     // On a TV, leaving for another app lets that app take the hardware video decoder; holding on to ours
     // left a frozen picture on return. Let go when the app is left, and reopen at the same spot after.
     if (tv) {

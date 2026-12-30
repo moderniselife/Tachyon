@@ -11,6 +11,7 @@
 //! - [`worker`]: the hub for remote transcode workers (registration, jobs, uploaded segments).
 //! - [`manager`]: the transcode manager (sessions, ffmpeg processes, limits, cleanup).
 
+pub mod audio_level;
 pub mod decision;
 pub mod download;
 pub mod dub;

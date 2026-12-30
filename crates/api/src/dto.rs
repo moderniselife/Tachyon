@@ -549,6 +549,26 @@ pub struct LoudnessDto {
     pub gain_db: f64,
 }
 
+impl LoudnessDto {
+    /// The measured loudness and peak of a file, `applied_db` louder than measured (what the server
+    /// adds while converting its audio), with the gain a player still needs to reach -20 LUFS.
+    pub fn after_gain(integrated_lufs: f64, true_peak_db: f64, applied_db: f64) -> Self {
+        let i = integrated_lufs + applied_db;
+        let p = true_peak_db + applied_db;
+        Self {
+            integrated_lufs: (i * 10.0).round() / 10.0,
+            true_peak_db: (p * 10.0).round() / 10.0,
+            gain_db: tachyon_analysis::loudness::gain_db(
+                tachyon_analysis::loudness::Loudness {
+                    integrated_lufs: i,
+                    true_peak_db: p,
+                },
+                -20.0,
+            ),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChapterDto {
@@ -759,6 +779,18 @@ pub struct QualityReport {
 #[cfg(test)]
 mod chapter_tests {
     use super::*;
+
+    #[test]
+    fn loudness_after_the_server_turned_the_audio_up_asks_for_no_more() {
+        // measured -27 LUFS, peak -9 dBTP: a player could turn it up 7 dB; the server already did 6
+        let before = LoudnessDto::after_gain(-27.0, -9.0, 0.0);
+        assert_eq!(before.gain_db, 7.0);
+        let after = LoudnessDto::after_gain(-27.0, -9.0, 6.0);
+        assert_eq!((after.integrated_lufs, after.true_peak_db), (-21.0, -3.0));
+        assert_eq!(after.gain_db, 1.0, "only what is left to the target");
+        // a loud file is still turned down by the player
+        assert_eq!(LoudnessDto::after_gain(-14.0, -1.0, 0.0).gain_db, -6.0);
+    }
 
     fn ch(s: i64, e: i64, t: &str) -> ChapterDto {
         ChapterDto {

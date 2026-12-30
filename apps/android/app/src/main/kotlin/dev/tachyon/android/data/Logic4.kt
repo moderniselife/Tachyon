@@ -24,8 +24,17 @@ object ChapterLogic {
     fun labelAt(chapters: List<Chapter>, ms: Long): String? = at(chapters, ms).takeIf { it >= 0 }?.let { name(chapters[it], it) }
 }
 
-/** The volume factor (0..1) that levels a title: loud titles are turned down, quiet ones left alone. */
+/** How a title is levelled: loud ones are turned down with the player volume, quiet ones up with a LoudnessEnhancer. */
 object LoudnessLogic {
+    /** The most a quiet title is ever turned up (dB); the server has already turned up audio it converts. */
+    const val MAX_BOOST_DB = 9.0
+
+    /** Millibels of extra gain for a quiet title (0 for none): the stored gain, which is already limited by the title's true peak. */
+    fun boostMillibels(l: Loudness?, on: Boolean): Int {
+        if (!on || l == null || !(l.gainDb > 0.05)) return 0
+        return (l.gainDb.coerceAtMost(MAX_BOOST_DB) * 100).toInt()
+    }
+
     fun factor(l: Loudness?, on: Boolean): Float {
         if (!on || l == null || !(l.gainDb < 0)) return 1f
         return 10.0.pow(l.gainDb / 20).coerceIn(0.05, 1.0).toFloat()

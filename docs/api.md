@@ -1814,7 +1814,14 @@ or the credits), chapters named like "Opening"/"Intro"/"OP" (at most 4 minutes) 
 `PlaySession.loudness` is `{integratedLufs, truePeakDb, gainDb}` once the background job has
 measured the file (EBU R128 over five 30-second windows, paced automatically; `loudness_per_hour`
 is an optional ceiling). `gainDb` levels it to -20 LUFS without pushing the true peak over -1 dBTP; the web
-player applies it only when negative (turning loud titles down).
+player applies it only when negative (turning loud titles down); Android also turns quiet titles up (a
+`LoudnessEnhancer`, at most 9 dB), because a player volume cannot go above 100%.
+
+When the server converts a track's audio (DTS, DTS-HD and TrueHD cannot be carried in HLS) it mixes 5.1 and 7.1 down
+to stereo without ffmpeg's normalising attenuation (about 8 dB quieter than the source) and turns it up: to -20 LUFS
+when the file is measured (at most 9 dB), by 6 dB for DTS and TrueHD that is not, through a gentle compressor and a
+limiter (`crates/playback/src/audio_level.rs`). `loudness` then describes what is sent, so players do not
+apply the same gain twice. Offline downloads get the same downmix.
 
 
 ## Offline downloads

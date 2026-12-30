@@ -1667,15 +1667,7 @@ impl Q<'_> {
         .fetch_optional(self.pool)
         .await?;
         if let Some((Some(i), Some(p))) = loud {
-            let l = tachyon_analysis::loudness::Loudness {
-                integrated_lufs: i as f64,
-                true_peak_db: p as f64,
-            };
-            out.loudness = Some(LoudnessDto {
-                integrated_lufs: (i as f64 * 10.0).round() / 10.0,
-                true_peak_db: (p as f64 * 10.0).round() / 10.0,
-                gain_db: tachyon_analysis::loudness::gain_db(l, -20.0),
-            });
+            out.loudness = Some(LoudnessDto::after_gain(i as f64, p as f64, 0.0));
         }
         out.chapters = sqlx::query_as::<_, (i64, i64, Option<String>)>(
             "SELECT start_ms, end_ms, title FROM file_chapters WHERE file_id = $1 ORDER BY idx",
@@ -1819,6 +1811,7 @@ impl Q<'_> {
                 media: info,
                 request,
                 start_ms,
+                loudness_lufs: out.loudness.as_ref().map(|l| l.integrated_lufs),
             })
             .await;
         let started = match started {
@@ -1859,6 +1852,17 @@ impl Q<'_> {
             })
             .collect();
         out.quality = Some(QualityDto::from(&started.quality));
+        // The server turned converted audio up (quiet Blu-ray mixes): the loudness the player is
+        // told is what comes out, so it does not turn it up (or down) a second time.
+        if started.audio_gain_db > 0.0 {
+            out.loudness = out.loudness.take().map(|l| {
+                LoudnessDto::after_gain(
+                    l.integrated_lufs,
+                    l.true_peak_db,
+                    started.audio_gain_db as f64,
+                )
+            });
+        }
         out.reasons = started.decision.reasons.clone();
         out.note = tachyon_playback::conversion_note(&described, asked.as_ref(), &started.decision);
         out.method = match started.decision.method {

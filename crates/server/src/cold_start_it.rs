@@ -279,6 +279,7 @@ async fn play(r: &Rig, id: &str, file: &str) -> (u128, u64, u128, u64, Method) {
                 ..Default::default()
             },
             start_ms: 0,
+            loudness_lufs: None,
         })
         .await
         .expect("start");

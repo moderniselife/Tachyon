@@ -58,8 +58,24 @@ class LoudnessLogicTest {
     @Test fun otherwiseUntouched() {
         assertEquals(1f, LoudnessLogic.factor(s.loudness, false), 0f) // toggle off
         assertEquals(1f, LoudnessLogic.factor(null, true), 0f)
-        assertEquals(1f, LoudnessLogic.factor(Loudness(-24.0, -3.0, 4.0), true), 0f) // quiet titles are not boosted
+        assertEquals(1f, LoudnessLogic.factor(Loudness(-24.0, -3.0, 4.0), true), 0f) // the volume never goes above 100%: boostMillibels does the turning up
         assertEquals(1f, LoudnessLogic.factor(Loudness(-20.0, -3.0, 0.0), true), 0f)
+    }
+
+    @Test fun quietTitlesAreTurnedUpWithAnEnhancerButNotPastTheCap() {
+        assertEquals(400, LoudnessLogic.boostMillibels(Loudness(-24.0, -6.0, 4.0), true))
+        assertEquals(900, LoudnessLogic.boostMillibels(Loudness(-40.0, -20.0, 20.0), true)) // capped at 9 dB
+        assertEquals(0, LoudnessLogic.boostMillibels(Loudness(-24.0, -6.0, 4.0), false))   // toggle off
+        assertEquals(0, LoudnessLogic.boostMillibels(Loudness(-14.0, -1.0, -6.0), true))   // loud: turned down instead
+        assertEquals(0, LoudnessLogic.boostMillibels(Loudness(-20.0, -3.0, 0.0), true))
+        assertEquals(0, LoudnessLogic.boostMillibels(null, true))
+    }
+
+    @Test fun threeEpisodesInARowDoNotDrift() {
+        val seen = listOf(-6.0206, 0.0, -6.0206).map { LoudnessLogic.factor(Loudness(-20.0, -3.0, it), true) }
+        assertEquals(0.5f, seen[0], 0.001f)
+        assertEquals(1f, seen[1], 0f)
+        assertEquals(seen[0], seen[2], 0f) // each starts from its own gain, never from the last volume
     }
 
     @Test fun neverSilent() { assertEquals(0.05f, LoudnessLogic.factor(Loudness(0.0, 0.0, -60.0), true), 0.0001f) }

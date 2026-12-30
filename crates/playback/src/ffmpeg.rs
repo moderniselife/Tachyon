@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::str::FromStr;
 
+use crate::audio_level;
 use crate::decision::{AudioPlan, Decision, VideoCodecOut, VideoPlan};
 use crate::plan::SegmentPlan;
 
@@ -175,6 +176,10 @@ pub struct SourceFacts {
     pub height: Option<i32>,
     /// The source video is HEVC (copying it into MP4 needs the `hvc1` tag for Safari).
     pub hevc: bool,
+    /// Channels in the source audio track (0: unknown); the downmix matrix depends on it.
+    pub audio_channels: u8,
+    /// Gain (dB, 0 or more) applied while the audio is converted; see `audio_level`.
+    pub audio_gain_db: f32,
 }
 
 pub struct Job<'a> {
@@ -474,25 +479,35 @@ pub fn build_args(cfg: &FfmpegConfig, job: &Job) -> Vec<String> {
         AudioPlan::Aac {
             channels,
             bitrate_kbps,
-        } => push(&[
-            "-c:a",
-            "aac",
-            "-ac",
-            &channels.to_string(),
-            "-b:a",
-            &format!("{bitrate_kbps}k"),
-        ]),
-        AudioPlan::Ac3 {
+        }
+        | AudioPlan::Ac3 {
             channels,
             bitrate_kbps,
-        } => push(&[
-            "-c:a",
-            "ac3",
-            "-ac",
-            &channels.to_string(),
-            "-b:a",
-            &format!("{bitrate_kbps}k"),
-        ]),
+        } => {
+            // The downmix and level of converted audio: see `audio_level` for why `-ac` alone is
+            // about 8 dB too quiet. A fixed chain, so a run that starts at a seek matches one
+            // that has been going for an hour.
+            if let Some(f) = audio_level::filter(
+                &d.audio,
+                job.source.audio_channels,
+                job.source.audio_gain_db,
+            ) {
+                push(&["-af", &f]);
+            }
+            let codec = if matches!(d.audio, AudioPlan::Aac { .. }) {
+                "aac"
+            } else {
+                "ac3"
+            };
+            push(&[
+                "-c:a",
+                codec,
+                "-ac",
+                &channels.to_string(),
+                "-b:a",
+                &format!("{bitrate_kbps}k"),
+            ]);
+        }
     }
 
     // ---- output: segments cut at the plan's boundaries after the first one ----
@@ -717,6 +732,8 @@ mod tests {
                     width: Some(3840),
                     height: Some(2160),
                     hevc: false,
+                    audio_channels: 6,
+                    audio_gain_db: 6.0,
                 },
                 out_dir: &PathBuf::from("/tmp/x"),
             },
@@ -765,6 +782,57 @@ mod tests {
         // cuts at 4, 8, ... 36 s less the margin
         assert!(val(&a, "-segment_times").starts_with("3.900,7.900,11.900"));
         assert!(a.last().unwrap().ends_with("raw_%05d.mp4"));
+    }
+
+    #[test]
+    fn converted_audio_is_mixed_down_and_levelled_before_it_is_encoded() {
+        let aac = run(
+            &FfmpegConfig::software("ffmpeg"),
+            &decision(
+                VideoPlan::Copy,
+                AudioPlan::Aac {
+                    channels: 2,
+                    bitrate_kbps: 192,
+                },
+            ),
+            0,
+        );
+        let af = val(&aac, "-af");
+        assert!(af.starts_with("pan=stereo|FL=0.6*c0+0.8*c2"), "{af}");
+        assert!(
+            af.contains("volume=6.0dB") && af.contains("alimiter"),
+            "{af}"
+        );
+        let (af_at, codec_at) = (
+            aac.iter().position(|x| x == "-af").unwrap(),
+            aac.iter().position(|x| x == "-c:a").unwrap(),
+        );
+        assert!(
+            af_at < codec_at,
+            "the filter is an output option before the encoder"
+        );
+        // AC-3 keeps its six channels but still gets the gain (a player's own downmix of it is
+        // quieter than the source by up to 8 dB).
+        let ac3 = run(
+            &FfmpegConfig::software("ffmpeg"),
+            &decision(
+                VideoPlan::Copy,
+                AudioPlan::Ac3 {
+                    channels: 6,
+                    bitrate_kbps: 640,
+                },
+            ),
+            0,
+        );
+        assert!(val(&ac3, "-af").starts_with("volume=6.0dB,"), "{ac3:?}");
+        assert!(has(&ac3, &["-c:a", "ac3", "-ac", "6", "-b:a", "640k"]));
+        // copied audio is never filtered
+        let copy = run(
+            &FfmpegConfig::software("ffmpeg"),
+            &decision(VideoPlan::Copy, AudioPlan::Copy),
+            0,
+        );
+        assert!(!copy.contains(&"-af".to_string()));
     }
 
     #[test]

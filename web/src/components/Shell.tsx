@@ -1,6 +1,6 @@
 import { watchHostCrashNotes } from '../lib/hostCrash';
 import { useMemo, createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { Link, Navigate, NavLink, Outlet, useLocation } from 'react-router-dom';
+import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useLibraries } from '../api/hooks';
 import { useTaste } from '../api/taste';
 import { useLiveStatus } from '../api/livetv';
@@ -102,6 +102,46 @@ function usePlaces(libraries: Library[] | undefined) {
   return { main, browse, liveOn };
 }
 
+/**
+ * Desktop: the search box lives in the header. It writes what you type into the Search page's address (?q=), so the page
+ * shows the results under it and Back, kind and category picks keep working; the page's own box stays hidden here.
+ */
+export function NavSearch() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const onSearch = location.pathname === '/search';
+  const params = new URLSearchParams(onSearch ? location.search : '');
+  const urlQ = params.get('q') ?? '';
+  const ask = onSearch && params.get('mode') === 'ask';
+  const [text, setText] = useState(urlQ);
+  useEffect(() => setText(urlQ), [urlQ]);
+  const change = (v: string) => {
+    setText(v);
+    const next = new URLSearchParams(params);
+    if (v) next.set('q', v);
+    else next.delete('q');
+    const qs = next.toString();
+    navigate(`/search${qs ? `?${qs}` : ''}`, { replace: onSearch });
+  };
+  return (
+    <form className={`topnav-searchbox ${onSearch ? 'active' : ''}`} role="search" onSubmit={(e) => e.preventDefault()}>
+      <IconSearch size={18} />
+      <label className="sr-only" htmlFor="nav-search">Search</label>
+      <input
+        id="nav-search"
+        type="search"
+        className="focusable"
+        placeholder="Search"
+        value={text}
+        readOnly={ask}
+        autoComplete="off"
+        onFocus={() => { if (!onSearch) navigate('/search'); }}
+        onChange={(e) => change(e.target.value)}
+      />
+    </form>
+  );
+}
+
 /** Desktop and TV: wordmark, one frosted bar of places, then the bell and the profile picture. */
 function TopNav({ libraries, tv = false }: { libraries: Library[] | undefined; tv?: boolean }) {
   const location = useLocation();
@@ -123,7 +163,9 @@ function TopNav({ libraries, tv = false }: { libraries: Library[] | undefined; t
         <span>Tachyon</span>
       </Link>
       <nav className="topnav frost" aria-label="Main">
-        <NavLink to="/search" className="topnav-link topnav-search focusable" aria-label="Search"><IconSearch size={tv ? 26 : 18} /></NavLink>
+        {tv
+          ? <NavLink to="/search" className="topnav-link topnav-search focusable" aria-label="Search"><IconSearch size={26} /></NavLink>
+          : <NavSearch />}
         <NavLink to="/" end className="topnav-link focusable">Home</NavLink>
         {main.map((d) => <NavLink key={d.to} to={d.to} className="topnav-link focusable">{d.label}</NavLink>)}
         <Menu

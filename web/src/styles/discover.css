@@ -11,6 +11,10 @@
 
 .discover { display: flex; flex-direction: column; gap: 32px; margin-top: 8px; }
 .disc-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Genres: one row you scroll sideways instead of a block of pills. */
+[data-mode='desktop'] .discover > .disc-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 4px 0; }
+[data-mode='desktop'] .discover > .disc-chips::-webkit-scrollbar { display: none; }
+[data-mode='desktop'] .discover > .disc-chips .chip { flex: 0 0 auto; }
 .disc-chips .chip { display: inline-flex; align-items: center; gap: 6px; }
 
 .disc-pick { position: relative; overflow: hidden; border-radius: var(--r-panel, 24px); min-height: 420px; display: flex; align-items: flex-end; background: #10131c; box-shadow: 0 30px 80px -40px rgba(0, 0, 0, 0.9); }

@@ -118,7 +118,7 @@ internal fun StatsPanel(session: PlaySession, collector: PlayerStatsCollector, s
         ) {
             // the buttons come first so a remote reaches them without scrolling
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Stats for nerds", fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                Text("Stats for nerds", color = TColors.Text, fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, modifier = Modifier.weight(1f))
                 if (!tv) TButton(if (copied) "Copied" else "Copy", { clipboard.setText(AnnotatedString(PlaybackStats.text(sections))); copied = true })
                 TButton("Close", onClose, modifier = Modifier.focusRequester(first))
             }
@@ -144,7 +144,7 @@ private fun StatsSection(sec: PlaybackStats.Section) {
         sec.rows.forEach { (k, v) ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
                 Text(k, color = TColors.Ink2, style = line, modifier = Modifier.width(92.dp), maxLines = 1)
-                Text(v, style = line, modifier = Modifier.weight(1f), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(v, color = TColors.Text, style = line, modifier = Modifier.weight(1f), maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
         }
     }

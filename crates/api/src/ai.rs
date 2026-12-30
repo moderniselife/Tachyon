@@ -377,7 +377,7 @@ async fn dub_start(
     let dub = ai
         .dubbing()
         .ok_or_else(|| ApiError::unavailable("dubbing is not connected to playback"))?;
-    let s = crate::session_for(&st, &a, &b.session)?;
+    let s = crate::session_for(&st, &a, &b.session).await?;
     let s_ai = ai.settings();
     let lang = tachyon_ai::tts::normalise_lang(&b.language);
     let voice = allowed_voice(&s_ai, &lang)
@@ -445,7 +445,7 @@ async fn dub_status(
     a: Authed,
     Path(session): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    crate::session_for(&st, &a, &session)?;
+    crate::session_for(&st, &a, &session).await?;
     let dub = st
         .ai
         .as_ref()
@@ -769,7 +769,7 @@ async fn translate(
         .hooks
         .playback()
         .ok_or_else(|| ApiError::unavailable("playback is not set up on this server"))?;
-    crate::session_for(&st, &a, &b.session)?;
+    crate::session_for(&st, &a, &b.session).await?;
     let (two, _, name) =
         language_info(&b.language).ok_or_else(|| ApiError::bad_request("unknown language"))?;
     let file = pb

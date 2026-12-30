@@ -315,6 +315,7 @@ async fn end_stream(state: &ApiState, id: &str, message: &str) -> Option<Ended> 
     let session = state.sessions.lock().expect("sessions lock").remove(id);
     if let Some(s) = session {
         state.stops.stop_session(id, message);
+        crate::playsessions::forget(state, id).await;
         if !s.gone {
             let mut snap = automation::snapshot(id, &s);
             snap["positionMs"] = json!(s.meta.position_ms.max(0));

@@ -328,6 +328,8 @@ pub struct ServerAdmin {
     cache_dir: PathBuf,
     listen: String,
     config: Vec<ConfigEntry>,
+    config_path: PathBuf,
+    boot_settings: std::collections::BTreeMap<String, Value>,
     pub tasks: Arc<Tasks>,
     /// Wakes the reconcile loop early ("run now").
     pub reconcile_now: Arc<Notify>,
@@ -349,6 +351,10 @@ pub struct Init {
     pub listen: String,
     pub config: Vec<ConfigEntry>,
     pub reconcile_hours: f64,
+    /// The config file the server was started with, which saved settings are written back to.
+    pub config_path: PathBuf,
+    /// The settings saved in the database when the server started.
+    pub boot_settings: std::collections::BTreeMap<String, Value>,
 }
 
 impl ServerAdmin {
@@ -382,6 +388,8 @@ impl ServerAdmin {
             cache_dir: i.cache_dir,
             listen: i.listen,
             config: i.config,
+            config_path: i.config_path,
+            boot_settings: i.boot_settings,
             tasks,
             reconcile_now: Arc::new(Notify::new()),
             jobs: Arc::new(Mutex::new(Vec::new())),
@@ -950,6 +958,14 @@ impl AdminHooks for ServerAdmin {
     fn config_info(&self) -> Vec<ConfigEntry> {
         self.config.clone()
     }
+
+    fn config_path(&self) -> Option<PathBuf> {
+        Some(self.config_path.clone())
+    }
+
+    fn boot_settings(&self) -> Option<std::collections::BTreeMap<String, Value>> {
+        Some(self.boot_settings.clone())
+    }
 }
 
 /// Gives the titles their library by the rules (the first library whose rules match one of the
@@ -1102,6 +1118,22 @@ pub fn config_entries(cfg: &crate::Config) -> Vec<ConfigEntry> {
         e("jellyfin_discovery", json!(cfg.jellyfin_discovery), "Answer Jellyfin app discovery on UDP 7359."),
         e("jellyfin_public_url", cfg.jellyfin_public_url.clone().map(Value::from).unwrap_or(Value::Null), "Address announced to Jellyfin apps."),
         e("trickplay_dir", json!(cfg.trickplay_dir().display().to_string()), "Where scrub-preview sheets are stored."),
+        e("server_name", cfg.server_name.clone().map(Value::from).unwrap_or(Value::Null), "Name shown to Jellyfin apps and in discovery."),
+        e("ffmpeg_path", json!(cfg.playback.ffmpeg_path), "ffmpeg program."),
+        e("ffprobe_path", cfg.playback.ffprobe_path.clone().map(Value::from).unwrap_or(Value::Null), "ffprobe program."),
+        e("hwaccel", json!(cfg.playback.hwaccel), "Hardware encoder the server starts with."),
+        e("hwaccel_device", cfg.playback.hwaccel_device.clone().map(Value::from).unwrap_or(Value::Null), "Render node or GPU number for the hardware encoder."),
+        e("max_transcodes", json!(cfg.playback.max_transcodes), "Video re-encodes at once."),
+        e("prefer_workers", json!(cfg.playback.prefer_workers), "Give transcodes to remote workers first."),
+        e("worker_dead_secs", json!(cfg.playback.worker_dead_secs), "A silent worker counts as gone after this many seconds."),
+        e("worker_stall_secs", json!(cfg.playback.worker_stall_secs), "A stuck worker job is taken back after this many seconds."),
+        e("worker_key", secret(cfg.playback.worker_key.is_some()), "Secret that remote transcode workers sign in with."),
+        e("plex_url", cfg.plex_url.clone().map(Value::from).unwrap_or(Value::Null), "Plex server to migrate from."),
+        e("plex_token", secret(cfg.plex_token.is_some()), "Token for the Plex server to migrate from."),
+        e("channels_width", json!(cfg.livetv.channels_width), "Built-in channels picture width."),
+        e("channels_height", json!(cfg.livetv.channels_height), "Built-in channels picture height."),
+        e("channels_fps", json!(cfg.livetv.channels_fps), "Built-in channels frame rate."),
+        e("channels_copy", json!(cfg.livetv.channels_copy), "Copy video that already matches the channel picture."),
     ]
 }
 

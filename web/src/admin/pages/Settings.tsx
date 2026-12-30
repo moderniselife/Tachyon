@@ -8,11 +8,12 @@ import { Async, Card, DataTable, Field, PageHeader, Pill, Toggle, type Column } 
 import { settingAnchor } from '../search';
 import { BackupsCard } from '../BackupsCard';
 import { StorageCard } from '../StorageCard';
-import type { ConfigEntry, SettingItem, SettingsResponse, SettingValue } from '../types';
+import { RestartBanner, SavePrompt } from '../RestartPrompt';
+import type { ConfigEntry, SaveResult, SettingItem, SettingsResponse, SettingValue } from '../types';
 
 type Draft = Record<string, string | boolean>;
 
-const shown = (s: SettingItem, draft: Draft): string | boolean => draft[s.key] ?? (s.type === 'bool' ? Boolean(s.value) : s.value === null ? '' : String(s.value));
+const shown = (s: SettingItem, draft: Draft): string | boolean => draft[s.key] ?? (s.type === 'bool' ? Boolean(s.value) : s.value === null ? '' : Array.isArray(s.value) ? s.value.join('\n') : String(s.value));
 
 export function settingError(s: SettingItem, v: string | boolean): string | null {
   if (s.type === 'int' || s.type === 'number') {
@@ -28,6 +29,7 @@ export function settingError(s: SettingItem, v: string | boolean): string | null
 /** What to send for a changed field, typed as the server expects. */
 export function toValue(s: SettingItem, v: string | boolean): SettingValue {
   if (s.type === 'bool') return Boolean(v);
+  if (s.type === 'list') return String(v).split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
   if (s.type === 'int' || s.type === 'number') return s.nullable && String(v).trim() === '' ? null : Number(v);
   return String(v).trim();
 }
@@ -38,7 +40,7 @@ export function changedValues(items: SettingItem[], draft: Draft): Record<string
     const d = draft[s.key];
     if (d === undefined) continue;
     const v = toValue(s, d);
-    if (v !== s.value) out[s.key] = v;
+    if (JSON.stringify(v) !== JSON.stringify(s.value)) out[s.key] = v;
   }
   return out;
 }
@@ -47,19 +49,32 @@ export function changedValues(items: SettingItem[], draft: Draft): Record<string
 export function showValue(v: SettingValue | null | undefined, nullable = false): string {
   if (v === null || v === undefined || v === '') return nullable ? 'automatic' : 'not set';
   if (typeof v === 'boolean') return v ? 'On' : 'Off';
+  if (Array.isArray(v)) return v.length ? v.join(', ') : 'none';
   return String(v);
 }
 
-/** The line under a field: where its default comes from, and a way back to it once changed. */
-function Default({ s }: { s: SettingItem }) {
+/** "5 to 512 MB": what a number may be, in words. */
+export function rangeText(s: Pick<SettingItem, 'min' | 'max' | 'unit' | 'type'>): string {
+  if (s.type !== 'int' && s.type !== 'number') return '';
+  const u = s.unit ? ` ${s.unit}` : '';
+  if (s.min !== null && s.max !== null) return `${s.min} to ${s.max}${u}`;
+  if (s.min !== null) return `${s.min} or more${u}`;
+  if (s.max !== null) return `up to ${s.max}${u}`;
+  return '';
+}
+
+/** The line under a field: its default and what it may be, and a way back to the default once changed. */
+export function Default({ s }: { s: SettingItem }) {
   const reset = useResetSetting();
-  const fromFile = s.fileValue !== undefined && s.fileValue !== null;
+  const range = rangeText(s);
+  const unit = s.unit && (s.type === 'int' || s.type === 'number') && s.default !== null && s.default !== '' ? ` ${s.unit}` : '';
   return (
     <p className="ad-hint cf-default">
-      {fromFile ? 'Config file' : 'Default'}: <span className="ad-mono">{showValue(s.default, s.nullable)}</span>
+      Default: <span className="ad-mono">{showValue(s.default, s.nullable)}{unit}</span>
+      {range && <> · Allowed: <span className="ad-mono">{range}</span></>}
       {s.saved && (
-        <button type="button" className="btn btn-sm focusable cf-reset" disabled={reset.isPending} onClick={() => reset.mutate(s.key)} aria-label={`Reset ${s.label} to ${fromFile ? 'the config file value' : 'its default'}`}>
-          Reset
+        <button type="button" className="btn btn-sm focusable cf-reset" disabled={reset.isPending} onClick={() => reset.mutate(s.key)} aria-label={`Reset ${s.label} to its default`}>
+          Reset to default
         </button>
       )}
     </p>
@@ -68,13 +83,11 @@ function Default({ s }: { s: SettingItem }) {
 
 /** Where a secret stands, without the secret. */
 export function secretStatus(s: SettingItem): string {
-  if (s.saved) return s.hint ? `Saved, ends ${s.hint}` : 'Saved';
-  if (s.isSet) return 'Set in the config file';
-  return 'Not set';
+  return s.isSet ? 'Set' : 'Not set';
 }
 
 /** An API key: paste a new one to replace it; the saved one is never shown. */
-function SecretInput({ s, draft, setDraft, show, badge }: { s: SettingItem; draft: Draft; setDraft: (f: (d: Draft) => Draft) => void; show: boolean; badge: React.ReactNode }) {
+export function SecretInput({ s, draft, setDraft, show, badge }: { s: SettingItem; draft: Draft; setDraft: (f: (d: Draft) => Draft) => void; show: boolean; badge: React.ReactNode }) {
   const save = useSaveSettings();
   const v = String(draft[s.key] ?? '');
   const err = show ? settingError(s, v) : null;
@@ -94,8 +107,8 @@ function SecretInput({ s, draft, setDraft, show, badge }: { s: SettingItem; draf
       {badge}
       <p className="ad-hint cf-default">
         {secretStatus(s)}
-        {s.saved && (
-          <button type="button" className="btn btn-sm focusable cf-reset" disabled={save.isPending} onClick={() => save.mutate({ [s.key]: '' })} aria-label={`Remove the saved ${s.label}`}>
+        {s.isSet && (
+          <button type="button" className="btn btn-sm focusable cf-reset" disabled={save.isPending} onClick={() => save.mutate({ [s.key]: '' })} aria-label={`Remove ${s.label}`}>
             Remove
           </button>
         )}
@@ -104,10 +117,10 @@ function SecretInput({ s, draft, setDraft, show, badge }: { s: SettingItem; draf
   );
 }
 
-function Input({ s, draft, setDraft, show }: { s: SettingItem; draft: Draft; setDraft: (f: (d: Draft) => Draft) => void; show: boolean }) {
+export function Input({ s, draft, setDraft, show }: { s: SettingItem; draft: Draft; setDraft: (f: (d: Draft) => Draft) => void; show: boolean }) {
   const v = shown(s, draft);
   const set = (x: string | boolean) => setDraft((d) => ({ ...d, [s.key]: x }));
-  const badge = s.restart ? <Pill tone="warn" title="Takes effect the next time the server starts">Restart required</Pill> : null;
+  const badge = s.restart ? <Pill tone="warn" title="Takes effect the next time the server starts">Applies after a restart</Pill> : null;
   if (s.type === 'secret') return <SecretInput s={s} draft={draft} setDraft={setDraft} show={show} badge={badge} />;
   if (s.type === 'bool') {
     return (
@@ -122,7 +135,9 @@ function Input({ s, draft, setDraft, show }: { s: SettingItem; draft: Draft; set
   return (
     <div className="ad-setting" id={settingAnchor(s.key)}>
       <Field label={s.label} hint={s.description} error={err}>
-        {s.type === 'select' ? (
+        {s.type === 'list' ? (
+          <textarea className="field ad-input ad-mono ad-textarea" rows={3} value={String(v)} onChange={(e) => set(e.target.value)} placeholder="One per line" spellCheck={false} />
+        ) : s.type === 'select' ? (
           <select className="field ad-input" value={String(v)} onChange={(e) => set(e.target.value)}>
             {s.options.map((o) => <option key={o} value={o}>{o}</option>)}
           </select>
@@ -140,6 +155,7 @@ export function SettingsForm({ data, groups, title, children }: { data: Settings
   const save = useSaveSettings();
   const [draft, setDraft] = useState<Draft>({});
   const [show, setShow] = useState(false);
+  const [result, setResult] = useState<SaveResult | null>(null);
   const items = data.settings.filter((s) => groups.includes(s.group));
   const changed = changedValues(items, draft);
   const dirty = Object.keys(changed).length > 0;
@@ -148,13 +164,14 @@ export function SettingsForm({ data, groups, title, children }: { data: Settings
     e.preventDefault();
     setShow(true);
     if (invalid || !dirty) return;
-    save.mutate(changed, { onSuccess: () => { setDraft({}); setShow(false); } });
+    save.mutate(changed, { onSuccess: (r) => { setDraft({}); setShow(false); setResult(r); } });
   };
   return (
     <Card title={title}>
       <form onSubmit={submit} noValidate className="ad-form">
         {items.map((s) => <Input key={s.key} s={s} draft={draft} setDraft={setDraft} show={show} />)}
         {children}
+        {result && <SavePrompt result={result} items={data.settings} canRestart={Boolean(data.canRestart)} onClose={() => setResult(null)} />}
         <div className="ad-form-actions">
           <button type="submit" className="btn btn-primary focusable" disabled={!dirty || save.isPending}>{save.isPending ? 'Saving…' : 'Save changes'}</button>
           <button type="button" className="btn focusable" disabled={!dirty} onClick={() => { setDraft({}); setShow(false); }}>Discard</button>
@@ -182,10 +199,11 @@ export default function Settings() {
   ];
   return (
     <>
-      <PageHeader title="Settings" subtitle="Server-wide options. Changes are saved to the catalog database." />
+      <PageHeader title="Settings" subtitle="Server-wide options. Changes are saved to the catalog database and written to tachyon.toml." actions={<Link to="/admin/server-settings" className="btn focusable">All server settings</Link>} />
       <Async q={q}>
         {(d) => (
           <div className="ad-stack">
+            <RestartBanner pending={d.restartPending ?? []} items={d.settings} canRestart={Boolean(d.canRestart)} />
             <SettingsForm data={d} groups={['general']} title="General" />
             <SettingsForm data={d} groups={['library']} title="Library and metadata" />
             <SettingsForm data={d} groups={['keys']} title="Metadata keys" />
@@ -196,7 +214,7 @@ export default function Settings() {
             <SettingsForm data={d} groups={['backups']} title="Backup settings" />
             <BackupsCard />
             <Card title="Config file" pad={false} actions={<Pill tone="warn">Restart required</Pill>}>
-              <p className="ad-note ad-note-in">These can only be changed in the server&apos;s config file (the address it listens on, the database and secrets) and are read when it starts. Secrets are hidden. Everything else is editable on the pages above, with the config file&apos;s value as the default.</p>
+              <p className="ad-note ad-note-in">These can only be changed in the server&apos;s config file (the address it listens on, the database and secrets) and are read when it starts. Secrets are hidden. Everything else is editable on the pages above, and under Server settings, and is written back to the file.</p>
               <DataTable columns={configCols} rows={d.config.filter((c) => !editable.has(c.key))} rowKey={(c) => c.key} caption="Config file settings" />
             </Card>
           </div>

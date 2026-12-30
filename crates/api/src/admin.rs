@@ -223,9 +223,19 @@ pub trait AdminHooks: Send + Sync + 'static {
         _result: String,
     ) {
     }
-    /// Config-file settings (secrets already redacted). All of them need a restart to change.
+    /// Config-file settings as they were when the server started (secrets already redacted).
     fn config_info(&self) -> Vec<ConfigEntry> {
         Vec::new()
+    }
+    /// Where the config file (`tachyon.toml`) is, so settings saved in the admin panel can be
+    /// written back to it. `None`: not known (nothing is written).
+    fn config_path(&self) -> Option<PathBuf> {
+        None
+    }
+    /// The settings saved in the database when the server started, by key: what the running
+    /// server is using, so the panel can tell which saved changes still wait for a restart.
+    fn boot_settings(&self) -> Option<BTreeMap<String, Value>> {
+        None
     }
     /// Apply a source's tunables to the running server (the request budget and the other cheap
     /// ones). `false` when the source is not running here; the values then apply at the next start.
@@ -808,7 +818,7 @@ fn failover_json(r: Option<tachyon_playback::FailoverReport>) -> Value {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum Ty {
+pub(crate) enum Ty {
     String,
     Bool,
     Int,
@@ -816,24 +826,26 @@ enum Ty {
     Select,
     /// An API key: written, never read back (the panel only learns whether one is set).
     Secret,
+    /// A list of text values (for example network ranges).
+    List,
 }
 
-struct Def {
-    key: &'static str,
-    label: &'static str,
-    group: &'static str,
-    ty: Ty,
-    default: Value,
-    restart: bool,
-    description: &'static str,
-    min: Option<f64>,
-    max: Option<f64>,
-    options: &'static [&'static str],
+pub(crate) struct Def {
+    pub(crate) key: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) group: &'static str,
+    pub(crate) ty: Ty,
+    pub(crate) default: Value,
+    pub(crate) restart: bool,
+    pub(crate) description: &'static str,
+    pub(crate) min: Option<f64>,
+    pub(crate) max: Option<f64>,
+    pub(crate) options: &'static [&'static str],
     /// A whole number that may be left blank (saved as null).
-    nullable: bool,
+    pub(crate) nullable: bool,
 }
 
-fn defs() -> Vec<Def> {
+pub(crate) fn defs() -> Vec<Def> {
     let d = |key, label, group, ty, default: Value, restart, description| Def {
         key,
         label,
@@ -906,6 +918,27 @@ fn defs() -> Vec<Def> {
         d("canary_enabled", "Health checks", "health", Ty::Bool, json!(true), false, "Every few minutes play a movie and an episode, tune each live TV tuner and time the main pages, so you find problems before your viewers do. See the Health page."),
         Def { min: Some(1.0), max: Some(1440.0), ..d("canary_interval_minutes", "Health check every (minutes)", "health", Ty::Int, json!(15), false, "Minutes between health checks. Each one reads a few hundred kilobytes from your sources, so keep it modest.") },
         d("public_url", "Public URL", "remote", Ty::String, json!(""), false, "Where friends reach this server, for example https://tachyon.example.com. Used in invite links."),
+        // Read from tachyon.toml when the server starts; saved here they are written back to the file.
+        d("ffmpeg_path", "ffmpeg program", "playback", Ty::String, json!("ffmpeg"), true, "The name of ffmpeg on the PATH, or a full path to it. Used for every transcode, probe and preview."),
+        d("ffprobe_path", "ffprobe program", "playback", Ty::String, json!(""), true, "The name or full path of ffprobe. Empty: the one next to ffmpeg, else on the PATH."),
+        Def { options: &["none", "vaapi", "qsv", "nvenc"], ..d("hwaccel", "Hardware encoder at start", "playback", Ty::Select, json!("none"), true, "The video encoder the server starts with: none (software), vaapi, qsv or nvenc.") },
+        d("hwaccel_device", "Hardware encoder device", "playback", Ty::String, json!(""), true, "The render node for vaapi or qsv (for example /dev/dri/renderD128), or the GPU number for nvenc. Empty: the default."),
+        Def { min: Some(1.0), max: Some(64.0), ..d("max_transcodes", "Video re-encodes at once (at start)", "playback", Ty::Int, json!(4), true, "Video re-encodes this server runs at once. A remux is not counted.") },
+        d("prefer_workers", "Give transcodes to workers first", "playback", Ty::Bool, json!(true), true, "Hand a transcode to a remote worker whenever one has a free slot. Off: only once this server's own slots are full."),
+        Def { min: Some(3.0), max: Some(3600.0), ..d("worker_dead_secs", "Worker counts as gone after (seconds)", "playback", Ty::Int, json!(15), true, "A remote worker silent for this long is treated as dead and its jobs run on this server.") },
+        Def { min: Some(3.0), max: Some(3600.0), ..d("worker_stall_secs", "Take a stuck worker job back after (seconds)", "playback", Ty::Int, json!(15), true, "A worker job that sends no video piece for this long is taken back.") },
+        d("worker_key", "Remote transcode worker key", "general", Ty::Secret, json!(""), true, "The secret that `tachyon worker` programs on other machines sign in with. Setting it turns remote workers on; empty turns them off."),
+        d("ingest_key", "File events key", "general", Ty::Secret, json!(""), true, "The shared secret other machines (such as SchroDrive) send with file events to this server. Events from this machine need none."),
+        d("trusted_proxies", "Trusted reverse proxies", "general", Ty::List, json!(["127.0.0.0/8", "::1/128"]), true, "Addresses or ranges of reverse proxies whose X-Forwarded-For is believed, one per line. An empty list trusts none."),
+        d("plex_url", "Plex server to migrate from", "library", Ty::String, json!(""), true, "The address of the Plex server that `tachyon metadata plex-import` reads. Empty: none."),
+        d("plex_token", "Plex token", "keys", Ty::Secret, json!(""), true, "The token for the Plex server above."),
+        Def { min: Some(160.0), max: Some(7680.0), ..d("channels_width", "Built-in channels: picture width", "livetv", Ty::Int, json!(1280), true, "Every built-in channel is converted to this width.") },
+        Def { min: Some(90.0), max: Some(4320.0), ..d("channels_height", "Built-in channels: picture height", "livetv", Ty::Int, json!(720), true, "Every built-in channel is converted to this height.") },
+        Def { min: Some(1.0), max: Some(120.0), ..d("channels_fps", "Built-in channels: frames per second", "livetv", Ty::Int, json!(25), true, "Every built-in channel is converted to this frame rate.") },
+        d("channels_copy", "Built-in channels: copy matching video", "livetv", Ty::Bool, json!(true), true, "A programme whose video already matches the channel's picture is copied instead of re-encoded."),
+        Def { options: &["change", "hourly", "daily", "weekly"], ..d("config_backup_cadence", "Back up tachyon.toml at most", "configbackup", Ty::Select, json!("daily"), false, "Before a change is written to tachyon.toml its previous version is kept: on every change, or at most once an hour, a day or a week.") },
+        Def { min: Some(1.0), max: Some(3650.0), ..d("config_backup_keep", "Keep tachyon.toml backups for", "configbackup", Ty::Int, json!(30), false, "How long old copies are kept, in the unit below. The newest copy is always kept.") },
+        Def { options: &["days", "weeks", "months"], ..d("config_backup_keep_unit", "Keep them for (unit)", "configbackup", Ty::Select, json!("days"), false, "Days, weeks or months (a month is 30 days).") },
         d("tmdb_api_key", "TMDB API key", "keys", Ty::Secret, json!(""), true, "Posters, summaries, cast, seasons and episodes, and the TMDB score. A v3 key or a v4 read token from themoviedb.org › Settings › API. Checked with TMDB when saved."),
         d("omdb_api_key", "OMDb API key", "keys", Ty::Secret, json!(""), true, "Rotten Tomatoes, IMDb and Metacritic scores. A free key from omdbapi.com (1,000 lookups a day). Checked with OMDb when saved."),
         d("fanart_api_key", "fanart.tv API key", "keys", Ty::Secret, json!(""), true, "Clear logos, clear art and banners. A personal key from fanart.tv."),
@@ -922,6 +955,7 @@ pub fn secret_settings() -> Vec<&'static str> {
 }
 
 /// "…3f9a": enough to tell two keys apart, nothing to use.
+#[allow(dead_code)]
 fn key_hint(v: &Value) -> Option<String> {
     let s = v.as_str()?.trim();
     (s.chars().count() >= 8).then(|| {
@@ -939,7 +973,7 @@ fn key_hint(v: &Value) -> Option<String> {
 }
 
 /// Ask the service whether a key works: Err when it says no, Ok(false) when it couldn't be asked.
-async fn check_key(key: &str, value: &str) -> Result<bool, String> {
+pub(crate) async fn check_key(key: &str, value: &str) -> Result<bool, String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(8))
         .build()
@@ -963,7 +997,7 @@ async fn check_key(key: &str, value: &str) -> Result<bool, String> {
     }
 }
 
-fn validate_setting(d: &Def, v: &Value) -> Result<Value, String> {
+pub(crate) fn validate_setting(d: &Def, v: &Value) -> Result<Value, String> {
     // a blank number: "automatic" for the settings that allow it
     if d.nullable && (v.is_null() || v.as_str().is_some_and(|s| s.trim().is_empty())) {
         return Ok(Value::Null);
@@ -983,8 +1017,14 @@ fn validate_setting(d: &Def, v: &Value) -> Result<Value, String> {
             {
                 return Err("must be a two-letter country code, for example AU".into());
             }
-            if d.key == "metadata_language" && s.is_empty() {
+            if (d.key == "metadata_language" || d.key == "ffmpeg_path") && s.is_empty() {
                 return Err("must not be empty".into());
+            }
+            if d.key == "plex_url"
+                && !s.is_empty()
+                && !(s.starts_with("http://") || s.starts_with("https://"))
+            {
+                return Err("must start with http:// or https://".into());
             }
             if (d.key == "public_url" || d.key == "jellyfin_public_url")
                 && !s.is_empty()
@@ -1026,6 +1066,24 @@ fn validate_setting(d: &Def, v: &Value) -> Result<Value, String> {
             } else {
                 Err(format!("must be one of {}", d.options.join(", ")))
             }
+        }
+        Ty::List => {
+            let items = v.as_array().ok_or("must be a list")?;
+            let mut out = Vec::new();
+            for i in items {
+                let s = i.as_str().ok_or("must be a list of text values")?.trim();
+                if !s.is_empty() {
+                    out.push(s.to_owned());
+                }
+            }
+            if out.len() > 100 {
+                return Err("must have at most 100 entries".into());
+            }
+            if d.key == "trusted_proxies" {
+                crate::remote::parse_proxies(Some(&out))
+                    .map_err(|e| format!("has an entry that is not an address or range ({e})"))?;
+            }
+            Ok(json!(out))
         }
         Ty::Secret => {
             let s = v.as_str().ok_or("must be text")?.trim();
@@ -1102,8 +1160,7 @@ pub fn router() -> Router<ApiState> {
         )
         .route("/invites", get(invites).post(create_invite))
         .route("/invites/:code", delete(delete_invite))
-        .route("/settings", get(get_settings).put(put_settings))
-        .route("/settings/:key", delete(reset_setting))
+        .merge(crate::serversettings::admin_router())
         .route("/workers", get(workers))
         .route("/tasks", get(tasks))
         .route("/tasks/:id/run", post(run_task))
@@ -2346,143 +2403,6 @@ async fn invite_signup(
     )
     .await;
     Ok(Json(crate::issue_login(&st, user, Some(&ci)).await?))
-}
-
-// ---- settings -----------------------------------------------------------------------------
-
-async fn get_settings(
-    State(st): State<ApiState>,
-    _a: AdminAuthed,
-) -> Result<Json<Value>, ApiError> {
-    let saved: BTreeMap<String, Value> =
-        aq::settings(st.catalog.pool()).await?.into_iter().collect();
-    // Unsaved settings show what the server runs with: the config file's value, else the default.
-    let config: BTreeMap<String, Value> = st
-        .admin
-        .hooks
-        .config_info()
-        .into_iter()
-        .filter(|c| !c.value.is_null())
-        .map(|c| (c.key, c.value))
-        .collect();
-    let items: Vec<Value> = defs()
-        .iter()
-        .map(|d| {
-            if d.ty == Ty::Secret {
-                // Never the key itself: whether one is saved here or in the config file, and its last characters.
-                let in_file = config.get(d.key).and_then(Value::as_str) == Some("set");
-                return json!({
-                    "key": d.key, "label": d.label, "group": d.group, "type": d.ty, "description": d.description,
-                    "value": "", "default": if in_file { "set in the config file" } else { "" },
-                    "fileValue": if in_file { json!("set") } else { Value::Null }, "saved": saved.contains_key(d.key), "restart": d.restart,
-                    "min": d.min, "max": d.max, "options": d.options,
-                    "isSet": saved.contains_key(d.key) || in_file, "hint": saved.get(d.key).and_then(key_hint),
-                });
-            }
-            json!({
-                "key": d.key, "label": d.label, "group": d.group, "type": d.ty, "description": d.description,
-                "value": saved.get(d.key).or_else(|| config.get(d.key)).unwrap_or(&d.default), "default": config.get(d.key).unwrap_or(&d.default),
-                "fileValue": config.get(d.key), "saved": saved.contains_key(d.key), "restart": d.restart,
-                "min": d.min, "max": d.max, "options": d.options, "nullable": d.nullable,
-            })
-        })
-        .collect();
-    Ok(Json(json!({
-        "settings": items,
-        "config": st.admin.hooks.config_info(),
-        "remote": { "listen": st.admin.hooks.listen(), "publicUrl": saved.get("public_url").cloned().unwrap_or(json!("")), "enabled": saved.get("remote_access_enabled").cloned().unwrap_or(json!(false)) },
-    })))
-}
-
-async fn put_settings(
-    State(st): State<ApiState>,
-    _a: AdminAuthed,
-    Json(b): Json<Map<String, Value>>,
-) -> Result<Json<Value>, ApiError> {
-    let defs = defs();
-    let mut ok = Vec::new();
-    let mut problems = Map::new();
-    for (k, v) in &b {
-        match defs.iter().find(|d| d.key == k) {
-            None => {
-                problems.insert(k.clone(), json!("unknown setting"));
-            }
-            Some(d) => match validate_setting(d, v) {
-                Ok(v) => ok.push((d.key, v)),
-                Err(e) => {
-                    problems.insert(k.clone(), json!(e));
-                }
-            },
-        }
-    }
-    if !problems.is_empty() {
-        let msg: Vec<String> = problems
-            .iter()
-            .map(|(k, v)| format!("{k} {}", v.as_str().unwrap_or("is invalid")))
-            .collect();
-        return Err(ApiError::bad_request(&msg.join("; ")));
-    }
-    let mut unchecked = Vec::new();
-    for (k, v) in &ok {
-        if defs.iter().any(|d| d.key == *k && d.ty == Ty::Secret) {
-            let key = v.as_str().unwrap_or("");
-            // An empty key clears the saved one (the config file's, if any, applies again).
-            if key.is_empty() {
-                sqlx::query("DELETE FROM settings WHERE key = $1")
-                    .bind(*k)
-                    .execute(st.catalog.pool())
-                    .await?;
-                continue;
-            }
-            match check_key(k, key).await {
-                Err(e) => return Err(ApiError::bad_request(&format!("That key {e}."))),
-                Ok(false) if matches!(*k, "tmdb_api_key" | "omdb_api_key") => unchecked.push(*k),
-                Ok(_) => {}
-            }
-            aq::set_setting(st.catalog.pool(), k, v).await?;
-            continue;
-        }
-        aq::set_setting(st.catalog.pool(), k, v).await?;
-        st.admin.hooks.setting_changed(k, v);
-    }
-    let restart: Vec<&str> = ok
-        .iter()
-        .filter(|(k, _)| defs.iter().any(|d| d.key == *k && d.restart))
-        .map(|(k, _)| *k)
-        .collect();
-    Ok(Json(
-        json!({ "saved": ok.iter().map(|(k, _)| *k).collect::<Vec<_>>(), "restartRequired": restart, "unchecked": unchecked }),
-    ))
-}
-
-/// `DELETE /admin/settings/:key`: forget the saved value, so the config file's (or the built-in) applies again.
-async fn reset_setting(
-    State(st): State<ApiState>,
-    _a: AdminAuthed,
-    Path(key): Path<String>,
-) -> Result<Json<Value>, ApiError> {
-    let Some(d) = defs().into_iter().find(|d| d.key == key) else {
-        return Err(ApiError::not_found("unknown setting"));
-    };
-    sqlx::query("DELETE FROM settings WHERE key = $1")
-        .bind(d.key)
-        .execute(st.catalog.pool())
-        .await?;
-    let file = st
-        .admin
-        .hooks
-        .config_info()
-        .into_iter()
-        .find(|c| c.key == d.key)
-        .map(|c| c.value)
-        .filter(|v| !v.is_null())
-        .unwrap_or(d.default);
-    if d.ty != Ty::Secret {
-        st.admin.hooks.setting_changed(d.key, &file);
-    }
-    Ok(Json(
-        json!({ "reset": d.key, "value": file, "restartRequired": d.restart }),
-    ))
 }
 
 // ---- tasks, logs, about -------------------------------------------------------------------

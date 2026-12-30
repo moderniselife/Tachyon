@@ -326,13 +326,21 @@ export interface NewInviteInput {
   note?: string;
 }
 
-export type SettingValue = string | number | boolean | null;
+export type SettingValue = string | number | boolean | string[] | null;
 
 export interface SettingItem {
   key: string;
   label: string;
-  group: 'general' | 'playback' | 'remote' | 'streaming' | 'analysis' | 'livetv' | 'library' | 'health' | 'keys' | 'backups';
-  type: 'string' | 'bool' | 'int' | 'number' | 'select' | 'secret';
+  group: 'general' | 'playback' | 'remote' | 'streaming' | 'analysis' | 'livetv' | 'library' | 'health' | 'keys' | 'backups' | 'configbackup';
+  /** Where it sits on the Server settings page. */
+  section?: ServerSection;
+  type: 'string' | 'bool' | 'int' | 'number' | 'select' | 'secret' | 'list';
+  /** What a number is counted in ("MB", "seconds", ...). */
+  unit?: string;
+  /** Its key in tachyon.toml, when the file has one (settings saved here are written there too). */
+  fileKey?: string | null;
+  /** Saved here, but the running server still uses the old value. */
+  restartPending?: boolean;
   description: string;
   value: SettingValue;
   default: SettingValue;
@@ -358,10 +366,45 @@ export interface ConfigEntry {
   note: string;
 }
 
+export type ServerSection = 'playback' | 'sources' | 'jobs' | 'livetv' | 'email' | 'security' | 'library' | 'general' | 'configbackup';
+
 export interface SettingsResponse {
   settings: SettingItem[];
   config: ConfigEntry[];
   remote: { listen: string | null; publicUrl: string; enabled: boolean };
+  /** Keys saved here that the running server has not picked up yet. */
+  restartPending?: string[];
+  canRestart?: boolean;
+  configFile?: { name: string; writable: boolean; note: string | null; backupFolder: string | null } | null;
+  startupKeys?: string[];
+}
+
+/** What saving says: what applies when, and whether tachyon.toml was written. */
+export interface SaveResult {
+  saved: string[];
+  restartRequired: string[];
+  unchecked?: string[];
+  canRestart?: boolean;
+  file?: { written: boolean; backup: string | null; error: string | null };
+}
+
+export interface SettingChange {
+  id: number;
+  at: string;
+  by: string;
+  key: string;
+  label: string;
+  secret: boolean;
+  old: SettingValue;
+  new: SettingValue;
+  action: 'change' | 'reset' | 'undo' | 'restore';
+  canUndo: boolean;
+}
+
+export interface ConfigBackup {
+  name: string;
+  at: string;
+  bytes: number;
 }
 
 /** A transcode job a worker is running. */

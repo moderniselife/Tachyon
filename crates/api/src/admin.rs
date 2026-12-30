@@ -366,6 +366,7 @@ pub fn read_only_may(method: &str, path: &str) -> bool {
         ["titles", _, "play"]
             | ["channels", _, "play"]
             | ["sessions", _, "stop"]
+            | ["sessions", _, "quality"]
             | ["youtube", "videos", _, "play"]
             | ["youtube", "sessions", _, "stop"]
             | ["discord", "link"]

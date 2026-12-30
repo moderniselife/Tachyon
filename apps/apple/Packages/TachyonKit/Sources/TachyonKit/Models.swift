@@ -506,10 +506,12 @@ public struct PlaySession: Decodable, Hashable, Sendable {
     public let chapters: [Chapter]
     /// Measured loudness and the levelling gain, once the server has measured the file.
     public let loudness: Loudness?
+    /// The picture quality that plays and what else is on offer; nil from an older server or for a file sent as it is.
+    public let quality: PlayQuality?
 
     private enum Keys: String, CodingKey {
         case id, title, url, mime, container, startMs, durationMs, ready, tracks, video, sourceLabel, next
-        case method, hlsUrl, subtitles, reasons, note, markers, trickplay, fileId, versions, chapters, loudness
+        case method, hlsUrl, subtitles, reasons, note, markers, trickplay, fileId, versions, chapters, loudness, quality
     }
 
     public init(from decoder: Decoder) throws {
@@ -538,6 +540,7 @@ public struct PlaySession: Decodable, Hashable, Sendable {
         versions = ((try? c.decodeIfPresent([Version].self, forKey: .versions)) ?? nil) ?? []
         chapters = ((try? c.decodeIfPresent([Chapter].self, forKey: .chapters)) ?? nil) ?? []
         loudness = (try? c.decodeIfPresent(Loudness.self, forKey: .loudness)) ?? nil
+        quality = (try? c.decodeIfPresent(PlayQuality.self, forKey: .quality)) ?? nil
     }
 }
 
@@ -611,7 +614,13 @@ public struct PlayRequestBody: Encodable, Sendable {
     public let startMs: Int?
     /// Play exactly this version (a `Version.fileId`) instead of the best one.
     public let fileId: String?
-    public init(profile: PlayProfile?, audioIndex: Int? = nil, subtitleIndex: Int? = nil, startMs: Int? = nil, fileId: String? = nil) {
+    /// "auto", "original", "high", "medium" or "low"; nil is the original.
+    public let quality: String?
+    /// Set when following the server's advice to step down (its cause).
+    public let qualityReason: String?
+    public init(profile: PlayProfile?, audioIndex: Int? = nil, subtitleIndex: Int? = nil, startMs: Int? = nil, fileId: String? = nil, quality: String? = nil, qualityReason: String? = nil) {
+        self.quality = quality
+        self.qualityReason = qualityReason
         self.profile = profile
         self.audioIndex = audioIndex
         self.subtitleIndex = subtitleIndex

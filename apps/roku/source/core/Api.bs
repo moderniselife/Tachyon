@@ -110,9 +110,15 @@ end function
 ' ---- playback ----
 
 ' profile comes from buildDeviceProfile (DeviceProfile.bs); the track indexes are the server's.
-function callPlay(titleId as string, profile as object, audioIndex = invalid as dynamic, subtitleIndex = invalid as dynamic, startMs = invalid as dynamic, fileId = invalid as dynamic) as object
-    body = buildPlayBody(profile, audioIndex, subtitleIndex, startMs, fileId)
+function callPlay(titleId as string, profile as object, audioIndex = invalid as dynamic, subtitleIndex = invalid as dynamic, startMs = invalid as dynamic, fileId = invalid as dynamic, quality = invalid as dynamic, qualityReason = invalid as dynamic) as object
+    body = buildPlayBody(profile, audioIndex, subtitleIndex, startMs, fileId, quality, qualityReason)
     return makeCall("play", "POST", "/titles/" + pathId(titleId) + "/play", invalid, body, invalid, playTimeoutMs())
+end function
+
+' The stalls so far (running totals), the player's own line estimate (kbit/s) and its buffer (ms, or invalid): the answer
+' says whether to keep the quality, step down or offer the way back (see qualityAdvice in PlayerLogic.bs).
+function callSessionQuality(sessionId as string, stalls as integer, bufferingMs as integer, bandwidthKbps = invalid as dynamic, bufferAheadMs = invalid as dynamic) as object
+    return makeCall("raw", "POST", "/sessions/" + pathId(sessionId) + "/quality", invalid, buildQualityBody(stalls, bufferingMs, bandwidthKbps, bufferAheadMs))
 end function
 
 ' Where the picture is: sent every few seconds and on pause.

@@ -153,6 +153,8 @@ namespace Tachyon.Core.Playback
         public List<MediaVersion> Versions { get; set; } = new List<MediaVersion>();
         public List<Chapter> Chapters { get; set; } = new List<Chapter>();
         public Loudness Loudness { get; set; }
+        /// <summary>The picture quality that plays and what else is on offer; null from an older server or for a file sent as it is.</summary>
+        public PlayQuality Quality { get; set; }
 
         /// <summary>HLS whenever the server did not choose direct play.</summary>
         [JsonIgnore] public bool IsHls => Method != "direct" && !string.IsNullOrWhiteSpace(HlsUrl);
@@ -187,6 +189,10 @@ namespace Tachyon.Core.Playback
         public long? StartMs { get; set; }
         /// <summary>Play exactly this version instead of the best one.</summary>
         public string FileId { get; set; }
+        /// <summary>auto, original, high, medium or low; null is the original.</summary>
+        public string Quality { get; set; }
+        /// <summary>Set when following the server's advice to step down (its cause).</summary>
+        public string QualityReason { get; set; }
     }
 
     public class ProgressBody

@@ -75,6 +75,37 @@ struct EpisodeNoteBanner: View {
     }
 }
 
+/// "Playing in lower quality to keep it smooth", while the server has stepped the quality down (or says it can go back up),
+/// with a one-press way back to the original on iPhone and iPad. On Apple TV the system player owns the remote, so the
+/// way back is Quality > Back to original quality in its transport bar (the line says so).
+struct QualityNoticeBanner: View {
+    let controller: PlaybackController
+
+    var body: some View {
+        Group {
+            if let line = controller.qualityLine {
+                VStack(spacing: 8) {
+                    Text(Metrics.isTV ? line + " Open Quality in the player's menu to go back." : line)
+                        .bodyText(Metrics.pick(14, tv: 24))
+                        .foregroundStyle(Palette.text)
+                        .multilineTextAlignment(.center)
+                    #if !os(tvOS)
+                    Button { Task { await controller.backToOriginal() } } label: { Text("Original quality") }
+                        .buttonStyle(SecondaryButtonStyle())
+                    #endif
+                }
+                .padding(.horizontal, Metrics.pick(16, tv: 28))
+                .padding(.vertical, Metrics.pick(10, tv: 16))
+                .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .frame(maxWidth: Metrics.isTV ? 1000 : 560)
+                .padding(.top, Metrics.pick(120, tv: 190))
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: controller.qualityLine)
+    }
+}
+
 /// `StartNotice`'s words, shown after 5 s (and 20 s) without a picture (same words in every app).
 struct SlowSourceNote: View {
     let text: String

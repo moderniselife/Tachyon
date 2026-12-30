@@ -223,6 +223,8 @@ data class PlaySession(
     val versions: List<Version> = emptyList(),
     val chapters: List<Chapter> = emptyList(),
     val loudness: Loudness? = null,
+    /** What picture quality plays and what else is on offer; null from an older server or for a file sent as it is. */
+    val quality: PlayQuality? = null,
 ) {
     /** The URL to hand the player: HLS whenever the server did not choose direct play. */
     val playbackUrl: String get() = if (method != "direct" && !hlsUrl.isNullOrBlank()) hlsUrl else url
@@ -332,7 +334,35 @@ data class PlayRequest(
     val startMs: Long? = null,
     /** Play exactly this version (a [Version.fileId]) instead of the best one. */
     val fileId: String? = null,
+    /** `auto`, `original`, `high`, `medium` or `low` (see [QualityLogic]); null = the original. */
+    val quality: String? = null,
+    /** Set when following the server's advice to step down (its `cause`). */
+    val qualityReason: String? = null,
 )
+
+/** The quality a session plays at. */
+@Serializable
+data class PlayQuality(
+    val setting: String = "original",
+    val level: String = "original",
+    /** The server lowered it by advice (this player followed it). */
+    val automatic: Boolean = false,
+    val reason: String? = null,
+    /** A plain sentence to show when [automatic]. */
+    val message: String? = null,
+    val options: List<QualityOption> = emptyList(),
+)
+
+@Serializable
+data class QualityOption(val id: String, val label: String)
+
+/** The answer to `POST /sessions/{id}/quality`. */
+@Serializable
+data class QualityAdvice(val action: String = "none", val level: String? = null, val cause: String? = null, val message: String? = null)
+
+@Serializable
+/** The player's own estimate of its line (kbit/s) and the picture buffered ahead (ms) go with the stalls. */
+data class QualityReport(val stalls: Int, val bufferingMs: Long, val bandwidthKbps: Long? = null, val bufferAheadMs: Long? = null)
 
 @Serializable
 data class ProfileSelect(val profileId: String, val pin: String? = null)

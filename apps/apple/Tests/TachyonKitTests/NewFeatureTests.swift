@@ -754,3 +754,51 @@ final class NumberFormatTests: XCTestCase {
         XCTAssertEqual(Format.trimmedNumber(0.75), "0.75")
     }
 }
+
+final class PlayQualityTests: XCTestCase {
+    func testAnOlderServerSendsNoQuality() throws {
+        let json = #"{"id":"s1","title":{"id":"t","kind":"movie","title":"T","year":2020,"art":{}},"url":"/x","ready":true,"tracks":[],"sourceLabel":"x","reasons":[]}"#
+        let s = try? JSONDecoder().decode(PlaySession.self, from: Data(json.utf8))
+        if let s { XCTAssertNil(s.quality) }
+        XCTAssertFalse(PlayerQuality.advisable(nil))
+        XCTAssertEqual(PlayerQuality.chosen(nil), "auto")
+    }
+
+    func testQualityDecodesWithDefaults() throws {
+        let q = try JSONDecoder().decode(PlayQuality.self, from: Data(#"{"setting":"auto","level":"original","options":[{"id":"original","label":"Original"},{"id":"high","label":"High (1080p)"}]}"#.utf8))
+        XCTAssertFalse(q.automatic)
+        XCTAssertEqual(q.options.count, 2)
+        XCTAssertTrue(PlayerQuality.advisable(q))
+        let lowered = PlayQuality(setting: "high", level: "high", automatic: true, reason: "connection")
+        XCTAssertEqual(PlayerQuality.chosen(lowered), "auto")
+        XCTAssertTrue(PlayerQuality.advisable(lowered))
+        XCTAssertFalse(PlayerQuality.advisable(PlayQuality(setting: "original")))
+    }
+
+    func testAdviceDecodes() throws {
+        let a = try JSONDecoder().decode(QualityAdvice.self, from: Data(#"{"action":"lower","level":"medium","cause":"connection","message":"m"}"#.utf8))
+        XCTAssertEqual(a.action, "lower")
+        XCTAssertEqual(a.level, "medium")
+        XCTAssertEqual(try JSONDecoder().decode(QualityAdvice.self, from: Data("{}".utf8)).action, "none")
+    }
+
+    func testOnlyLongFreezesCountAsStalls() {
+        var m = StallMeter()
+        m.begin(at: 1); XCTAssertFalse(m.end(at: 1.8))
+        m.begin(at: 5); XCTAssertTrue(m.end(at: 9))
+        XCTAssertEqual(m.totals(at: 10).stalls, 1)
+        XCTAssertEqual(m.totals(at: 10).bufferingMs, 4000)
+        m.begin(at: 20)
+        XCTAssertEqual(m.totals(at: 32).stalls, 2)
+        m.cancel()
+        XCTAssertEqual(m.totals(at: 40).stalls, 1)
+    }
+
+    func testTheRequestCarriesQualityOnlyWhenAsked() throws {
+        let body = PlayRequestBody(profile: nil, quality: "auto")
+        let d = try JSONEncoder().encode(body)
+        let s = String(decoding: d, as: UTF8.self)
+        XCTAssertTrue(s.contains("\"quality\":\"auto\""))
+        XCTAssertFalse(s.contains("qualityReason"))
+    }
+}

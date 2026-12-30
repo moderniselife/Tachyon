@@ -291,7 +291,42 @@ export interface ClientProfile {
   hardwareH264Only?: boolean;
 }
 
+export type QualityLevel = 'original' | 'high' | 'medium' | 'low';
+export type QualitySetting = 'auto' | QualityLevel;
+
+/** The quality a session plays at (absent from older servers and from files sent as they are). */
+export interface PlayQuality {
+  setting: string;
+  level: QualityLevel;
+  /** The server lowered it by advice (the player followed it). */
+  automatic: boolean;
+  reason?: string;
+  /** A plain sentence to show when `automatic`. */
+  message?: string;
+  options: { id: string; label: string }[];
+}
+
+/** The answer to POST /sessions/{id}/quality. */
+export interface QualityAdvice {
+  action: 'none' | 'lower' | 'raise';
+  level?: QualityLevel;
+  cause?: 'connection' | 'server' | 'storage';
+  message?: string;
+}
+
+/** The body of POST /sessions/{id}/quality. */
+export interface QualityReport {
+  stalls: number;
+  bufferingMs: number;
+  bandwidthKbps?: number;
+  bufferAheadMs?: number;
+}
+
 export interface PlayRequest {
+  /** Picture quality: Auto plays the original and lets the server advise a step down. */
+  quality?: QualitySetting;
+  /** Set when following the server's advice to step down. */
+  qualityReason?: string;
   profile?: ClientProfile;
   audioIndex?: number;
   subtitleIndex?: number;
@@ -343,6 +378,7 @@ export interface PlaySession {
   markers?: Markers;             // intro and credits, when detected
   trickplay?: TrickplayManifest; // scrub previews, when generated
   chapters?: Chapter[];          // chapters of the file, in order
+  quality?: PlayQuality;
   loudness?: Loudness;           // measured loudness and the levelling gain
 }
 

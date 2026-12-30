@@ -76,6 +76,7 @@ namespace Tachyon.XboxNative.Player
         readonly NextUpCard nextCard = new NextUpCard();
         readonly PlayerBanner toast = new PlayerBanner { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 380) };
         readonly StartNotes startNotes = new StartNotes();
+        readonly PlayerBanner qualityBanner = new PlayerBanner { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 170) };
         readonly PlayerBanner noteBanner = new PlayerBanner { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 96) };
         // the dub's state line ("Dub starting, about 20 s"); under the restart banner, over the video
         readonly PlayerBanner dubBanner = new PlayerBanner { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 110, 0, 0) };
@@ -156,6 +157,7 @@ namespace Tachyon.XboxNative.Player
             Root.Children.Add(nextCard);
             Root.Children.Add(toast);
             Root.Children.Add(noteBanner);
+            Root.Children.Add(qualityBanner);
             Root.Children.Add(restartBanner);
             Root.Children.Add(voteBanner);
             voteBanner.ChoiceClicked += async id =>
@@ -244,6 +246,8 @@ namespace Tachyon.XboxNative.Player
             engine.PlayerChanged += onPlayerChanged;
             engine.SessionOpened += OnSessionOpened;
             engine.DubChanged += OnDubChanged;
+            engine.QualityChanged += OnQualityChanged;
+            engine.StorageNote += OnStorageNote;
             engine.StateChanged += OnStateChanged;
             engine.PositionChanged += OnPositionChanged;
             engine.SkipChanged += OnSkipChanged;
@@ -445,6 +449,18 @@ namespace Tachyon.XboxNative.Player
             else dubBanner.Show(line, engine.DubBusy ? 0 : 8000);
         }
 
+        // "Playing in lower quality to keep it smooth": the server's sentence, over the picture while the quality is lowered
+        // (the way back is the "Original quality" chip, or Quality > Back to original quality).
+        void OnQualityChanged()
+        {
+            if (gone || engine == null) return;
+            var line = engine.QualityLine;
+            if (string.IsNullOrEmpty(line)) qualityBanner.Hide(); else qualityBanner.Show(line, 12000);
+            RefreshChips();
+        }
+
+        void OnStorageNote(string note) { if (!gone) noteBanner.Show(note, 9000); }
+
         void OnSessionOpened(PlaySession s)
         {
             if (gone) return;
@@ -472,7 +488,7 @@ namespace Tachyon.XboxNative.Player
             chrome.Scrubber.Chapters = s.Chapters;
             SetTrickplay(s.Trickplay);
             if (s.Trickplay == null && !IsLive && !IsOffline && !IsExternal) { var _ = LoadTrickplayAsync(s.Title.Id); }
-            RefreshChips();
+            OnQualityChanged();
             UpdateNextCard();
             Poke();
         }
@@ -1020,6 +1036,9 @@ namespace Tachyon.XboxNative.Player
             }
             AddChip("Audio", OpenAudioMenu);
             AddChip("Subtitles", OpenSubtitleMenu);
+            // lowered by the server: the way back is one press
+            if (s.Quality != null && s.Quality.Automatic) AddChip("Original quality", () => { var _ = engine.ChooseQualityAsync(PlayerQuality.BackToOriginal); }, true);
+            if (s.Quality != null) AddChip("Quality", OpenQualityMenu);
             if (s.Chapters.Count > 1) AddChip("Chapters", OpenChaptersMenu);
             if (s.Versions.Count > 1) AddChip("Version", OpenVersionMenu);
             AddChip(PartyText.ChipLabel(party == null ? null : party.Party), OpenParty, party != null);
@@ -1136,6 +1155,15 @@ namespace Tachyon.XboxNative.Player
                 if (int.TryParse(row.Id, NumberStyles.Integer, CultureInfo.InvariantCulture, out i) && i >= 0 && i < engine.Session.Chapters.Count)
                     engine.SeekToChapter(engine.Session.Chapters[i]);
             });
+        }
+
+        void OpenQualityMenu()
+        {
+            ShowMenu("Quality", () => engine == null || engine.Session == null ? new List<MenuRow>() : PlayerQuality.Rows(engine.Session.Quality), async row =>
+            {
+                if (engine == null) return;
+                try { await engine.ChooseQualityAsync(row.Id); } catch (Exception) { }
+            }, 760);
         }
 
         void OpenVersionMenu()

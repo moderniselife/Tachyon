@@ -215,7 +215,7 @@ namespace Tachyon.XboxNative.Player.Engine
             _dubCarry = _dubCarryNext;
             _dubCarryNext = false;
             await CloseCurrentAsync(false);
-            if (_titleId != titleId) { SubtitleOffsetMs = 0; _recovery.Reset(); }   // a new title starts in sync; a reload (audio, version...) keeps the nudge
+            if (_titleId != titleId) { SubtitleOffsetMs = 0; _recovery.Reset(); _qualityOverride = null; _qualityWhy = null; }   // a new title starts in sync; a reload (audio, version...) keeps the nudge
             _titleId = titleId;
             SetState(PlayerState.Opening);
             FailureMessage = null;
@@ -227,7 +227,7 @@ namespace Tachyon.XboxNative.Player.Engine
                 RunMarker.Step("asking the server to play (up to " + profile.MaxHeight + "p, HDR " + (profile.Hdr ? "yes" : "no") + ", " + string.Join(" ", profile.VideoCodecs) + ")");
                 var session = channelId != null
                     ? await _api.LivePlayAsync(channelId, profile)
-                    : await _api.PlayAsync(titleId, profile, options.AudioIndex, options.SubtitleIndex, options.StartMs, options.FileId);
+                    : await _api.PlayAsync(titleId, profile, options.AudioIndex, options.SubtitleIndex, options.StartMs, options.FileId, AskedQuality(), _qualityWhy);
                 if (gen != _openGeneration) { Quietly(_api.PlaybackStopAsync(session.Id, 0)); return; }
                 _burnedSubtitleIndex = options.SubtitleIndex;
                 _audioIndex = options.AudioIndex;
@@ -287,6 +287,7 @@ namespace Tachyon.XboxNative.Player.Engine
         async Task BeginAsync(PlaySession session, MediaSource source, OpenOptions options, int gen, MediaPlaybackList list = null)
         {
             _session = session;
+            QualityOnOpened();
             _nextUp.Capture(session);
             _startAtOpen = options.StartMs.HasValue ? options.StartMs.Value : PlaybackLogic.ResumeAt(session.StartMs, session.DurationMs);
             _lastExternalReportMs = _clock.ElapsedMilliseconds;
@@ -543,6 +544,7 @@ namespace Tachyon.XboxNative.Player.Engine
         {
             if (_mp == null || State == PlayerState.Failed || State == PlayerState.Ended) return;
             var wasPaused = State == PlayerState.Paused;
+            QualityOnState(s);
             switch (s)
             {
                 case MediaPlaybackState.Playing: SetState(PlayerState.Playing); break;
@@ -679,6 +681,7 @@ namespace Tachyon.XboxNative.Player.Engine
                 else { _pendingOffsetMs = offset; _bookList.MoveTo((uint)index); }
             }
             else _mp.PlaybackSession.Position = TimeSpan.FromMilliseconds(p);
+            QualityOnSeek();
             UserCommanded?.Invoke(new UserCommand { Kind = UserCommandKind.Seek, PositionMs = p });
             UpdateCuesAndSkip();
         }
@@ -929,6 +932,7 @@ namespace Tachyon.XboxNative.Player.Engine
             }
             PositionChanged?.Invoke(pos, dur);
             CheckResume();
+            QualityOnTick();
             UpdateCuesAndSkip();
             if (State == PlayerState.Paused && _externalKind == null && Environment.TickCount - _lastProgressAt >= 10_000)
             {

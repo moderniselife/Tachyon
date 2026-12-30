@@ -10,6 +10,7 @@ import "pkg:/source/core/Capabilities.bs"
 import "pkg:/source/core/SessionStore.bs"
 import "pkg:/source/core/Models.bs"
 import "pkg:/source/player/PlayerLogic.bs"
+import "pkg:/source/player/PlayerQuality.bs"
 import "pkg:/source/shell/Theme.bs"
 import "pkg:/components/design/UiNodes.bs"
 
@@ -29,6 +30,8 @@ sub init()
     m.actions = {
         audio: m.top.findNode("audio"),
         subs: m.top.findNode("subs"),
+        quality: m.top.findNode("quality"),
+        original: m.top.findNode("original"),
         next: m.top.findNode("next"),
         skip: m.top.findNode("skip")
     }
@@ -37,6 +40,7 @@ sub init()
     tStyleLabel(m.top.findNode("heading"), "pageTitle", "ink")
     tStyleLabel(m.top.findNode("subheading"), "body", "ink2")
     tStyleLabel(m.top.findNode("stateLabel"), "bodyStrong", "ink")
+    tStyleLabel(m.top.findNode("qualityLine"), "body", "ink")
     tStyleLabel(m.top.findNode("clockLeft"), "body", "ink")
     tStyleLabel(m.top.findNode("clockRight"), "body", "ink2")
     tStyleLabel(m.top.findNode("nextKicker"), "meta", "accent")
@@ -54,7 +58,7 @@ sub init()
 
     m.video.observeField("state", "onVideoState")
     m.skipCueButton.observeField("buttonSelected", "onSkipCue")
-    for each id in ["audio", "subs", "next", "skip"]
+    for each id in ["audio", "subs", "quality", "original", "next", "skip"]
         m.actions[id].observeField("buttonSelected", "onAction_" + id)
     end for
     m.state.observeField("actionSelected", "onRetry")
@@ -95,6 +99,16 @@ sub init()
     m.countdown = -1
     m.finished = false
     m.hadChoice = false
+    ' picture quality: a pick of this play (or the level the server advised) and why; the stalls the server judges
+    m.qualityOverride = invalid
+    m.qualityWhy = invalid
+    m.raiseOffer = invalid
+    m.stalls = stallMeterNew()
+    m.lastQualityAt = 0
+    m.lastSeekAt = -100000
+    m.qualitySession = ""
+    m.stuckSince = -1
+    m.reportingQuality = false
     m.nextId = ""
     m.skipKindNow = ""
     m.clock = invalid
@@ -135,7 +149,30 @@ sub startPlay()
     m.state.actionText = ""
     m.state.mode = "loading"
     m.keys.setFocus(true)
-    fire(callPlay(m.titleId, currentDeviceProfile(), m.audioIndex, subtitleIndexForPlay(), m.startMs, m.fileId), "onPlayResult")
+    fire(callPlay(m.titleId, currentDeviceProfile(), m.audioIndex, subtitleIndexForPlay(), m.startMs, m.fileId, askedQuality(), m.qualityWhy), "onPlayResult")
+end sub
+
+' What a play asks for: the pick of this play, else this Roku's remembered pick, else Auto.
+function askedQuality() as string
+    if m.qualityOverride <> invalid then return m.qualityOverride
+    saved = qualityParse(readQualityPick())
+    return saved
+end function
+
+function readQualityPick() as dynamic
+    sec = CreateObject("roRegistrySection", "tachyon")
+    if sec.exists("playerQuality") then return sec.read("playerQuality")
+    return invalid
+end function
+
+sub saveQualityPick(id as string)
+    sec = CreateObject("roRegistrySection", "tachyon")
+    if id = "auto" then
+        sec.delete("playerQuality")
+    else
+        sec.write("playerQuality", id)
+    end if
+    sec.flush()
 end sub
 
 ' Only picture subtitles go to the server (it burns them in); text subtitles are shown by the Roku.
@@ -165,6 +202,10 @@ sub onPlayResult(event as object)
         return
     end if
     m.session = r.data
+    m.stalls = stallMeterNew()
+    m.raiseOffer = invalid
+    m.lastQualityAt = nowMs()
+    m.stuckSince = -1
     begin()
 end sub
 
@@ -216,6 +257,17 @@ end sub
 sub onVideoState()
     if m.mode <> "playing" then return
     st = m.video.state
+    ' stalls for the server: a freeze after the picture first moved, that isn't a seek, is a stall
+    if st = "buffering" and m.firstPlaying and nowMs() - m.lastSeekAt > 3000 then
+        stallBegin(m.stalls, nowMs())
+        if m.stuckSince < 0 then m.stuckSince = nowMs()
+    else if st = "playing" then
+        m.stuckSince = -1
+        if stallEnd(m.stalls, nowMs()) then reportQuality()
+    else if st <> "buffering" then
+        m.stuckSince = -1
+        stallCancel(m.stalls)
+    end if
     if st = "buffering" or st = "none" then
         m.spinner.visible = true
         m.spinner.control = "start"
@@ -311,6 +363,9 @@ sub onTick()
     currentPosMs()
     if m.video.state = "playing" then
         if progressDue(nowMs(), m.lastProgressAt) then sendProgress(false)
+        if nowMs() - m.lastQualityAt >= 15000 then reportQuality()
+    else if m.video.state = "buffering" and m.stuckSince >= 0 and nowMs() - m.stuckSince >= 10000 then
+        reportQuality()
     end if
     if m.controls.visible then refreshBar()
     refreshCues()
@@ -358,7 +413,7 @@ end sub
 
 sub layoutActions()
     x = 96
-    for each id in ["audio", "subs", "next"]
+    for each id in ["audio", "subs", "quality", "original", "next"]
         b = m.actions[id]
         if b.visible then
             b.translation = [x, 964]
@@ -397,6 +452,7 @@ sub refreshControls()
     subline = ""
     if s.title <> invalid and s.title.showTitle <> invalid then subline = s.title.showTitle
     m.top.findNode("subheading").text = subline
+    refreshQualityControls()
     refreshBar()
     refreshCues()
 end sub
@@ -440,7 +496,7 @@ end sub
 ' Which buttons of the bar are showing, left to right.
 function visibleActions() as object
     out = []
-    for each id in ["audio", "subs", "next", "skip"]
+    for each id in ["audio", "subs", "quality", "original", "next", "skip"]
         if m.actions[id].visible then out.push(id)
     end for
     return out
@@ -465,6 +521,15 @@ end sub
 
 sub onAction_subs()
     openMenu("subs")
+end sub
+
+sub onAction_quality()
+    openMenu("quality")
+end sub
+
+' lowered by the server: the way back is one press
+sub onAction_original()
+    chooseQuality("back")
 end sub
 
 sub onAction_next()
@@ -492,6 +557,8 @@ sub doSkip()
 end sub
 
 sub seekToMs(ms as integer)
+    m.lastSeekAt = nowMs()
+    stallCancel(m.stalls)
     if ms < 0 then ms = 0
     m.lastPosMs = ms
     m.video.seek = ms / 1000
@@ -521,6 +588,9 @@ sub openMenu(kind as string)
     if kind = "audio" then
         m.top.findNode("menuTitle").text = "Audio"
         items = audioMenu(m.session, m.audioIndex)
+    else if kind = "quality" then
+        m.top.findNode("menuTitle").text = "Quality"
+        items = qualityMenu(m.session.quality)
     else
         m.top.findNode("menuTitle").text = "Subtitles"
         items = subtitleMenu(m.session, m.subChoice)
@@ -573,6 +643,8 @@ sub onMenuPicked()
         if pick.selected then return
         m.audioIndex = pick.index
         reloadAt(currentPosMs())
+    else if kind = "quality" then
+        chooseQuality(pick.id)
     else
         if pick.selected then return
         if pick.kind = "burn" then
@@ -589,6 +661,62 @@ sub onMenuPicked()
             end if
         end if
     end if
+end sub
+
+' A pick in the Quality menu (remembered on this Roku), or "back": the one-press way back to the original, only for this play.
+sub chooseQuality(id as string)
+    if m.session = invalid then return
+    if id = "back" then
+        m.qualityOverride = "original"
+        m.qualityWhy = invalid
+    else
+        if id = qualityChosen(m.session.quality) and m.session.quality.automatic <> true then return
+        saveQualityPick(id)
+        m.qualityOverride = id
+        m.qualityWhy = invalid
+    end if
+    reloadAt(currentPosMs())
+end sub
+
+' Tells the server how the stream is going (stalls, this Roku's own line estimate) and follows its advice.
+sub reportQuality()
+    m.lastQualityAt = nowMs()
+    if m.session = invalid or m.mode <> "playing" or m.reportingQuality then return
+    if not qualityAdvisable(m.session.quality) then return
+    totals = stallTotals(m.stalls, nowMs())
+    kbps = invalid
+    info = m.video.streamInfo
+    if info <> invalid and info.measuredBitrate <> invalid then kbps = info.measuredBitrate / 1000
+    m.reportingQuality = true
+    m.qualitySession = m.session.id
+    fire(callSessionQuality(m.session.id, totals.stalls, totals.bufferingMs, kbps, invalid), "onQualityResult")
+end sub
+
+sub onQualityResult(event as object)
+    r = event.getData()
+    forget(event.getRoSGNode())
+    m.reportingQuality = false
+    if not r.ok or r.data = invalid or m.mode <> "playing" or m.session = invalid then return
+    if m.session.id <> m.qualitySession then return
+    a = r.data
+    if a.action = "lower" and isTxt(a.level) then
+        m.qualityOverride = a.level
+        if isTxt(a.cause) then m.qualityWhy = a.cause else m.qualityWhy = "connection"
+        reloadAt(currentPosMs())
+    else if a.action = "raise" then
+        if isTxt(a.message) then m.raiseOffer = a.message else m.raiseOffer = "Playback has been smooth. You can go back to the original quality."
+        refreshQualityControls()
+    end if
+end sub
+
+' The quality buttons and the line over the picture: only when the server offers levels; the way back only when it lowered it.
+sub refreshQualityControls()
+    q = invalid
+    if m.session <> invalid then q = m.session.quality
+    m.actions.quality.visible = isObj(q)
+    m.actions.original.visible = isObj(q) and q.automatic = true
+    m.top.findNode("qualityLine").text = qualityLine(q, m.raiseOffer)
+    layoutActions()
 end sub
 
 ' A new play call from here (another sound track, or a picture subtitle burned in).

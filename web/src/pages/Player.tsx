@@ -15,7 +15,8 @@ import { useAiStatus, usePreferences } from '../api/ai';
 import { useDub } from '../player/useDub';
 import { realAudioTracks } from '../lib/dub';
 import { useSubtitlesStatus, type SubtitleDownload } from '../api/subtitles';
-import type { EpisodeCard, PlayRequest, PlaySession, PlaySubtitle, PlayTrack, QueueStep } from '../api/types';
+import type { EpisodeCard, PlayRequest, PlaySession, PlaySubtitle, PlayTrack, QualityAdvice, QualityReport, QualitySetting, QueueStep } from '../api/types';
+import { bufferAheadMs, lineEstimateKbps, loadQuality, parseQuality, saveQuality, StallMeter } from '../lib/quality';
 import { activeSkip } from '../lib/markers';
 import { isEpisode } from '../api/types';
 import { useCourse, useCourseSpeed, type CourseResource } from '../api/courses';
@@ -82,6 +83,10 @@ interface Wanted {
   audio: number | null;
   sub: number | null;
   startMs?: number;
+  /** Quality for this play (kept over audio and subtitle changes); absent: the device's choice. */
+  quality?: QualitySetting;
+  /** Set while following the server's advice to step down. */
+  qualityReason?: string;
 }
 
 const LANG: Record<string, string> = { eng: 'English', jpn: 'Japanese', spa: 'Spanish', fre: 'French', fra: 'French', ger: 'German', deu: 'German', ita: 'Italian', por: 'Portuguese', kor: 'Korean', chi: 'Chinese', zho: 'Chinese', rus: 'Russian' };
@@ -246,7 +251,7 @@ export function PlayerInner({ id }: { id: string }) {
   const warnedRef = useRef(false);
   const resumeTimer = useRef(0);
   const jsHls = useRef(false);
-  const hlsRef = useRef<{ startLoad(position?: number): void } | null>(null);
+  const hlsRef = useRef<{ startLoad(position?: number): void; bandwidthEstimate?: number } | null>(null);
   const statsMeter = useRef<ThroughputMeter | null>(null);
   const nerdsRef = useRef(false);
   // The Skip intro / Skip credits / Next episode prompt when it is alone on a TV screen (see "TV prompt" below)
@@ -274,6 +279,8 @@ export function PlayerInner({ id }: { id: string }) {
     if (w.audio !== null) body.audioIndex = w.audio;
     if (w.sub !== null) body.subtitleIndex = w.sub;
     if (w.startMs !== undefined) body.startMs = Math.round(w.startMs);
+    body.quality = w.quality ?? loadQuality();
+    if (w.qualityReason) body.qualityReason = w.qualityReason;
     api.post<PlaySession>(`/titles/${id}/play`, body).then(
       (s) => {
         if (cancelled) return;
@@ -316,13 +323,17 @@ export function PlayerInner({ id }: { id: string }) {
   }, [id, restartKey, fileParam]);
 
   // Switching audio or burning a subtitle in needs a new stream: start one at the current position.
-  const switchTo = useCallback((audio: number | null, sub: number | null) => {
+  const switchTo = useCallback((audio: number | null, sub: number | null, q?: { quality: QualitySetting; reason?: string }) => {
     const v = videoRef.current;
     const s = sessionRef.current;
     if (!s) return;
     const startMs = castingRef.current ? getCastState().position * 1000 : v && v.currentTime > 0 ? v.currentTime * 1000 : s.startMs;
     stop();
-    wanted.current = { audio, sub, startMs };
+    wanted.current = {
+      audio, sub, startMs,
+      quality: q ? q.quality : wanted.current.quality,
+      qualityReason: q ? q.reason : wanted.current.qualityReason,
+    };
     restartedAt.current = performance.now();
     sessionRef.current = null;
     setSession(null);
@@ -505,6 +516,54 @@ export function PlayerInner({ id }: { id: string }) {
     const t = window.setTimeout(() => setSlowBuffer(true), SLOW_SOURCE_MS);
     return () => window.clearTimeout(t);
   }, [waiting, paused]);
+
+  // ---- quality: the stalls the server needs to judge the whole path ----
+  const stallMeter = useRef(new StallMeter());
+  const toldStorage = useRef<string | null>(null);
+  const [raiseOffer, setRaiseOffer] = useState<string | null>(null);
+  useEffect(() => {
+    stallMeter.current = new StallMeter();
+    setRaiseOffer(null);
+  }, [session?.id]);
+  const reportQuality = useCallback(() => {
+    const s = sessionRef.current;
+    const q = s?.quality;
+    // only a session the server may advise on: Auto, or one it already lowered
+    if (HOSTED || !s || !q || stopped.current || castingRef.current || !(q.setting === 'auto' || q.automatic)) return;
+    const report: QualityReport = { ...stallMeter.current.totals(performance.now()), bandwidthKbps: lineEstimateKbps(hlsRef.current), bufferAheadMs: bufferAheadMs(videoRef.current) };
+    api.post<QualityAdvice>(`/sessions/${s.id}/quality`, report).then((a) => {
+      if (sessionRef.current?.id !== s.id || stopped.current) return;
+      if (a.action === 'lower' && a.level) {
+        switchTo(wanted.current.audio, wanted.current.sub, { quality: a.level, reason: a.cause ?? 'connection' });
+      } else if (a.action === 'raise') {
+        setRaiseOffer(a.message ?? 'Playback has been smooth. You can go back to the original quality.');
+      } else if (a.cause === 'storage' && a.message && toldStorage.current !== s.id) {
+        toldStorage.current = s.id;
+        setNotice(a.message);
+      }
+    }, () => undefined);
+  }, [switchTo]);
+  useEffect(() => {
+    if (HOSTED || !session || startedIn === null || castingRef.current) return;
+    const v = videoRef.current;
+    if (paused) { stallMeter.current.cancel(); return; }
+    if (waiting) {
+      if (v?.seeking) stallMeter.current.cancel();
+      else stallMeter.current.begin(performance.now());
+      return;
+    }
+    if (stallMeter.current.end(performance.now())) reportQuality();
+  }, [waiting, paused, session, startedIn, reportQuality]);
+  // While playing: the line estimate and the buffer, every 15 s, so a line too slow for the original is noticed before the picture freezes.
+  useEffect(() => {
+    if (HOSTED || !session?.quality || startedIn === null || paused) return;
+    const t = window.setInterval(reportQuality, 15_000);
+    return () => window.clearInterval(t);
+  }, [session, startedIn, paused, reportQuality]);
+  // Stuck for 10 s: say so now, without waiting for the picture to come back.
+  useEffect(() => {
+    if (slowBuffer) reportQuality();
+  }, [slowBuffer, reportQuality]);
 
   useEffect(() => {
     if (!notice) return;
@@ -1120,10 +1179,25 @@ export function PlayerInner({ id }: { id: string }) {
     key: String(t.index), label: trackLabel(t), hint: t.codec.toUpperCase(), selected: t.index === audioIdx,
     onSelect: () => { if (t.index !== audioIdx) switchTo(t.index, burnedRef()); },
   }));
+  // Quality: what this device plays at. Auto is the original; the server only steps down when it can't be kept up.
+  const qualityChosen: QualitySetting = session?.quality ? (session.quality.automatic ? 'auto' : parseQuality(session.quality.setting)) : 'auto';
+  const chooseQuality = (q: QualitySetting, remember: boolean) => {
+    if (remember) saveQuality(q);
+    if (q === qualityChosen && !session?.quality?.automatic) return;
+    switchTo(wanted.current.audio, wanted.current.sub, { quality: q });
+  };
+  const qualityItems: MenuItem[] = session?.quality && !casting ? [
+    { key: 'quality-h', label: 'Quality', section: true },
+    { key: 'quality-auto', label: 'Auto', hint: 'Original unless it can\u2019t keep up', selected: qualityChosen === 'auto', onSelect: () => chooseQuality('auto', true) },
+    ...session.quality.options.map((o) => ({
+      key: `quality-${o.id}`, label: o.label, selected: qualityChosen === o.id, onSelect: () => chooseQuality(parseQuality(o.id), true),
+    })),
+  ] : [];
   // Playback speed (the voice keeps its pitch): with the audio tracks, a menu people already open.
   const audioItems: MenuItem[] = [
     ...(audioTracks.length > 0 ? [{ key: 'tracks-h', label: 'Track', section: true }, ...audioTracks] : []),
     ...dub.items,
+    ...qualityItems,
     { key: 'speed-h', label: 'Speed', section: true },
     ...(course ? COURSE_SPEEDS : SPEEDS).map((r) => ({ key: `speed-${r}`, label: r === 1 ? 'Normal' : `${r}×`, selected: speed === r, onSelect: () => { setSpeed(r); if (course) saveCourseSpeed.mutate(r); } })),
   ];
@@ -1176,7 +1250,7 @@ export function PlayerInner({ id }: { id: string }) {
   dubRestart.current = () => switchTo(audioIdx, burnedRef());
   const audioNote = (
     <>
-      <p className="menu-note">Changing the audio track restarts the stream at the current position.</p>
+      <p className="menu-note">Changing the audio track or the quality restarts the stream at the current position.</p>
       {dub.line && <p className={`menu-note${dub.isError ? ' is-error' : ''}`} role="status">{dub.line}</p>}
     </>
   );
@@ -1263,7 +1337,7 @@ export function PlayerInner({ id }: { id: string }) {
   );
   const audioMenu = (cls: string, content: React.ReactNode) => (
     <Menu radio placement="top" align={mobile ? 'start' : 'end'} heading="Audio" items={audioItems} footer={audioNote}
-      button={({ props }) => <button type="button" className={`${cls} focusable`} aria-label="Audio and speed" {...props}>{content}</button>} />
+      button={({ props }) => <button type="button" className={`${cls} focusable`} aria-label="Audio, quality and speed" {...props}>{content}</button>} />
   );
   const chapters = session?.chapters ?? [];
   const nowChapter = chapterAt(chapters, pos);
@@ -1421,6 +1495,12 @@ export function PlayerInner({ id }: { id: string }) {
         </div>
       )}
       {notice && !mediaError && <div className="pl-notice" role="status">{notice}</div>}
+      {session?.quality?.automatic && !mediaError && !ended && (
+        <div className="pl-quality" role="status">
+          <span>{raiseOffer ?? session.quality.message ?? 'Playing in lower quality to keep it smooth.'}</span>
+          <button type="button" className="btn btn-sm focusable" onClick={() => chooseQuality('original', false)}>Original quality</button>
+        </div>
+      )}
       {session && !noMedia && waiting && !mediaError && !ended && !castError && <div className="pl-spinner" role="status" aria-label="Buffering" />}
       {session && !noMedia && waiting && slowBuffer && startedIn !== null && !mediaError && !ended && !castError && <div className="pl-slow" role="status" aria-live="polite">{SOURCE_SLOW}</div>}
       <SlowStartNotice resumed={resumed} starting={!mediaError && !ended && !castError && !noMedia && (!session || (waiting && startedIn === null))} heavy={sessionHeavy(session)} />

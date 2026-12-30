@@ -261,8 +261,11 @@ class ApiClient(
     suspend fun status() = get("/status", ServerStatus.serializer())
 
     // ---- playback ----
-    suspend fun play(id: String, profile: DeviceProfile, audioIndex: Int? = null, subtitleIndex: Int? = null, startMs: Long? = null, fileId: String? = null) =
-        post("/titles/$id/play", PlaySession.serializer(), json.encodeToString(PlayRequest.serializer(), PlayRequest(profile, audioIndex, subtitleIndex, startMs, fileId)))
+    suspend fun play(id: String, profile: DeviceProfile, audioIndex: Int? = null, subtitleIndex: Int? = null, startMs: Long? = null, fileId: String? = null, quality: String? = null, qualityReason: String? = null) =
+        post("/titles/$id/play", PlaySession.serializer(), json.encodeToString(PlayRequest.serializer(), PlayRequest(profile, audioIndex, subtitleIndex, startMs, fileId, quality, qualityReason)))
+    /** The stalls so far (running totals); the answer says whether to keep the quality, step down or go back up. */
+    suspend fun sessionQuality(sessionId: String, stalls: Int, bufferingMs: Long, bandwidthKbps: Long? = null, bufferAheadMs: Long? = null) =
+        post("/sessions/$sessionId/quality", QualityAdvice.serializer(), json.encodeToString(QualityReport.serializer(), QualityReport(stalls, bufferingMs, bandwidthKbps, bufferAheadMs)))
     suspend fun progress(sessionId: String, positionMs: Long, paused: Boolean) =
         postUnit("/sessions/$sessionId/progress", json.encodeToString(ProgressBody.serializer(), ProgressBody(positionMs, paused)))
     suspend fun stop(sessionId: String, positionMs: Long) =

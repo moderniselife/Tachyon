@@ -49,6 +49,12 @@ pub struct PlayRequest {
     /// Play this version (`versions[].fileId` of the title) instead of the best one.
     #[serde(deserialize_with = "id_or_number")]
     pub file_id: Option<i64>,
+    /// Picture quality: `auto` (the original, and the server may advise a step down when it
+    /// can't be kept up), `original`, `high`, `medium` or `low`. Absent: the original.
+    pub quality: Option<String>,
+    /// Set by a player that is following the server's advice to step down: the advice's cause
+    /// (`connection`, `server`), so the session says it was lowered automatically.
+    pub quality_reason: Option<String>,
     /// Set by the server, not by clients: play over HLS even when the file could be sent as it
     /// is (an AI dub is offered as an extra audio rendition).
     #[serde(skip_deserializing)]

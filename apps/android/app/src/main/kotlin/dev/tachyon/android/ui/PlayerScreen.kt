@@ -107,7 +107,7 @@ private data class MenuOption(val label: String, val selected: Boolean, val keep
 
 private enum class Skip { None, Intro, Credits }
 
-internal enum class Menu { None, Audio, Subs, Version, Chapters, Cast, Find, Party, Dub, Connection, Stats }
+internal enum class Menu { None, Audio, Subs, Version, Chapters, Cast, Find, Party, Dub, Connection, Stats, Quality }
 
 @Composable
 private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit, onMinimise: (() -> Unit)?) {
@@ -371,7 +371,20 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     }
 
     var autoRetries by remember { mutableIntStateOf(0) }
+    // what the server needs to judge the whole path: the stalls, the player's own line estimate and the buffer ahead
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    fun reportQuality() = vm.reportQuality(
+        player.currentPosition,
+        androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.getSingletonInstance(appContext).bitrateEstimate / 1000,
+        (player.bufferedPosition - player.currentPosition).coerceAtLeast(0),
+    )
+    // while playing, every 15 s: a line too slow for the original is noticed before the picture freezes
+    LaunchedEffect(playing, started) { while (playing && started && castSession == null) { delay(15_000); reportQuality() } }
+    // stuck for 10 s: tell the server now, without waiting for the picture to come back
+    LaunchedEffect(buffering, started) { if (buffering && started && castSession == null) { delay(QualityLogic.SLOW_REPORT_MS); reportQuality() } }
     DisposableEffect(player) {
+        // a freeze after a seek is the seek, not a stall
+        var seekPending = false
         val l = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
             override fun onPlaybackStateChanged(state: Int) {
@@ -379,6 +392,13 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                 ended = state == Player.STATE_ENDED
                 if (state == Player.STATE_READY && player.duration > 0) duration = player.duration
                 if (state == Player.STATE_READY) { started = true; autoRetries = 0; vm.resumeDone() }
+                // stalls, for the server to judge the whole path from the storage to this screen
+                val now = System.currentTimeMillis()
+                when {
+                    state == Player.STATE_BUFFERING && started && player.playWhenReady && !seekPending && castSession == null -> vm.stalls.begin(now)
+                    state == Player.STATE_READY -> { seekPending = false; if (vm.stalls.end(now) && castSession == null) reportQuality() }
+                    state != Player.STATE_BUFFERING -> vm.stalls.cancel()
+                }
             }
             override fun onTracksChanged(t: Tracks) { tracks = t }
             override fun onPlayerError(e: PlaybackException) {
@@ -410,9 +430,11 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             // watch together: the viewer's own play / pause / seek go to the party
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 wantsPlay = playWhenReady
+                if (!playWhenReady) vm.stalls.cancel()
                 if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST && castSession == null) vm.party.local(if (playWhenReady) "play" else "pause", playWhenReady, player.currentPosition)
             }
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) { seekPending = true; vm.stalls.cancel() }
                 if (reason == Player.DISCONTINUITY_REASON_SEEK && castSession == null) vm.party.local("seek", player.playWhenReady, newPosition.positionMs)
             }
         }
@@ -750,6 +772,8 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             playing, position, duration, accent, playFocus,
             onBack = { back() }, onMenu = { menu = it; poke() }, onPrevious = { stopAndLeave { vm.back() } },
             onSeekBy = { seekBy(it) }, onSeekTo = { seekTo(it); poke() }, onTogglePlay = { togglePlay() }, onNext = { playNext() },
+            qualityShown = session.quality != null && castSession == null,
+            onOriginalQuality = if (session.quality?.automatic == true) ({ vm.chooseQuality("original", false, player.currentPosition); poke() }) else null,
             partyLabel = vm.party.party?.let { p -> if (p.members.size > 1) "Together · ${p.members.size}" else "Party ${p.code}" } ?: "Watch together",
           )
         }
@@ -805,13 +829,14 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                 FindSubtitlesPanel(vm, session, position, onClose = { menu = Menu.None })
             }
         } else if (menu != Menu.None) {
-            val opts = remember(tracks, menu, session.id, vm.audioIndex, vm.subtitleIndex, session.fileId, casting, castActive, cast.routes, cast.connected, vm.subtitlesEnabled, subOffset, shifted, vm.dubStatus, vm.dubPrefs, vm.dubLanguages, vm.dubNote) {
+            val opts = remember(tracks, menu, session.id, session.quality, vm.audioIndex, vm.subtitleIndex, session.fileId, casting, castActive, cast.routes, cast.connected, vm.subtitlesEnabled, subOffset, shifted, vm.dubStatus, vm.dubPrefs, vm.dubLanguages, vm.dubNote) {
                 when (menu) {
                     Menu.Subs -> if (casting) castSubtitleOptions(castTracks, castActive, cast) { castActive = it } else subtitleOptions(player, tracks, session, vm, subOffset, ::nudgeSubtitles, onFind = { menu = Menu.Find }, shiftedLang = if (shifted != null) shiftedLang ?: "" else null, onDropShift = ::dropShift)
                     Menu.Version -> versionOptions(session, vm, position)
                     Menu.Chapters -> chapterOptions(session.chapters, position) { seekTo(it) }
                     Menu.Cast -> castOptions(cast)
                     Menu.Dub -> dubOptions(tracks, vm, ::pickDub, ::dubOff)
+                    Menu.Quality -> qualityOptions(session, vm, player.currentPosition)
                     else -> audioOptions(player, tracks, session, vm, position, tv, onDub = { menu = Menu.Dub })
                 }
             }
@@ -821,7 +846,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                         .pointerInput(Unit) { detectTapGestures { } },
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(when (menu) { Menu.Subs -> "Subtitles"; Menu.Version -> "Version"; Menu.Chapters -> "Chapters"; Menu.Cast -> "Cast to"; Menu.Dub -> "Dub into"; else -> "Audio" }, style = androidx.compose.material3.MaterialTheme.typography.titleMedium, modifier = Modifier.padding(8.dp))
+                    Text(when (menu) { Menu.Subs -> "Subtitles"; Menu.Version -> "Version"; Menu.Chapters -> "Chapters"; Menu.Cast -> "Cast to"; Menu.Dub -> "Dub into"; Menu.Quality -> "Quality"; else -> "Audio" }, style = androidx.compose.material3.MaterialTheme.typography.titleMedium, modifier = Modifier.padding(8.dp))
                     val first = remember { FocusRequester() }
                     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -842,8 +867,41 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             }
         }
         RestartNoticeBanner(vm.noticeApi, updateBanner)
+        QualityBanner(session, vm.raiseOffer, controls = controls && error == null)
         DubStateBanner(vm.dubNote ?: if (dubPlaying) DubLogic.line(vm.dubStatus) else null, vm.dubNote != null) { vm.dubNote = null }
         EpisodeNoteBanner(vm.episodeNote) { vm.episodeNote = null }
+    }
+}
+
+/** Auto, then the levels the server offers for this file; a pick restarts the stream here and is remembered on this device. */
+private fun qualityOptions(session: PlaySession, vm: PlayerVm, position: Long): List<MenuOption> {
+    val q = session.quality ?: return emptyList()
+    val chosen = QualityLogic.chosen(q)
+    fun pick(id: String) { if (id != chosen || q.automatic) vm.chooseQuality(id, true, position) }
+    return listOf(MenuOption("Auto: original unless it can't keep up", chosen == "auto") { pick("auto") }) +
+        q.options.map { o -> MenuOption(o.label, chosen == o.id) { pick(o.id) } }
+}
+
+/**
+ * "Playing in lower quality to keep it smooth": a short, non-focusable sentence when the server stepped the quality down
+ * (and when it says things have calmed down). The way back is the "Original quality" button in the controls.
+ */
+@Composable
+private fun QualityBanner(session: PlaySession, raiseOffer: String?, controls: Boolean) {
+    val tv = LocalIsTv.current
+    val q = session.quality?.takeIf { it.automatic } ?: return
+    var shown by remember(session.id) { mutableStateOf(true) }
+    LaunchedEffect(session.id) { delay(12_000); shown = false }
+    LaunchedEffect(raiseOffer) { if (raiseOffer != null) shown = true }
+    if (!shown && !controls) return
+    val text = raiseOffer ?: q.message ?: "Playing in lower quality to keep it smooth."
+    Box(Modifier.fillMaxSize().padding(bottom = if (tv) 150.dp else 130.dp), contentAlignment = Alignment.BottomCenter) {
+        Text(
+            text + if (tv) " Press OK, then choose Original quality." else " Tap the screen, then Original quality.",
+            color = TColors.Text, fontSize = if (tv) 20.sp else 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.widthIn(max = if (tv) 900.dp else 560.dp).padding(horizontal = 16.dp)
+                .background(Color(0xD10E1018), RoundedCornerShape(14.dp)).padding(horizontal = 16.dp, vertical = 10.dp),
+        )
     }
 }
 
@@ -888,6 +946,8 @@ internal fun PlayerControls(
     onBack: () -> Unit, onMenu: (Menu) -> Unit, onPrevious: () -> Unit, onSeekBy: (Long) -> Unit, onSeekTo: (Long) -> Unit,
     onTogglePlay: () -> Unit, onNext: () -> Unit,
     partyLabel: String = "Watch together",
+    qualityShown: Boolean = false,
+    onOriginalQuality: (() -> Unit)? = null,
 ) {
           BoxWithConstraints(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x80000000), Color.Transparent, Color(0x99000000)))))
@@ -907,6 +967,9 @@ internal fun PlayerControls(
             val chips = buildList<Triple<String, Boolean, () -> Unit>> {
                 if (!casting) add(Triple("Audio", false) { onMenu(Menu.Audio) })
                 add(Triple("Subtitles", false) { onMenu(Menu.Subs) })
+                // lowered by the server: the way back is one press
+                if (onOriginalQuality != null) add(Triple("Original quality", true) { onOriginalQuality() })
+                if (qualityShown) add(Triple("Quality", false) { onMenu(Menu.Quality) })
                 if (session.chapters.size > 1) add(Triple("Chapters", false) { onMenu(Menu.Chapters) })
                 if (session.versions.size > 1 && !casting) add(Triple("Version", false) { onMenu(Menu.Version) })
                 if (!casting) add(Triple(partyLabel, partyLabel != "Watch together") { onMenu(Menu.Party) })

@@ -249,3 +249,8 @@ html[data-mode='mobile'] .vdock.is-mini.above-music { bottom: calc(160px + var(-
 [data-mode='tv'] .pl-update-vote { max-width: 1100px; }
 [data-mode='tv'] .pl-update-changes { font-size: 1.2rem; }
 [data-mode='tv'] .pl-update-choices .btn { padding: 10px 20px; font-size: 1.4rem; }
+
+/* Playing below the original because the whole path couldn't keep up: say so, one press back */
+.pl-quality { position: absolute; left: 50%; bottom: 120px; transform: translateX(-50%); z-index: 30; max-width: min(640px, calc(100% - 32px)); display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 16px; border-radius: 12px; background: rgba(12, 15, 24, 0.88); border: 1px solid var(--line-2, rgba(255, 255, 255, 0.14)); color: var(--text); font-size: 14px; line-height: 1.4; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); }
+[data-mode='tv'] .pl-quality { font-size: 1.8rem; bottom: 12rem; max-width: 70rem; gap: 2rem; padding: 1rem 1rem 1rem 2rem; }
+.player.is-mini .pl-quality { display: none !important; }

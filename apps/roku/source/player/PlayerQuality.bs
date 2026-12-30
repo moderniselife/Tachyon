@@ -1,0 +1,87 @@
+' (imports: isTxt, isNbr, isObj come from Models.bs)
+import "pkg:/source/core/Models.bs"
+
+' Picture quality in the player: the choice, the menu, and the stalls the server needs to judge the whole path
+' (the same rules as web/src/lib/quality.ts). Plain functions, tested on a normal computer (tests/logic/PlayerTests.bs).
+
+function qualitySettings() as object
+    return ["auto", "original", "high", "medium", "low"]
+end function
+
+' Anything unknown is Auto, the default.
+function qualityParse(v as dynamic) as string
+    if isTxt(v) then
+        for each s in qualitySettings()
+            if s = v then return v
+        end for
+    end if
+    return "auto"
+end function
+
+' What is chosen for a session: Auto when the server lowered it by itself, else what was asked for.
+function qualityChosen(q as dynamic) as string
+    if not isObj(q) then return "auto"
+    if q.automatic = true then return "auto"
+    return qualityParse(q.setting)
+end function
+
+' Whether the server may advise on this session: Auto, or one it already lowered.
+function qualityAdvisable(q as dynamic) as boolean
+    if not isObj(q) then return false
+    return q.setting = "auto" or q.automatic = true
+end function
+
+' The Quality menu: the way back (when lowered), Auto, then the levels the server offers for this file.
+function qualityMenu(q as dynamic) as object
+    out = []
+    if not isObj(q) then return out
+    chosen = qualityChosen(q)
+    if q.automatic = true then out.push({ label: "Back to original quality", id: "back", selected: false })
+    out.push({ label: "Auto: original unless it can't keep up", id: "auto", selected: chosen = "auto" })
+    for each o in q.options
+        out.push({ label: o.label, id: o.id, selected: chosen = o.id })
+    end for
+    return out
+end function
+
+' The sentence over the picture while the quality is lowered (the server's, or its offer to go back); "" otherwise.
+function qualityLine(q as dynamic, raiseOffer as dynamic) as string
+    if not isObj(q) or q.automatic <> true then return ""
+    if isTxt(raiseOffer) and raiseOffer <> "" then return raiseOffer
+    if isTxt(q.message) and q.message <> "" then return q.message
+    return "Playing in lower quality to keep it smooth."
+end function
+
+' ---- stalls: running totals; a freeze under 1.5 s is a hiccup ----
+
+function stallMeterNew() as object
+    return { stalls: 0, bufferingMs: 0, since: -1 }
+end function
+
+sub stallBegin(meter as object, atMs as integer)
+    if meter.since < 0 then meter.since = atMs
+end sub
+
+' Playback paused, a seek, or a restart: a freeze in progress is not a stall.
+sub stallCancel(meter as object)
+    meter.since = -1
+end sub
+
+' The picture moves again. True when that was a stall (long enough to count).
+function stallEnd(meter as object, atMs as integer) as boolean
+    if meter.since < 0 then return false
+    ms = atMs - meter.since
+    meter.since = -1
+    if ms < 1500 then return false
+    meter.stalls += 1
+    meter.bufferingMs += ms
+    return true
+end function
+
+' Totals including a stall still going on, once it is long enough.
+function stallTotals(meter as object, atMs as integer) as object
+    if meter.since >= 0 and atMs - meter.since >= 1500 then
+        return { stalls: meter.stalls + 1, bufferingMs: meter.bufferingMs + (atMs - meter.since) }
+    end if
+    return { stalls: meter.stalls, bufferingMs: meter.bufferingMs }
+end function

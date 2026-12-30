@@ -1744,7 +1744,7 @@ async fn session_quality(
     Path(id): Path<String>,
     Json(r): Json<QualityReport>,
 ) -> Result<Json<tachyon_playback::Advice>, ApiError> {
-    session_for(&state, &a, &id)?;
+    session_for(&state, &a, &id).await?;
     let advice = state.hooks.playback().and_then(|pb| {
         pb.quality_advice(
             &id,

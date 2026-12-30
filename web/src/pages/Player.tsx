@@ -1,4 +1,4 @@
-import { SUB_STEP_MS, applyTiming, nudge, timingLabel } from '../lib/subtitleTiming';
+import { SUB_STEP_MS, applyTiming, nudge, syncSubtitleTracks, timingLabel } from '../lib/subtitleTiming';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { preferNativeHls } from '../lib/nativeHls';
@@ -173,7 +173,7 @@ export function PlayerInner({ id }: { id: string }) {
     const s = (navState as { t0?: number } | null)?.t0;
     const now = performance.now();
     return typeof s === 'number' && s <= now ? s : now;
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
   const [session, setSession] = useState<PlaySession | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -330,7 +330,7 @@ export function PlayerInner({ id }: { id: string }) {
     setWaiting(true);
     setMediaError(null);
     setRestartKey((k) => k + 1);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
   // A subtitle was downloaded: restart at the same place, with the new track selected.
   const onDownloaded = (_saved: SubtitleDownload) => {
@@ -356,7 +356,7 @@ export function PlayerInner({ id }: { id: string }) {
       if (up) streamFailedNow(why);
       else setRestarting(posRef.current || sessionRef.current?.startMs || 0);
     });
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
   const streamFailedNow = useCallback((why: string) => {
     const s = sessionRef.current;
     if (s?.fileId) {
@@ -403,7 +403,7 @@ export function PlayerInner({ id }: { id: string }) {
       setMediaError(null);
       setRestartKey((k) => k + 1);
     }, d.delayMs);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
   const resumeRef = useRef(resumeSession);
   resumeRef.current = resumeSession;
   useEffect(() => () => window.clearTimeout(resumeTimer.current), []);
@@ -772,7 +772,7 @@ export function PlayerInner({ id }: { id: string }) {
     return () => {
       cancelled = true;
     };
-  }, [cast.connected, session?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [cast.connected, session?.id]);
 
   // The device went away: stop its session and carry on locally from where it got to.
   useEffect(() => {
@@ -1089,15 +1089,17 @@ export function PlayerInner({ id }: { id: string }) {
   const gen = useGeneratedTracks(session, subIdx);
   const trackSig = gen.subtitles.map((t) => `${t.index}:${gen.version(t.index)}`).join(',');
 
-  // Text subtitles are <track> elements (WebVTT from the server); show the chosen one.
+  // Text subtitles are <track> elements (WebVTT from the server); show the chosen one and nothing else. Every text track
+  // the video has is set, matched by its own element (not by position), and again whenever the browser adds one: Chrome
+  // switches on a track in the viewer's language by itself when a <track> is added, which drew each line twice.
   useEffect(() => {
     const v = videoRef.current;
     if (!v || !session) return;
-    gen.subtitles.forEach((t, i) => {
-      const tt = v.textTracks[i];
-      if (tt) tt.mode = t.index === subIdx ? 'showing' : 'disabled';
-    });
-  }, [session, subIdx, trackSig]); // eslint-disable-line react-hooks/exhaustive-deps
+    const sync = () => syncSubtitleTracks(v, subIdx);
+    sync();
+    v.textTracks.addEventListener('addtrack', sync);
+    return () => v.textTracks.removeEventListener('addtrack', sync);
+  }, [session, subIdx, trackSig]);
   useEffect(() => {
     const v = videoRef.current;
     if (v) applyTiming(v, subOffset);
@@ -1378,7 +1380,7 @@ export function PlayerInner({ id }: { id: string }) {
           }}
         >
           {gen.subtitles.map((t) => (
-            <track key={`${session.id}-${t.index}-${gen.version(t.index)}`} kind="subtitles" onLoad={() => { if (videoRef.current) applyTiming(videoRef.current, subOffset); }} src={mediaUrl(t.url) ?? undefined} srcLang={t.language ?? undefined} label={subLabel(t)} />
+            <track key={`${session.id}-${t.index}-${gen.version(t.index)}`} data-sub={t.index} kind="subtitles" onLoad={() => { if (videoRef.current) applyTiming(videoRef.current, subOffset); }} src={mediaUrl(t.url) ?? undefined} srcLang={t.language ?? undefined} label={subLabel(t)} />
           ))}
         </video>
       )}

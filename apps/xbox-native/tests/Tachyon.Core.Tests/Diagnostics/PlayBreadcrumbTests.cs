@@ -26,6 +26,14 @@ namespace Tachyon.Core.Tests.Diagnostics
         }
 
         [Fact]
+        public void The_volume_note_gives_the_player_volume_and_what_the_server_measured()
+        {
+            Assert.Equal("volume start player=1.000 loudness=none audio=ac3", PlayBreadcrumb.Volume("start", 1.0, null, "ac3"));
+            var l = new Loudness { IntegratedLufs = -14.24, TruePeakDb = -0.4, GainDb = -5.8 };
+            Assert.Equal("volume end player=0.513 loudness=-14.2LUFS gain=-5.8dB audio=eac3", PlayBreadcrumb.Volume("end", 0.5129, l, "eac3"));
+        }
+
+        [Fact]
         public void Only_a_note_made_while_playing_counts()
         {
             Assert.False(PlayBreadcrumb.WasPlaying("running"));

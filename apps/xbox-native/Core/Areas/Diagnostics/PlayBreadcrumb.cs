@@ -37,6 +37,23 @@ namespace Tachyon.Core.Diagnostics
             return b.ToString();
         }
 
+        /// <summary>
+        /// One line about the sound level of an episode: the player's volume (read back from the player, 0..1), the server's loudness
+        /// reading for the file (none when it has not been measured) and the gain it suggested. "when" is "start" or "end"; comparing
+        /// the two, and one episode with the next, shows whether anything moves the volume while a chain of episodes plays.
+        /// </summary>
+        public static string Volume(string when, double playerVolume, Loudness l, string audioCodec)
+        {
+            var b = new StringBuilder("volume ");
+            b.Append(Clean(when)).Append(" player=").Append(playerVolume.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture));
+            if (l == null) b.Append(" loudness=none");
+            else
+                b.Append(" loudness=").Append(l.IntegratedLufs.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture))
+                 .Append("LUFS gain=").Append(l.GainDb.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)).Append("dB");
+            b.Append(" audio=").Append(Clean(audioCodec));
+            return b.ToString();
+        }
+
         /// <summary>True when a saved note says playback was on (so the app ending without notice is worth a report).</summary>
         public static bool WasPlaying(string note) => note != null && note.StartsWith(Prefix, StringComparison.Ordinal);
 

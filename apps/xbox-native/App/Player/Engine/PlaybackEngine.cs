@@ -337,6 +337,7 @@ namespace Tachyon.XboxNative.Player.Engine
             };
             mp.PlaybackSession.PlaybackStateChanged += (s, a) => OnUi(() => { if (ReferenceEquals(mp, _mp)) OnPlaybackState(mp.PlaybackSession.PlaybackState); });
             StatsHookPlayer(mp);
+            VolumeNote("start", mp, session);
             _mp = mp;
             RunMarker.Step("attaching the player to the screen");
             PlayerChanged?.Invoke();
@@ -590,9 +591,21 @@ namespace Tachyon.XboxNative.Player.Engine
             }
         }
 
+        /// <summary>Notes the player's volume as read back from the player, with the server's loudness reading (see PlayBreadcrumb.Volume).</summary>
+        void VolumeNote(string when, MediaPlayer mp, PlaySession s)
+        {
+            try
+            {
+                var audio = s == null || s.Tracks == null ? null : s.Tracks.FirstOrDefault(t => t.Type == "audio");
+                RunMarker.Step(PlayBreadcrumb.Volume(when, mp.Volume, s == null ? null : s.Loudness, audio == null ? null : audio.Codec));
+            }
+            catch (Exception) { /* a note that could not be made is left out */ }
+        }
+
         void OnEnded()
         {
             if (_mp == null) return;
+            VolumeNote("end", _mp, _session);
             SetState(PlayerState.Ended);
             var s = _session;
             var dur = DurationMs;

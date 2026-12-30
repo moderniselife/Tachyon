@@ -312,6 +312,7 @@ private fun MainNav(app: AppContainer, settings: Settings) {
                             openTmdb = { media, id -> nav.navigate(Routes.tmdb(media, id)) },
                             chips = homeChips,
                             notSure = { nav.navigate(Routes.WHATTOWATCH) },
+                            update = { UpdateNotice(app.updater) },
                             prompt = { TunePromptCard(app, settings.profileId.toString(), onRate = { nav.navigate(Routes.TUNE) }) },
                         ),
                         header,

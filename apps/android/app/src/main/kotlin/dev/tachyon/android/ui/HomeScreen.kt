@@ -48,6 +48,8 @@ data class HomeActions(
     val prompt: (@Composable () -> Unit)? = null,
     /** "Not sure what to watch?": opens the questions. */
     val notSure: (() -> Unit)? = null,
+    /** "A new version is available" (draws nothing when there isn't one). */
+    val update: (@Composable () -> Unit)? = null,
 )
 
 @Composable
@@ -88,6 +90,7 @@ internal fun HomeContent(state: Load<HomeData>, onRetry: () -> Unit, actions: Ho
             // that comes first; the rest are in New & Hot. The mood tiles and the weekend band follow
             // the row they name (the first category row).
             actions.notSure?.let { open -> item(key = "not-sure") { NotSureCard(open) } }
+            actions.update?.let { item(key = "app-update") { it() } }
             actions.prompt?.let { item(key = "tune-prompt") { it() } }
             val chartRow = actions.chartRow
             val top = data.charts.firstOrNull { it.items.isNotEmpty() }

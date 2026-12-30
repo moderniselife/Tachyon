@@ -76,6 +76,11 @@ class AppContainer(private val context: Context) {
     /** Google Cast sender (phones only); initialised on first use. */
     val cast by lazy { dev.tachyon.android.cast.CastController(context.applicationContext) }
 
+    /** Looks for a newer build on the public release; see Settings > App updates. */
+    val updater: dev.tachyon.android.data.AppUpdater by lazy {
+        dev.tachyon.android.data.AppUpdater(context.applicationContext, scope, fireTv = dev.tachyon.android.BuildConfig.FIRE_TV, tv = isTv, running = dev.tachyon.android.BuildConfig.VERSION_CODE)
+    }
+
     val isTv: Boolean = (context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager)
         ?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
         context.packageManager.hasSystemFeature("android.software.leanback") ||
@@ -92,6 +97,7 @@ class AppContainer(private val context: Context) {
         // The codec list takes long to read on a weak TV and Play needs it: read it now, off the main thread,
         // instead of freezing the screen the first time Play is pressed.
         scope.launch(Dispatchers.Default) { deviceProfile }
+        scope.launch { updater.checkIfDue() }
         api.onUnauthorized = { scope.launch { store.signOut() } }
     }
 }

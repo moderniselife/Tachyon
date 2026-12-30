@@ -7,6 +7,7 @@
 //! an ensemble stack, a quiet frame a framed print) and stays the same for a title, so the
 //! poster doesn't change from one run to the next.
 
+pub mod card;
 mod compose;
 pub mod focus;
 pub mod score;

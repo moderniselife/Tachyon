@@ -3041,6 +3041,7 @@ dependencies = [
  "tachyon-metadata",
  "tachyon-playback",
  "tachyon-plexfriends",
+ "tachyon-poster",
  "tachyon-release-parser",
  "tachyon-source",
  "tachyon-youtube",

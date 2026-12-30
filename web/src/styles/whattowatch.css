@@ -1,5 +1,6 @@
 /* "Not sure what to watch?": the card on Home and the questions page. */
-.wtw-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 16px var(--gutter) 0; padding: 16px 20px; border-radius: 20px; background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 24%, rgba(255, 255, 255, 0.05)), rgba(255, 255, 255, 0.05)); border: 1px solid rgba(255, 255, 255, 0.14); color: var(--text); text-decoration: none; }
+/* The Home banner tucks 96px under the cards below it (negative margin) and would take the clicks: keep the card above it. */
+.wtw-card { position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 16px var(--gutter) 0; padding: 16px 20px; border-radius: 20px; background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 24%, rgba(255, 255, 255, 0.05)), rgba(255, 255, 255, 0.05)); border: 1px solid rgba(255, 255, 255, 0.14); color: var(--text); text-decoration: none; }
 .wtw-card-text { display: flex; flex-direction: column; gap: 2px; }
 .wtw-card-text strong { font-family: var(--font-head); font-size: 20px; letter-spacing: -0.02em; }
 .wtw-card-text span { font-size: 13.5px; color: var(--muted-2); }

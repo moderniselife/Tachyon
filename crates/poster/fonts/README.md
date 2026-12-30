@@ -8,3 +8,6 @@ licence text as shipped with Playfair Display; the other families carry the same
 - Archivo Black (Omnibus-Type)
 
 Taken from the Google Fonts releases packaged by @expo-google-fonts.
+
+Geist (Vercel, with basement.studio) sets the small text on share cards (`card.rs`), under the same
+licence (OFL-Geist.txt). The file is the variable font; its default weight (Regular) is used.

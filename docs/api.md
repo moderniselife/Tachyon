@@ -442,6 +442,27 @@ the first 40 hex characters of the SHA-256 of the original image. Fetch them lik
   they are hashed from the title.
 - Unknown keys are `404`; the route is `404` when the server has no artwork store.
 
+## Link previews
+
+Chat apps (iMessage, Discord, WhatsApp) never sign in, so what a shared link shows comes from public
+routes. No sign-in, no token:
+
+- `GET /title/{id}` and `GET /party/{code}` (at the server's root, where the web app lives) answer the
+  web app's `index.html` with Open Graph and Twitter card tags added to its head (`og:title`,
+  `og:description`, `og:image` 1200x630, `og:type`, `og:url`, `og:site_name`, `twitter:card` =
+  `summary_large_image`). Albums, books, live TV channels and the rest keep the plain page.
+- `GET /api/v1/share/title/{id}/card.jpg`, `GET /api/v1/share/party/{code}/card.jpg` and
+  `GET /api/v1/share/card.jpg` (the plain Tachyon card): a 1200x630 JPEG with `ETag` and
+  `Cache-Control: public, max-age=3600`. Cards are drawn on the server from the poster and backdrop
+  in its artwork store (two at a time, the last 64 kept in memory).
+
+Only a film or a show (an episode or season speaks for its show) that is not hidden and has a known
+age rating below 18 gets its own card: its name, year, genres, score, a short synopsis, poster,
+director and top cast. A missing, hidden, adult, unrated or unreadable link, and every link when
+the `link_previews` setting is off (on by default), gets the plain Tachyon card, byte for byte. An
+address that asks for more than 90 pages and cards a minute gets `429` on cards and the plain web app
+page without tags.
+
 ## Filters and sort
 
 - `filter`: `all` (default), `unwatched`, `in-progress`, `binge-ready`, `returning`.

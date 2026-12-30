@@ -177,6 +177,7 @@ These are stored in the database and take effect without a restart unless marked
 | `index_workers`, `reconcile_hours` | 4, 12 | Apply at the next start. |
 | `trickplay_per_hour`, `markers_per_hour`, `loudness_per_hour` | blank | Ceilings on the background analysis (see [Background analysis pace](#background-analysis-pace)). Blank = automatic, `0` = off, a number = at most that many an hour. Scheduled tasks in the admin panel shows each job's current pace and what holds it back ("Waiting: someone is watching", "Limited by CPU"). Apply at the next start. |
 | `invites_enabled` | on | When off, invite links stop working. |
+| `link_previews` | on | When on, a shared link to a film, show or watch party shows a picture card (name, poster, synopsis) in chat apps. Hidden, adult and unrated titles always get a plain Tachyon card; off gives every link the plain card. |
 | `update_check_enabled` | on | The update notice. |
 | `transcode_enabled` | on | Allow transcoding. |
 | `transcode_max_sessions` | 2 | Transcodes at once (0 = none). |

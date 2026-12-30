@@ -364,7 +364,7 @@ pub fn routes<S: Clone + Send + Sync + 'static>(
             .with_stream(stream)
             .with_remote(state.remote.as_ref().clone(), state.login_limiter());
     let r = Router::new()
-        .nest("/api/v1", tachyon_api::router(state))
+        .nest("/api/v1", tachyon_api::router(state.clone()))
         // Short addresses for installing the TV apps by typing on a remote (the Downloader app on
         // Fire TV, a browser on Android TV): the newest nightly package.
         .route(
@@ -376,6 +376,12 @@ pub fn routes<S: Clone + Send + Sync + 'static>(
             axum::routing::get(|| async { axum::response::Redirect::temporary(ANDROID_RELEASES) }),
         )
         .merge(tachyon_jellyfin_server::router(jellyfin));
+    // Shared links (/title/<id>, /party/<code>) answer the web app with preview tags in its head,
+    // for the chat apps that show a card for a link.
+    let r = match &web_dir {
+        Some(dir) => r.merge(tachyon_api::linkpreview::pages(state.clone(), dir.clone())),
+        None => r,
+    };
     let spa = web_dir.map(|dir| {
         let index = dir.join("index.html");
         ServeDir::new(dir).fallback(ServeFile::new(index))

@@ -46,6 +46,7 @@ pub mod langhide;
 pub mod langsig;
 pub mod languages;
 mod library_suggest;
+pub mod linkpreview;
 mod lists;
 pub mod livetv;
 pub mod logbuf;
@@ -464,6 +465,7 @@ where
         .merge(trailers::router())
         .merge(tune::router())
         .merge(parties::router())
+        .merge(linkpreview::router())
         .merge(discord::router())
         .merge(updatepoll::router())
         .merge(impressions::router())

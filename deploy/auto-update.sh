@@ -57,11 +57,13 @@ mv "$tmp/tachyon" tachyon.new
 rm -rf web.pending && mv "$tmp/web" web.pending
 log "staged $short ($(printf '%s' "$meta" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("subject",""))'))"
 # what the server needs to ask Discord about it (commit titles, urgent?); never fails the update
-printf '%s' "$compare" | python3 - "$want" "$running" <<'PY' || log "could not write update-staged.json"
+# (the compare answer goes in a file: the script itself comes in on stdin)
+printf '%s' "$compare" > "$tmp/compare.json"
+python3 - "$want" "$running" "$tmp/compare.json" <<'PY' || log "could not write update-staged.json"
 import json, os, re, sys, time
 want, running = sys.argv[1], sys.argv[2]
 try:
-    commits = json.load(sys.stdin).get("commits", [])
+    commits = json.load(open(sys.argv[3])).get("commits", [])
 except Exception:
     commits = []
 changes, urgent = [], False

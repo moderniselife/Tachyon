@@ -24,6 +24,7 @@ pub mod media;
 pub mod plan;
 pub mod probe;
 pub mod profile;
+pub mod quality;
 pub mod subs;
 pub mod vtt;
 pub mod worker;
@@ -38,3 +39,4 @@ pub use manager::{
 };
 pub use media::{AudioStream, MediaInfo, SubStream, VideoStream};
 pub use profile::{ClientProfile, PlayRequest};
+pub use quality::{Advice, Level as QualityLevel};

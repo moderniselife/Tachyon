@@ -15,12 +15,15 @@
       <Label id="heading" translation="[96,54]" width="1500" />
       <Label id="subheading" translation="[96,126]" width="1500" />
       <Label id="stateLabel" translation="[96,790]" width="800" />
+      <Label id="qualityLine" translation="[96,740]" width="1728" />
       <Rectangle id="barTrack" translation="[96,880]" width="1728" height="8" color="0xFFFFFF40" />
       <Rectangle id="barFill" translation="[96,880]" width="0" height="8" color="0xA8B8FFFF" />
       <Label id="clockLeft" translation="[96,898]" width="400" />
       <Label id="clockRight" translation="[1424,898]" width="400" horizAlign="right" />
       <TButton id="audio" text="Audio" translation="[96,964]" minWidth="160" />
       <TButton id="subs" text="Subtitles" translation="[300,964]" minWidth="160" />
+      <TButton id="quality" text="Quality" translation="[500,964]" minWidth="160" visible="false" />
+      <TButton id="original" text="Original quality" translation="[700,964]" minWidth="160" visible="false" />
       <TButton id="next" text="Next episode" translation="[500,964]" minWidth="160" visible="false" />
       <TButton id="skip" text="Skip intro" translation="[1500,964]" minWidth="160" visible="false" />
     </Group>

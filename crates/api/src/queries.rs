@@ -1658,6 +1658,7 @@ impl Q<'_> {
             trickplay: self.trickplay_of(target).await?,
             chapters: Vec::new(),
             loudness: None,
+            quality: None,
         };
         let loud: Option<(Option<f32>, Option<f32>)> = sqlx::query_as(
             "SELECT integrated_lufs, true_peak_db FROM file_loudness WHERE file_id = $1",
@@ -1857,6 +1858,7 @@ impl Q<'_> {
                 state: None,
             })
             .collect();
+        out.quality = Some(QualityDto::from(&started.quality));
         out.reasons = started.decision.reasons.clone();
         out.note = tachyon_playback::conversion_note(&described, asked.as_ref(), &started.decision);
         out.method = match started.decision.method {

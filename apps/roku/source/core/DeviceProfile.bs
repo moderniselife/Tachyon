@@ -105,11 +105,21 @@ function supportsHdr10(types as dynamic) as boolean
 end function
 
 ' The body of POST /titles/{id}/play.
-function buildPlayBody(profile as object, audioIndex = invalid as dynamic, subtitleIndex = invalid as dynamic, startMs = invalid as dynamic, fileId = invalid as dynamic) as object
+function buildPlayBody(profile as object, audioIndex = invalid as dynamic, subtitleIndex = invalid as dynamic, startMs = invalid as dynamic, fileId = invalid as dynamic, quality = invalid as dynamic, qualityReason = invalid as dynamic) as object
     body = { profile: profile }
+    if isTxt(quality) and quality <> "" then body.quality = quality
+    if isTxt(qualityReason) and qualityReason <> "" then body.qualityReason = qualityReason
     if isNbr(audioIndex) then body.audioIndex = Int(audioIndex)
     if isNbr(subtitleIndex) then body.subtitleIndex = Int(subtitleIndex)
     if isNbr(startMs) then body.startMs = Int(startMs)
     if isTxt(fileId) and fileId <> "" then body.fileId = fileId
+    return body
+end function
+
+' The body of POST /sessions/{id}/quality; the line estimate and the buffer are left out when unknown.
+function buildQualityBody(stalls as integer, bufferingMs as integer, bandwidthKbps as dynamic, bufferAheadMs as dynamic) as object
+    body = { stalls: stalls, bufferingMs: bufferingMs }
+    if isNbr(bandwidthKbps) and bandwidthKbps > 0 then body.bandwidthKbps = Int(bandwidthKbps)
+    if isNbr(bufferAheadMs) and bufferAheadMs >= 0 then body.bufferAheadMs = Int(bufferAheadMs)
     return body
 end function

@@ -47,6 +47,8 @@ data class Settings(
     val downloadWifiOnly: Boolean = true,
     /** "Who's watching?" each time the app starts (as Plex does). */
     val askProfileOnLaunch: Boolean = true,
+    /** Picture quality on this device: auto (the original unless it can't keep up), original, high, medium or low. */
+    val quality: String = "auto",
 ) {
     val signedIn get() = !serverUrl.isNullOrBlank() && !token.isNullOrBlank()
     val profile get() = profiles.firstOrNull { it.id == profileId } ?: profiles.firstOrNull()
@@ -66,6 +68,7 @@ class SettingsStore(private val context: Context) {
         val wifiOnly = booleanPreferencesKey("download_wifi_only")
         val askProfile = booleanPreferencesKey("ask_profile_on_launch")
         val servers = stringPreferencesKey("servers")
+        val quality = stringPreferencesKey("playback_quality")
     }
 
     private fun androidx.datastore.preferences.core.Preferences.saved(): List<SavedServer> =
@@ -140,6 +143,7 @@ class SettingsStore(private val context: Context) {
             showCast = p[K.showCast] ?: true,
             downloadWifiOnly = p[K.wifiOnly] ?: true,
             askProfileOnLaunch = p[K.askProfile] ?: true,
+            quality = QualityLogic.parse(p[K.quality]),
         )
     }
 
@@ -175,6 +179,7 @@ class SettingsStore(private val context: Context) {
     suspend fun setShowCast(on: Boolean) = context.dataStore.edit { it[K.showCast] = on }
     suspend fun setDownloadWifiOnly(on: Boolean) = context.dataStore.edit { it[K.wifiOnly] = on }
     suspend fun setAskProfileOnLaunch(on: Boolean) = context.dataStore.edit { it[K.askProfile] = on }
+    suspend fun setQuality(q: String) = context.dataStore.edit { it[K.quality] = QualityLogic.parse(q) }
 
     suspend fun signOut() = context.dataStore.edit {
         it.remove(K.token); it.remove(K.profile); it.remove(K.user); it.remove(K.profiles)

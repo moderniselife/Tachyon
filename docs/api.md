@@ -159,6 +159,7 @@ description today.
 | `GET /titles/{id}/next` | `EpisodeCard \| null`: resume or next unwatched |
 | `POST /titles/{id}/play` | `PlaySession`; optional body `PlayRequest` ([Playback](#playback-profiles-hls-and-subtitles)) |
 | `POST /sessions/{id}/progress` | `{positionMs, paused}` → 204. `410 stream_stopped` once an admin stopped the stream ([Stopped by an admin](#stopped-by-an-admin)). |
+| `POST /sessions/{id}/quality` | `{stalls, bufferingMs}` → `QualityAdvice` ([Picture quality](#picture-quality)) |
 | `POST /sessions/{id}/stop` | `{positionMs}` → 204 (also for a stream an admin already stopped) |
 | `POST /titles/{id}/watched` / `DELETE` | mark/unmark watched → 204 |
 | `GET /collections` | `CollectionSummary[]` visible to the profile (empty ones are left out) |
@@ -267,6 +268,7 @@ interface PlaySession {
   subtitles: SubtitleTrack[];    // text subtitles, as WebVTT
   markers?: Markers;             // present when intro/credits were detected
   trickplay?: TrickplayManifest; // present when scrub thumbnails exist
+  quality?: PlayQuality;         // present when the file can be converted; see "Picture quality"
 }
 
 // Millisecond positions; each field is left out when unknown.
@@ -532,12 +534,60 @@ interface PlayRequest {
   subtitleIndex?: number;        // the subtitle the client will show (tracks[] or subtitles[] index)
   startMs?: number;              // overrides the saved position
   fileId?: string | number;      // play this version (Version.fileId) instead of the best one
+  quality?: "auto" | "original" | "high" | "medium" | "low";   // see "Picture quality"; absent = original
+  qualityReason?: "connection" | "server";  // set by a player that followed the server's advice to step down
 }
 ```
 
 An empty list means "not declared": that dimension is not restricted (so `{"profile": {}}` direct-plays
 everything). Codec and container names are case-insensitive and accept the usual aliases (`h265` =
 `hevc`, `matroska` = `mkv`).
+
+### Picture quality
+
+The original file is the default. `quality` on the play request chooses a lower step: `high` (1080p, up
+to 8 Mbit/s), `medium` (720p, 4 Mbit/s) and `low` (480p, 1.5 Mbit/s). It is a cap on the same decision as
+`maxBitrateKbps` and `maxHeight` (the lower of the two wins, so the remote bitrate cap still applies) and
+needs a free transcode slot. `auto` plays the original and lets the server advise a step down; `original`
+never changes by itself. A level that would play the file exactly as it is counts as `original`.
+
+```ts
+interface PlayQuality {
+  setting: string;               // what was asked for ("auto", "original", ...; "original" when nothing was)
+  level: "original" | "high" | "medium" | "low";   // what plays
+  automatic: boolean;            // the player followed the server's advice (qualityReason was sent)
+  reason?: string;               // "connection" | "server"
+  message?: string;              // a plain sentence to show when automatic
+  options: { id: string; label: string }[];   // the levels this file can be played at, original first ("Auto" is the player's own)
+}
+```
+
+To change the quality while playing, start a new play with `quality` and `startMs` at the current
+position (the same way as changing audio), then stop the old session.
+
+`POST /sessions/{id}/quality` takes the player's stalls so far, as running totals since this session began:
+`{stalls: number, bufferingMs: number, bandwidthKbps?: number, bufferAheadMs?: number}` (stalls: the picture froze waiting for data; `bandwidthKbps`: the player's own estimate of its line; `bufferAheadMs`: picture buffered ahead of the playhead). Players that asked for
+`auto` send it when a stall ends, when a stall lasts 10 s, and every 15 s while playing; it
+answers (also `200 {"action":"none"}` for any session that did not ask for `auto`):
+
+```ts
+interface QualityAdvice {
+  action: "none" | "lower" | "raise";
+  level?: "original" | "high" | "medium" | "low";  // for lower / raise
+  cause?: "connection" | "server" | "storage";
+  message?: string;              // a plain sentence to show
+}
+```
+
+The server judges the whole path. The player's own measurement of its line comes first: when its bandwidth estimate is under about 1.15 times the bitrate playing and the buffer is thin (or it stalls), the answer is `lower` to the highest level that line carries (80% of the estimate), whatever the storage does. After that come the server's own measurements: how long the first segment took, whether
+segments are made as fast as they play, how many are ready ahead of the playhead, and the stalls the
+player reports. Two or more stalls (or 8 s of buffering) in two minutes lead to `lower` only when a lower
+quality helps: `connection` (segments wait ready and the player still stalls) and `server` (a
+conversion that can't keep up). `storage` (a file copied as it is whose source is too slow to read) is
+reported with `none` and a message, because a lower quality would read the same bytes. After 8
+calm minutes at a level the server chose, it answers `raise` with `original`; the player offers the
+way back, it never switches by itself. The reason is also written to the server log
+("playback quality advice").
 
 ### The decision
 

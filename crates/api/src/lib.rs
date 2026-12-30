@@ -511,6 +511,7 @@ where
             post(mark_watched).delete(unmark_watched),
         )
         .route("/sessions/:id/progress", post(progress))
+        .route("/sessions/:id/quality", post(session_quality))
         .route("/sessions/:id/stop", post(stop))
         .route("/search", get(search))
         .route("/status", get(status))
@@ -1432,6 +1433,11 @@ async fn play_title(
     } else {
         remote::cap_for_remote(req, state.remote_max_bitrate_kbps().await)
     };
+    // A lower picture quality is a cap on the same decision (the lower cap of any other wins).
+    let req = req.map(|mut r| {
+        tachyon_playback::quality::apply(&mut r);
+        r
+    });
     let id = parse_id(&id)?;
     let target = state
         .qa(&a)
@@ -1726,6 +1732,29 @@ async fn progress(
         s.duration_ms,
     );
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /sessions/:id/quality`: the player reports its stalls so far; the answer says whether to
+/// keep the quality, step down (and to what) or go back up. Only a session that asked for `auto`
+/// is ever advised; and a step down is only advised when a lower quality would help, judged from
+/// the whole path (storage, converter, the player's line), not the player's line alone.
+async fn session_quality(
+    State(state): State<ApiState>,
+    a: Authed,
+    Path(id): Path<String>,
+    Json(r): Json<QualityReport>,
+) -> Result<Json<tachyon_playback::Advice>, ApiError> {
+    session_for(&state, &a, &id)?;
+    let advice = state.hooks.playback().and_then(|pb| {
+        pb.quality_advice(
+            &id,
+            r.stalls,
+            r.buffering_ms,
+            r.bandwidth_kbps,
+            r.buffer_ahead_ms,
+        )
+    });
+    Ok(Json(advice.unwrap_or(tachyon_playback::Advice::none())))
 }
 
 async fn stop(

@@ -15,11 +15,15 @@ namespace Tachyon.Core
     {
         /// <summary>POST /titles/{id}/play: opens a session. Audio and subtitle indexes are the server's track indexes.</summary>
         public Task<PlaySession> PlayAsync(string titleId, DeviceProfile profile, int? audioIndex = null, int? subtitleIndex = null,
-            long? startMs = null, string fileId = null, CancellationToken ct = default(CancellationToken))
+            long? startMs = null, string fileId = null, string quality = null, string qualityReason = null, CancellationToken ct = default(CancellationToken))
         {
-            var body = new PlayRequest { Profile = profile, AudioIndex = audioIndex, SubtitleIndex = subtitleIndex, StartMs = startMs, FileId = fileId };
+            var body = new PlayRequest { Profile = profile, AudioIndex = audioIndex, SubtitleIndex = subtitleIndex, StartMs = startMs, FileId = fileId, Quality = quality, QualityReason = qualityReason };
             return PlaybackSendAsync<PlaySession>(HttpMethod.Post, "/titles/" + Uri.EscapeDataString(titleId) + "/play", body, PlayTimeout, ct);
         }
+
+        /// <summary>POST /sessions/{id}/quality: the stalls so far (running totals), the player's own line estimate and its buffer; the answer says whether to keep the quality, step down or offer the way back.</summary>
+        public Task<QualityAdvice> SessionQualityAsync(string sessionId, QualityReport report, CancellationToken ct = default(CancellationToken)) =>
+            PlaybackSendAsync<QualityAdvice>(HttpMethod.Post, "/sessions/" + Uri.EscapeDataString(sessionId) + "/quality", report, QuickTimeout, ct);
 
         /// <summary>POST /sessions/{id}/progress: where the picture is (sent every few seconds and on pause).</summary>
         public Task PlaybackProgressAsync(string sessionId, long positionMs, bool paused, CancellationToken ct = default(CancellationToken)) =>

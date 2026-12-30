@@ -108,6 +108,14 @@ final class PlaybackController {
     /// Which versions of this title failed to open, and what to try next (see StreamRecovery).
     @ObservationIgnored private var recovery = StreamRecovery()
     @ObservationIgnored private var pendingCap: StreamCap?
+    // Picture quality (see PlayQuality): the level asked for this play, why, and the stalls the server judges.
+    @ObservationIgnored private var qualityOverride: String?
+    @ObservationIgnored private var qualityWhy: String?
+    @ObservationIgnored private var stalls = StallMeter()
+    @ObservationIgnored private var lastSeekAt = Date.distantPast
+    @ObservationIgnored private var qualityTask: Task<Void, Never>?
+    /// The server says playback has been smooth: a sentence offering the way back to the original.
+    var raiseOffer: String?
     @ObservationIgnored private var lastFailureMs = 0
 
     /// "Find subtitles..." is offered only when the server has OpenSubtitles set up (GET /subtitles/status).
@@ -149,7 +157,7 @@ final class PlaybackController {
         self.app = app
         applyCourseContext(app.playing)
         PlaybackDiagnostics.shared.event("player-start")
-        if currentTitleId != titleId { stallReloads = 0; recovery.reset() }
+        if currentTitleId != titleId { stallReloads = 0; recovery.reset(); qualityOverride = nil; qualityWhy = nil }
         currentTitleId = titleId
         guard let client = app.client else { return }
         self.client = client
@@ -167,9 +175,12 @@ final class PlaybackController {
         do {
             // Always send the Apple capability profile: AVPlayer cannot open MKV, so the server must
             // answer with an HLS remux (hlsUrl) for those files.
-            let cap = pendingCap ?? StreamQuality.currentCap()
+            // Quality: a pick in the player (or the level the server advised) overrides Settings > Streaming quality;
+            // otherwise Auto: the original, with the Settings cap, and the server may advise a step down.
+            let askedQuality = qualityOverride ?? PlayerQuality.saved ?? "auto"
+            let cap = pendingCap ?? (askedQuality == "auto" ? StreamQuality.currentCap() : .none)
             pendingCap = nil
-            let s = try await client.play(id: titleId, profile: .apple(cap: cap), fileId: fileId, startMs: startMs)
+            let s = try await client.play(id: titleId, profile: .apple(cap: cap), fileId: fileId, startMs: startMs, quality: askedQuality, qualityReason: qualityWhy)
             if Task.isCancelled || stopsBefore != stopCount {
                 try? await client.stop(sessionId: s.id, positionMs: 0)
                 return
@@ -384,6 +395,9 @@ final class PlaybackController {
         skippedNote = nil
         PlaybackDiagnostics.shared.episodeBegan()
         watchForRestartWarning(client: client)
+        stalls = StallMeter()
+        raiseOffer = nil
+        watchQuality()
         PlaybackDiagnostics.shared.startSampling(owner: self) { [weak self] in self?.diagnosticsSnapshot() }
         next = queue == nil ? s.next : nil
         externalSubtitles = (s.subtitles ?? []).filter { ($0.url ?? "").isEmpty == false }
@@ -506,12 +520,14 @@ final class PlaybackController {
                     if status == .paused { self.resumeTask?.cancel() }
                     else if self.lastControlStatus == .paused, self.currentSeconds > 0 { self.watchResume() }
                     self.lastControlStatus = status
+                    self.trackStall(status)
                     // stuck loading mid-play for a while: if the server has gone, that's why
                     self.stallTask?.cancel()
                     if self.isBuffering, self.currentSeconds > 0 {
                         self.stallTask = Task { [weak self] in
                             try? await Task.sleep(nanoseconds: 10_000_000_000)
                             guard let self, !Task.isCancelled, self.isBuffering, let client = self.client else { return }
+                            await self.reportQuality()
                             if !(await client.serverUp()) { self.serverGone(atMs: self.positionMs); return }
                             // the session died with the server's restart: the stream's address says so, or a restart was announced
                             if let url = self.streamURL, await client.sessionEnded(forStream: url) {
@@ -792,6 +808,89 @@ final class PlaybackController {
         return nil
     }
 
+    // MARK: Picture quality
+
+    /// The quality line shown over the picture while the server has lowered it (or says it can go back up).
+    var qualityLine: String? {
+        guard let q = session?.quality, q.automatic else { return nil }
+        return raiseOffer ?? q.message ?? "Playing in lower quality to keep it smooth."
+    }
+
+    /// A freeze that lasts is a stall; a seek's wait or a pause is not.
+    private func trackStall(_ status: AVPlayer.TimeControlStatus) {
+        let now = Date().timeIntervalSinceReferenceDate
+        switch status {
+        case .waitingToPlayAtSpecifiedRate:
+            if currentSeconds > 0, Date().timeIntervalSince(lastSeekAt) > 3 { stalls.begin(at: now) } else { stalls.cancel() }
+        case .playing:
+            if stalls.end(at: now) { Task { await reportQuality() } }
+        default:
+            stalls.cancel()
+        }
+    }
+
+    /// While playing, every 15 s: a line too slow for the original is noticed before the picture freezes.
+    private func watchQuality() {
+        qualityTask?.cancel()
+        qualityTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                guard let self, !Task.isCancelled else { return }
+                if self.player.timeControlStatus != .paused { await self.reportQuality() }
+            }
+        }
+    }
+
+    /// Tells the server how the stream is going (stalls, AVPlayer's own line estimate, the buffer) and follows its advice.
+    func reportQuality() async {
+        guard let client, let s = session, PlayerQuality.advisable(s.quality) else { return }
+        let item = player.currentItem
+        let observed = item?.accessLog()?.events.last?.observedBitrate ?? 0
+        let t = player.currentTime().seconds
+        var ahead: Int?
+        if let item, t.isFinite {
+            ahead = 0
+            for r in item.loadedTimeRanges.map(\.timeRangeValue) where r.start.seconds <= t + 0.25 && r.end.seconds >= t {
+                ahead = max(0, Int((r.end.seconds - t) * 1000))
+            }
+        }
+        let totals = stalls.totals(at: Date().timeIntervalSinceReferenceDate)
+        guard let a = try? await client.sessionQuality(
+            sessionId: s.id, stalls: totals.stalls, bufferingMs: totals.bufferingMs,
+            bandwidthKbps: observed > 0 ? Int(observed / 1000) : nil, bufferAheadMs: ahead
+        ), session?.id == s.id else { return }
+        switch a.action {
+        case "lower":
+            if let level = a.level { await restartAtQuality(level, why: a.cause ?? "connection") }
+        case "raise":
+            raiseOffer = a.message ?? "Playback has been smooth. You can go back to the original quality."
+        default:
+            if a.cause == "storage", let m = a.message { showEpisodeNote(m) }
+        }
+    }
+
+    private func restartAtQuality(_ level: String, why: String?) async {
+        guard let app, let id = currentTitleId else { return }
+        qualityOverride = level
+        qualityWhy = why
+        let pos = positionMs
+        let q = queue
+        let file = currentFileId
+        stop()
+        // its own task: the report that asked for this restart runs in a task that stop() cancels
+        await Task { @MainActor in await self.start(titleId: id, app: app, queue: q, fileId: file, startMs: pos) }.value
+    }
+
+    /// A pick in the player's Quality menu: remembered on this device, and the stream restarts here.
+    func chooseQuality(_ id: String) async {
+        guard id != PlayerQuality.chosen(session?.quality) || session?.quality?.automatic == true else { return }
+        PlayerQuality.save(id)
+        await restartAtQuality(id == "auto" ? (PlayerQuality.saved ?? "auto") : id, why: nil)
+    }
+
+    /// The one-press way back after the server lowered the quality (not remembered: only for this play).
+    func backToOriginal() async { await restartAtQuality("original", why: nil) }
+
     // MARK: Version
 
     /// Another version of the same title: a new play session that resumes at the current position.
@@ -810,6 +909,8 @@ final class PlaybackController {
     }
 
     func seek(toSeconds s: Double) {
+        lastSeekAt = Date()
+        stalls.cancel()
         let t = CMTime(seconds: max(0, s), preferredTimescale: 600)
         currentSeconds = max(0, s)
         player.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero)
@@ -895,6 +996,7 @@ final class PlaybackController {
         resumeTask?.cancel()
         reopenTask?.cancel(); reopenTask = nil
         warnTask?.cancel(); warnTask = nil
+        qualityTask?.cancel(); qualityTask = nil
         warnedOfRestart = false; resumed = false; resumeTries = 0
         if let client, let s = session {
             let pos = finished ? (s.durationMs ?? positionMs) : positionMs

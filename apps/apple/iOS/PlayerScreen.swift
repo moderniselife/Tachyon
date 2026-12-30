@@ -100,6 +100,7 @@ struct PlayerScreen: View {
         }
         .overlay(alignment: .top) { if !mini { RestartNoticeBanner() } }
         .overlay(alignment: .top) { if !mini { EpisodeNoteBanner(controller: controller) } }
+        .overlay(alignment: .top) { if !mini { QualityNoticeBanner(controller: controller) } }
         .hideSystemOverlays(!mini)
         #if os(macOS)
         // Mouse and keyboard: moving the pointer shows the controls; Space plays or pauses,
@@ -360,6 +361,30 @@ struct PlayerScreen: View {
             .accessibilityLabel("Audio and speed")
                 .simultaneousGesture(TapGesture().onEnded { holdOpen() })
             .accessibilityValue(PlayerSpeed.label(controller.speed))
+            if let q = controller.session?.quality {
+                let chosen = PlayerQuality.chosen(q)
+                Menu {
+                    if q.automatic {
+                        Button { Task { await controller.backToOriginal() } } label: {
+                            Label("Back to original quality", systemImage: "arrow.uturn.backward")
+                        }
+                        Divider()
+                    }
+                    Button { Task { await controller.chooseQuality("auto") } } label: {
+                        Label("Auto: original unless it can\u{2019}t keep up", systemImage: chosen == "auto" ? "checkmark" : "")
+                    }
+                    ForEach(q.options) { o in
+                        Button { Task { await controller.chooseQuality(o.id) } } label: {
+                            Label(o.label, systemImage: chosen == o.id ? "checkmark" : "")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44).foregroundStyle(.white)
+                }
+                .accessibilityLabel("Quality")
+                .accessibilityValue(q.automatic ? "Lowered automatically" : q.options.first { $0.id == chosen }?.label ?? "Auto")
+                .simultaneousGesture(TapGesture().onEnded { holdOpen() })
+            }
             if controller.chapters.count > 1 {
                 Menu {
                     let now = ChapterLogic.index(at: Int(controller.currentSeconds * 1000), in: controller.chapters)

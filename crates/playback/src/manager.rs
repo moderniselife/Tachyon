@@ -30,9 +30,11 @@ use crate::media::{is_image_subtitle, MediaInfo};
 use crate::plan::{SegmentPlan, SEGMENT_SECS};
 use crate::probe::{run_ffprobe, ProbeResult};
 use crate::profile::{ClientProfile, PlayRequest};
+use crate::quality;
 use crate::subs::{self, SidecarName};
 use crate::vtt;
 use crate::worker::{remote_input_url, JobStatus, WorkerHub, WorkerSettings};
+use serde::Serialize;
 
 /// Subtitle indexes of sidecar files start here (embedded ones keep their stream index).
 pub const SIDECAR_BASE: i32 = 1000;
@@ -203,6 +205,35 @@ pub struct StartRequest {
 pub struct Started {
     pub decision: Decision,
     pub subtitles: Vec<SubtitleEntry>,
+    pub quality: QualityInfo,
+}
+
+/// The quality a session plays at, for the play answer.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QualityInfo {
+    /// What the player asked for: `auto`, `original`, `high`, `medium` or `low`.
+    pub setting: String,
+    /// What plays: the setting, or `original` when that level changes nothing for this file.
+    pub level: quality::Level,
+    /// The server lowered it by advice (the player followed it).
+    pub automatic: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// A plain sentence for the player when `automatic`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// The levels this file can be played at, original first.
+    pub options: Vec<quality::LevelOption>,
+}
+
+/// What a session's quality was started with.
+struct QualityState {
+    auto: bool,
+    level: quality::Level,
+    reason: Option<String>,
+    file_kbps: Option<i64>,
+    file_height: Option<i32>,
 }
 
 struct RunState {
@@ -271,6 +302,8 @@ struct Session {
     /// A run that starts earlier writes them whole, joined to what comes before: these go.
     trimmed: Mutex<std::collections::BTreeSet<usize>>,
     stopped: AtomicBool,
+    quality: QualityState,
+    health: Mutex<quality::Health>,
 }
 
 impl Session {
@@ -764,6 +797,28 @@ impl PlaybackService {
         // probe has none); 8 Mbit/s only when nothing is known at all.
         let bandwidth_kbps = req.media.total_bitrate_kbps().unwrap_or(8000);
         let start_s = req.start_ms.max(0) as f64 / 1000.0;
+        let q_kbps = req.media.total_bitrate_kbps();
+        let q_height = v.and_then(|v| v.height);
+        let q_level = quality::effective(quality::requested(&req.request), q_kbps, q_height);
+        let q_info = QualityInfo {
+            setting: req
+                .request
+                .quality
+                .clone()
+                .unwrap_or_else(|| "original".into())
+                .to_ascii_lowercase(),
+            level: q_level,
+            automatic: q_level != quality::Level::Original && req.request.quality_reason.is_some(),
+            reason: req.request.quality_reason.clone(),
+            message: req.request.quality_reason.as_deref().map(|r| {
+                match r {
+                    "server" => "Playing in lower quality to keep it smooth (the server can't keep up with the original).",
+                    _ => "Playing in lower quality to keep it smooth (your connection can't keep up with the original).",
+                }
+                .to_string()
+            }),
+            options: quality::options(q_kbps, q_height),
+        };
         let session = Arc::new(Session {
             id: req.id.clone(),
             source: req.source.clone(),
@@ -816,6 +871,14 @@ impl PlaybackService {
             anchors: Mutex::new(Default::default()),
             trimmed: Mutex::new(Default::default()),
             stopped: AtomicBool::new(false),
+            quality: QualityState {
+                auto: quality::is_auto(&req.request) || req.request.quality_reason.is_some(),
+                level: q_level,
+                reason: req.request.quality_reason.clone(),
+                file_kbps: q_kbps,
+                file_height: q_height,
+            },
+            health: Mutex::new(quality::Health::new()),
         });
         if decision.method != Method::Direct {
             let probe = self
@@ -841,6 +904,7 @@ impl PlaybackService {
         Ok(Started {
             decision,
             subtitles: subs,
+            quality: q_info,
         })
     }
 
@@ -1417,6 +1481,9 @@ impl PlaybackService {
         if !s.dir.is_dir() {
             return Err(FetchError::SessionEnded);
         }
+        let asked_at = Instant::now();
+        let starts_before = s.starts.load(Ordering::Relaxed);
+        let ready_ahead = read_dir_max_done(&s.dir).map_or(0, |m| m.saturating_sub(n));
         s.last_segment.store(n, Ordering::Relaxed);
         if let (Some(h), Some(seg)) = (self.dub.get(), s.plan.segments.get(n)) {
             h.video_position(id, seg.start);
@@ -1428,6 +1495,7 @@ impl PlaybackService {
             s.touch();
             if let Ok(b) = tokio::fs::read(s.fin(n)).await {
                 self.log_timeline(&s);
+                self.note_segment(&s, n, asked_at, starts_before, ready_ahead);
                 return Ok(Bytes::from(b));
             }
             let newest = s.want_gen.load(Ordering::SeqCst) == gen;
@@ -1449,6 +1517,7 @@ impl PlaybackService {
                 if let Ok(bytes) = tokio::fs::read(s.raw(n)).await {
                     if let Some(out) = self.finalize(&s, n, bytes).await {
                         self.log_timeline(&s);
+                        self.note_segment(&s, n, asked_at, starts_before, ready_ahead);
                         return Ok(out);
                     }
                 }
@@ -1458,6 +1527,76 @@ impl PlaybackService {
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
+    }
+
+    /// Records how long a segment took to be there when the player asked for it.
+    fn note_segment(
+        &self,
+        s: &Session,
+        n: usize,
+        asked_at: Instant,
+        starts_before: u64,
+        ahead: usize,
+    ) {
+        let Some(seg) = s.plan.segments.get(n) else {
+            return;
+        };
+        s.health.lock().unwrap().note_segment(quality::Sample {
+            wait: asked_at.elapsed(),
+            dur: Duration::from_secs_f64(seg.dur.max(0.1)),
+            ahead,
+            cold: s.starts.load(Ordering::Relaxed) != starts_before || n == s.start_segment,
+        });
+    }
+
+    /// What the player says about its stalls (running totals), and what to do about them, given
+    /// everything measured on the way from the storage to the player.
+    pub fn quality_advice(
+        &self,
+        id: &str,
+        stalls: u32,
+        buffering_ms: u64,
+        bandwidth_kbps: Option<u64>,
+        buffer_ahead_ms: Option<u64>,
+    ) -> Option<quality::Advice> {
+        let s = self.session(id)?;
+        let can_transcode = self.transcodes_in_use()
+            < self.cfg.max_transcodes + self.hub.as_ref().map_or(0, |h| h.total_slots());
+        let mut h = s.health.lock().unwrap();
+        h.note_client(stalls, buffering_ms, bandwidth_kbps, buffer_ahead_ms);
+        let ctx = quality::Context {
+            method: s.decision.method,
+            auto: s.quality.auto,
+            level: s.quality.level,
+            file_kbps: s.quality.file_kbps,
+            file_height: s.quality.file_height,
+            can_transcode,
+            lowered_by_server: s.quality.reason.is_some(),
+        };
+        let advice = quality::assess(&h, &ctx);
+        // said once per change, not on every report
+        let level = advice
+            .level
+            .filter(|_| advice.action != quality::Action::None);
+        if level != h.advised {
+            h.advised = level;
+            if advice.action != quality::Action::None {
+                tracing::info!(
+                    session = %s.id,
+                    action = ?advice.action,
+                    cause = ?advice.cause,
+                    first_segment_ms = h.first_segment.map(|d| d.as_millis() as u64),
+                    stalls, buffering_ms,
+                    "playback quality advice"
+                );
+            }
+        } else if advice.action == quality::Action::None
+            && advice.cause == Some(quality::Cause::Storage)
+        {
+            // nothing to change: the log says why a viewer is stalling
+            tracing::debug!(session = %s.id, stalls, buffering_ms, "stalling on slow storage");
+        }
+        Some(advice)
     }
 
     /// The first segment of a session is out: log what the start cost.

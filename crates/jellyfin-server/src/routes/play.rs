@@ -379,6 +379,7 @@ async fn transcode_url(
         start_ms: Some(start_ms),
         file_id: None,
         force_hls: false,
+        ..Default::default()
     };
     match pb
         .start(StartRequest {

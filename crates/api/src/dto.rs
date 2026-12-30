@@ -463,6 +463,54 @@ pub struct PlaySession {
     /// Chapters of the file being played, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chapters: Vec<ChapterDto>,
+    /// Picture quality: what was asked for, what plays and the levels on offer. Absent when the
+    /// file is sent as it is (no conversion is possible).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quality: Option<QualityDto>,
+}
+
+/// The quality of a play session.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QualityDto {
+    /// `auto`, `original`, `high`, `medium` or `low`.
+    pub setting: String,
+    /// What plays: `original`, `high`, `medium` or `low`.
+    pub level: String,
+    /// The server lowered it by advice (the player followed it).
+    pub automatic: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// A plain sentence to show when `automatic`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    pub options: Vec<QualityOptionDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QualityOptionDto {
+    pub id: String,
+    pub label: String,
+}
+
+impl From<&tachyon_playback::manager::QualityInfo> for QualityDto {
+    fn from(q: &tachyon_playback::manager::QualityInfo) -> Self {
+        QualityDto {
+            setting: q.setting.clone(),
+            level: q.level.id().into(),
+            automatic: q.automatic,
+            reason: q.reason.clone(),
+            message: q.message.clone(),
+            options: q
+                .options
+                .iter()
+                .map(|o| QualityOptionDto {
+                    id: o.id.into(),
+                    label: o.label.into(),
+                })
+                .collect(),
+        }
+    }
 }
 
 /// Where the intro and the credits are. Any may be missing.
@@ -693,6 +741,19 @@ pub struct Progress {
     pub position_ms: i64,
     #[serde(default)]
     pub paused: bool,
+}
+
+/// `POST /sessions/:id/quality`: what the player has seen of its own stalls, as running totals
+/// since it began playing this session.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct QualityReport {
+    pub stalls: u32,
+    pub buffering_ms: u64,
+    /// The player's own estimate of its line, kbit/s (omitted when it has none).
+    pub bandwidth_kbps: Option<u64>,
+    /// How much picture it has buffered ahead of the playhead, ms.
+    pub buffer_ahead_ms: Option<u64>,
 }
 
 #[cfg(test)]

@@ -43,6 +43,9 @@ struct PlayerScreen: View {
                         onDub: { controller.chooseDub(language: $0) },
                         onDubMix: { controller.chooseDubMix($0) },
                         onSpeed: { controller.setSpeed($0) },
+                        quality: controller.session?.quality,
+                        onQuality: { id in Task { await controller.chooseQuality(id) } },
+                        onOriginalQuality: { Task { await controller.backToOriginal() } },
                         onNudge: { controller.nudgeSubtitles(by: $0) },
                         onVersion: { id in Task { await controller.switchVersion(id) } },
                         onChapter: { ms in controller.seek(toSeconds: Double(ms) / 1000) },
@@ -88,6 +91,7 @@ struct PlayerScreen: View {
             }
         }
         .overlay(alignment: .top) { EpisodeNoteBanner(controller: controller) }
+        .overlay(alignment: .top) { QualityNoticeBanner(controller: controller) }
         .overlay(alignment: .top) { DubNoteBanner(controller: controller) }
         .task { await controller.start(titleId: titleId, app: app, queue: queue, fileId: fileId) }
         .onDisappear { controller.stop() }
@@ -132,6 +136,9 @@ private struct NativePlayer: UIViewControllerRepresentable {
     let onDub: (String?) -> Void
     let onDubMix: (String) -> Void
     let onSpeed: (Float) -> Void
+    let quality: PlayQuality?
+    let onQuality: (String) -> Void
+    let onOriginalQuality: () -> Void
     let onNudge: (Int) -> Void
     let onVersion: (String) -> Void
     let onChapter: (Int) -> Void
@@ -240,6 +247,19 @@ private struct NativePlayer: UIViewControllerRepresentable {
                 sections.append(UIMenu(options: .displayInline, children: [UIAction(title: dubLine, attributes: .disabled) { _ in }]))
             }
             menus.append(UIMenu(title: "Dub", image: UIImage(systemName: "person.wave.2"), children: sections))
+        }
+        // Quality: Auto keeps the original unless it can't keep up; a step down by the server has its one-press way back first.
+        if let quality {
+            let chosen = PlayerQuality.chosen(quality)
+            var rows: [UIMenuElement] = []
+            if quality.automatic {
+                rows.append(UIAction(title: "Back to original quality", image: UIImage(systemName: "arrow.uturn.backward")) { _ in onOriginalQuality() })
+            }
+            rows.append(UIAction(title: "Auto", subtitle: "Original unless it can\u{2019}t keep up", state: chosen == "auto" ? .on : .off) { _ in onQuality("auto") })
+            rows += quality.options.map { o in
+                UIAction(title: o.label, state: chosen == o.id ? .on : .off) { _ in onQuality(o.id) }
+            }
+            menus.append(UIMenu(title: "Quality", image: UIImage(systemName: "slider.horizontal.3"), children: rows))
         }
         let speeds: [UIMenuElement] = speedOptions.map { r in
             UIAction(title: PlayerSpeed.label(r), state: r == speed ? .on : .off) { _ in onSpeed(r) }

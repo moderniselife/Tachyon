@@ -311,6 +311,23 @@ function mapPlayItem(i as dynamic) as dynamic
     }
 end function
 
+' The picture quality of a play session (absent from an older server: invalid).
+function mapPlayQuality(q as dynamic) as dynamic
+    if not isObj(q) then return invalid
+    options = []
+    for each o in jList(q.options)
+        if isObj(o) and isTxt(o.id) then options.push({ id: o.id, label: jStr(o.label, o.id) })
+    end for
+    return {
+        setting: jStr(q.setting, "original"),
+        level: jStr(q.level, "original"),
+        automatic: jBool(q.automatic),
+        reason: jStrOrInvalid(q.reason),
+        message: jStrOrInvalid(q.message),
+        options: options
+    }
+end function
+
 ' POST /titles/{id}/play. `playbackUrl` is the HLS address when the server converts the file, else the
 ' file itself; `isHls` says which (the Video node needs streamFormat "hls" for the first).
 function mapPlaySession(s as dynamic) as dynamic
@@ -338,6 +355,7 @@ function mapPlaySession(s as dynamic) as dynamic
     end if
     return {
         id: s.id,
+        quality: mapPlayQuality(s.quality),
         title: mapPlayItem(s.title),
         next: mapPlayItem(s.next),
         playbackUrl: url,

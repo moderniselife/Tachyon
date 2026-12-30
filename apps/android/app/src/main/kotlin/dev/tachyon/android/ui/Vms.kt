@@ -798,7 +798,10 @@ class PlayerVm(
     /** What the server answered, with a note over the video when it converts something. */
     private fun show(r: Load<PlaySession>) {
         session = r
-        if (r is Load.Ok) episodeNote = startNotes.text(episodeNote, r.value.note)
+        if (r is Load.Ok) {
+            episodeNote = startNotes.text(episodeNote, r.value.note)
+            stalls = QualityLogic.StallMeter(); raiseOffer = null
+        }
     }
 
     init {
@@ -870,7 +873,7 @@ class PlayerVm(
         viewModelScope.launch {
             try {
                 app.api.downloadSubtitle(currentId, hit.osFileId, hit.language, current.fileId ?: fileId)
-                val next = app.api.play(currentId, app.deviceProfile, audioIndex, null, startMs, fileId)
+                val next = app.api.play(currentId, app.deviceProfile, audioIndex, null, startMs, fileId, askQuality, qualityWhy)
                 subtitleIndex = null
                 pendingSubtitle = SubtitleLogic.pickDownloaded(current.subtitles.map { it.index }, next.subtitles)?.index
                 show(Load.Ok(next))
@@ -901,13 +904,13 @@ class PlayerVm(
     }
 
     fun load(id: String, audio: Int? = null, subtitle: Int? = null, startMs: Long? = null) {
-        if (id != currentId) { recovery.reset(); audioIndex = null; subtitleIndex = null; fileId = null; stallReloads = 0 }
+        if (id != currentId) { qualityPick = null; qualityWhy = null; raiseOffer = null; recovery.reset(); audioIndex = null; subtitleIndex = null; fileId = null; stallReloads = 0 }
         currentId = id
         if (audio != null) audioIndex = audio
         if (subtitle != null) subtitleIndex = subtitle
         session = Load.Loading
         viewModelScope.launch {
-            val r = loading { app.api.play(id, app.deviceProfile, audioIndex, subtitleIndex, startMs, fileId) }
+            val r = loading { app.api.play(id, app.deviceProfile, audioIndex, subtitleIndex, startMs, fileId, askQuality, qualityWhy) }
             // nothing answering: the server is restarting, so wait for it instead of failing
             if (r is Load.Err && !app.api.serverUp()) { serverGone(startMs ?: 0L); return@launch }
             if (r is Load.Err && r.code == "stream_stopped") { streamStopped(r.message); return@launch }
@@ -919,7 +922,42 @@ class PlayerVm(
     fun reload(audioIndex: Int? = this.audioIndex, subtitleIndex: Int? = null, startMs: Long) {
         this.audioIndex = audioIndex; this.subtitleIndex = subtitleIndex
         session = Load.Loading
-        viewModelScope.launch { show(loading { app.api.play(currentId, app.deviceProfile, this@PlayerVm.audioIndex, this@PlayerVm.subtitleIndex, startMs, fileId) }) }
+        viewModelScope.launch { show(loading { app.api.play(currentId, app.deviceProfile, this@PlayerVm.audioIndex, this@PlayerVm.subtitleIndex, startMs, fileId, askQuality, qualityWhy) }) }
+    }
+
+    // ---- picture quality ----
+    /** Quality for this play: a pick in the Quality menu, or the level the server advised; null = this device's choice. */
+    private var qualityPick: String? = null
+    /** Set while following the server's advice to step down (its cause). */
+    private var qualityWhy: String? = null
+    private val askQuality: String get() = qualityPick ?: (app.settings.value?.quality ?: "auto")
+    /** The stalls of the session playing now. */
+    var stalls = QualityLogic.StallMeter(); private set
+    /** The server says playback has been smooth: a sentence offering the way back to the original. */
+    var raiseOffer by mutableStateOf<String?>(null); private set
+    private var toldStorage: String? = null
+
+    /** A pick in the Quality menu (remembered on this device), or [remember] false for the one-press way back to the original. */
+    fun chooseQuality(q: String, remember: Boolean, startMs: Long) {
+        if (remember) app.scope.launch { app.store.setQuality(q) }
+        qualityPick = q; qualityWhy = null; raiseOffer = null
+        reload(audioIndex, subtitleIndex, startMs)
+    }
+
+    /** Tells the server how the stream is going and follows its advice (step down, offer the way back, or say why not). */
+    fun reportQuality(positionMs: Long, bandwidthKbps: Long? = null, bufferAheadMs: Long? = null) {
+        val s = (session as? Load.Ok)?.value ?: return
+        if (!QualityLogic.advisable(s.quality)) return
+        val (n, ms) = stalls.totals(System.currentTimeMillis())
+        viewModelScope.launch {
+            val a = runCatching { app.api.sessionQuality(s.id, n, ms, bandwidthKbps?.takeIf { it > 0 }, bufferAheadMs) }.getOrNull() ?: return@launch
+            if ((session as? Load.Ok)?.value?.id != s.id) return@launch
+            when {
+                a.action == "lower" && a.level != null -> { qualityPick = a.level; qualityWhy = a.cause ?: "connection"; reload(audioIndex, subtitleIndex, positionMs) }
+                a.action == "raise" -> raiseOffer = a.message ?: "Playback has been smooth. You can go back to the original quality."
+                a.cause == "storage" && a.message != null && toldStorage != s.id -> { toldStorage = s.id; episodeNote = a.message }
+            }
+        }
     }
 
     /** Which versions already failed to open in this play, so neither Retry nor the automatic switch comes back to one. */
@@ -943,7 +981,7 @@ class PlayerVm(
     fun switchVersion(newFileId: String, startMs: Long) {
         fileId = newFileId; audioIndex = null; subtitleIndex = null
         session = Load.Loading
-        viewModelScope.launch { show(loading { app.api.play(currentId, app.deviceProfile, null, null, startMs, newFileId) }) }
+        viewModelScope.launch { show(loading { app.api.play(currentId, app.deviceProfile, null, null, startMs, newFileId, askQuality, qualityWhy) }) }
     }
 
     /** Next entry of the queue, or the next episode the server prepared. */

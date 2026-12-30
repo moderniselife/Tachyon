@@ -199,11 +199,17 @@ pub struct StartRequest {
     /// None: the client sent no profile; the file is played directly.
     pub request: PlayRequest,
     pub start_ms: i64,
+    /// Integrated loudness (LUFS) of the file, when it has been measured: converted audio is
+    /// levelled from it (see `audio_level`).
+    pub loudness_lufs: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Started {
     pub decision: Decision,
+    /// Gain (dB) the server applies while converting the audio (0 when it is copied): what the
+    /// player is told about the file's loudness must include it.
+    pub audio_gain_db: f32,
     pub subtitles: Vec<SubtitleEntry>,
     pub quality: QualityInfo,
 }
@@ -819,6 +825,12 @@ impl PlaybackService {
             }),
             options: quality::options(q_kbps, q_height),
         };
+        let (audio_channels, audio_gain_db) = crate::audio_level::for_track(
+            &req.media,
+            decision.audio_index,
+            &decision.audio,
+            req.loudness_lufs,
+        );
         let session = Arc::new(Session {
             id: req.id.clone(),
             source: req.source.clone(),
@@ -832,6 +844,8 @@ impl PlaybackService {
                     width: v.and_then(|v| v.width),
                     height: v.and_then(|v| v.height),
                     hevc: v.is_some_and(|v| crate::profile::norm_codec(&v.codec) == "hevc"),
+                    audio_channels,
+                    audio_gain_db,
                 },
             }),
             fail: Mutex::new(FailState::default()),
@@ -902,6 +916,7 @@ impl PlaybackService {
         }
         self.sessions.lock().unwrap().insert(req.id, session);
         Ok(Started {
+            audio_gain_db,
             decision,
             subtitles: subs,
             quality: q_info,

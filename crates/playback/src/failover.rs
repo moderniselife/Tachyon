@@ -267,10 +267,14 @@ pub fn adapt_decision(
         d.reasons
             .push("the source failed mid-session: playing another version, re-encoded".into());
     }
+    let (audio_channels, audio_gain_db) =
+        crate::audio_level::for_track(alt, d.audio_index, &d.audio, None);
     let facts = SourceFacts {
         width: v.width,
         height: v.height,
         hevc: norm_codec(&v.codec) == "hevc",
+        audio_channels,
+        audio_gain_db,
     };
     Ok((d, facts))
 }

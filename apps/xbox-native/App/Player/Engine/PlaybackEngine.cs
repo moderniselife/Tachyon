@@ -316,7 +316,7 @@ namespace Tachyon.XboxNative.Player.Engine
             RunMarker.Step("giving it the video");
             mp.Source = list != null ? (IMediaPlaybackSource)list : _item;
             mp.PlaybackSession.PlaybackRate = Speed;
-            if (session.Loudness != null && session.Loudness.GainDb < 0) mp.Volume = Math.Max(0.05, Math.Min(1.0, Math.Pow(10, session.Loudness.GainDb / 20)));
+            mp.Volume = LoudnessLogic.Volume(session.Loudness, AppSession.Store.Current.EvenOutVolume);   // the "Even out volume" setting, on unless switched off
             mp.MediaOpened += (s, a) => { RunMarker.Step("the media opened"); OnUi(() => { if (ReferenceEquals(mp, _mp)) OnOpened(mp); }); };
             mp.MediaEnded += (s, a) => OnUi(() => { if (ReferenceEquals(mp, _mp)) OnEnded(); });
             mp.MediaFailed += (s, a) =>

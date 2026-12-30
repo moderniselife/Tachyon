@@ -389,6 +389,7 @@ async fn transcode_url(
             media: info,
             request,
             start_ms,
+            loudness_lufs: None,
         })
         .await
     {

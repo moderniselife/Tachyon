@@ -81,6 +81,7 @@ async fn start(svc: &PlaybackService, id: &str) {
             ..Default::default()
         },
         start_ms: 0,
+        loudness_lufs: None,
     })
     .await
     .expect("session starts");

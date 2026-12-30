@@ -329,6 +329,7 @@ async fn remux_and_transcode_through_the_real_router() {
                     ..Default::default()
                 },
                 start_ms: 0,
+                loudness_lufs: None,
             })
             .await
         }

@@ -297,4 +297,18 @@ namespace Tachyon.Core.Playback
             return new PlaybackPlan { Url = url, IsHls = url.IndexOf(".m3u8", StringComparison.OrdinalIgnoreCase) >= 0 };
         }
     }
+
+    /// <summary>
+    /// The player volume (0.05..1) that levels a title. Loud titles are turned down; quiet ones stay at full volume: a
+    /// MediaPlayer cannot go above 1, so the server turns converted audio up itself (see crates/playback audio_level.rs)
+    /// and reports the loudness it already includes.
+    /// </summary>
+    public static class LoudnessLogic
+    {
+        public static double Volume(Loudness l, bool on)
+        {
+            if (!on || l == null || !(l.GainDb < 0)) return 1.0;
+            return Math.Max(0.05, Math.Min(1.0, Math.Pow(10, l.GainDb / 20)));
+        }
+    }
 }

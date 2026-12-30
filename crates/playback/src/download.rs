@@ -106,6 +106,12 @@ pub struct DownloadPlan {
     /// The source is a picture no hardware decoder reads (10-bit H.264).
     #[serde(default)]
     pub software_decode: bool,
+    /// Channels in the source audio track and the gain applied while it is converted to stereo
+    /// (see `audio_level`); older stored plans have neither (0, no gain: the old behaviour).
+    #[serde(default)]
+    pub audio_channels: u8,
+    #[serde(default)]
+    pub audio_gain_db: f32,
     pub reasons: Vec<String>,
 }
 
@@ -158,6 +164,8 @@ pub fn plan(media: &MediaInfo, profile: &ClientProfile, requested: Quality) -> D
             audio_index,
             tonemap: false,
             software_decode: false,
+            audio_channels: 0,
+            audio_gain_db: 0.0,
             reasons,
         };
     };
@@ -208,6 +216,15 @@ pub fn plan(media: &MediaInfo, profile: &ClientProfile, requested: Quality) -> D
     if tonemap {
         reasons.push("HDR is tone-mapped to SDR".into());
     }
+    let (audio_channels, audio_gain_db) = crate::audio_level::for_track(
+        media,
+        audio_index,
+        &crate::decision::AudioPlan::Aac {
+            channels: 2,
+            bitrate_kbps: rung.audio_kbps as u32,
+        },
+        None,
+    );
     DownloadPlan {
         quality,
         requested,
@@ -219,6 +236,8 @@ pub fn plan(media: &MediaInfo, profile: &ClientProfile, requested: Quality) -> D
         audio_index,
         tonemap,
         software_decode: media.video.as_ref().is_some_and(|v| v.software_only_h264()),
+        audio_channels,
+        audio_gain_db,
         reasons,
     }
 }
@@ -432,6 +451,15 @@ pub fn build_args(
         push(&["-tag:v", "hvc1"]);
     }
     if plan.audio_index.is_some() {
+        let stereo = crate::decision::AudioPlan::Aac {
+            channels: 2,
+            bitrate_kbps: plan.audio_kbps as u32,
+        };
+        if let Some(f) =
+            crate::audio_level::filter(&stereo, plan.audio_channels, plan.audio_gain_db)
+        {
+            push(&["-af", &f]);
+        }
         push(&[
             "-c:a",
             "aac",

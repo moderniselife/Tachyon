@@ -180,5 +180,33 @@ namespace Tachyon.Core.Tests.Playback
             Assert.True(hls.Ok);
             Assert.True(hls.IsHls);
         }
+
+        [Fact]
+        public void LoudTitlesAreTurnedDownQuietOnesStayAtFullVolume()
+        {
+            Assert.Equal(1.0, LoudnessLogic.Volume(null, true));
+            Assert.Equal(1.0, LoudnessLogic.Volume(new Loudness { GainDb = 4 }, true));   // a player cannot go above 1
+            Assert.Equal(1.0, LoudnessLogic.Volume(new Loudness { GainDb = 0 }, true));
+            Assert.Equal(0.5, LoudnessLogic.Volume(new Loudness { GainDb = -6.0206 }, true), 3);
+            Assert.Equal(0.05, LoudnessLogic.Volume(new Loudness { GainDb = -60 }, true), 3);
+        }
+
+        [Fact]
+        public void EvenOutVolumeOffLeavesTheVolumeAlone()
+        {
+            Assert.Equal(1.0, LoudnessLogic.Volume(new Loudness { GainDb = -10 }, false));
+        }
+
+        [Fact]
+        public void ThreeEpisodesInARowDoNotMakeTheVolumeDrift()
+        {
+            // Every episode opens a new MediaPlayer whose volume comes from that episode's gain alone.
+            var gains = new[] { -6.0206, 0.0, -6.0206 };
+            var seen = new double[3];
+            for (int i = 0; i < 3; i++) seen[i] = LoudnessLogic.Volume(new Loudness { GainDb = gains[i] }, true);
+            Assert.Equal(0.5, seen[0], 3);
+            Assert.Equal(1.0, seen[1]);
+            Assert.Equal(seen[0], seen[2], 6);
+        }
     }
 }

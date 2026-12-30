@@ -368,6 +368,7 @@ async fn plays_a_real_file() {
                     ..Default::default()
                 },
                 start_ms: (start_s * 1000.0) as i64,
+                loudness_lufs: None,
             })
             .await
             .expect("start");

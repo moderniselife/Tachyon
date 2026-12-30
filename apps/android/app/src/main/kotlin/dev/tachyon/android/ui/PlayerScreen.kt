@@ -650,17 +650,19 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     // a restart was announced: from now on, silence from the player means the session may be gone
     LaunchedEffect(updateBanner.restartAt) { if (updateBanner.restartAt != null) vm.warned = true }
     fun back() { if (canMinimise) minimise() else stopAndLeave(onExit) }
-    BackHandler {
-        when {
-            menu != Menu.None -> menu = Menu.None
+    // One place for Back: the system's Back (gesture, button) and the remote's Back key (below) both come here
+    fun handleBack() {
+        when (BackLogic.step(menu != Menu.None, updateBanner.focused, promptAlone, tv, controls, playing)) {
+            BackStep.CloseMenu -> menu = Menu.None
             // Back inside the update vote gives focus back to the player, it doesn't leave
-            updateBanner.focused -> runCatching { rootFocus.requestFocus() }
+            BackStep.LeaveUpdateVote -> runCatching { rootFocus.requestFocus() }
             // Back on the lone prompt dismisses it and hands the player back (it stays dismissed)
-            promptAlone -> if (skip != Skip.None) skipDismissed = skip else { nextDismissed = true; countdown = -1 }
-            tv && controls && playing -> controls = false
-            else -> back()
+            BackStep.DismissPrompt -> if (skip != Skip.None) skipDismissed = skip else { nextDismissed = true; countdown = -1 }
+            BackStep.HideControls -> controls = false
+            BackStep.Leave -> back()
         }
     }
+    BackHandler { handleBack() }
 
     val heading = titleHeading(session)
     val subheading = titleSubheading(session, vm.courseId != null)
@@ -673,6 +675,12 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                 val select = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
                 if (select && selectTaken) {
                     if (e.type == KeyEventType.KeyUp) selectTaken = false
+                    return@onPreviewKeyEvent true
+                }
+                // The remote's Back is handled here, not left to travel up to the system's Back handler: with a button or
+                // a menu row focused it was swallowed on the way, so Back did nothing and a menu could not be closed.
+                if (error == null && (e.key == Key.Back || e.key == Key.Escape)) {
+                    if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) handleBack()
                     return@onPreviewKeyEvent true
                 }
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false

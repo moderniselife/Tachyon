@@ -70,6 +70,19 @@ object PromptLogic {
         tv && !inPip && focusTarget(tv, menuOpen, hasError, controls, skipActive, nextActive) == PlayerFocus.Prompt
 }
 
+/** What Back does in the player, in order: close an open menu, leave the update vote, dismiss the lone prompt, hide the controls (TV, playing), then leave. */
+enum class BackStep { CloseMenu, LeaveUpdateVote, DismissPrompt, HideControls, Leave }
+
+object BackLogic {
+    fun step(menuOpen: Boolean, updateVoteFocused: Boolean, promptAlone: Boolean, tv: Boolean, controls: Boolean, playing: Boolean): BackStep = when {
+        menuOpen -> BackStep.CloseMenu
+        updateVoteFocused -> BackStep.LeaveUpdateVote
+        promptAlone -> BackStep.DismissPrompt
+        tv && controls && playing -> BackStep.HideControls
+        else -> BackStep.Leave
+    }
+}
+
 /** Which thumbnail of which sheet shows [positionMs] (docs/api.md, "Trickplay"). */
 data class TrickTile(val sheet: Int, val x: Int, val y: Int, val w: Int, val h: Int)
 

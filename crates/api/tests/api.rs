@@ -316,6 +316,109 @@ async fn auth_flow() {
 }
 
 #[tokio::test]
+async fn sessions_survive_a_server_restart() {
+    let mut t = t!();
+    let (_, show, _) = t.seed().await;
+    let (_, v) = t
+        .call(
+            "POST",
+            "/auth/setup",
+            Some(json!({"username": "joe", "password": "correct horse"})),
+        )
+        .await;
+    t.token = Some(v["token"].as_str().unwrap().to_owned());
+    let (s, p) = t
+        .call("POST", &format!("/titles/{}/play", show.0), None)
+        .await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    let sid = p["id"].as_str().unwrap().to_owned();
+
+    // the restart: the same database, nothing in memory
+    let restart = |t: &mut T| {
+        let state = ApiState::new(
+            t.cat.clone(),
+            Tokens::new(b"test-key".to_vec(), 3600),
+            Arc::new(Hooks(None)),
+        )
+        .with_viewers(t.viewers.clone());
+        t.app = Router::new().nest("/api/v1", router(state.clone()));
+        state
+    };
+    let state = restart(&mut t);
+    assert!(state.automation_sessions().is_empty());
+
+    let user: i64 = sqlx::query_scalar("SELECT id FROM users WHERE name = 'joe'")
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+    let other = t
+        .cat
+        .upsert_profile(tachyon_catalog::UserId(user), "other")
+        .await
+        .unwrap();
+    let as_other = Request::builder()
+        .method("POST")
+        .uri(format!("/api/v1/sessions/{sid}/progress"))
+        .header(
+            "authorization",
+            format!("Bearer {}", t.token.as_deref().unwrap()),
+        )
+        .header("x-tachyon-profile", other.0.to_string())
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"positionMs": 900000}).to_string()))
+        .unwrap();
+    let res = t.app.clone().oneshot(as_other).await.unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert!(state.automation_sessions().is_empty());
+
+    let progress = format!("/sessions/{sid}/progress");
+    let (s, v) = t
+        .call("POST", &progress, Some(json!({"positionMs": 600000})))
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{v}");
+    let at: i64 = sqlx::query_scalar("SELECT position_ms FROM watch_state")
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+    assert_eq!(at, 600000);
+    let live = state.automation_sessions();
+    assert_eq!(live.len(), 1, "back in Now Playing");
+
+    // the row follows along, once a minute
+    let saved = || {
+        sqlx::query_as::<_, (i64, i64)>(
+            "SELECT furthest_ms, (meta->>'position_ms')::bigint FROM play_sessions",
+        )
+        .fetch_one(t.cat.pool())
+    };
+    assert_eq!(saved().await.unwrap(), (600000, 600000));
+    t.call("POST", &progress, Some(json!({"positionMs": 610000})))
+        .await;
+    assert_eq!(saved().await.unwrap(), (600000, 600000), "not every report");
+    state.saved_longer(Duration::from_secs(61));
+    t.call("POST", &progress, Some(json!({"positionMs": 620000})))
+        .await;
+    assert_eq!(saved().await.unwrap(), (620000, 620000));
+
+    // stopping after another restart works, and then it is gone for good
+    restart(&mut t);
+    let (s, v) = t
+        .call(
+            "POST",
+            &format!("/sessions/{sid}/stop"),
+            Some(json!({"positionMs": 630000})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{v}");
+    restart(&mut t);
+    let (s, _) = t
+        .call("POST", &progress, Some(json!({"positionMs": 1})))
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    t.finish().await;
+}
+
+#[tokio::test]
 async fn browse_play_and_resume() {
     let mut t = t!();
     let (shows, show, movie) = t.seed().await;

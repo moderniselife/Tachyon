@@ -194,6 +194,7 @@ impl ApiState {
 /// Checks for ended sessions every 10 seconds, for the life of the server.
 pub fn spawn_reaper(state: ApiState) {
     tokio::spawn(async move {
+        crate::playsessions::prune(&state).await;
         let mut tick = tokio::time::interval(Duration::from_secs(10));
         loop {
             tick.tick().await;

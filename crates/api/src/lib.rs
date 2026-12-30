@@ -65,6 +65,7 @@ mod parties;
 mod people;
 pub mod playback_errors;
 pub mod playlist_import;
+mod playsessions;
 pub mod plexfriends;
 pub mod plexsync;
 mod preview;
@@ -216,6 +217,8 @@ struct Session {
     furthest_ms: i64,
     /// Since when every report has said it is paused.
     paused_since: Option<Instant>,
+    /// When the session's row was last written (see [`playsessions`]).
+    saved: Instant,
 }
 
 #[derive(Clone)]
@@ -262,6 +265,14 @@ pub struct ApiState {
 }
 
 impl ApiState {
+    /// Makes every session's row look `by` older, for tests.
+    #[doc(hidden)]
+    pub fn saved_longer(&self, by: Duration) {
+        for s in self.sessions.lock().expect("sessions lock").values_mut() {
+            s.saved = s.saved.checked_sub(by).unwrap_or(s.saved);
+        }
+    }
+
     /// Makes every pause look `by` longer, for tests.
     #[doc(hidden)]
     pub fn paused_longer(&self, by: Duration) {
@@ -1516,7 +1527,9 @@ async fn play_title(
         meta,
         furthest_ms: 0,
         paused_since: None,
+        saved: Instant::now(),
     };
+    playsessions::created(&state, &session_id, &session, play.file_id.parse().ok()).await;
     let started = automation::snapshot(&session_id, &session);
     let mut replaced = Vec::new();
     {
@@ -1552,7 +1565,24 @@ async fn play_title(
     Ok(Json(play))
 }
 
-pub(crate) fn session_for(state: &ApiState, a: &Authed, id: &str) -> Result<Session, ApiError> {
+pub(crate) async fn session_for(
+    state: &ApiState,
+    a: &Authed,
+    id: &str,
+) -> Result<Session, ApiError> {
+    let known = state
+        .sessions
+        .lock()
+        .expect("sessions lock")
+        .contains_key(id);
+    // one that was already playing when the server restarted
+    if !known
+        && playsessions::restore(state, a.profile, id)
+            .await
+            .is_some_and(|owner| owner != a.profile)
+    {
+        return Err(ApiError::forbidden("not your session"));
+    }
     let mut sessions = state.sessions.lock().expect("sessions lock");
     let s = sessions
         .get_mut(id)
@@ -1631,8 +1661,9 @@ async fn progress(
     if let Some(m) = state.stops.stopped(&id) {
         return Err(ApiError::stream_stopped(&m));
     }
-    let s = session_for(&state, &a, &id)?;
+    let s = session_for(&state, &a, &id).await?;
     if p.paused && rests(&state, &s).await {
+        playsessions::touch(&state, &id).await;
         return Ok(rest(&state, &id));
     }
     if let Some(f) = &state.friends {
@@ -1679,6 +1710,7 @@ async fn progress(
             state.automation_emit("play.progress", snap, "");
         }
     }
+    playsessions::touch(&state, &id).await;
     admin::session_progress(&state, s.meta.history, p.position_ms).await;
     let phase = if p.paused {
         trakt::Phase::Pause
@@ -1706,7 +1738,7 @@ async fn stop(
     if state.stops.stopped(&id).is_some() {
         return Ok(StatusCode::NO_CONTENT);
     }
-    let s = session_for(&state, &a, &id)?;
+    let s = session_for(&state, &a, &id).await?;
     // A player torn down mid-load can say 0 on its way out: the last report is the better word.
     let p = Progress {
         position_ms: if p.position_ms <= 0 {
@@ -1732,6 +1764,7 @@ async fn stop(
         state.hooks.on_stop(s.title.0, p.position_ms);
     }
     state.viewers.ended(&id);
+    playsessions::forget(&state, &id).await;
     let ended = state.sessions.lock().expect("sessions lock").remove(&id);
     if let Some(ended) = ended.filter(|e| !e.gone) {
         let mut snap = automation::snapshot(&id, &ended);

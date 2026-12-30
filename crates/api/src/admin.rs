@@ -585,7 +585,7 @@ pub fn friendly_client(ua: &str) -> String {
 // ---- live sessions ------------------------------------------------------------------------
 
 /// What the server knows about an open playback session beyond what progress needs.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LiveMeta {
     pub user: i64,
     pub user_name: String,
@@ -726,6 +726,17 @@ impl ApiState {
         };
         if let Some(Some(h)) = history {
             let _ = aq::history_method(self.catalog.pool(), h, method).await;
+        }
+        let row = sqlx::query(
+            "UPDATE play_sessions SET meta = jsonb_set(meta, '{method}', to_jsonb($2::text)) \
+             WHERE id = $1",
+        )
+        .bind(session_id)
+        .bind(method)
+        .execute(self.catalog.pool())
+        .await;
+        if let Err(e) = row {
+            tracing::warn!("play sessions: {e}");
         }
     }
 

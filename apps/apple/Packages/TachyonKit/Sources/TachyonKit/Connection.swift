@@ -122,6 +122,30 @@ public struct ConnectionResult: Sendable, Equatable {
 
 /// The arithmetic and wording of the connection test.
 public enum ConnectionLogic {
+    /// How long each step may take. A slow link must not make the test slow: it stops reading at
+    /// the budget and works with what arrived (the same numbers in every app).
+    public static let pings = 3
+    public static let pingBudget = 2.0
+    public static let downloadBudget = 3.0
+    public static let maxReads = 3
+    /// A device this fast needs no more reading: nothing plays faster than this.
+    public static let enoughMbps = 60.0
+    /// The server reads from the source for at most 6 seconds.
+    public static let titleTestBudget = 12.0
+
+    /// Whether to take another download after `reads` of them in `elapsed` seconds, the last at `mbps`.
+    public static func moreReads(reads: Int, elapsed: Double, mbps: Double) -> Bool {
+        reads < maxReads && elapsed < downloadBudget && mbps < enoughMbps
+    }
+
+    /// How much to download next: what a link of `mbps` moves in most of the `secondsLeft`, from
+    /// 256 KB (the first probe, before the speed is known) up to 8 MB.
+    public static func nextReadBytes(mbps: Double, secondsLeft: Double) -> Int {
+        guard mbps > 0 else { return 512 * 1024 }
+        let fits = mbps * 1_000_000 / 8 * max(secondsLeft, 0) * 0.7
+        return Int(min(8 * 1024 * 1024, max(256 * 1024, fits)))
+    }
+
     public static func median(_ xs: [Double]) -> Double {
         xs.isEmpty ? 0 : xs.sorted()[xs.count / 2]
     }
@@ -184,12 +208,42 @@ public extension TachyonClient {
         try await get("/titles/\(Self.segment(id))/connection-test", query: ["clientMbps": String(format: "%.2f", clientMbps), "pingMs": String(pingMs)])
     }
 
+    private func lastPlayedTitle(wanted: Bool) async throws -> SampleTitle? {
+        wanted ? try await connectionSampleTitle() : nil
+    }
+
+    /// Runs `work` and gives up on it after `seconds`: nil when it did not finish in time.
+    private func within<T: Sendable>(_ seconds: Double, _ work: @escaping @Sendable () async throws -> T) async throws -> T? {
+        try await withThrowingTaskGroup(of: T?.self) { group in
+            group.addTask { try await work() }
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(max(seconds, 0.1) * 1_000_000_000))
+                return nil
+            }
+            let first = try await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+    }
+
+    /// One download of `bytes` that ends at `budget` seconds: `finished` false when it did not
+    /// arrive in time (then the link is slower than `bytes` over `budget`).
+    private func connectionDownload(bytes: Int, budget: Double) async throws -> (bytes: Int, seconds: Double, finished: Bool) {
+        let r = try await within(budget) { try await self.connectionDownload(bytes: bytes) }
+        guard let r else { return (bytes, budget, false) }
+        return (r.bytes, r.seconds, true)
+    }
+
     /// The whole test: this device to the server (delay, then download speed), then, for a title,
-    /// the server to where that title is stored. `useLastPlayed` picks the title played last.
+    /// the server to where that title is stored. `useLastPlayed` picks the title played last. Each
+    /// step has a time budget, the title played last is looked up while the device is measured, and
+    /// the device's own verdict is fetched while the server reads from the source.
     func runConnectionTest(titleId: String?, useLastPlayed: Bool = false, progress: @Sendable (String) -> Void = { _ in }) async throws -> ConnectionResult {
+        async let lastPlayed = lastPlayedTitle(wanted: titleId == nil && useLastPlayed)
         progress("Measuring the delay\u{2026}")
         var pings: [Double] = []
-        for _ in 0..<5 {
+        let pingStart = Date()
+        while pings.count < ConnectionLogic.pings, pings.isEmpty || Date().timeIntervalSince(pingStart) < ConnectionLogic.pingBudget {
             let t = Date()
             try await connectionPing()
             pings.append(Date().timeIntervalSince(t) * 1000)
@@ -198,24 +252,42 @@ public extension TachyonClient {
         progress("Measuring the download speed\u{2026}")
         let began = Date()
         var reads: [(bytes: Int, seconds: Double)] = []
-        while reads.count < 4, Date().timeIntervalSince(began) < 5 {
-            reads.append(try await connectionDownload(bytes: 8 * 1024 * 1024))
+        var mbps = 0.0
+        var size = ConnectionLogic.nextReadBytes(mbps: 0, secondsLeft: 0)
+        while true {
+            let elapsed = Date().timeIntervalSince(began)
+            let left = max(0.3, ConnectionLogic.downloadBudget - elapsed)
+            let r = try await connectionDownload(bytes: size, budget: left)
+            if !r.finished {
+                // not even this much arrived in time: slower than it over the budget
+                if reads.isEmpty { reads.append((bytes: r.bytes, seconds: r.seconds)) }
+                break
+            }
+            reads.append((bytes: r.bytes, seconds: r.seconds))
+            mbps = ConnectionLogic.mbps(reads: reads, pingMs: ping)
+            let now = Date().timeIntervalSince(began)
+            guard ConnectionLogic.moreReads(reads: reads.count, elapsed: now, mbps: mbps) else { break }
+            size = ConnectionLogic.nextReadBytes(mbps: mbps, secondsLeft: ConnectionLogic.downloadBudget - now)
         }
         try Task.checkCancellation()
-        let mbps = ConnectionLogic.mbps(reads: reads, pingMs: ping)
-        let device = try await connectionVerdict(mbps: mbps, pingMs: Int(ping.rounded()))
+        mbps = ConnectionLogic.mbps(reads: reads, pingMs: ping)
+        let pingMs = Int(ping.rounded())
+        async let deviceVerdict = connectionVerdict(mbps: mbps, pingMs: pingMs)
         var id = titleId
         var name: String?
-        if id == nil, useLastPlayed {
-            let last = try await connectionSampleTitle()
+        if let last = try await lastPlayed {
             id = last.titleId
             name = last.name
         }
         var title: TitleConnectionTest?
         if let id {
             progress("Testing the server\u{2019}s link to where this is stored\u{2026}")
-            title = try await titleConnectionTest(id: id, clientMbps: mbps, pingMs: Int(ping.rounded()))
+            let speed = mbps
+            guard let t = try await within(ConnectionLogic.titleTestBudget, { try await self.titleConnectionTest(id: id, clientMbps: speed, pingMs: pingMs) }) else {
+                throw ApiError(status: 0, code: "connection_test", message: "The server took too long to read this from where it is stored.")
+            }
+            title = t
         }
-        return ConnectionResult(deviceMbps: mbps, pingMs: ping, device: device, title: title, titleName: name)
+        return ConnectionResult(deviceMbps: mbps, pingMs: ping, device: try await deviceVerdict, title: title, titleName: name)
     }
 }

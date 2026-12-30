@@ -71,6 +71,21 @@ namespace Tachyon.Core
     /// <summary>The arithmetic and wording of the connection test.</summary>
     public static class ConnectionLogic
     {
+        // How long each step may take. A slow link must not make the test slow: it stops reading at the
+        // budget and works with what arrived (the same numbers in every app).
+        public const int Pings = 3;
+        public static readonly TimeSpan PingBudget = TimeSpan.FromSeconds(2);
+        public static readonly TimeSpan DownloadBudget = TimeSpan.FromSeconds(3);
+        public const int MaxReads = 3;
+        /// <summary>A device this fast needs no more reading: nothing plays faster than this.</summary>
+        public const double EnoughMbps = 60;
+        /// <summary>The server reads from the source for at most 6 seconds.</summary>
+        public static readonly TimeSpan TitleTestBudget = TimeSpan.FromSeconds(12);
+
+        /// <summary>Whether to take another download after reads of them in elapsed, the last at mbps.</summary>
+        public static bool MoreReads(int reads, TimeSpan elapsed, double mbps)
+            => reads < MaxReads && elapsed < DownloadBudget && mbps < EnoughMbps;
+
         public static double Median(IList<double> xs)
         {
             if (xs == null || xs.Count == 0) return 0;

@@ -11,7 +11,7 @@ namespace Tachyon.Core
     // The connection test (the web app's api/connection.ts, Android's ApiClient connection calls).
     public partial class ApiClient
     {
-        static readonly TimeSpan ConnectionTitleTimeout = TimeSpan.FromSeconds(25);
+        static readonly TimeSpan ConnectionTitleTimeout = ConnectionLogic.TitleTestBudget;
 
         /// <summary>GET /connection/ping: an empty answer, to time the round trip.</summary>
         public Task ConnectionPingAsync(CancellationToken ct = default(CancellationToken))
@@ -37,9 +37,10 @@ namespace Tachyon.Core
 
         /// <summary>
         /// GET /connection/test: downloads that many bytes of test data and says how many arrived after the first chunk and how
-        /// long they took (the wait for the first byte is the delay, not the speed).
+        /// long they took (the wait for the first byte is the delay, not the speed). With a budget the download ends
+        /// there and what arrived counts; leaving (ct cancelled) hangs up at once.
         /// </summary>
-        public async Task<ConnectionRead> ConnectionDownloadAsync(long bytes, CancellationToken ct = default(CancellationToken))
+        public async Task<ConnectionRead> ConnectionDownloadAsync(long bytes, CancellationToken ct = default(CancellationToken), TimeSpan? budget = null)
         {
             var c = conn();
             var server = (c.BaseUrl ?? "").TrimEnd('/');
@@ -52,7 +53,9 @@ namespace Tachyon.Core
                 req.Headers.TryAddWithoutValidation("X-Tachyon-Client", ClientName);
                 using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
                 {
-                    cts.CancelAfter(RequestTimeout);
+                    cts.CancelAfter(budget ?? RequestTimeout);
+                    var after = 0L;
+                    Stopwatch watch = null;
                     try
                     {
                         using (var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false))
@@ -65,8 +68,6 @@ namespace Tachyon.Core
                             using (var stream = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false))
                             {
                                 var buf = new byte[64 * 1024];
-                                var after = 0L;
-                                Stopwatch watch = null;
                                 while (true)
                                 {
                                     var n = await stream.ReadAsync(buf, 0, buf.Length, cts.Token).ConfigureAwait(false);
@@ -79,6 +80,8 @@ namespace Tachyon.Core
                     }
                     catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                     {
+                        // the budget ran out part way: what arrived counts
+                        if (budget.HasValue && watch != null) return new ConnectionRead { Bytes = after, Elapsed = watch.Elapsed };
                         throw new TimeoutException("The server took too long to send the test data.");
                     }
                 }

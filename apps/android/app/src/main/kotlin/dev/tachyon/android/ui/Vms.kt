@@ -570,6 +570,7 @@ class SettingsVm(private val app: AppContainer) : ViewModel() {
     val email = EmailSettingsVm(app, viewModelScope)
     suspend fun hideTree(parent: String, cursor: String? = null) = app.api.categoryTree(parent, "all", cursor)
     val store get() = app.store
+    val updater get() = app.updater
     var status by mutableStateOf<Load<ServerStatus>>(Load.Loading)
     /** The profile's subtitle language and always-on subtitles (kept on the server). */
     var prefs by mutableStateOf<dev.tachyon.android.data.Preferences?>(null)

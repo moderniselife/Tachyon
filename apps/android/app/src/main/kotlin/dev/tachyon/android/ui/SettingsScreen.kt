@@ -68,6 +68,7 @@ fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings,
         if (!tv) item {
             Group("Sign in a TV") { PairPhoneRows(vm.pair, settings.serverUrl, settings.profile?.name ?: settings.user?.name ?: "you") }
         }
+        item { Group("App updates") { UpdateSettingsRows(vm.updater) } }
         item {
             Group("Connection test") {
                 Text("See how good your connection to Tachyon is. If you have watched something, it also tests the link from Tachyon to where that title is stored (a disk, a cloud drive or a debrid service) and tells you which one is the slow part.", color = TColors.Muted, fontSize = 13.sp)

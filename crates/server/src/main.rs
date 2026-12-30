@@ -1590,7 +1590,7 @@ struct WebAdditions {
     saved: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
-async fn web_additions(cfg: &Config) -> WebAdditions {
+async fn web_additions(cfg: &Config, config_file: &std::path::Path) -> WebAdditions {
     let Some(url) = cfg.database_url.as_deref() else {
         return WebAdditions::default();
     };
@@ -1601,6 +1601,19 @@ async fn web_additions(cfg: &Config) -> WebAdditions {
             return WebAdditions::default();
         }
     };
+    // The first start with Server settings: what the file says goes into the database, once.
+    match std::fs::read_to_string(config_file) {
+        Ok(text) => match tachyon_api::serversettings::import_file_once(&catalog, &text).await {
+            Ok(0) => {}
+            Ok(n) => {
+                tracing::info!("copied {n} setting(s) from the config file into the admin settings")
+            }
+            Err(e) => tracing::warn!(
+                "could not copy the config file's settings into the admin settings: {e}"
+            ),
+        },
+        Err(e) => tracing::warn!("could not read the config file for the admin settings: {e}"),
+    }
     let mut extra = Vec::new();
     if let Some(list) = tachyon_api::admin::saved_setting(&catalog, tachyon_api::ops::EXTRA_SOURCES)
         .await
@@ -1729,6 +1742,70 @@ impl Config {
                 .map(PathBuf::from)
         );
         set!(self.reconcile_hours, f("reconcile_hours"));
+        // The rest of the config file's keys that Admin > Server settings holds.
+        let nonempty = |k: &str| t(k).map(|v| v.trim().to_owned());
+        set!(
+            self.playback.ffmpeg_path,
+            nonempty("ffmpeg_path").filter(|v| !v.is_empty())
+        );
+        if let Some(v) = nonempty("ffprobe_path") {
+            self.playback.ffprobe_path = Some(v).filter(|v| !v.is_empty());
+        }
+        set!(self.playback.hwaccel, t("hwaccel"));
+        if let Some(v) = nonempty("hwaccel_device") {
+            self.playback.hwaccel_device = Some(v).filter(|v| !v.is_empty());
+        }
+        set!(
+            self.playback.max_transcodes,
+            u("max_transcodes").map(|v| v as usize)
+        );
+        set!(self.playback.prefer_workers, b("prefer_workers"));
+        set!(self.playback.worker_dead_secs, u("worker_dead_secs"));
+        set!(self.playback.worker_stall_secs, u("worker_stall_secs"));
+        if let Some(v) = nonempty("worker_key").filter(|v| !v.is_empty()) {
+            self.playback.worker_key = Some(v);
+        }
+        if let Some(v) = nonempty("ingest_key").filter(|v| !v.is_empty()) {
+            self.ingest_key = Some(v);
+        }
+        if let Some(list) = saved.get("trusted_proxies").and_then(|v| v.as_array()) {
+            self.trusted_proxies = Some(
+                list.iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect(),
+            );
+        }
+        if let Some(v) = nonempty("plex_url") {
+            self.plex_url = Some(v).filter(|v| !v.is_empty());
+        }
+        if let Some(v) = nonempty("plex_token").filter(|v| !v.is_empty()) {
+            self.plex_token = Some(v);
+        }
+        set!(
+            self.livetv.channels_width,
+            u("channels_width").map(|v| v as u32)
+        );
+        set!(
+            self.livetv.channels_height,
+            u("channels_height").map(|v| v as u32)
+        );
+        set!(
+            self.livetv.channels_fps,
+            u("channels_fps").map(|v| v as u32)
+        );
+        set!(self.livetv.channels_copy, b("channels_copy"));
+        set!(
+            self.server_name,
+            nonempty("server_name").filter(|v| !v.is_empty()).map(Some)
+        );
+        set!(self.update_check, b("update_check_enabled"));
+        if let Some(v) = nonempty("public_url") {
+            self.public_url = Some(v).filter(|v| !v.is_empty());
+        }
+        set!(
+            self.remote_max_bitrate_kbps,
+            u("remote_max_bitrate_kbps").map(|v| v as u32)
+        );
     }
 }
 
@@ -2002,7 +2079,7 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Serve => {
             let mut cfg: Config = toml::from_str::<Config>(&std::fs::read_to_string(&cli.config)?)?
                 .with_recordings_source();
-            let web = web_additions(&cfg).await;
+            let web = web_additions(&cfg, &cli.config).await;
             if !web.extra.is_empty() {
                 tracing::info!(
                     "{} source(s) added in the web app: {}",
@@ -2166,6 +2243,8 @@ async fn main() -> anyhow::Result<()> {
                     listen: cfg.listen.clone(),
                     config: file_entries,
                     reconcile_hours,
+                    config_path: cli.config.clone(),
+                    boot_settings: saved.clone(),
                 });
                 admin.install();
                 admin.spawn_health_loop();
@@ -2751,6 +2830,111 @@ mod tests {
         app.viewers.ended("two");
         assert!(!playing("dav"));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The first-start copy puts the file's values into the database, which then win over the
+    /// file at start: the server must come out with exactly what the file alone gave it.
+    #[test]
+    fn copying_the_file_into_the_settings_changes_nothing_at_start() {
+        let text = r#"
+            cache_dir = "/tmp/x"
+            segment_mb = 16
+            prefetch_segments = 2
+            parallel_per_stream = 3
+            auto_index = false
+            index_workers = 2
+            reconcile_hours = 3.5
+            probe_per_minute = 7
+            posters_per_hour = 11
+            trickplay_per_hour = 4
+            token_days = 12
+            update_check = false
+            public_url = "https://t.example.com"
+            remote_max_bitrate_kbps = 5000
+            server_name = "friends"
+            ffmpeg_path = "/usr/bin/ffmpeg"
+            hwaccel = "vaapi"
+            hwaccel_device = "/dev/dri/renderD129"
+            max_transcodes = 6
+            prefer_workers = false
+            worker_dead_secs = 20
+            worker_key = "wk"
+            ingest_key = "ik"
+            trusted_proxies = ["10.0.0.0/8"]
+            plex_url = "http://plex:32400"
+            plex_token = "pt"
+            channels_width = 1920
+            channels_height = 1080
+            channels_fps = 30
+            channels_copy = false
+            guide_refresh_hours = 2
+            dvr_pad_before_secs = 5
+            recording_container = "ts"
+            metadata_language = "de-DE"
+            anilist = true
+            tmdb_api_key = "tk"
+            network_discovery = false
+            jellyfin_public_url = "http://j"
+            [media]
+            enabled = false
+            tag_workers = 3
+        "#;
+        let file: toml::Value = text.parse().unwrap();
+        let (values, skipped) = tachyon_api::serversettings::file_values(&file);
+        assert!(skipped.is_empty(), "{skipped:?}");
+        let alone: Config = toml::from_str(text).unwrap();
+        let mut copied: Config = toml::from_str(text).unwrap();
+        copied.apply_saved(&values);
+        macro_rules! same {
+            ($($f:tt).+) => {
+                assert_eq!(alone.$($f).+, copied.$($f).+, stringify!($($f).+));
+            };
+        }
+        same!(segment_mb);
+        same!(prefetch_segments);
+        same!(parallel_per_stream);
+        same!(auto_index);
+        same!(index_workers);
+        same!(reconcile_hours);
+        same!(playback.probe_per_minute);
+        same!(posters_per_hour);
+        same!(trickplay_per_hour);
+        same!(token_days);
+        same!(update_check);
+        same!(public_url);
+        same!(remote_max_bitrate_kbps);
+        same!(server_name);
+        same!(playback.ffmpeg_path);
+        same!(playback.hwaccel);
+        same!(playback.hwaccel_device);
+        same!(playback.max_transcodes);
+        same!(playback.prefer_workers);
+        same!(playback.worker_dead_secs);
+        same!(playback.worker_key);
+        same!(ingest_key);
+        same!(trusted_proxies);
+        same!(plex_url);
+        same!(plex_token);
+        same!(livetv.channels_width);
+        same!(livetv.channels_height);
+        same!(livetv.channels_fps);
+        same!(livetv.channels_copy);
+        same!(livetv.guide_refresh_hours);
+        same!(livetv.dvr_pad_before_secs);
+        same!(metadata_language);
+        same!(anilist);
+        same!(tmdb_api_key);
+        same!(network_discovery);
+        same!(jellyfin_public_url);
+        same!(media.enabled);
+        same!(media.tag_workers);
+        assert_eq!(
+            format!("{:?}", alone.livetv.recording_container),
+            format!("{:?}", copied.livetv.recording_container)
+        );
+        assert_eq!(copied.segment_mb, 16);
+        assert_eq!(copied.playback.worker_key.as_deref(), Some("wk"));
+        assert!(!copied.update_check);
     }
 
     #[test]

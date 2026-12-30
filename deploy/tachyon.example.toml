@@ -1,6 +1,11 @@
 # Tachyon configuration. Copy to tachyon.toml (or, for Docker, to deploy/config/tachyon.toml).
 # Keep it private: it holds source logins and the token key.
 #
+# Apart from the startup keys (database_url, listen, token_key, web_dir and the folders), every
+# key here can also be changed in Admin > Server settings, which saves it in the database and
+# writes it back into this file (keeping a backup of the old version). The first start copies
+# what this file says into the database once.
+#
 # The paths and listen address below are the Docker layout (see deploy/docker-compose.yml).
 # Bare metal (deploy/tachyon.service): cache_dir = "/var/lib/tachyon/index",
 # web_dir = "/opt/tachyon/web", and listen = "127.0.0.1:8790" if a reverse proxy fronts it.

@@ -13,6 +13,7 @@ const Playback = lazy(() => import('./pages/Playback'));
 const Tasks = lazy(() => import('./pages/Tasks'));
 const Logs = lazy(() => import('./pages/Logs'));
 const Settings = lazy(() => import('./pages/Settings'));
+const ServerSettings = lazy(() => import('./pages/ServerSettings'));
 const AI = lazy(() => import('./pages/AI'));
 const Review = lazy(() => import('./pages/Review'));
 const Languages = lazy(() => import('./pages/Languages'));
@@ -53,6 +54,7 @@ export default function AdminRoutes() {
         <Route path="tasks" element={<Tasks />} />
         <Route path="logs" element={<Logs />} />
         <Route path="settings" element={<Settings />} />
+        <Route path="server-settings" element={<ServerSettings />} />
         <Route path="ai" element={<AI />} />
         <Route path="review" element={<Review />} />
         <Route path="languages" element={<Languages />} />

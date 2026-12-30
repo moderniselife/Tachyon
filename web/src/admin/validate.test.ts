@@ -10,8 +10,9 @@ describe('API keys', () => {
   const key = (over: Partial<SettingItem>) => item({ key: 'omdb_api_key', group: 'keys', type: 'secret', value: '', default: '', min: null, max: null, ...over });
   it('says where a key stands without showing it', () => {
     expect(secretStatus(key({}))).toBe('Not set');
-    expect(secretStatus(key({ isSet: true }))).toBe('Set in the config file');
-    expect(secretStatus(key({ isSet: true, saved: true, hint: '\u2026ab12' }))).toBe('Saved, ends \u2026ab12');
+    expect(secretStatus(key({ isSet: true }))).toBe('Set');
+    // not even the last characters of it
+    expect(secretStatus(key({ isSet: true, saved: true, hint: '\u2026ab12' }))).toBe('Set');
   });
   it('sends a pasted key, trimmed, and nothing when the box is empty', () => {
     expect(changedValues([key({})], { omdb_api_key: '  abc123  ' })).toEqual({ omdb_api_key: 'abc123' });

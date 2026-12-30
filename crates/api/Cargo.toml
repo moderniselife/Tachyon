@@ -31,6 +31,8 @@ quick-xml = "0.37"
 rand = "0.8"
 sha1 = "0.10"
 data-encoding = "2"
+toml.workspace = true
+toml_edit = "0.22"
 tachyon-catalog = { path = "../catalog" }
 tachyon-metadata = { path = "../metadata" }
 tachyon-release-parser = { path = "../release-parser" }

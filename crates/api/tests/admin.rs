@@ -1471,7 +1471,8 @@ async fn metadata_keys_are_written_never_read_back() {
     let f = find(&v, "fanart_api_key");
     assert_eq!(f["isSet"], true);
     assert_eq!(f["value"], "");
-    assert_eq!(f["hint"], "\u{2026}cret");
+    // not even its last characters
+    assert!(f["hint"].is_null());
     for bad in [
         json!({"fanart_api_key": "has a space"}),
         json!({"fanart_api_key": 5}),

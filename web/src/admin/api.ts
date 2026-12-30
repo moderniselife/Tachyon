@@ -9,6 +9,7 @@ import type {
   AdminCollection, BadgeConfig, CollectionInput, CollectionRules,
   AdminLibrary, About, ActivityStats, AdminSession, StopResult, StreamStop, AdminSource, AdminUser, Dashboard, HistoryItem, Invite, LibrariesResponse, LibraryInput,
   DuplicateReport, UnassignedGroup, UnassignedResponse, NewInviteInput, NewUserInput, ProbeResult, SettingsResponse, SettingValue, SyncJob, TaskInfo,
+  ConfigBackup, SaveResult, SettingChange,
   CanaryResponse, RemoteCheck, RemoteInfo, RemoteNonce, SetupStatus, SourceInput, UpdateInfo, WorkersResponse,
 } from './types';
 
@@ -156,7 +157,7 @@ export interface SourceEditResult {
 }
 export const useEditSource = () =>
   useAct(({ name, patch }: { name: string; patch: Record<string, unknown> }) => api.put<SourceEditResult>(`/admin/sources/${encodeURIComponent(name)}/settings`, patch), [ak.sources, dash], (_, v) => `Saved settings for ${v.name}.`);
-export const useResetSetting = () => useAct((key: string) => api.del(`/admin/settings/${encodeURIComponent(key)}`), [ak.settings, dash], 'Back to the config file value.');
+export const useResetSetting = () => useAct((key: string) => api.del<SaveResult>(`/admin/settings/${encodeURIComponent(key)}`), [ak.settings, dash, settingsHistoryKey, configBackupsKey], 'Back to the default.');
 
 const users = ['admin', 'users'];
 export const useCreateUser = () => useAct((u: NewUserInput) => api.post<AdminUser>('/admin/users', u), [users], (u) => `Created ${u.name}.`);
@@ -176,8 +177,29 @@ export const useCreateInvite = () => useAct((i: NewInviteInput) => api.post<Invi
 export const useRevokeInvite = () => useAct((code: string) => api.del(`/admin/invites/${code}`), [['admin', 'invites']], 'Invite revoked.');
 
 export const useSaveSettings = () =>
-  useAct((values: Record<string, SettingValue>) => api.put<{ saved: string[]; restartRequired: string[] }>('/admin/settings', values), [ak.settings, dash], (r) =>
-    r.restartRequired.length ? 'Settings saved. Some changes apply after a restart.' : 'Settings saved.',
+  useAct((values: Record<string, SettingValue>) => api.put<SaveResult>('/admin/settings', values), [ak.settings, dash, settingsHistoryKey, configBackupsKey], (r) =>
+    `${r.restartRequired.length ? 'Settings saved. Some changes apply after a restart.' : 'Settings saved.'}${r.file?.error ? ` But ${r.file.error}.` : ''}`,
+  );
+
+export const settingsHistoryKey = ['admin', 'settings-history'];
+export const configBackupsKey = ['admin', 'config-backups'];
+export const useSettingsHistory = () =>
+  useQuery({ queryKey: settingsHistoryKey, queryFn: ({ signal }) => api.get<{ history: SettingChange[] }>('/admin/settings/history?limit=50', undefined, signal), select: (d) => d.history, staleTime: 5_000 });
+export const useUndoSetting = () =>
+  useAct((id: number) => api.post<SaveResult>(`/admin/settings/history/${id}/undo`), [ak.settings, dash, settingsHistoryKey, configBackupsKey], (r) =>
+    `Put back.${r.restartRequired.length ? ' It applies after a restart.' : ''}${r.file?.error ? ` But ${r.file.error}.` : ''}`,
+  );
+export const useConfigBackups = () =>
+  useQuery({ queryKey: configBackupsKey, queryFn: ({ signal }) => api.get<{ backups: ConfigBackup[] }>('/admin/settings/backups', undefined, signal), select: (d) => d.backups, staleTime: 5_000 });
+export const useBackUpConfigNow = () => useAct(() => api.post<{ backup: string }>('/admin/settings/backups'), [configBackupsKey], 'tachyon.toml backed up.');
+export const useRestoreConfigBackup = () =>
+  useAct((name: string) => api.post<SaveResult & { startupChanged: boolean }>(`/admin/settings/backups/${encodeURIComponent(name)}/restore`), [ak.settings, dash, settingsHistoryKey, configBackupsKey], (r) =>
+    `Restored.${r.restartRequired.length || r.startupChanged ? ' It applies after a restart.' : ''}${r.file?.error ? ` But ${r.file.error}.` : ''}`,
+  );
+/** Restart so saved changes apply: at once when nobody is watching, else after a 30 second warning to the apps. */
+export const useRestartNow = () =>
+  useAct(() => api.post<{ warned: boolean; inSecs: number }>('/admin/settings/restart'), [ak.settings], (r) =>
+    r.warned ? `Restarting in ${r.inSecs} seconds. Anyone watching has been told.` : 'Restarting now. This takes a few seconds.',
   );
 
 export const useRunTask = () => useAct((id: string) => api.post(`/admin/tasks/${id}/run`), [ak.tasks], 'Task started.');

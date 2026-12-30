@@ -3049,6 +3049,8 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-util",
+ "toml",
+ "toml_edit",
  "tower",
  "tracing",
  "webpki-roots 1.0.12",

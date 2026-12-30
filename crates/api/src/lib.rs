@@ -79,6 +79,7 @@ pub mod reqperm;
 pub mod requests;
 mod searchhealth;
 pub mod seasons;
+pub mod serversettings;
 mod stopstream;
 mod torrents;
 pub mod trackers;

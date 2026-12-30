@@ -4,7 +4,7 @@ Tachyon reads one TOML file: `tachyon -c /path/to/tachyon.toml serve` (or the `T
 
 Keep the file private: it holds the token key, the database password and source logins. A fully commented example is [deploy/tachyon.example.toml](https://github.com/moderniselife/Tachyon/blob/main/deploy/tachyon.example.toml).
 
-Some values can also be changed at run time in **Admin, Settings**; those saved there win over the file and are noted below.
+Almost every key can be changed in **Admin, Server settings** instead of by hand: see [Server settings](#server-settings-in-the-admin-panel) below. What is saved there wins over the file and is written back into it, so the file always shows what the server runs with.
 
 ## Minimal file
 
@@ -167,9 +167,23 @@ The data folder grows with the library (indexing 500,000 files takes about 340 G
 
 The old folder stays where it was, so the move can be undone, until you choose **Delete old folder** on the same page. Under Docker the new folder must be mounted into the container first (for example `-v /mnt/big/tachyon:/mnt/big/tachyon`); Tachyon refuses a folder that would only live inside the container. A restart needs Tachyon to run under systemd or Docker; otherwise the page says to restart it yourself.
 
-## Settings in the admin panel
+## Server settings in the admin panel
 
-These are stored in the database and take effect without a restart unless marked.
+**Admin, Server settings** holds every key of `tachyon.toml` you might want to tune, in groups (Playback and streaming, Sources and read-ahead, Background jobs, Live TV, Email, Security, Library and metadata, General). Each setting has a one-line explanation, its default, what it may be and its unit, a **Reset to default** button, and a note when it **applies after a restart**. A search box looks through all of them. Saving a setting that needs a restart offers **Restart now** or **Later**; a banner stays up until the server has restarted. If someone is watching, their apps are warned and Tachyon restarts 30 seconds later. Keys, passwords and tokens are shown only as set or not set, with a field to replace them; they are never sent to the browser or written to the logs.
+
+How values flow:
+
+1. The database holds the value the server runs with, and it wins over the file. The first time Tachyon starts with this feature, what the file says is copied into the database once, so nothing changes. A value the panel would refuse (out of range, say) stays in the file and keeps working from there.
+2. Saving in the panel also writes the value into `tachyon.toml`, keeping its comments and layout and replacing the file in one step. If the file cannot be written (a read-only mount, say) the save still works and the page says `could not write tachyon.toml: <why>`. Edit a value in the file by hand and the database value still wins at the next start, so change it in the panel, or reset it there first.
+3. Every change is kept in a **change history** (who, when, old value and new value; a key or password only as "changed") and can be undone, which is itself a history entry.
+
+**Backups of tachyon.toml.** Before a change is written, the file's previous version is copied into a `tachyon-config-backups` folder next to it (named `tachyon.toml.bak-<UTC time>`), with the same owner and no more open than the file. You choose how often (at most one per change, hour, day or week; the default is daily) and how long they are kept (days, weeks or months; the default is 30 days; the newest copy is always kept). The page lists them with **Back up now**, **Download** (keys, passwords and tokens are hidden in the download) and **Restore** (the file is checked, the current one is backed up, then the backup replaces it and its settings are applied; keys it does not mention go back to their defaults). A backup holds what the file holds, secrets included, so keep that folder as private as the file.
+
+**What stays in the file.** The few keys the server needs before it can reach the database, which the page shows read only with "change in tachyon.toml": `database_url`, `listen`, `token_key`, `web_dir` and the folders (`cache_dir`, `art_dir`, `trickplay_dir`, `transcode_dir`, `live_dir`, `recordings_dir`). So do the lists and tables that have a page of their own: `[[sources]]` (Admin, Sources), `[[tuners]]` (Admin, Live TV), `[[path_map]]`, `[[plex_path_rules]]`, `[nats]`, and `[ai]` (Admin, AI overrides it). Requests and AI are set on their own pages and stored in the database there.
+
+**Which settings apply at once.** Settings marked "applies after a restart" are read once when the server starts (the streaming and read-ahead numbers, the background job rates, the ffmpeg and worker settings, keys, discovery, Live TV picture size); the rest apply as soon as you save.
+
+The settings below are stored in the database and take effect without a restart unless marked.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |

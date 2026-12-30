@@ -12,7 +12,10 @@
 .home-chip.active { background: var(--ink); color: var(--ground); border-color: transparent; }
 .home-chip svg { margin-right: -2px; }
 /* desktop and TV: the chips sit at the top right of the billboard, under the bar */
-[data-mode='desktop'] .home-chips, [data-mode='tv'] .home-chips { position: absolute; right: var(--gutter); top: calc(var(--topbar-h, 72px) + 12px); }
+[data-mode='tv'] .home-chips { position: absolute; right: var(--gutter); top: calc(var(--topbar-h, 72px) + 12px); }
+/* Desktop: placed from the top of Home itself (which starts just under the bar), not from the page, so they never sit on the bell or the profile picture. */
+[data-mode='desktop'] .home { position: relative; }
+[data-mode='desktop'] .home-chips { position: absolute; right: var(--gutter); top: 0; }
 [data-mode='desktop'] .home-chips .home-chip:first-child, [data-mode='tv'] .home-chips .home-chip:first-child { display: none; }
 [data-mode='tv'] .home-chips { gap: 1.2rem; top: 13rem; }
 [data-mode='tv'] .home-chip { padding: 1rem 2.2rem; border-radius: 2.6rem; font-size: 2.1rem; gap: 0.8rem; }

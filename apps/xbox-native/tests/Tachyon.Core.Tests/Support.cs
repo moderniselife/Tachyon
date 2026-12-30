@@ -55,6 +55,35 @@ namespace Tachyon.Core.Tests
             return this;
         }
 
+        /// <summary>A download that sends two chunks of this size, then stalls for this long (a slow link).</summary>
+        public StubHandler Slow(int chunk, TimeSpan stall)
+        {
+            answers.Enqueue((r, ct) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream(chunk, stall)) }));
+            return this;
+        }
+
+        sealed class StallingStream : System.IO.Stream
+        {
+            readonly int chunk; readonly TimeSpan stall; int reads;
+            public StallingStream(int chunk, TimeSpan stall) { this.chunk = chunk; this.stall = stall; }
+            public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            {
+                if (++reads <= 2) return Math.Min(chunk, count);
+                await Task.Delay(stall, cancellationToken);
+                return 0;
+            }
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override long Seek(long offset, System.IO.SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        }
+
         public StubHandler Throw(Exception e)
         {
             answers.Enqueue((r, ct) => Task.FromException<HttpResponseMessage>(e));

@@ -1845,23 +1845,28 @@ or tuner slot.
 
 - `GET /connection/ping`: `204`, no body. Time a few for the round trip (delay).
 - `GET /connection/test?bytes=N`: `N` bytes of random data (default 8 MB, at most 32 MB), never
-  cached. Download a few and divide: that is the speed from the server to the device. A profile
-  may have 3 open at once (`429` after that).
+  cached. Download one and divide: that is the speed from the server to the device. Apps stop
+  reading after about 3 seconds and use what arrived, so a slow link is measured, not waited for;
+  hanging up ends it at once. A profile may have 3 open at once (`429` after that).
 - `GET /connection/verdict?mbps=X&pingMs=Y`: `{ "verdict": { "code", "text", "needMbps" } }`, what
   that device speed means on its own (`fast_4k`, `fast_hd`, `ok_hd`, `slow`, `too_slow`).
 - `GET /connection/sample-title`: `{ "titleId", "name" }` of the movie or episode this profile
   played last (both `null` when there is none), for a test started from Settings.
-- `GET /titles/{id}/connection-test?clientMbps=X&pingMs=Y`: the server reads about 6 MB from the
+- `GET /titles/{id}/connection-test?clientMbps=X&pingMs=Y`: the server reads up to 4 MB from the
   start of the file an app would play by default, through the same reader playback uses, within
-  10 seconds. A show tests its next episode. Answer:
+  6 seconds, and stops as soon as the speed is clear (at least three times what the file needs, or
+  after 2 seconds plainly under half of it). The sample of a file is reused for 2 minutes, so the
+  same test again answers at once. A show tests its next episode. Answer:
   `{ titleId, fileId, sourceKind ("local" | "remote" | "friend"), sourceLabel (words),
   bitrateMbps, sourceMbps, firstByteMs, sampleBytes, sourceTested, clientMbps, pingMs, verdict }`.
   `verdict` is `{ code, text, needMbps }`: `text` is the sentence to show (`fine`, `fine_4k`,
   `client_slow`, `source_slow`, `both_slow`, `source_failed`, `source_fine`, `unknown`). A stream
   needs 1.5 times its bitrate to play without stalling; the bitrate is the file's own, else a guess
   from its picture size. A copy on a friend's server is not read (`sourceTested: false`), so its
-  stream slots are not used. Never carries addresses, paths or keys. A profile may run one at a
-  time and 4 a minute (`429` with `Retry-After`).
+  stream slots are not used. Never carries addresses, paths or keys. A profile's new test replaces
+  its own running one (never waits for it), and may start 12 a minute (`429` with `Retry-After` of
+  at most 10 seconds; answers from the 2 minute reuse do not count). If the app hangs up, the
+  server stops reading at once.
 
 ## Crash reports
 

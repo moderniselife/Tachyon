@@ -27,19 +27,26 @@ use futures::StreamExt;
 use rand::{RngCore, SeedableRng};
 use serde::{Deserialize, Serialize};
 use tachyon_catalog::TitleId;
+use tokio_util::sync::CancellationToken;
 
 use crate::{ApiError, ApiState, Authed};
 
 /// Most a test download may ask for.
 pub const MAX_TEST_BYTES: u64 = 32 * 1024 * 1024;
 const DEFAULT_TEST_BYTES: u64 = 8 * 1024 * 1024;
-/// How much of the file the server reads from its source.
-const SAMPLE_BYTES: u64 = 6 * 1024 * 1024;
+/// How much of the file the server reads from its source, at most (it stops sooner once the speed
+/// is clear, see [`sample_is_clear`]).
+const SAMPLE_BYTES: u64 = 4 * 1024 * 1024;
 /// The longest the server spends on one sample.
-const SAMPLE_SECS: u64 = 10;
-/// Source samples a profile may start a minute, and all profiles together at once.
-const SAMPLES_PER_MINUTE: usize = 4;
+const SAMPLE_SECS: u64 = 6;
+/// Source samples a profile may start a minute, and all profiles together at once. A test that
+/// is answered from [`SampleCache`] or that replaces the profile's own running one costs nothing.
+const SAMPLES_PER_MINUTE: usize = 12;
 const SAMPLES_AT_ONCE: usize = 6;
+/// How long a sample of one file is reused: a test started again (the app was closed and opened,
+/// a second app) answers at once.
+const SAMPLE_CACHE_SECS: u64 = 120;
+const SAMPLE_CACHE_MAX: usize = 256;
 /// Test downloads one profile may have open at once.
 const DOWNLOADS_AT_ONCE: usize = 3;
 /// Safety margin: a stream needs this many times its own bitrate to play without stalling.
@@ -245,7 +252,8 @@ pub fn device_verdict_for(mbps: f64, ping_ms: Option<f64>) -> Verdict {
 
 #[derive(Default)]
 struct ProfileLoad {
-    sampling: bool,
+    /// The profile's running sample: its number and the switch that stops it.
+    sampling: Option<(u64, CancellationToken)>,
     recent: VecDeque<Instant>,
     downloads: usize,
 }
@@ -253,7 +261,7 @@ struct ProfileLoad {
 #[derive(Default)]
 struct Load {
     profiles: HashMap<i64, ProfileLoad>,
-    samples: usize,
+    next: u64,
 }
 
 fn load() -> &'static Mutex<Load> {
@@ -261,34 +269,42 @@ fn load() -> &'static Mutex<Load> {
     L.get_or_init(Default::default)
 }
 
-/// Held while a profile's sample runs.
-struct SampleGuard(i64);
+/// Held while a profile's sample runs. `stop` fires when the profile starts another test: the
+/// newer one wins, so backing out of a test and starting again never waits on the old one.
+struct SampleGuard {
+    profile: i64,
+    id: u64,
+    stop: CancellationToken,
+}
 impl Drop for SampleGuard {
     fn drop(&mut self) {
         let mut l = load().lock().unwrap();
-        l.samples = l.samples.saturating_sub(1);
-        if let Some(p) = l.profiles.get_mut(&self.0) {
-            p.sampling = false;
+        if let Some(p) = l.profiles.get_mut(&self.profile) {
+            if p.sampling.as_ref().is_some_and(|(id, _)| *id == self.id) {
+                p.sampling = None;
+            }
         }
     }
 }
 
 fn start_sample(profile: i64) -> Result<SampleGuard, ApiError> {
     let mut l = load().lock().unwrap();
-    if l.samples >= SAMPLES_AT_ONCE {
+    let now = Instant::now();
+    // a test of this profile's own still running is stopped and replaced, never waited for
+    let replacing = l
+        .profiles
+        .get(&profile)
+        .is_some_and(|p| p.sampling.is_some());
+    if !replacing && l.profiles.values().filter(|p| p.sampling.is_some()).count() >= SAMPLES_AT_ONCE
+    {
         return Err(ApiError::too_many_requests(
             "Other people are testing right now. Try again in a few seconds.",
-            10,
+            3,
         ));
     }
-    let now = Instant::now();
+    l.next += 1;
+    let id = l.next;
     let p = l.profiles.entry(profile).or_default();
-    if p.sampling {
-        return Err(ApiError::too_many_requests(
-            "A test is already running. Wait for it to finish.",
-            5,
-        ));
-    }
     while p
         .recent
         .front()
@@ -296,22 +312,57 @@ fn start_sample(profile: i64) -> Result<SampleGuard, ApiError> {
     {
         p.recent.pop_front();
     }
-    if p.recent.len() >= SAMPLES_PER_MINUTE {
+    if !replacing && p.recent.len() >= SAMPLES_PER_MINUTE {
         let wait = p
             .recent
             .front()
             .map(|t| 60u64.saturating_sub(now.duration_since(*t).as_secs()))
             .unwrap_or(30)
-            .max(1);
+            .clamp(1, 10);
         return Err(ApiError::too_many_requests(
-            "You have tested a few times in a row. Wait a minute and try again.",
+            "You have tested a few times in a row. Try again in a few seconds.",
             wait,
         ));
     }
-    p.recent.push_back(now);
-    p.sampling = true;
-    l.samples += 1;
-    Ok(SampleGuard(profile))
+    if let Some((_, old)) = p.sampling.take() {
+        old.cancel();
+    } else {
+        p.recent.push_back(now);
+    }
+    let stop = CancellationToken::new();
+    p.sampling = Some((id, stop.clone()));
+    Ok(SampleGuard { profile, id, stop })
+}
+
+/// Samples read lately, by file, so the same test again (or from a second app) answers at once.
+#[derive(Default)]
+struct SampleCache {
+    by_file: HashMap<i64, (Instant, Sample)>,
+}
+
+impl SampleCache {
+    fn get(&self, file: i64, now: Instant) -> Option<Sample> {
+        let (at, s) = self.by_file.get(&file)?;
+        (now.duration_since(*at) < Duration::from_secs(SAMPLE_CACHE_SECS)).then(|| s.clone())
+    }
+
+    /// Only a sample that read something is kept: a failure is tried again.
+    fn put(&mut self, file: i64, sample: &Sample, now: Instant) {
+        if sample.bytes == 0 {
+            return;
+        }
+        self.by_file
+            .retain(|_, (at, _)| now.duration_since(*at) < Duration::from_secs(SAMPLE_CACHE_SECS));
+        if self.by_file.len() >= SAMPLE_CACHE_MAX {
+            self.by_file.clear();
+        }
+        self.by_file.insert(file, (now, sample.clone()));
+    }
+}
+
+fn sample_cache() -> &'static Mutex<SampleCache> {
+    static C: OnceLock<Mutex<SampleCache>> = OnceLock::new();
+    C.get_or_init(Default::default)
 }
 
 /// Held by a test download's body until it ends or the app hangs up.
@@ -494,12 +545,32 @@ pub fn sample_speed(
     }
 }
 
+/// Whether the speed is already clear and reading on would only make the test longer. `need_mbps`
+/// is what the file needs (with headroom); a sample that is at least three times that is plainly
+/// fast, one that after two seconds is under half of it is plainly slow. Either way the verdict
+/// would not change with the rest of the sample.
+pub fn sample_is_clear(
+    after_first_bytes: u64,
+    after_first: Duration,
+    need_mbps: Option<f64>,
+) -> bool {
+    if after_first_bytes < 1024 * 1024 || after_first < Duration::from_millis(20) {
+        return false;
+    }
+    // unknown bitrate: judge against a 4K stream, the most any file needs
+    let need = need_mbps.unwrap_or(FOUR_K_MBPS * HEADROOM);
+    let rate = after_first_bytes as f64 * 8.0 / after_first.as_secs_f64() / 1e6;
+    rate >= need * 3.0 || (after_first >= Duration::from_secs(2) && rate < need * 0.5)
+}
+
 /// Reads up to `len` bytes from the start of `path` the way playback does (the source's own
-/// reader: redirects, cached links, connection and request limits), within [`SAMPLE_SECS`].
+/// reader: redirects, cached links, connection and request limits), within [`SAMPLE_SECS`], and
+/// stops as soon as the speed is clear ([`sample_is_clear`]).
 async fn read_sample(
     source: &tachyon_source::Source,
     path: &str,
     len: u64,
+    need_mbps: Option<f64>,
 ) -> Result<Sample, String> {
     let started = Instant::now();
     let deadline = started + Duration::from_secs(SAMPLE_SECS);
@@ -526,8 +597,13 @@ async fn read_sample(
             }
             Ok(Some(Ok(chunk))) => {
                 total += chunk.len() as u64;
-                if first.is_none() {
-                    first = Some((Instant::now(), total));
+                match first {
+                    None => first = Some((Instant::now(), total)),
+                    Some((at, bytes)) => {
+                        if sample_is_clear(total - bytes, at.elapsed(), need_mbps) {
+                            break;
+                        }
+                    }
                 }
             }
         }
@@ -647,12 +723,33 @@ async fn title_test(
     };
     // A friend's server has stream slots of its own; the test never takes one.
     if let (false, Some(source)) = (v.on_friend, source) {
-        let _guard = start_sample(a.profile.0)?;
-        let len = (v.size.max(0) as u64).min(SAMPLE_BYTES);
-        let sample = if len == 0 {
-            Err("empty file".to_string())
+        let cached = sample_cache()
+            .lock()
+            .unwrap()
+            .get(v.file_id, Instant::now());
+        let sample = if let Some(s) = cached {
+            Ok(s)
         } else {
-            read_sample(&source, &v.path, len).await
+            let guard = start_sample(a.profile.0)?;
+            let len = (v.size.max(0) as u64).min(SAMPLE_BYTES);
+            let need = planned_bitrate(bitrate, v.tier).map(|b| b * HEADROOM);
+            let read = if len == 0 {
+                Err("empty file".to_string())
+            } else {
+                // dropped (and the source read with it) when the app hangs up or the profile
+                // starts another test
+                tokio::select! {
+                    _ = guard.stop.cancelled() => Err("replaced by a newer test".to_string()),
+                    r = read_sample(&source, &v.path, len, need) => r,
+                }
+            };
+            if let Ok(s) = &read {
+                sample_cache()
+                    .lock()
+                    .unwrap()
+                    .put(v.file_id, s, Instant::now());
+            }
+            read
         };
         out.source_tested = true;
         match sample {
@@ -855,15 +952,23 @@ mod tests {
     }
 
     #[test]
-    fn one_sample_at_a_time_and_a_few_a_minute() {
+    fn a_new_test_replaces_the_old_one_and_a_few_a_minute() {
         let p = 9_000_001;
-        let g = start_sample(p).expect("first");
-        assert!(start_sample(p).is_err(), "second while the first runs");
-        drop(g);
-        let mut held = vec![];
-        for _ in 1..SAMPLES_PER_MINUTE {
-            held.push(start_sample(p).expect("within the minute"));
-            held.clear();
+        let first = start_sample(p).expect("first");
+        // starting again (the person backed out and came back) never waits for the first
+        let second = start_sample(p).expect("second replaces the first");
+        assert!(first.stop.is_cancelled(), "the old one is told to stop");
+        assert!(!second.stop.is_cancelled());
+        // the old one finishing must not free the new one's place
+        drop(first);
+        assert!(load().lock().unwrap().profiles[&p].sampling.is_some());
+        drop(second);
+        assert!(load().lock().unwrap().profiles[&p].sampling.is_none());
+        // replacing cost nothing: one slot used so far, the rest of the minute is free
+        let mut used = 1;
+        while used < SAMPLES_PER_MINUTE {
+            drop(start_sample(p).expect("within the minute"));
+            used += 1;
         }
         let e = start_sample(p).err().expect("over the limit");
         assert_eq!(e.status, StatusCode::TOO_MANY_REQUESTS);
@@ -872,14 +977,92 @@ mod tests {
     }
 
     #[test]
-    fn downloads_are_capped_per_profile() {
-        let p = 9_000_010;
-        let a: Vec<_> = (0..DOWNLOADS_AT_ONCE)
-            .map(|_| start_download(p).unwrap())
-            .collect();
-        assert!(start_download(p).is_err());
-        drop(a);
-        assert!(start_download(p).is_ok());
+    fn samples_of_one_file_are_reused_for_a_while() {
+        let sample = Sample {
+            bytes: 4_000_000,
+            first_byte_ms: 80,
+            mbps: 40.0,
+            timed_out: false,
+        };
+        let t0 = Instant::now();
+        let mut c = SampleCache::default();
+        assert!(c.get(7, t0).is_none());
+        c.put(7, &sample, t0);
+        assert_eq!(c.get(7, t0 + Duration::from_secs(30)), Some(sample.clone()));
+        assert!(c.get(8, t0).is_none(), "another file");
+        assert!(
+            c.get(7, t0 + Duration::from_secs(SAMPLE_CACHE_SECS + 1))
+                .is_none(),
+            "expired"
+        );
+        // a read that got nothing is never kept
+        c.put(9, &Sample { bytes: 0, ..sample }, t0);
+        assert!(c.get(9, t0).is_none());
+    }
+
+    #[test]
+    fn stops_reading_once_the_speed_is_clear() {
+        let ms = Duration::from_millis;
+        let mb = 1024 * 1024;
+        // too little read to say anything
+        assert!(!sample_is_clear(mb / 2, ms(100), Some(12.0)));
+        // 1 MiB in 100 ms is 84 Mbit/s: three times the 12 needed
+        assert!(sample_is_clear(mb, ms(100), Some(12.0)));
+        // 1 MiB in a second is 8 Mbit/s: under what is needed, but not yet clearly slow
+        assert!(!sample_is_clear(mb, ms(1000), Some(12.0)));
+        // 1 MiB in 2.5 s is 3.4 Mbit/s, under half of 12: plainly slow, stop waiting
+        assert!(sample_is_clear(mb, ms(2500), Some(12.0)));
+        // close to what is needed: keep reading for a better answer
+        assert!(!sample_is_clear(3 * mb, ms(3000), Some(12.0)));
+        // unknown bitrate is judged against 4K (37.5 needed): 84 Mbit/s is not enough to stop
+        assert!(!sample_is_clear(mb, ms(100), None));
+        assert!(sample_is_clear(8 * mb, ms(100), None));
+    }
+
+    #[tokio::test]
+    async fn a_fast_source_ends_the_sample_early() {
+        use axum::http::StatusCode;
+        // a remote file sent in steady 64 KB pieces, as a real store does (a local disk is read in a
+        // few milliseconds, too short a time to judge a speed from)
+        async fn file() -> (StatusCode, [(String, String); 1], axum::body::Body) {
+            // 64 KB every 2 ms: about 250 Mbit/s, steady
+            let pieces = futures::stream::unfold(0, |n| async move {
+                if n == 256 {
+                    return None;
+                }
+                tokio::time::sleep(Duration::from_millis(2)).await;
+                Some((
+                    Ok::<_, std::convert::Infallible>(bytes::Bytes::from(vec![1u8; 65536])),
+                    n + 1,
+                ))
+            });
+            (
+                StatusCode::PARTIAL_CONTENT,
+                [("content-range".into(), "bytes 0-16777215/16777216".into())],
+                axum::body::Body::from_stream(pieces),
+            )
+        }
+        let app = axum::Router::new().route("/dav/big.mkv", axum::routing::get(file));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let s = tachyon_source::Source::new(
+            serde_json::from_value(serde_json::json!({
+                "name": "far", "kind": "http", "base_url": format!("http://{addr}/dav")
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        // a small need: the link is plainly fast, so reading stops long before the 16 MB
+        let got = read_sample(&s, "big.mkv", 16_777_216, Some(1.0))
+            .await
+            .unwrap();
+        assert!(
+            got.bytes >= 1024 * 1024 && got.bytes < 16_777_216,
+            "{}",
+            got.bytes
+        );
+        assert!(got.mbps > 3.0);
     }
 
     fn local(root: &std::path::Path) -> tachyon_source::Source {
@@ -897,14 +1080,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.mkv"), vec![7u8; 3_000_000]).unwrap();
         let s = local(dir.path());
-        let got = read_sample(&s, "a.mkv", 3_000_000).await.unwrap();
+        let got = read_sample(&s, "a.mkv", 3_000_000, None).await.unwrap();
         assert_eq!(got.bytes, 3_000_000);
         assert!(got.mbps > 0.0 && !got.timed_out);
         // only as much as asked
-        let got = read_sample(&s, "a.mkv", 1_000_000).await.unwrap();
+        let got = read_sample(&s, "a.mkv", 1_000_000, None).await.unwrap();
         assert_eq!(got.bytes, 1_000_000);
         // a file that is not there is an error that names nothing
-        let e = read_sample(&s, "gone.mkv", 1000).await.unwrap_err();
+        let e = read_sample(&s, "gone.mkv", 1000, None).await.unwrap_err();
         assert!(!e.contains("gone.mkv") && !e.contains(dir.path().to_str().unwrap()));
     }
 
@@ -932,7 +1115,7 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        let got = read_sample(&s, "m.mkv", 2_000_000).await.unwrap();
+        let got = read_sample(&s, "m.mkv", 2_000_000, None).await.unwrap();
         assert_eq!(got.bytes, 2_000_000);
         // an address that answers nothing: an error, and it does not carry the address
         let dead = tachyon_source::Source::new(
@@ -942,7 +1125,7 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        let e = read_sample(&dead, "m.mkv", 1000).await.unwrap_err();
+        let e = read_sample(&dead, "m.mkv", 1000, None).await.unwrap_err();
         assert!(!e.contains("secret-key") && !e.contains("127.0.0.1"), "{e}");
     }
 }

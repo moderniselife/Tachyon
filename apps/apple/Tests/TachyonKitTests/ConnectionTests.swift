@@ -35,6 +35,20 @@ final class ConnectionTests: XCTestCase {
         XCTAssertEqual(ConnectionLogic.median([]), 0)
     }
 
+    func testASlowLinkIsNotReadForMinutes() {
+        // one read of a fast link is enough
+        XCTAssertFalse(ConnectionLogic.moreReads(reads: 1, elapsed: 0.1, mbps: ConnectionLogic.enoughMbps + 1))
+        // a slow one is read again only while the budget lasts
+        XCTAssertTrue(ConnectionLogic.moreReads(reads: 1, elapsed: 0.5, mbps: 2))
+        XCTAssertFalse(ConnectionLogic.moreReads(reads: 1, elapsed: ConnectionLogic.downloadBudget, mbps: 2))
+        XCTAssertFalse(ConnectionLogic.moreReads(reads: ConnectionLogic.maxReads, elapsed: 0.1, mbps: 2))
+        // the first probe is small; later reads fit the time left, never over 8 MB or under 256 KB
+        XCTAssertEqual(ConnectionLogic.nextReadBytes(mbps: 0, secondsLeft: 3), 512 * 1024)
+        XCTAssertEqual(ConnectionLogic.nextReadBytes(mbps: 1000, secondsLeft: 3), 8 * 1024 * 1024)
+        XCTAssertEqual(ConnectionLogic.nextReadBytes(mbps: 1, secondsLeft: 2), 256 * 1024)
+        XCTAssertEqual(ConnectionLogic.nextReadBytes(mbps: 16, secondsLeft: 2), Int(16.0 * 1_000_000 / 8 * 2 * 0.7))
+    }
+
     func testSpeedTextShowsBothUnits() {
         XCTAssertEqual(ConnectionLogic.speedText(80), "80.0 Mbit/s (10.0 MB/s)")
         XCTAssertEqual(ConnectionLogic.speedText(9.5), "9.5 Mbit/s (1.2 MB/s)")

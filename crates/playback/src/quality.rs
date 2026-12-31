@@ -351,6 +351,9 @@ pub struct Context {
     pub can_transcode: bool,
     /// The current level was chosen by the server (not by the viewer).
     pub lowered_by_server: bool,
+    /// What one stream can read from the source (kbit/s), as the server measured it; None when
+    /// nothing is measured (then nothing is assumed about the storage).
+    pub source: Option<crate::source_fit::SourceStats>,
 }
 
 /// A segment is slow when making it took about as long as playing it.
@@ -370,6 +373,9 @@ const BUFFERING_TO_ACT_MS: u64 = 8_000;
 /// Time at a lowered level, without a stall, before offering the way back.
 const CALM_BEFORE_RAISE: Duration = Duration::from_secs(8 * 60);
 
+const STORAGE_SLOW_START: &str =
+    "The storage this is kept on can't deliver it fast enough, so it is slow to start. A lower quality would not help, so it stays as it is.";
+
 const LOWER_CONNECTION: &str =
     "Playing in lower quality to keep it smooth (your connection can't keep up with the original).";
 
@@ -384,6 +390,23 @@ pub fn assess(h: &Health, c: &Context) -> Advice {
     let (stalls, buffering) = h.recent_stalls();
     let struggling = stalls >= STALLS_TO_ACT || buffering >= BUFFERING_TO_ACT_MS;
     let ahead = steady.last().map_or(0, |s| s.ahead);
+    // The source is measured not to deliver the file's bitrate. Whatever is done with the file
+    // afterwards (copied, repackaged, converted, at any quality) every byte of it is still read at
+    // playing speed, so a lower quality changes nothing for the storage: only another copy does.
+    let source_short = !crate::source_fit::carries(c.file_kbps, c.source.as_ref());
+
+    // A slow start: no segment yet, and the storage is what holds it back. Said early, as it is.
+    if h.first_segment.is_none()
+        && source_short
+        && h.began.elapsed() >= crate::source_fit::Tuning::of(c.source.as_ref()).slow_start_after
+    {
+        return Advice {
+            action: Action::None,
+            level: None,
+            cause: Some(Cause::Storage),
+            message: Some(STORAGE_SLOW_START.into()),
+        };
+    }
 
     // The player's own measurement of its line comes first: a line that can't carry the bitrate
     // being played is the limit, whatever the storage does. (Buffer thin or stalls confirm it.)
@@ -410,7 +433,7 @@ pub fn assess(h: &Health, c: &Context) -> Advice {
 
     // What is the limit, over the whole path?
     let cause = if production_slow || (first_very_slow && struggling) {
-        if c.method == Method::Remux {
+        if c.method == Method::Remux || source_short {
             Some(Cause::Storage)
         } else {
             Some(Cause::Server)
@@ -503,6 +526,19 @@ mod tests {
             file_height: Some(1080),
             can_transcode: true,
             lowered_by_server: false,
+            source: None,
+        }
+    }
+
+    /// A measured source: one connection gives `kbps`, one connection a stream, no latency data
+    /// yet (so the fallback limits apply: 1.3 times the bitrate, eight seconds).
+    fn slow_source(kbps: u64) -> crate::source_fit::SourceStats {
+        crate::source_fit::SourceStats {
+            conn_kbps: kbps,
+            lanes: 1,
+            p50_ms: None,
+            p95_ms: None,
+            typical_first_ms: None,
         }
     }
 
@@ -546,6 +582,53 @@ mod tests {
         assert_eq!(a.action, Action::None);
         assert_eq!(a.cause, Some(Cause::Storage));
         assert!(a.message.is_some());
+    }
+
+    #[test]
+    fn a_slow_start_on_a_source_that_cannot_carry_the_file_says_storage_early() {
+        // 22 Mbit/s file, the source gives one stream 15 Mbit/s; eight seconds in, no segment
+        let mut h = Health::new();
+        h.began = Instant::now() - Duration::from_secs(9);
+        let mut c = ctx(Method::Remux);
+        c.source = Some(slow_source(15_000));
+        let a = assess(&h, &c);
+        assert_eq!(
+            a.action,
+            Action::None,
+            "a lower quality reads the same bytes"
+        );
+        assert_eq!(a.cause, Some(Cause::Storage));
+        assert!(a.message.is_some());
+        // a transcode reads every byte of the file too: the same answer, no step down
+        c.method = Method::Transcode;
+        let a = assess(&h, &c);
+        assert_eq!((a.action, a.cause), (Action::None, Some(Cause::Storage)));
+        // not before the wait is over
+        h.began = Instant::now() - Duration::from_secs(3);
+        assert_eq!(assess(&h, &c).cause, None);
+        // not when nothing was measured: today's behaviour
+        h.began = Instant::now() - Duration::from_secs(9);
+        c.source = None;
+        assert_eq!(assess(&h, &c).cause, None);
+        // not when the source carries it
+        c.source = Some(slow_source(80_000));
+        assert_eq!(assess(&h, &c).cause, None);
+        // not once the first segment is out
+        c.source = Some(slow_source(15_000));
+        h.note_segment(sample(9_000, 0, true));
+        assert_eq!(assess(&h, &c).cause, None);
+    }
+
+    #[test]
+    fn a_converter_held_up_by_a_slow_source_is_the_storage_not_the_server() {
+        let mut h = Health::new();
+        for _ in 0..5 {
+            h.note_segment(sample(6_500, 0, false));
+        }
+        let mut c = ctx(Method::Transcode);
+        c.source = Some(slow_source(15_000));
+        let a = assess(&h, &c);
+        assert_eq!((a.action, a.cause), (Action::None, Some(Cause::Storage)));
     }
 
     #[test]

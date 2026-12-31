@@ -33,6 +33,7 @@ mod predub;
 mod prefetch;
 mod readahead;
 mod resume_frames;
+mod source_speed;
 mod worker;
 
 use axum::{
@@ -2194,6 +2195,7 @@ async fn main() -> anyhow::Result<()> {
                     );
                 }
                 hooks.set_sources(app.sources.clone());
+                hooks.set_parallel(app.readahead.parallel);
                 hooks.spawn_indexed_counter(catalog.clone());
                 // Settings saved in the admin panel win over the config file (applied at start).
                 let index_workers = tachyon_api::admin::saved_setting(&catalog, "index_workers")

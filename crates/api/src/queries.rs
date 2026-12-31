@@ -2004,16 +2004,53 @@ impl Q<'_> {
         // A limit the app sent (older apps send none, and nothing changes for them).
         let (cap_kbps, cap_height) =
             profile.map_or((None, None), |p| (p.max_bitrate_kbps, p.max_height));
+        // A copy the source it lives on cannot deliver in real time (measured) counts as not
+        // fitting, like one over the client's limit: another copy it can carry wins, and with
+        // none the best copy plays as before.
+        let carried = self.source_carries(versions);
         let picked = tachyon_catalog::pick_within(
             versions,
             |v| direct.get(&v.file_id).copied().unwrap_or(true),
-            |v| tachyon_catalog::within_limits(v, cap_kbps, cap_height),
+            |v| {
+                tachyon_catalog::within_limits(v, cap_kbps, cap_height)
+                    && carried.get(&v.file_id).copied().unwrap_or(true)
+            },
         )
         .expect("not empty");
         Ok(all
             .iter()
             .find(|v| v.file_id == picked.file_id)
             .expect("picked from these"))
+    }
+
+    /// Which copies the source they live on can carry (file id -> carries). Only when there is
+    /// a choice, and only for sources with a measured speed; the answer for a copy is kept for as
+    /// long as the source's own numbers say (see [`tachyon_playback::source_fit::Memo`]), so the pick does not move around.
+    fn source_carries(&self, versions: &[tachyon_catalog::Version]) -> HashMap<i64, bool> {
+        use tachyon_playback::source_fit;
+        static MEMO: std::sync::OnceLock<std::sync::Mutex<source_fit::Memo>> =
+            std::sync::OnceLock::new();
+        let mut out = HashMap::new();
+        if versions.len() < 2 {
+            return out;
+        }
+        let memo = MEMO.get_or_init(Default::default);
+        let now = std::time::Instant::now();
+        for v in versions {
+            let stats = self.hooks.source_stats(&v.source);
+            let verdict =
+                memo.lock()
+                    .unwrap()
+                    .carries(&v.source, v.file_id, v.kbps, stats.as_ref(), now);
+            if verdict.changed && !verdict.carries {
+                tracing::info!(
+                    source = %v.source, file_id = v.file_id, file_kbps = v.kbps, source_kbps = stats.map(|s| s.capacity_kbps()),
+                    "this source cannot carry this copy in real time: a copy it can carry is preferred"
+                );
+            }
+            out.insert(v.file_id, verdict.carries);
+        }
+        out
     }
 
     pub(crate) async fn track_rows(&self, file_id: i64) -> Result<Vec<TrackRow>, ApiError> {

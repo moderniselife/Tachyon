@@ -66,6 +66,8 @@ object PlaybackStats {
         val app: String = "",
         val device: String = "",
         val screen: String? = null,
+        /** What the display itself is set to (the signal sent to the TV), when Android says. */
+        val output: String? = null,
     )
 
     data class Section(val title: String, val rows: List<Pair<String, String>>)
@@ -178,7 +180,9 @@ object PlaybackStats {
             add("Player" to live.playerName)
             live.decoder?.let { add("Decoder" to it) }
             if (live.device.isNotBlank()) add("Device" to live.device)
-            live.screen?.let { add("Screen" to it) }
+            // The app draws at the size of its window (1920×1080 on most TVs, whatever the TV is sent); the output is the TV signal.
+            live.output?.let { add("Display output" to it) }
+            live.screen?.let { add("App window" to it) }
         }
         return listOf(Section("What is playing", what), Section("How it is delivered", how), Section("How it is going", going), Section("Device", device))
     }

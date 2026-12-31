@@ -101,6 +101,14 @@ namespace Tachyon.XboxNative.Player.Engine
                 live.Screen = (int)info.ScreenWidthInRawPixels + "×" + (int)info.ScreenHeightInRawPixels;
             }
             catch (Exception) { }
+            try
+            {
+                // the signal sent to the TV (an Xbox draws the app at 1080p and the console scales it to this)
+                var hdmi = Windows.Graphics.Display.Core.HdmiDisplayInformation.GetForCurrentView();
+                var mode = hdmi == null ? null : hdmi.GetCurrentDisplayMode();
+                if (mode != null) live.Output = (int)mode.ResolutionWidthInRawPixels + "×" + (int)mode.ResolutionHeightInRawPixels;
+            }
+            catch (Exception) { }
             return live;
         }
 

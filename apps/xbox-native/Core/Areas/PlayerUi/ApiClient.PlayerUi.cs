@@ -1,9 +1,10 @@
-// Two small calls the player screen needs that no other area has: is the server answering, and is an
+// Two small calls the player screen needs that no other area has: is the server answering (up, slow or down), and is an
 // update restart about to happen. Ported from apps/android .../data/ApiClient.kt (serverUp, restartNotice).
 using System;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using Tachyon.Core.PlayerUi;
 
 namespace Tachyon.Core
 {
@@ -11,7 +12,7 @@ namespace Tachyon.Core
     {
         sealed class PlayerServerNotice { public long? RestartAt { get; set; } }
 
-        static readonly TimeSpan PlayerHealthTimeout = TimeSpan.FromSeconds(4);
+        static readonly TimeSpan PlayerHealthTimeout = TimeSpan.FromSeconds(10);
 
         /// <summary>GET /server/notice: when the server restarts for an update (unix seconds), or null when it is not about to (or cannot be asked).</summary>
         public async Task<long?> PlayerRestartNoticeAsync(CancellationToken ct = default(CancellationToken))
@@ -45,15 +46,26 @@ namespace Tachyon.Core
             catch (Exception) when (!ct.IsCancellationRequested) { return null; }
         }
 
-        /// <summary>GET /health within 4 seconds. False while the server is down or restarting (a proxy's 502 or 503 counts as down).</summary>
-        public async Task<bool> PlayerServerUpAsync(CancellationToken ct = default(CancellationToken))
+        /// <summary>
+        /// GET /health: up, slow (no answer within 10 seconds: a busy server) or down (the connection is refused, or a
+        /// proxy answers 502/503/504: a restart). A refusal has to repeat after <paramref name="gap"/> (1.5 s) before it counts.
+        /// </summary>
+        public async Task<ServerState> PlayerServerStateAsync(CancellationToken ct = default(CancellationToken), TimeSpan? gap = null)
+        {
+            var first = await ProbeServerAsync(ct).ConfigureAwait(false);
+            if (first != ServerState.Down) return first;
+            await Task.Delay(gap ?? TimeSpan.FromMilliseconds(1500), ct).ConfigureAwait(false);
+            return await ProbeServerAsync(ct).ConfigureAwait(false);
+        }
+
+        async Task<ServerState> ProbeServerAsync(CancellationToken ct)
         {
             try
             {
                 await PlaybackSendRawAsync(HttpMethod.Get, "/health", null, PlayerHealthTimeout, ct).ConfigureAwait(false);
-                return true;
+                return ServerState.Up;
             }
-            catch (Exception) when (!ct.IsCancellationRequested) { return false; }
+            catch (Exception e) when (!ct.IsCancellationRequested) { return ServerProbe.Classify(e); }
         }
     }
 }

@@ -27,6 +27,8 @@ final class YouTubeController {
     }
 
     var phase: Phase = .loading
+    /// While `.restarting`: true when the server is only slow to answer (busy), not restarting.
+    var serverSlow = false
     var play: YouTubePlay?
     /// Kept through a restart: the title for the card, where it was, whether it's a live stream.
     var title: String?
@@ -113,7 +115,7 @@ final class YouTubeController {
         if phase == .playing, player.timeControlStatus == .waitingToPlayAtSpecifiedRate, t > 0.1 {
             stalledTicks += 1
             if stalledTicks == 2, let client {
-                Task { @MainActor in if await !client.serverUp() { self.serverGone() } }
+                Task { @MainActor in if await client.serverState() == .down { self.serverGone(slow: false) } }
             }
         } else {
             stalledTicks = 0
@@ -127,13 +129,15 @@ final class YouTubeController {
         guard let client else { phase = .failed(reason); return }
         Task { @MainActor in
             if let streamURL, let text = await client.stoppedMessage(forStream: streamURL) { self.stoppedByAdmin(text); return }
-            if await client.serverUp() { self.phase = .failed(reason) } else { self.serverGone() }
+            let state = await client.serverState()
+            if state == .up { self.phase = .failed(reason) } else { self.serverGone(slow: state == .slow) }
         }
     }
 
     /// Hold on "Tachyon is restarting" and check every few seconds; when the server answers, start
     /// the video again where it was (the old session went with the server).
-    private func serverGone() {
+    private func serverGone(slow: Bool) {
+        serverSlow = slow
         if phase == .restarting { return }
         if let o = timeObserver { player.removeTimeObserver(o) }
         timeObserver = nil
@@ -148,7 +152,9 @@ final class YouTubeController {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(3))
                 guard let self, let client = self.client, let app = self.app, let id = self.videoId else { return }
-                if await client.serverUp() {
+                let now = await client.serverState()
+                self.serverSlow = now == .slow
+                if now == .up {
                     await self.start(videoId: id, app: app)
                     return
                 }
@@ -261,7 +267,7 @@ struct YouTubePlayerScreen: View {
                     if let notice = controller.startNotice { SlowSourceNote(text: notice) }
                 }
             case .restarting:
-                ServerRestartingCard(live: controller.wasLive, atMs: Int(controller.lastSeconds * 1000), title: controller.title) { app.youtubePlaying = nil }
+                ServerRestartingCard(live: controller.wasLive, atMs: Int(controller.lastSeconds * 1000), title: controller.title, slow: controller.serverSlow) { app.youtubePlaying = nil }
             case .stopped(let message):
                 VStack(spacing: Metrics.pick(18, tv: 32)) {
                     Image(systemName: "stop.circle").font(.system(size: Metrics.pick(32, tv: 56))).foregroundStyle(Palette.muted)

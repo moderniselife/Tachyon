@@ -19,6 +19,8 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
+import dev.tachyon.android.util.ServerProbe
+import dev.tachyon.android.util.ServerState
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -548,7 +550,6 @@ class ApiClient(
     suspend fun setWanted(it: ChartItem, on: Boolean) =
         if (on) putUnit("/wanted/${it.mediaType}/${it.tmdbId}", json.encodeToString(WantedBody.serializer(), WantedBody(it.title, it.year, it.poster)))
         else call("DELETE", "/wanted/${it.mediaType}/${it.tmdbId}") { }
-    /** The server answers right now (a proxy's 502/503 while Tachyon restarts counts as down). */
     /** When the server restarts for an update, if it's about to (unix seconds). */
     suspend fun restartNotice(): Long? = serverNotice()?.restartAt
     /** The restart notice with the update vote, if the server has one (null when it can't be reached). */
@@ -560,11 +561,19 @@ class ApiClient(
         post("/update/vote", UpdatePoll.serializer(), kotlinx.serialization.json.buildJsonObject { put("choice", kotlinx.serialization.json.JsonPrimitive(choice)) }.toString())
     }.getOrNull()
 
-    suspend fun serverUp(): Boolean = runCatching {
+    /** One look at /health: up, slow (no answer in 10 s) or down (refused, or a proxy's 502/503/504). */
+    private suspend fun probeServer(): ServerState = try {
         val c = conn()
         val req = Request.Builder().url("${c.baseUrl.trimEnd('/')}${Api.BASE}/health").get().build()
-        http.newBuilder().callTimeout(4, TimeUnit.SECONDS).build().newCall(req).await().use { it.isSuccessful }
-    }.getOrDefault(false)
+        http.newBuilder().callTimeout(10, TimeUnit.SECONDS).build().newCall(req).await().use { ServerProbe.classify(it.code) }
+    } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        ServerProbe.classifyFailure(e)
+    }
+
+    /** Is Tachyon there? A refusal has to repeat 1.5 s later before it counts as a restart. */
+    suspend fun serverState(): ServerState = ServerProbe.confirmed(probeServer()) { kotlinx.coroutines.delay(1500); probeServer() }
 
     // ---- watch together ----
     private fun partyBody(vararg pairs: Pair<String, Any?>) = kotlinx.serialization.json.buildJsonObject {

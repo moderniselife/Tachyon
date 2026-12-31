@@ -126,6 +126,8 @@ class YouTubePlayerVm(private val app: AppContainer, val videoId: String, privat
     /** The server went away (a restart or an update): "Tachyon is restarting", then the video
      *  starts again where it was. */
     var restarting by mutableStateOf(false); private set
+    /** True while the server is only slow to answer (not restarting). */
+    var serverSlow by mutableStateOf(false); private set
     var wasLive = false; private set
     private var waitJob: kotlinx.coroutines.Job? = null
     init { start() }
@@ -134,24 +136,27 @@ class YouTubePlayerVm(private val app: AppContainer, val videoId: String, privat
         val from = lastPosS.takeIf { it > 0 }
         viewModelScope.launch {
             val r = loading { app.api.youtubePlay(videoId, restart && from == null, startS = from) }
-            if (r is Load.Err && !app.api.serverUp()) { serverGone(); return@launch }
+            if (r is Load.Err) { val st = app.api.serverState(); if (st != dev.tachyon.android.util.ServerState.Up) { serverGone(st); return@launch } }
             if (r is Load.Ok) wasLive = r.value.live
             play = r
         }
     }
-    fun serverGone() {
+    fun serverGone(state: dev.tachyon.android.util.ServerState = dev.tachyon.android.util.ServerState.Down) {
+        serverSlow = state == dev.tachyon.android.util.ServerState.Slow
         if (restarting) return
         restarting = true
         waitJob?.cancel()
         waitJob = viewModelScope.launch {
             while (true) {
                 kotlinx.coroutines.delay(3000)
-                if (app.api.serverUp()) { restarting = false; start(); return@launch }
+                val now = app.api.serverState()
+                serverSlow = now == dev.tachyon.android.util.ServerState.Slow
+                if (now == dev.tachyon.android.util.ServerState.Up) { restarting = false; start(); return@launch }
             }
         }
     }
     /** Something failed: if the server is gone, wait for it; else [orElse] (show the failure). */
-    fun checkServer(orElse: () -> Unit) { viewModelScope.launch { if (app.api.serverUp()) orElse() else serverGone() } }
+    fun checkServer(orElse: () -> Unit) { viewModelScope.launch { val st = app.api.serverState(); if (st == dev.tachyon.android.util.ServerState.Up) orElse() else serverGone(st) } }
     fun stayAway() { waitJob?.cancel(); restarting = false }
     val noticeApi: dev.tachyon.android.data.ApiClient get() = app.api
     fun report(positionS: Double, durationS: Double?) {
@@ -356,7 +361,7 @@ fun YouTubeSignInRows(vm: YouTubeVm) {
 fun YouTubePlayerScreen(vm: YouTubePlayerVm, onExit: () -> Unit) {
     vm.stoppedMessage?.let { msg -> StreamStopped(msg, onLeave = onExit); return }
     if (vm.restarting) {
-        ServerRestarting((vm.lastPosS * 1000).toLong(), { vm.stayAway(); onExit() }, live = vm.wasLive, title = (vm.play as? Load.Ok)?.value?.video?.title)
+        ServerRestarting((vm.lastPosS * 1000).toLong(), { vm.stayAway(); onExit() }, live = vm.wasLive, slow = vm.serverSlow, title = (vm.play as? Load.Ok)?.value?.video?.title)
         return
     }
     when (val s = vm.play) {

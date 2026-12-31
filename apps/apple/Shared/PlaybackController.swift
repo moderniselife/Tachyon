@@ -30,7 +30,7 @@ final class PlaybackController {
         /// An admin stopped this stream: their message (or the default words), and Close back to the title page.
         case stopped(String)
         /// The server went away (a restart or an update): playback carries on from here when it's back.
-        case restarting(atMs: Int)
+        case restarting(atMs: Int, slow: Bool)
     }
 
     var phase: Phase = .loading
@@ -196,8 +196,9 @@ final class PlaybackController {
                 return
             }
             // nothing answering: the server is restarting, so wait for it instead of failing
-            if !(await client.serverUp()) {
-                serverGone(atMs: startMs ?? positionMs)
+            let state = await client.serverState()
+            if state != .up {
+                serverGone(atMs: startMs ?? positionMs, slow: state == .slow)
                 return
             }
             app.handle(error)
@@ -317,21 +318,24 @@ final class PlaybackController {
 
     /// Hold here and check every few seconds; when the server answers, start a new session at `atMs`
     /// (the old one went with the server).
-    private func serverGone(atMs: Int) {
-        if case .restarting = phase { return }
+    private func serverGone(atMs: Int, slow: Bool = false) {
+        if case .restarting = phase { phase = .restarting(atMs: atMs, slow: slow); return }
         player.pause()
-        phase = .restarting(atMs: atMs)
+        phase = .restarting(atMs: atMs, slow: slow)
         waitTask?.cancel()
         waitTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
                 guard let self, let client = self.client, let app = self.app, let id = self.currentTitleId else { return }
-                if await client.serverUp() {
-                    let file = self.currentFileId
-                    self.resumed = true
-                    await self.start(titleId: id, app: app, queue: self.queue, fileId: file, startMs: atMs)
-                    return
+                let now = await client.serverState()
+                if now != .up {
+                    if case .restarting = self.phase { self.phase = .restarting(atMs: atMs, slow: now == .slow) }
+                    continue
                 }
+                let file = self.currentFileId
+                self.resumed = true
+                await self.start(titleId: id, app: app, queue: self.queue, fileId: file, startMs: atMs)
+                return
             }
         }
     }
@@ -341,7 +345,8 @@ final class PlaybackController {
         guard let client else { phase = .failed(reason); return }
         let failedFile = currentFileId
         Task {
-            guard await client.serverUp() else { serverGone(atMs: atMs); return }
+            let state = await client.serverState()
+            guard state == .up else { serverGone(atMs: atMs, slow: state == .slow); return }
             // the server is there but this stream's session died with the last run: a new one, same place
             if let url, await client.sessionEnded(forStream: url) { resumeSession(endedByServer: true, silent: 0); return }
             lastFailureMs = atMs
@@ -528,7 +533,10 @@ final class PlaybackController {
                             try? await Task.sleep(nanoseconds: 10_000_000_000)
                             guard let self, !Task.isCancelled, self.isBuffering, let client = self.client else { return }
                             await self.reportQuality()
-                            if !(await client.serverUp()) { self.serverGone(atMs: self.positionMs); return }
+                            // slow: a busy server, the picture is only waiting and carries on by itself
+                            let state = await client.serverState()
+                            if state == .slow { return }
+                            if state == .down { self.serverGone(atMs: self.positionMs); return }
                             // the session died with the server's restart: the stream's address says so, or a restart was announced
                             if let url = self.streamURL, await client.sessionEnded(forStream: url) {
                                 self.resumeSession(endedByServer: true, silent: 0)

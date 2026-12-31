@@ -1,54 +1,80 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { API_BASE } from '../api/client';
 
-/** Whether the Tachyon server answers right now (a few seconds at most). A proxy in front answering
- *  502/503 while Tachyon restarts counts as down. */
-export async function serverUp(timeoutMs = 4000): Promise<boolean> {
+/** What a quick look at the server found. `down`: the connection was refused or a proxy in front
+ *  answered 502/503/504, which is what a restart looks like. `slow`: nothing came back in time,
+ *  which is a busy server (a slow source, many streams starting), not a restart. */
+export type ServerState = 'up' | 'slow' | 'down';
+
+/** One look at /health. Any answer other than 502/503/504 means Tachyon itself is there. */
+export async function probeServer(timeoutMs = 10_000): Promise<ServerState> {
   const ctl = new AbortController();
-  const t = window.setTimeout(() => ctl.abort(), timeoutMs);
+  let timedOut = false;
+  const t = window.setTimeout(() => {
+    timedOut = true;
+    ctl.abort();
+  }, timeoutMs);
   try {
     const r = await fetch(`${API_BASE}/health`, { cache: 'no-store', signal: ctl.signal });
-    return r.ok;
+    return r.status === 502 || r.status === 503 || r.status === 504 ? 'down' : 'up';
   } catch {
-    return false;
+    return timedOut ? 'slow' : 'down';
   } finally {
     window.clearTimeout(t);
   }
 }
 
-/** Polls until the server answers, then calls `onBack` once. Returns a stop function. */
-export function waitForServer(onBack: () => void, everyMs = 3000): () => void {
+/** Whether the server answers right now. A single refusal isn't taken as a restart: `down` needs
+ *  two looks in a row (`gapMs` apart) to agree. A timeout is `slow`, never `down`. */
+export async function serverState(timeoutMs = 10_000, gapMs = 1500): Promise<ServerState> {
+  const first = await probeServer(timeoutMs);
+  if (first !== 'down') return first;
+  await new Promise((r) => window.setTimeout(r, gapMs));
+  return probeServer(timeoutMs);
+}
+
+/** Polls until the server answers, then calls `onBack` once. `onState` hears each result that
+ *  isn't "up" (so the screen can say "restarting" or "slow to answer"). Returns a stop function. */
+export function waitForServer(onBack: () => void, everyMs = 3000, onState?: (s: ServerState) => void): () => void {
   let stopped = false;
   let timer = 0;
   const tick = async () => {
     if (stopped) return;
-    if (await serverUp()) {
-      if (!stopped) onBack();
+    const s = await serverState();
+    if (stopped) return;
+    if (s === 'up') {
+      onBack();
       return;
     }
-    if (!stopped) timer = window.setTimeout(() => void tick(), everyMs);
+    onState?.(s);
+    timer = window.setTimeout(() => void tick(), everyMs);
   };
   timer = window.setTimeout(() => void tick(), everyMs);
   return () => { stopped = true; window.clearTimeout(timer); };
 }
 
-/** For a player: `check(orElse)` after something failed asks whether the server is there; if not,
- *  `restarting` turns true (show "Tachyon is restarting") until it answers again, then `onBack`
- *  runs once (start the stream again) and `restarting` turns false. If it is there, `orElse` runs
- *  (the failure is real: show it). */
-export function useServerRestart(onBack: () => void): { restarting: boolean; check: (orElse: () => void) => void } {
-  const [restarting, setRestarting] = useState(false);
+/** For a player: `check(orElse)` after something failed asks whether the server is there. If it
+ *  answers, `orElse` runs (the failure is real: show it). If not, `restarting` turns true until it
+ *  answers again and `slow` says which it is: false = "Tachyon is restarting", true = "slow to
+ *  answer, still trying". Then `onBack` runs once (start the stream again). */
+export function useServerRestart(onBack: () => void): { restarting: boolean; slow: boolean; check: (orElse: () => void) => void } {
+  const [state, setState] = useState<ServerState>('up');
   const back = useRef(onBack);
   back.current = onBack;
   const check = useCallback((orElse: () => void) => {
-    void serverUp().then((up) => (up ? orElse() : setRestarting(true)));
+    void serverState().then((s) => (s === 'up' ? orElse() : setState(s)));
   }, []);
+  const away = state !== 'up';
   useEffect(() => {
-    if (!restarting) return;
-    return waitForServer(() => {
-      setRestarting(false);
-      back.current();
-    });
-  }, [restarting]);
-  return { restarting, check };
+    if (!away) return;
+    return waitForServer(
+      () => {
+        setState('up');
+        back.current();
+      },
+      3000,
+      setState,
+    );
+  }, [away]);
+  return { restarting: away, slow: state === 'slow', check };
 }

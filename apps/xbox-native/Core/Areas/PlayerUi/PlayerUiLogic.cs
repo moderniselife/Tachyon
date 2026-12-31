@@ -155,10 +155,35 @@ namespace Tachyon.Core.PlayerUi
     }
 
     /// <summary>The words of the "server is restarting" screen and banner.</summary>
+    public enum ServerState { Up, Slow, Down }
+
+    /// <summary>
+    /// Telling a restart from a busy server (the same rules as every app). A restart refuses the connection or a proxy in
+    /// front answers 502/503/504: Down. Nothing coming back in time: Slow, the server is busy and the player keeps trying.
+    /// </summary>
+    public static class ServerProbe
+    {
+        public static ServerState Classify(Exception e)
+        {
+            var api = e as PlaybackApiException;
+            if (api != null) return ClassifyStatus(api.Status);
+            if (e is TimeoutException) return ServerState.Slow;
+            return ServerState.Down;   // refused, unreachable
+        }
+
+        /// <summary>Anything but a proxy's 502/503/504 means Tachyon itself answered.</summary>
+        public static ServerState ClassifyStatus(int status) => status == 502 || status == 503 || status == 504 ? ServerState.Down : ServerState.Up;
+    }
+
     public static class RestartText
     {
         public const string Heading = "Tachyon is restarting";
+        public const string SlowHeading = "Tachyon is slow to answer";
         public const string LeaveButton = "Leave the player";
+
+        public static string SlowBody(long atMs, string title = null) =>
+            "The server is busy right now, so " + (string.IsNullOrWhiteSpace(title) ? "this" : title) +
+            " is taking longer than usual. It isn't restarting. We keep trying and carry on by ourselves from " + PlayerClock.Format(atMs) + ".";
 
         public static string Body(long atMs, string title = null) =>
             "The server is being updated. As soon as it's back, " + (string.IsNullOrWhiteSpace(title) ? "this" : title) +

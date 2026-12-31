@@ -143,6 +143,13 @@ fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings,
                     TButton("Off", { vm.setKeepSurround(false) }, selected = settings.keepSurround == false)
                 }
                 Text(dev.tachyon.android.data.Capabilities.surroundNote(settings.keepSurround, vm.surroundOutput()), color = TColors.Muted2, fontSize = 13.sp)
+                ToggleRow("Ask if I'm still watching", "After several episodes in a row start by themselves with no button pressed, wait for an answer instead of playing the next one.", settings.askStillWatching, vm::setAskStillWatching)
+                if (settings.askStillWatching) {
+                    Text("Ask after this many episodes in a row", fontWeight = FontWeight.SemiBold)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        dev.tachyon.android.util.StillWatching.CHOICES.forEach { n -> TButton("$n", { vm.setStillWatchingEpisodes(n) }, selected = settings.stillWatchingEpisodes == n) }
+                    }
+                }
                 if (!tv) ToggleRow("Show cast button", "Cast to a Chromecast from the player.", settings.showCast, vm::setShowCast)
             }
         }

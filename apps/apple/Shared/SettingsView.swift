@@ -66,6 +66,7 @@ struct SettingsView: View {
                             .bodyText(Metrics.pick(13, tv: 22), style: .subheadline)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    StillWatchingRows()
                     #if os(iOS)
                     Toggle(isOn: Binding(get: { app.showCastButton }, set: { app.setShowCastButton($0) })) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -287,6 +288,30 @@ private struct CarPlaySettingsRows: View {
     }
 }
 #endif
+
+/// Settings › Playback › "Ask if I'm still watching": on unless switched off, after 3 episodes in a row unless another number is picked.
+private struct StillWatchingRows: View {
+    @AppStorage(StillWatching.askKey) private var ask = true
+    @AppStorage(StillWatching.limitKey) private var limit = StillWatching.defaultLimit
+
+    var body: some View {
+        Toggle(isOn: $ask) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Ask if I'm still watching")
+                Text("After several episodes in a row start by themselves with no button pressed, wait for an answer instead of playing the next one.").foregroundStyle(Palette.muted)
+            }
+        }
+        .bodyText(Metrics.pick(14, tv: 26), style: .subheadline)
+        if ask {
+            Picker(selection: Binding(get: { StillWatching.valid(limit) }, set: { limit = $0 })) {
+                ForEach(StillWatching.choices, id: \.self) { n in Text("\(n) episodes").tag(n) }
+            } label: {
+                Text("Ask after this many episodes in a row")
+            }
+            .bodyText(Metrics.pick(14, tv: 26), style: .subheadline)
+        }
+    }
+}
 
 /// Settings › Streaming quality: Auto plays the best version; the others cap bitrate and height.
 private struct StreamQualityRow: View {

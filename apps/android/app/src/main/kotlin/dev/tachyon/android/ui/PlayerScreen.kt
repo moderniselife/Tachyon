@@ -34,6 +34,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import dev.tachyon.android.util.SleepChoice
+import dev.tachyon.android.util.StillWatching
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -107,7 +112,7 @@ private data class MenuOption(val label: String, val selected: Boolean, val keep
 
 private enum class Skip { None, Intro, Credits }
 
-internal enum class Menu { None, Audio, Subs, Version, Chapters, Cast, Find, Party, Dub, Connection, Stats, Quality }
+internal enum class Menu { None, Audio, Subs, Version, Chapters, Cast, Find, Party, Dub, Connection, Stats, Quality, Sleep }
 
 @Composable
 private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit, onMinimise: (() -> Unit)?) {
@@ -371,6 +376,11 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     var menu by remember { mutableStateOf(Menu.None) }
     var countdown by remember { mutableIntStateOf(-1) }
     var nextDismissed by remember { mutableStateOf(false) }
+    // "Are you still watching?" is waiting for an answer / playback was stopped by the sleep timer or an unanswered question
+    var asking by remember { mutableStateOf(false) }
+    var haltMessage by remember { mutableStateOf<String?>(null) }
+    val overlayUp = asking || haltMessage != null
+    val overlayFocus = remember { FocusRequester() }
 
     // ---- Google Cast (phone only, behind the "Show cast button" setting) ----
     val castEnabled = vm.showCast
@@ -388,6 +398,15 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     var leaving by remember { mutableStateOf(false) }
     // once: Back can arrive both as a key and as the system's back gesture, and must not pop two screens
     fun stopAndLeave(after: () -> Unit) { if (leaving) return; leaving = true; vm.stop(session.id, curPos()); after() }
+    // Pause, save the place and end the play session on the server (nothing keeps running); the screen says why and offers to carry on.
+    fun haltPlayback(message: String) {
+        if (overlayUp || leaving) return
+        if (castSession != null) { if (cast.playing) cast.togglePlay() } else player.pause()
+        vm.stop(session.id, curPos())
+        vm.sleep.clear()
+        asking = false
+        haltMessage = message
+    }
     fun seekTo(ms: Long) {
         if (castSession != null) { cast.seek(ms); lastCastPos = ms } else player.seekTo(ms)
         position = ms
@@ -603,11 +622,12 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         while (true) {
             delay(PlaybackLogic.PROGRESS_INTERVAL_MS)
             val cs = castSession
+            if (haltMessage != null) continue
             if (cs != null) vm.report(cs.id, lastCastPos, !cast.playing) else vm.report(session.id, player.currentPosition, !player.isPlaying)
         }
     }
     // pause also reports immediately so other devices see it
-    LaunchedEffect(playing) { if (!playing && position > 0 && !ended && castSession == null) vm.report(session.id, player.currentPosition, true) }
+    LaunchedEffect(playing) { if (!playing && position > 0 && !ended && castSession == null && haltMessage == null) vm.report(session.id, player.currentPosition, true) }
 
     val next = vm.nextCard
     val markers = session.markers
@@ -624,14 +644,21 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     val nextShown = promptNext && next != null
     val promptAlone = PromptLogic.showsAlone(tv, inPip, menu != Menu.None, error != null, controls, skip != Skip.None, nextShown)
     fun playNext() { stopAndLeave { vm.advance() } }
-    LaunchedEffect(ended, next?.id) {
-        if (ended && next != null && !nextDismissed) {
+    LaunchedEffect(ended, next?.id, haltMessage) {
+        if (ended && next != null && !nextDismissed && haltMessage == null) {
+            if (vm.sleep.stopsAtEnd()) { haltPlayback(SLEEP_ENDED); return@LaunchedEffect }
             for (i in PlaybackLogic.COUNTDOWN_SECONDS downTo 1) { countdown = i; delay(1000) }
             countdown = 0
-            playNext()
+            vm.syncWatch()
+            if (vm.watch.shouldAsk()) asking = true
+            else { vm.watch.autoplayStarted(); playNext() }
         } else countdown = -1
     }
-    LaunchedEffect(ended) { if (ended && next == null) onExit() }
+    LaunchedEffect(ended) { if (ended && next == null) { if (vm.sleep.stopsAtEnd()) haltPlayback(SLEEP_ENDED) else onExit() } }
+    // the sleep timer: checked every few seconds while playing
+    LaunchedEffect(Unit) { while (true) { delay(5_000); if (vm.sleep.due() && !ended) haltPlayback(SLEEP_ENDED) } }
+    // nobody answered "Are you still watching?" in a minute
+    LaunchedEffect(asking) { if (asking) { delay(StillWatching.ANSWER_SECONDS * 1000L); if (asking) haltPlayback(NO_ANSWER) } }
 
     val rootFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
@@ -639,10 +666,11 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     var selectTaken by remember { mutableStateOf(false) } // a Select press the player itself handled is still down
     var rootFocused by remember { mutableStateOf(true) } // the player itself has focus, not a button on top of it
     val retryFocus = remember { FocusRequester() }
-    LaunchedEffect(controls, menu, skip, nextShown, error != null) {
+    LaunchedEffect(controls, menu, skip, nextShown, error != null, overlayUp) {
         // the error's buttons take the focus (Retry first) so the D-pad moves between them; on a TV a Skip or
         // Next episode prompt takes it too (one OK triggers it), and gives it back to the player when it is gone
         runCatching {
+            if (overlayUp) { overlayFocus.requestFocus(); return@runCatching }
             when (PromptLogic.focusTarget(tv, menu != Menu.None, error != null, controls, skip != Skip.None, nextShown)) {
                 PlayerFocus.Menu -> Unit
                 PlayerFocus.Error -> retryFocus.requestFocus()
@@ -675,6 +703,9 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     fun back() { if (canMinimise) minimise() else stopAndLeave(onExit) }
     // One place for Back: the system's Back (gesture, button) and the remote's Back key (below) both come here
     fun handleBack() {
+        vm.watch.interact()
+        if (asking) { stopAndLeave(onExit); return }
+        if (haltMessage != null) { onExit(); return }
         when (BackLogic.step(menu != Menu.None, updateBanner.focused, promptAlone, tv, controls, playing)) {
             BackStep.CloseMenu -> menu = Menu.None
             // Back inside the update vote gives focus back to the player, it doesn't leave
@@ -707,6 +738,9 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                     return@onPreviewKeyEvent true
                 }
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                vm.watch.interact()
+                // the question's and the sleep message's buttons need every key too
+                if (overlayUp) return@onPreviewKeyEvent false
                 // the error's buttons need every key (arrows move between them, OK presses one)
                 if (error != null) {
                     // Back leaves straight away (the first Back used to only drop the focus from the buttons)
@@ -746,6 +780,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                     }
                 }
             }
+            .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); vm.watch.interact() } }
             .pointerInput(Unit) { detectTapGestures(onTap = { if (controls && playing) controls = false else poke() }, onDoubleTap = { o -> seekBy(if (o.x < size.width / 2) -10_000 else 10_000) }) },
     ) {
         AndroidView(
@@ -797,7 +832,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
 
         // ---- controls ----
         androidx.compose.animation.AnimatedVisibility(
-            controls && error == null && !inPip, Modifier.fillMaxSize().focusProperties { canFocus = menu == Menu.None },
+            controls && error == null && !inPip && !overlayUp, Modifier.fillMaxSize().focusProperties { canFocus = menu == Menu.None },
             enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200, easing = TEase)),
             exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200, easing = TEase)),
         ) {
@@ -808,12 +843,13 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             onSeekBy = { seekBy(it) }, onSeekTo = { seekTo(it); poke() }, onTogglePlay = { togglePlay() }, onNext = { playNext() },
             qualityShown = session.quality != null && castSession == null,
             onOriginalQuality = if (session.quality?.automatic == true) ({ vm.chooseQuality("original", false, player.currentPosition); poke() }) else null,
+            sleepLabel = vm.sleep.label(),
             partyLabel = vm.party.party?.let { p -> if (p.members.size > 1) "Together · ${p.members.size}" else "Party ${p.code}" } ?: "Watch together",
           )
         }
 
         // ---- skip intro / skip credits ----
-        if (skip != Skip.None && menu == Menu.None && error == null && !inPip) {
+        if (skip != Skip.None && menu == Menu.None && error == null && !inPip && !overlayUp) {
             TButton(
                 if (skip == Skip.Intro) "Skip intro" else "Skip credits",
                 {
@@ -827,7 +863,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         }
 
         // ---- next episode card ----
-        if (nextShown && next != null && menu == Menu.None && !inPip) {
+        if (nextShown && next != null && menu == Menu.None && !inPip && !overlayUp) {
             Column(
                 Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = if (controls) 110.dp else 32.dp).width(280.dp)
                     .glass(RoundedCornerShape(24.dp), GlassWeight.Thick).padding(14.dp),
@@ -841,6 +877,24 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                     TButton("Dismiss", { nextDismissed = true; countdown = -1 })
                 }
             }
+        }
+
+        // ---- "Are you still watching?" and the sleep timer's message ----
+        if (!inPip && asking) {
+            HaltPanel(
+                "Are you still watching?", "The last ${vm.watch.autoplayed} episodes started by themselves. Playback stops in a minute if nobody answers.",
+                "Keep watching", { asking = false; vm.watch.interact(); playNext() }, "Stop", { stopAndLeave(onExit) }, overlayFocus,
+            )
+        } else if (!inPip && haltMessage != null) {
+            HaltPanel(
+                haltMessage ?: "", null,
+                if (ended) (if (next != null) "Play next episode" else null) else "Resume",
+                {
+                    vm.watch.interact()
+                    if (ended) vm.advance() else vm.load(vm.currentId, startMs = position)
+                },
+                "Leave", { onExit() }, overlayFocus,
+            )
         }
 
         // ---- track menus ----
@@ -871,6 +925,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                     Menu.Cast -> castOptions(cast)
                     Menu.Dub -> dubOptions(tracks, vm, ::pickDub, ::dubOff)
                     Menu.Quality -> qualityOptions(session, vm, player.currentPosition)
+                    Menu.Sleep -> SleepChoice.values().map { c -> MenuOption(c.label.let { if (c == SleepChoice.EndOfItem && session.title.isEpisode.not()) "When it ends" else it }, vm.sleep.choice == c) { vm.sleep.set(c) } }
                     else -> audioOptions(player, tracks, session, vm, position, tv, onDub = { menu = Menu.Dub })
                 }
             }
@@ -880,7 +935,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                         .pointerInput(Unit) { detectTapGestures { } },
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(when (menu) { Menu.Subs -> "Subtitles"; Menu.Version -> "Version"; Menu.Chapters -> "Chapters"; Menu.Cast -> "Cast to"; Menu.Dub -> "Dub into"; Menu.Quality -> "Quality"; else -> "Audio" }, style = androidx.compose.material3.MaterialTheme.typography.titleMedium, modifier = Modifier.padding(8.dp))
+                    Text(when (menu) { Menu.Subs -> "Subtitles"; Menu.Version -> "Version"; Menu.Chapters -> "Chapters"; Menu.Cast -> "Cast to"; Menu.Dub -> "Dub into"; Menu.Quality -> "Quality"; Menu.Sleep -> "Sleep timer"; else -> "Audio" }, style = androidx.compose.material3.MaterialTheme.typography.titleMedium, modifier = Modifier.padding(8.dp))
                     val first = remember { FocusRequester() }
                     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -904,6 +959,26 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         QualityBanner(session, vm.raiseOffer, controls = controls && error == null)
         DubStateBanner(vm.dubNote ?: if (dubPlaying) DubLogic.line(vm.dubStatus) else null, vm.dubNote != null) { vm.dubNote = null }
         EpisodeNoteBanner(vm.episodeNote) { vm.episodeNote = null }
+    }
+}
+
+private const val SLEEP_ENDED = "Sleep timer ended. Playback paused."
+private const val NO_ANSWER = "Nobody answered, so playback was stopped."
+
+/** A full-screen question or message with two buttons; the first one has the focus. */
+@Composable
+private fun HaltPanel(title: String, body: String?, primary: String?, onPrimary: () -> Unit, secondary: String, onSecondary: () -> Unit, focus: FocusRequester) {
+    Box(Modifier.fillMaxSize().background(Color(0xE6000000)).pointerInput(Unit) { detectTapGestures { } }, contentAlignment = Alignment.Center) {
+        Column(Modifier.padding(32.dp).widthIn(max = 560.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text(title, fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = 24.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            body?.let { Text(it, color = TColors.Muted2, fontSize = 15.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
+            Row(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (primary != null) {
+                    TButton(primary, onPrimary, Modifier.focusRequester(focus), primary = true)
+                    TButton(secondary, onSecondary)
+                } else TButton(secondary, onSecondary, Modifier.focusRequester(focus), primary = true)
+            }
+        }
     }
 }
 
@@ -981,6 +1056,7 @@ internal fun PlayerControls(
     onTogglePlay: () -> Unit, onNext: () -> Unit,
     partyLabel: String = "Watch together",
     qualityShown: Boolean = false,
+    sleepLabel: String? = null,
     onOriginalQuality: (() -> Unit)? = null,
 ) {
           BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -1008,6 +1084,7 @@ internal fun PlayerControls(
                 if (session.versions.size > 1 && !casting) add(Triple("Version", false) { onMenu(Menu.Version) })
                 if (!casting) add(Triple(partyLabel, partyLabel != "Watch together") { onMenu(Menu.Party) })
                 if (!casting) add(Triple("Connection", false) { onMenu(Menu.Connection) })
+                add(Triple(sleepLabel ?: "Sleep timer", sleepLabel != null) { onMenu(Menu.Sleep) })
                 add(Triple("Stats", false) { onMenu(Menu.Stats) })
                 if (castEnabled) add(Triple(if (casting) "Casting: ${castName ?: "device"}" else "Cast", casting) { onMenu(Menu.Cast) })
             }

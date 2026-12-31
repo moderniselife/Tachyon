@@ -102,6 +102,13 @@ struct PlayerScreen: View {
         .overlay(alignment: .top) { if !mini { RestartNoticeBanner() } }
         .overlay(alignment: .top) { if !mini { EpisodeNoteBanner(controller: controller) } }
         .overlay(alignment: .top) { if !mini { QualityNoticeBanner(controller: controller) } }
+        // "Are you still watching?" / "Sleep timer ended. Playback paused."
+        .overlay {
+            if let q = controller.question, !mini {
+                PlayerQuestionView(controller: controller, question: q, onClose: { app.playbackEnded() })
+            }
+        }
+        .onChange(of: controller.question) { _, q in if q != nil, mini { expand() } }
         .hideSystemOverlays(!mini)
         #if os(macOS)
         // Mouse and keyboard: moving the pointer shows the controls; Space plays or pauses,
@@ -459,6 +466,7 @@ struct PlayerScreen: View {
                 .accessibilityLabel("Subtitles")
                 .simultaneousGesture(TapGesture().onEnded { holdOpen() })
             }
+            SleepTimerMenu(controller: controller, onOpen: holdOpen)
             partyMenu
             Button {
                 // paused, so the picture does not use the bandwidth being measured
@@ -674,6 +682,7 @@ struct PlayerScreen: View {
     }
 
     private func toggleControls() {
+        controller.userInteracted()
         holdControls = false
         if controlsVisible { withAnimation { controlsVisible = false } } else { showControls() }
     }
@@ -688,6 +697,7 @@ struct PlayerScreen: View {
     }
 
     private func holdOpen() {
+        controller.userInteracted()
         holdControls = true
         hideTask?.cancel()
     }

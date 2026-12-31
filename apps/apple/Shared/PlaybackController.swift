@@ -54,6 +54,10 @@ final class PlaybackController {
     @ObservationIgnored private var skippedNote: String?
     @ObservationIgnored private var startNotes = StartNotes()
     var countdown: Int?
+    /// "Are you still watching?" or a halt (sleep timer, no answer) is on screen over the player.
+    var question: PlayerQuestion?
+    /// The player's sleep timer (per play: dropped when the player is left).
+    var sleepTimer = SleepTimer()
     var audioOptions: [MediaOption] = []
     var subtitleOptions: [MediaOption] = []
     var selectedAudio: Int?
@@ -91,6 +95,11 @@ final class PlaybackController {
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var progressTask: Task<Void, Never>?
     @ObservationIgnored private var countdownTask: Task<Void, Never>?
+    @ObservationIgnored private var sleepTask: Task<Void, Never>?
+    @ObservationIgnored private var askTask: Task<Void, Never>?
+    /// Episodes that started by themselves in a row (Settings > Playback > Ask if I'm still watching).
+    @ObservationIgnored private var stillWatching = StillWatching.load()
+    @ObservationIgnored private var activity = PlayerActivityGuess()
     @ObservationIgnored private var noteTask: Task<Void, Never>?
     @ObservationIgnored var audioGroup: AVMediaSelectionGroup?
     @ObservationIgnored private var legibleGroup: AVMediaSelectionGroup?
@@ -393,6 +402,8 @@ final class PlaybackController {
         episodeNote = nil
         noteTask?.cancel()
         countdown = nil
+        question = nil
+        activity.reset()
         skipAction = nil
         audioOptions = []
         subtitleOptions = []
@@ -583,7 +594,12 @@ final class PlaybackController {
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] rate in
-                Task { @MainActor in self?.party.localRate(rate) }
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.party.localRate(rate)
+                    // a pause or play with the remote (the player draws its own controls on Apple TV)
+                    if self.currentSeconds > 3, self.activity.observe(seconds: self.currentSeconds, playing: rate > 0) { self.stillWatching.interact() }
+                }
             }
             .store(in: &cancellables)
         NotificationCenter.default.publisher(for: AVPlayerItem.timeJumpedNotification, object: item)
@@ -654,6 +670,7 @@ final class PlaybackController {
     private func timeUpdated(_ seconds: Double) {
         guard seconds.isFinite else { return }
         currentSeconds = seconds
+        if seconds > 3, activity.observe(seconds: seconds, playing: player.rate > 0) { stillWatching.interact() }
         if abs(seconds - nowPlayingAt) >= 10 { refreshNowPlaying() }
         if let item = player.currentItem {
             let d = item.duration.seconds
@@ -929,6 +946,7 @@ final class PlaybackController {
     // MARK: Transport
 
     func togglePlay() {
+        userInteracted()
         if player.timeControlStatus == .paused { player.play() } else { player.pause() }
     }
 
@@ -941,6 +959,7 @@ final class PlaybackController {
     }
 
     func skip(by seconds: Double) {
+        userInteracted()
         let target = currentSeconds + seconds
         seek(toSeconds: durationSeconds > 0 ? min(target, durationSeconds - 1) : target)
     }
@@ -1012,6 +1031,7 @@ final class PlaybackController {
     /// Leaving the player leaves the watch party.
     func stop() {
         stopCount += 1
+        askTask?.cancel()
         startWatchdog?.cancel()
         startWatchdog = nil
         party.leave()
@@ -1081,8 +1101,12 @@ final class PlaybackController {
 
     private func itemEnded() {
         finished = true
+        if sleepTimer.stopsAtEnd() {
+            halt(SleepWords.ended, ended: queue != nil || next != nil)
+            return
+        }
         if queue != nil {
-            Task { await advanceQueue() }
+            Task { await autoAdvance() }
             return
         }
         guard next != nil else {
@@ -1107,8 +1131,81 @@ final class PlaybackController {
             // next episode's play request failed at once and the screen stayed on its spinner (no request
             // ever reached the server). So let go of it first.
             await MainActor.run { self?.countdownTask = nil }
-            await self?.playNext()
+            await self?.autoAdvance()
         }
+    }
+
+    // MARK: Sleep timer and "Are you still watching?"
+
+    /// The next episode starts by itself: after enough of them in a row with nobody pressing anything, ask first.
+    private func autoAdvance() async {
+        stillWatching.apply(StillWatching.load())
+        if stillWatching.shouldAsk {
+            countdown = nil
+            question = .stillWatching(episodes: stillWatching.autoplayed)
+            askTask?.cancel()
+            askTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(StillWatching.answerSeconds) * 1_000_000_000)
+                guard !Task.isCancelled else { return }
+                self?.halt(SleepWords.noAnswer, ended: true)
+            }
+            return
+        }
+        stillWatching.autoplayStarted()
+        await playNext()
+    }
+
+    /// The person did something in the player: the count of episodes that started by themselves begins again.
+    func userInteracted() { stillWatching.interact() }
+
+    /// "Keep watching": carry on with the next one.
+    func keepWatching() {
+        askTask?.cancel()
+        question = nil
+        stillWatching.interact()
+        Task { await playNext() }
+    }
+
+    /// A film or other single item says "When it ends" for the end-of-item choice.
+    var isFilm: Bool { session?.title.episode == nil && next == nil && queue == nil }
+
+    func setSleep(_ c: SleepChoice) {
+        sleepTimer.set(c)
+        sleepTask?.cancel()
+        guard c.minutes > 0 else { return }
+        sleepTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                guard let self, !Task.isCancelled else { return }
+                if self.sleepTimer.isDue() { self.halt(SleepWords.ended, ended: self.finished); return }
+            }
+        }
+    }
+
+    /// Pause, save the place and end the play session on the server (nothing keeps running); the screen says why and
+    /// offers to carry on. `ended`: the episode was over already, so carrying on means the next one.
+    private func halt(_ message: String, ended: Bool) {
+        if case .halted = question { return }
+        let at = positionMs
+        askTask?.cancel()
+        sleepTask?.cancel()
+        sleepTimer.clear()
+        countdownTask?.cancel()
+        countdownTask = nil
+        countdown = nil
+        player.pause()
+        stop()
+        question = .halted(message: message, atMs: at, ended: ended)
+    }
+
+    /// "Resume" after a halt: a new session from where it stopped, or the next episode when the last one had ended.
+    func resumeAfterHalt(app: AppModel) async {
+        guard case .halted(_, let atMs, let ended)? = question else { return }
+        question = nil
+        stillWatching.interact()
+        if ended { await playNext(); return }
+        guard let id = currentTitleId else { return }
+        await start(titleId: id, app: app, queue: queue, startMs: atMs)
     }
 
     func cancelCountdown() {
@@ -1136,6 +1233,7 @@ final class PlaybackController {
     }
 
     func playNext() async {
+        question = nil
         if queue != nil {
             finished = true
             await advanceQueue()

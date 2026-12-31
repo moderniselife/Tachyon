@@ -99,6 +99,15 @@ namespace Tachyon.XboxNative.Player
         PlayItem advancedFrom;
         long lastPos;
         bool ended, nextDismissed, advancing;
+        // the sleep timer and "Are you still watching?" live as long as this screen does (they carry over from one episode to the next)
+        readonly SleepTimer sleep;
+        readonly StillWatching stillWatching = new StillWatching();
+        readonly PlayerQuestionView askView = new PlayerQuestionView();
+        readonly PlayerQuestionView haltView = new PlayerQuestionView();
+        long askedAtMs, haltAtPos;
+        bool haltEnded, asking, halting;
+        string lastSleepLabel;
+        bool Blocked { get { return status.Visibility == Visibility.Visible || restarting.Visibility == Visibility.Visible || askView.Visibility == Visibility.Visible || haltView.Visibility == Visibility.Visible; } }
         SkipKind skipDismissed = SkipKind.None; // Back dismissed this Skip button; it stays gone for that intro or credits
         bool promptHeld;                         // the Skip or Next episode prompt has the focus (and the rest of the UI is hidden)
         int countdown = -1;
@@ -129,6 +138,7 @@ namespace Tachyon.XboxNative.Player
         public PlayerPage()
         {
             RunMarker.BeginPlaying();   // before anything of the player is made: a crash from here on leaves its trail
+            sleep = new SleepTimer(() => clock.ElapsedMilliseconds);
             InitializeComponent();
             NavigationCacheMode = NavigationCacheMode.Disabled;
             BuildLayers();
@@ -184,6 +194,13 @@ namespace Tachyon.XboxNative.Player
             Root.Children.Add(dubBanner);
             Root.Children.Add(restarting);
             Root.Children.Add(status);
+            Root.Children.Add(askView);
+            Root.Children.Add(haltView);
+            askView.FirstClicked += () => { stillWatching.Interact(); HideAsk(); var _ = AdvanceAsync(); };
+            askView.SecondClicked += Leave;
+            haltView.FirstClicked += async () => { stillWatching.Interact(); await ResumeAfterHaltAsync(); };
+            haltView.SecondClicked += Leave;
+            Root.PointerPressed += (s, e) => stillWatching.Interact();
             LayoutFloaters();
 
             surface.Tapped += OnSurfaceTapped;
@@ -193,11 +210,12 @@ namespace Tachyon.XboxNative.Player
             PreviewKeyDown += (s, e) =>
             {
                 // remember whether this key found the controls hidden, and end a wind-back run on any key but Left/Right
+                stillWatching.Interact();
                 keyFoundControlsHidden = !controls.Visible;
                 if (Horizontal(e.Key) == 0) seekRunAt = -1;
                 Poke();
                 // on a PC the Space bar plays and pauses whatever has the focus (a focused button would take it)
-                if (engine != null && !PlayerSheet.IsOpen && status.Visibility != Visibility.Visible && restarting.Visibility != Visibility.Visible && PcInput.SpaceTogglesPlayback(e))
+                if (engine != null && !PlayerSheet.IsOpen && !Blocked && PcInput.SpaceTogglesPlayback(e))
                 { if (!e.KeyStatus.WasKeyDown) engine.TogglePlayPause(); e.Handled = true; }
             };
 
@@ -567,6 +585,7 @@ namespace Tachyon.XboxNative.Player
             if (gone) return;
             ended = true;
             endedAtMs = clock.ElapsedMilliseconds;
+            if (sleep.StopsAtEnd) { var _h = HaltAsync(SleepChoices.Ended); return; }
             if (!HasNextPage || nextDismissed) { Leave(); return; }
             countdown = PlaybackLogic.CountdownSeconds;
             UpdateNextCard();
@@ -588,8 +607,7 @@ namespace Tachyon.XboxNative.Player
 
         void UpdateNextCard()
         {
-            var show = HasNextPage && !nextDismissed && !PlayerSheet.IsOpen && status.Visibility != Visibility.Visible
-                && restarting.Visibility != Visibility.Visible && (ended || (engine != null && engine.ShouldPromptNext));
+            var show = HasNextPage && !nextDismissed && !PlayerSheet.IsOpen && !Blocked && (ended || (engine != null && engine.ShouldPromptNext));
             if (show)
             {
                 nextCard.Set(args.Queue != null || engine == null ? null : engine.NextItem, countdown, args.Queue != null);
@@ -606,6 +624,83 @@ namespace Tachyon.XboxNative.Player
                 // the card went away by itself (not through ApplyControls): the page takes the focus back so A pauses again
                 if (was && promptHeld && skipButton.Visibility != Visibility.Visible && !PlayerSheet.IsOpen) { promptHeld = false; Focus(FocusState.Programmatic); }
             }
+        }
+
+        /// <summary>The next episode starts by itself: after enough of them in a row with nobody pressing anything, ask first.</summary>
+        async Task AutoAdvanceAsync()
+        {
+            var settings = AppSession.Store.Current;
+            stillWatching.Enabled = settings.AskStillWatching;
+            stillWatching.Limit = settings.StillWatchingEpisodes;
+            if (stillWatching.ShouldAsk) { ShowAsk(); return; }
+            stillWatching.AutoplayStarted();
+            await AdvanceAsync();
+        }
+
+        void ShowAsk()
+        {
+            if (asking || gone) return;
+            asking = true;
+            askedAtMs = clock.ElapsedMilliseconds;
+            nextCard.Visibility = Visibility.Collapsed;
+            askView.Show("Are you still watching?", "The last " + stillWatching.Autoplayed + " episodes started by themselves. Playback stops in a minute if nobody answers.", "Keep watching", "Stop");
+            ApplyControls();
+        }
+
+        void HideAsk()
+        {
+            asking = false;
+            askView.Hide();
+            ApplyControls();
+        }
+
+        /// <summary>Pause, save the place and end the play session on the server (nothing keeps running); say why and offer to carry on.</summary>
+        async Task HaltAsync(string message)
+        {
+            if (halting || gone || engine == null) return;
+            halting = true;
+            haltEnded = ended;
+            haltAtPos = engine.PositionMs > 0 ? engine.PositionMs : lastPos;
+            sleep.Clear();
+            if (asking) { asking = false; askView.Hide(); }
+            countdown = -1;
+            // at the end of an episode the engine has already ended the session and kept what plays next
+            if (!haltEnded) { try { await engine.StopAsync(); } catch (Exception) { /* the server times idle sessions out */ } }
+            if (gone) return;
+            haltView.Show(message, null, haltEnded ? (HasNextPage ? "Play next episode" : null) : "Resume", "Leave");
+            ApplyControls();
+        }
+
+        async Task ResumeAfterHaltAsync()
+        {
+            haltView.Hide();
+            halting = false;
+            var next = haltEnded;
+            haltEnded = false;
+            ApplyControls();
+            try
+            {
+                if (next) { ended = false; await AdvanceAsync(); }
+                else await ReopenAsync(haltAtPos);
+            }
+            catch (Exception e) { if (!gone) status.Show(Say(e), (e as PlaybackApiException)?.Code); }
+        }
+
+        void OpenSleepMenu()
+        {
+            var film = lastItem != null && lastItem.Kind != "episode";
+            ShowMenu("Sleep timer", () =>
+            {
+                var list = new List<MenuRow>();
+                foreach (var c in SleepChoices.All)
+                    list.Add(new MenuRow { Id = ((int)c).ToString(CultureInfo.InvariantCulture), Label = SleepChoices.Label(c, film), Selected = sleep.Choice == c });
+                return list;
+            }, row =>
+            {
+                int i;
+                if (int.TryParse(row.Id, NumberStyles.Integer, CultureInfo.InvariantCulture, out i) && i >= 0 && i < SleepChoices.All.Length) sleep.Set((SleepChoice)i);
+                RefreshChips();
+            });
         }
 
         async Task AdvanceAsync()
@@ -655,14 +750,17 @@ namespace Tachyon.XboxNative.Player
             stepNotice.Visibility = stepText != null ? Visibility.Visible : Visibility.Collapsed;
             if (controls.Tick(now, engine.State == PlayerState.Playing, PlayerSheet.IsOpen)) ApplyControls();
 
-            if (ended && HasNextPage && !nextDismissed && countdown >= 0)
+            if (sleep.Due && !halting && !Blocked) { var _s = HaltAsync(SleepChoices.Ended); return; }
+            if (asking && now - askedAtMs > StillWatching.AnswerSeconds * 1000L) { var _a = HaltAsync(SleepChoices.NoAnswer); return; }
+            if (sleep.Label != lastSleepLabel && !controls.Visible) { lastSleepLabel = sleep.Label; RefreshChips(); }
+            if (ended && HasNextPage && !nextDismissed && countdown >= 0 && !asking && !halting)
             {
                 var left = PlaybackLogic.CountdownSeconds - (int)((now - endedAtMs) / 1000);
                 if (left != countdown)
                 {
                     countdown = Math.Max(0, left);
                     UpdateNextCard();
-                    if (left <= 0) { var _ = AdvanceAsync(); }
+                    if (left <= 0) { var _ = AutoAdvanceAsync(); }
                 }
             }
             else UpdateNextCard();
@@ -849,7 +947,7 @@ namespace Tachyon.XboxNative.Player
         void ApplyControls()
         {
             if (gone) return;
-            var blocked = status.Visibility == Visibility.Visible || restarting.Visibility == Visibility.Visible;
+            var blocked = Blocked;
             var show = controls.Visible && !PlayerSheet.IsOpen && !blocked;
             var was = chrome.Visibility == Visibility.Visible;
             var hadPrompt = promptHeld;
@@ -902,7 +1000,7 @@ namespace Tachyon.XboxNative.Player
         /// <summary>Back (B, Esc) while the prompt is alone on screen dismisses it and hands the player back; it stays dismissed.</summary>
         bool OnBackPressed()
         {
-            var blocked = status.Visibility == Visibility.Visible || restarting.Visibility == Visibility.Visible;
+            var blocked = Blocked;
             if (gone || engine == null) return false;
             // Back inside the update vote gives the focus back to the video, it doesn't leave
             if (voteBanner.HasFocus()) { Focus(FocusState.Programmatic); return true; }
@@ -946,7 +1044,7 @@ namespace Tachyon.XboxNative.Player
         void OnKeyDown(object sender, KeyRoutedEventArgs e)
         {
             if (engine == null || PlayerSheet.IsOpen) return;
-            if (status.Visibility == Visibility.Visible || restarting.Visibility == Visibility.Visible) return;
+            if (Blocked) return;
             var k = e.Key;
             var onPage = ReferenceEquals(FocusManager.GetFocusedElement(), this);
             // a held key repeats its KeyDown: only the first may pause or play, or it flips straight back
@@ -1060,6 +1158,7 @@ namespace Tachyon.XboxNative.Player
             var s = engine == null ? null : engine.Session;
             if (s == null) return;
             if (CanMinimise) AddChip("Minimise", Minimise);
+            AddChip(sleep.Label ?? "Sleep timer", OpenSleepMenu, sleep.Choice != SleepChoice.Off);
             if (IsLive) return; // a channel has no tracks to choose, chapters or versions (Live TV has its own party later)
             if (IsYouTube)
             {

@@ -210,6 +210,18 @@ namespace Tachyon.XboxNative.SettingsScreens
                     sur.Children.Add(Chip("surround:off", "Off", settings.KeepSurround == false, () => vm.SetKeepSurround(false)));
                     s.Children.Add(Pad(sur));
                     s.Children.Add(Note(SurroundChoice.Note(settings.KeepSurround, SurroundProbe.Last)));
+                    s.Children.Add(Toggle("stillask", "Ask if I'm still watching", "After several episodes in a row start by themselves with no button pressed, wait for an answer instead of playing the next one.", settings.AskStillWatching, true, on => vm.SetAskStillWatching(on)));
+                    if (settings.AskStillWatching)
+                    {
+                        s.Children.Add(Label("Ask after this many episodes in a row"));
+                        var counts = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
+                        foreach (var n in Tachyon.Core.Playback.StillWatching.Choices)
+                        {
+                            var count = n;
+                            counts.Children.Add(Chip("still:" + n, n.ToString(), settings.StillWatchingEpisodes == n, () => vm.SetStillWatchingEpisodes(count), true));
+                        }
+                        s.Children.Add(Scroller(counts));
+                    }
                 });
 
                 Section("Subtitles", s =>

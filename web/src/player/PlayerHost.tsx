@@ -3,6 +3,7 @@ import { matchPath, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import { useMusicPlayer } from '../lib/musicPlayer';
 import { PlayerInner } from '../pages/Player';
+import { resetWatchGuard } from '../lib/sleepAndWatch';
 import { clampPos, PlayDockCtx, type PlayDock, type PlayTarget, type Pos } from './dockContext';
 
 const STEP = 24;
@@ -34,6 +35,8 @@ export function PlayerHost() {
 
   const target = onRoute ?? (minimized ? kept : null);
   const mini = !onRoute && target !== null;
+  // closing the player drops the sleep timer and the "still watching" count
+  useEffect(() => { if (!target) resetWatchGuard(); }, [target]);
   const targetRef = useRef(target);
   targetRef.current = target;
 

@@ -559,6 +559,7 @@ where
         .route("/hls/:session/:file", get(hls_file))
         .route("/hls/:session/dub/:mix/:file", get(dub_file))
         .route("/subtitles/:session/:file", get(subtitle_file))
+        .route("/sessions/:session/start", get(start_stage))
         .with_state(svc);
     match hub {
         Some(h) => r.merge(workers::router(h)),
@@ -626,6 +627,18 @@ async fn dub_file(
             ))
         }
     }
+}
+
+/// `GET /sessions/:session/start`: which step of starting a play the session is at, for the
+/// loading screen. Cheap enough to poll every second or two. Like the stream, the session id is
+/// the credential.
+async fn start_stage(
+    State(svc): State<Arc<PlaybackService>>,
+    Path(session): Path<String>,
+) -> Result<Json<tachyon_playback::StartStage>, ApiError> {
+    svc.start_stage(&session)
+        .map(Json)
+        .ok_or_else(ApiError::session_ended)
 }
 
 async fn hls_file(

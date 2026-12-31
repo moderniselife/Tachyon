@@ -762,7 +762,10 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             modifier = Modifier.fillMaxSize(),
         )
 
-        if (buffering && error == null) Box(Modifier.fillMaxSize()) { SlowSourceSpinner(!started, vm.slowClock, SlowStart.isHeavy(session), vm.resumed) }
+        if (buffering && error == null) Box(Modifier.fillMaxSize()) {
+            SlowSourceSpinner(!started, vm.slowClock, SlowStart.isHeavy(session), vm.resumed)
+            if (!started) StartStepLine(session.id, vm)
+        }
 
         error?.let { msg ->
             val others = session.versions.size > 1
@@ -1583,6 +1586,27 @@ internal fun SlowSourceSpinner(waiting: Boolean, clock: SlowStartClock, heavy: B
     Box(Modifier.fillMaxSize()) {
         Spinner()
         SlowStartNotice(waiting, heavy, clock, Modifier.align(Alignment.Center).padding(top = if (tv) 130.dp else 110.dp, start = 24.dp, end = 24.dp), if (tv) 20.sp else 14.sp, resumed)
+    }
+}
+
+/** "Step 2 of 3 · Fetching the first part" above the spinner while the server starts the stream. Nothing from an older server. */
+@Composable
+internal fun StartStepLine(sessionId: String, vm: PlayerVm) {
+    val tv = LocalIsTv.current
+    var line by remember(sessionId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(sessionId) {
+        while (true) {
+            val s = vm.startStage(sessionId) ?: break
+            line = s.line() ?: break
+            if (s.ready) break
+            delay(1_500)
+        }
+    }
+    line?.let {
+        Box(Modifier.fillMaxSize()) {
+            Text(it, color = TColors.Muted2, fontSize = if (tv) 20.sp else 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.align(Alignment.Center).padding(bottom = if (tv) 130.dp else 110.dp, start = 24.dp, end = 24.dp))
+        }
     }
 }
 

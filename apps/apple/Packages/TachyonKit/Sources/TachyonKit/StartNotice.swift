@@ -36,3 +36,39 @@ public enum StartNotice {
         return isHeavy(width: s.video?.width, height: s.video?.height ?? v?.resolution, hdr: v?.hdr)
     }
 }
+
+/// Where the start of a play is (`GET /sessions/{id}/start`). The labels come from the server, so
+/// every app says the same words. No percentage: none of these steps can be measured.
+public struct StartStage: Decodable, Equatable, Sendable {
+    public let stage: Int
+    public let steps: Int
+    public let label: String
+    public let ready: Bool
+
+    public init(stage: Int, steps: Int, label: String, ready: Bool = false) {
+        self.stage = stage; self.steps = steps; self.label = label; self.ready = ready
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        stage = try c.decodeIfPresent(Int.self, forKey: .stage) ?? 0
+        steps = try c.decodeIfPresent(Int.self, forKey: .steps) ?? 0
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+        ready = try c.decodeIfPresent(Bool.self, forKey: .ready) ?? false
+    }
+
+    private enum CodingKeys: String, CodingKey { case stage, steps, label, ready }
+
+    /// "Step 2 of 3 · Fetching the first part", or nil when the server gave nothing usable.
+    public var line: String? {
+        guard stage >= 1, stage <= steps, !label.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        return "Step \(stage) of \(steps) \u{00B7} \(label)"
+    }
+}
+
+extension TachyonClient {
+    /// Which step the start of a session is at. An older server answers 404: callers keep the plain spinner.
+    public func startStage(sessionId: String) async throws -> StartStage {
+        try await get("/sessions/\(Self.segment(sessionId))/start")
+    }
+}

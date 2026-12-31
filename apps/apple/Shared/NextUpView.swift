@@ -124,6 +124,8 @@ struct PlayerStatusView: View {
     let title: String
     /// `StartNotice`'s words under the spinner.
     var startNotice: String?
+    /// "Step 2 of 3 · Fetching the first part" above the notice (nothing from an older server).
+    var startStep: String?
     let onRetry: () -> Void
     let onClose: () -> Void
 
@@ -133,6 +135,7 @@ struct PlayerStatusView: View {
             case .loading, .playing:
                 ProgressView().controlSize(Metrics.isTV ? .large : .regular).tint(.white)
                 if !title.isEmpty { Text(title).bodyText(Metrics.pick(15, tv: 24)).foregroundStyle(Palette.soft) }
+                if let startStep { SlowSourceNote(text: startStep) }
                 if let startNotice { SlowSourceNote(text: startNotice) }
                 // never a dead end: a way out while it loads
                 if case .loading = phase { Button("Close", action: onClose).buttonStyle(SecondaryButtonStyle()) }

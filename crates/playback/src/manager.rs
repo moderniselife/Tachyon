@@ -308,6 +308,8 @@ struct Session {
     /// A run that starts earlier writes them whole, joined to what comes before: these go.
     trimmed: Mutex<std::collections::BTreeSet<usize>>,
     stopped: AtomicBool,
+    /// The first media segment has gone out: the start is over.
+    first_out: AtomicBool,
     quality: QualityState,
     health: Mutex<quality::Health>,
 }
@@ -359,6 +361,57 @@ pub struct PlaybackService {
     timelines: Mutex<HashMap<String, Timeline>>,
     /// AI dubbing: the audio renditions a session offers besides its own.
     dub: std::sync::OnceLock<Arc<dyn crate::dub::DubHook>>,
+}
+
+/// Where a play start is, in steps a viewer can follow. The labels are the same in every app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartStage {
+    /// 1-based step now under way.
+    pub stage: u8,
+    /// How many steps this kind of start has (2 for a direct play, 3 for a converted one).
+    pub steps: u8,
+    pub label: &'static str,
+    /// The first part has gone out: nothing left to wait for.
+    pub ready: bool,
+}
+
+impl StartStage {
+    const CONTACTING: &'static str = "Contacting storage";
+    const FETCHING: &'static str = "Fetching the first part";
+    const PREPARING: &'static str = "Preparing the stream";
+
+    /// `hls`: the server converts the file (remux or transcode). The other inputs say how far the
+    /// start has got: ffmpeg is running, storage has answered it, its first output is on disk.
+    fn of(
+        hls: bool,
+        ready: bool,
+        ffmpeg_running: bool,
+        storage_answered: bool,
+        data: bool,
+    ) -> Self {
+        if !hls {
+            return Self {
+                stage: 2,
+                steps: 2,
+                label: Self::FETCHING,
+                ready: false,
+            };
+        }
+        let (stage, label) = if ready || data {
+            (3, Self::PREPARING)
+        } else if ffmpeg_running && storage_answered {
+            (2, Self::FETCHING)
+        } else {
+            (1, Self::CONTACTING)
+        };
+        Self {
+            stage,
+            steps: 3,
+            label,
+            ready,
+        }
+    }
 }
 
 /// What a play start costs, logged once its first segment is out.
@@ -885,6 +938,7 @@ impl PlaybackService {
             anchors: Mutex::new(Default::default()),
             trimmed: Mutex::new(Default::default()),
             stopped: AtomicBool::new(false),
+            first_out: AtomicBool::new(false),
             quality: QualityState {
                 auto: quality::is_auto(&req.request) || req.request.quality_reason.is_some(),
                 level: q_level,
@@ -1402,6 +1456,32 @@ impl PlaybackService {
         Ok(())
     }
 
+    /// Where a session's start is, for the loading screen (None: no such session). Cheap: reads
+    /// counters and one folder listing, no waiting. Does not count as activity.
+    pub fn start_stage(&self, id: &str) -> Option<StartStage> {
+        let s = self.sessions.lock().unwrap().get(id).cloned()?;
+        if !s.is_hls() {
+            // The player reads the file itself: the server only sees it handed over.
+            return Some(StartStage::of(false, false, false, false, false));
+        }
+        let ready = s.first_out.load(Ordering::Relaxed);
+        let ffmpeg_running = s.starts.load(Ordering::Relaxed) > 0;
+        let storage_answered = self.timelines.lock().unwrap().get(id).is_some_and(|t| {
+            self.backend
+                .upstream_requests(&t.source)
+                .saturating_sub(t.requests_at_start)
+                > 0
+        });
+        let data = !ready && progress_mark(&s.dir).1 > 0;
+        Some(StartStage::of(
+            true,
+            ready,
+            ffmpeg_running,
+            storage_answered,
+            data,
+        ))
+    }
+
     /// How many times ffmpeg has been started for a session (None: no such session).
     pub fn ffmpeg_starts(&self, id: &str) -> Option<u64> {
         Some(
@@ -1616,6 +1696,7 @@ impl PlaybackService {
 
     /// The first segment of a session is out: log what the start cost.
     fn log_timeline(&self, s: &Session) {
+        s.first_out.store(true, Ordering::Relaxed);
         let Some(t) = self.timelines.lock().unwrap().remove(&s.id) else {
             return;
         };
@@ -2024,5 +2105,47 @@ mod ahead_tests {
         // the player is behind the run's output
         assert_eq!(segments_ahead(Some(360), 340, 327), 20);
         assert_eq!(segments_ahead(None, 5, 0), 0);
+    }
+}
+
+#[cfg(test)]
+mod start_stage_tests {
+    use super::StartStage;
+
+    #[test]
+    fn a_converted_start_moves_through_three_steps() {
+        // hls, ready, ffmpeg running, storage answered, data on disk
+        let s = StartStage::of(true, false, false, false, false);
+        assert_eq!((s.stage, s.steps, s.label), (1, 3, "Contacting storage"));
+        // ffmpeg is up but storage has not answered yet: still the first step
+        let s = StartStage::of(true, false, true, false, false);
+        assert_eq!(s.stage, 1);
+        let s = StartStage::of(true, false, true, true, false);
+        assert_eq!((s.stage, s.label), (2, "Fetching the first part"));
+        let s = StartStage::of(true, false, true, true, true);
+        assert_eq!(
+            (s.stage, s.label, s.ready),
+            (3, "Preparing the stream", false)
+        );
+        let s = StartStage::of(true, true, true, true, false);
+        assert_eq!((s.stage, s.ready), (3, true));
+    }
+
+    #[test]
+    fn a_direct_play_has_two_steps() {
+        let s = StartStage::of(false, false, false, false, false);
+        assert_eq!(
+            (s.stage, s.steps, s.label),
+            (2, 2, "Fetching the first part")
+        );
+    }
+
+    #[test]
+    fn serialises_in_camel_case() {
+        let v = serde_json::to_value(StartStage::of(true, false, false, false, false)).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"stage":1,"steps":3,"label":"Contacting storage","ready":false})
+        );
     }
 }

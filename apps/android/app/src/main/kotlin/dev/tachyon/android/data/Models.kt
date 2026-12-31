@@ -195,6 +195,13 @@ data class VideoInfo(
     val bitrateKbps: Int? = null,
 )
 
+/** Where the start of a play is (`GET /sessions/{id}/start`); the labels come from the server so every app says the same. */
+@Serializable
+data class StartStage(val stage: Int = 0, val steps: Int = 0, val label: String = "", val ready: Boolean = false) {
+    /** "Step 2 of 3 · Fetching the first part"; null when the server gave nothing usable (the plain spinner stays). */
+    fun line(): String? = if (stage in 1..steps && label.isNotBlank()) "Step $stage of $steps \u00b7 $label" else null
+}
+
 @Serializable
 data class PlaySession(
     val id: String,

@@ -191,7 +191,10 @@ namespace Tachyon.XboxNative.SettingsScreens
                 });
 
                 Section("Playback", s =>
-                    s.Children.Add(Toggle("even", "Even out volume", "Turn loud titles down to a common level.", settings.EvenOutVolume, true, on => vm.SetEvenOutVolume(on))));
+                {
+                    s.Children.Add(Toggle("even", "Even out volume", "Bring quiet titles up and loud ones down to a common level.", settings.EvenOutVolume, true, on => vm.SetEvenOutVolume(on)));
+                    s.Children.Add(Toggle("surround", "Keep surround sound", "Turn on only with a receiver or soundbar. Off: surround is mixed down to stereo here, so voices are not quiet on TV speakers.", settings.KeepSurround, true, on => vm.SetKeepSurround(on)));
+                });
 
                 Section("Subtitles", s =>
                 {

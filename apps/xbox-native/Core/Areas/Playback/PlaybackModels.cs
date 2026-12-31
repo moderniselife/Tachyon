@@ -179,6 +179,11 @@ namespace Tachyon.Core.Playback
         /// decoder fails or shows nothing.
         /// </summary>
         public bool HardwareH264Only { get; set; }
+        /// <summary>
+        /// 2 = "play me stereo": the server mixes surround down itself and keeps voices at full level (a player's own
+        /// downmix makes them about 8 dB quieter). Null keeps surround as it is.
+        /// </summary>
+        public int? MaxAudioChannels { get; set; }
     }
 
     public class PlayRequest

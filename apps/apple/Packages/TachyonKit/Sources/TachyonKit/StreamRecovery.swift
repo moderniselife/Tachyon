@@ -85,7 +85,7 @@ public final class NetworkWatch: @unchecked Sendable {
 public extension PlayProfile {
     /// The Apple profile with a ceiling; the fields are left out when there is none.
     static func apple(cap: StreamCap) -> PlayProfile {
-        PlayProfile(maxHeight: cap.maxHeight, maxBitrateKbps: cap.maxBitrateKbps)
+        PlayProfile(maxHeight: cap.maxHeight, maxBitrateKbps: cap.maxBitrateKbps, maxAudioChannels: AppSettings.preferredAudioChannels())
     }
 }
 

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { readStore, writeStore } from './storage';
+import { readStore, writeStore, SURROUND_KEY } from './storage';
 
 export const ACCENTS = ['#7C9CFF', '#5EEAD4', '#F0B35A', '#F472B6'] as const;
 export type TvSetting = 'auto' | 'on' | 'off';
@@ -17,6 +17,9 @@ interface Settings {
   /** Turn down titles mastered louder than the rest (from the server's loudness measurement). */
   levelVolume: boolean;
   setLevelVolume: (on: boolean) => void;
+  /** Keep 5.1 surround as it is (a receiver or soundbar). Off: the server mixes it down to stereo, voices louder. */
+  keepSurround: boolean;
+  setKeepSurround: (on: boolean) => void;
 }
 
 const Ctx = createContext<Settings | null>(null);
@@ -58,6 +61,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const [tvSetting, setTvState] = useState<TvSetting>(initialTvSetting);
   const [castEnabled, setCastState] = useState(() => readStore('tachyon.cast') !== 'off');
   const [levelVolume, setLevelState] = useState(() => readStore('tachyon.level') !== 'off');
+  const [keepSurround, setSurroundState] = useState(() => readStore(SURROUND_KEY) === 'on');
   const [size, setSize] = useState(() => ({ w: window.innerWidth, fine: query('(pointer: fine)') }));
 
   useEffect(() => {
@@ -98,9 +102,14 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     writeStore('tachyon.level', on ? null : 'off');
   }, []);
 
+  const setKeepSurround = useCallback((on: boolean) => {
+    setSurroundState(on);
+    writeStore(SURROUND_KEY, on ? 'on' : null);
+  }, []);
+
   const value = useMemo(
-    () => ({ accent, setAccent, tvSetting, setTvSetting, mode, castEnabled, setCastEnabled, levelVolume, setLevelVolume }),
-    [accent, setAccent, tvSetting, setTvSetting, mode, castEnabled, setCastEnabled, levelVolume, setLevelVolume],
+    () => ({ accent, setAccent, tvSetting, setTvSetting, mode, castEnabled, setCastEnabled, levelVolume, setLevelVolume, keepSurround, setKeepSurround }),
+    [accent, setAccent, tvSetting, setTvSetting, mode, castEnabled, setCastEnabled, levelVolume, setLevelVolume, keepSurround, setKeepSurround],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

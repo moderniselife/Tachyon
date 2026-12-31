@@ -41,6 +41,8 @@ data class Settings(
     val savedServers: List<SavedServer> = emptyList(),
     /** Turn loud titles down to a common level (PlaySession.loudness). */
     val evenOutVolume: Boolean = true,
+    /** Keep 5.1 surround as it is (for a receiver or soundbar). Off: the server mixes it down to stereo with the voices louder. */
+    val keepSurround: Boolean = false,
     /** Show the Google Cast button in the phone player. */
     val showCast: Boolean = true,
     /** Offline downloads copy only over an unmetered network. */
@@ -64,6 +66,7 @@ class SettingsStore(private val context: Context) {
         val user = stringPreferencesKey("user")
         val profiles = stringPreferencesKey("profiles")
         val evenOut = booleanPreferencesKey("even_out_volume")
+        val keepSurround = booleanPreferencesKey("keep_surround")
         val showCast = booleanPreferencesKey("show_cast")
         val wifiOnly = booleanPreferencesKey("download_wifi_only")
         val askProfile = booleanPreferencesKey("ask_profile_on_launch")
@@ -140,6 +143,7 @@ class SettingsStore(private val context: Context) {
             profiles = p[K.profiles]?.let { runCatching { TachyonJson.decodeFromString(ListSerializer(Profile.serializer()), it) }.getOrNull() }.orEmpty(),
             savedServers = p.saved(),
             evenOutVolume = p[K.evenOut] ?: true,
+            keepSurround = p[K.keepSurround] ?: false,
             showCast = p[K.showCast] ?: true,
             downloadWifiOnly = p[K.wifiOnly] ?: true,
             askProfileOnLaunch = p[K.askProfile] ?: true,
@@ -176,6 +180,7 @@ class SettingsStore(private val context: Context) {
     suspend fun setProfile(id: String) = context.dataStore.edit { it[K.profile] = id }
     suspend fun setAccent(argb: Long) = context.dataStore.edit { it[K.accent] = argb.toString() }
     suspend fun setEvenOutVolume(on: Boolean) = context.dataStore.edit { it[K.evenOut] = on }
+    suspend fun setKeepSurround(on: Boolean) = context.dataStore.edit { it[K.keepSurround] = on }
     suspend fun setShowCast(on: Boolean) = context.dataStore.edit { it[K.showCast] = on }
     suspend fun setDownloadWifiOnly(on: Boolean) = context.dataStore.edit { it[K.wifiOnly] = on }
     suspend fun setAskProfileOnLaunch(on: Boolean) = context.dataStore.edit { it[K.askProfile] = on }

@@ -11,7 +11,7 @@ namespace Tachyon.Core
     public sealed class SessionStore
     {
         const string KServer = "server", KToken = "token", KProfile = "profile", KAccent = "accent",
-            KUser = "user", KProfiles = "profiles", KEvenOut = "even_out_volume", KAskProfile = "ask_profile_on_launch";
+            KUser = "user", KProfiles = "profiles", KEvenOut = "even_out_volume", KSurround = "keep_surround", KAskProfile = "ask_profile_on_launch";
 
         readonly IKeyValueStore plain;
         readonly IKeyValueStore secret;
@@ -37,6 +37,7 @@ namespace Tachyon.Core
                     User = Read<User>(plain.Get(KUser)),
                     Profiles = Read<List<Profile>>(plain.Get(KProfiles)) ?? new List<Profile>(),
                     EvenOutVolume = ReadBool(plain.Get(KEvenOut), true),
+                    KeepSurround = ReadBool(plain.Get(KSurround), false),
                     AskProfileOnLaunch = ReadBool(plain.Get(KAskProfile), true),
                 };
                 if (long.TryParse(plain.Get(KAccent), NumberStyles.Integer, CultureInfo.InvariantCulture, out var accent)) s.Accent = accent;
@@ -201,6 +202,7 @@ namespace Tachyon.Core
         public void SetProfile(string id) { plain.Set(KProfile, id); Changed?.Invoke(); }
         public void SetAccent(long argb) { plain.Set(KAccent, argb.ToString(CultureInfo.InvariantCulture)); Changed?.Invoke(); }
         public void SetEvenOutVolume(bool on) { plain.Set(KEvenOut, on ? "1" : "0"); Changed?.Invoke(); }
+        public void SetKeepSurround(bool on) { plain.Set(KSurround, on ? "1" : "0"); Changed?.Invoke(); }
         public void SetAskProfileOnLaunch(bool on) { plain.Set(KAskProfile, on ? "1" : "0"); Changed?.Invoke(); }
 
         /// <summary>Signs out but remembers the server.</summary>

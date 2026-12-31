@@ -135,7 +135,8 @@ fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings,
         }
         item {
             Group("Playback") {
-                ToggleRow("Even out volume", "Turn loud titles down to a common level.", settings.evenOutVolume, vm::setEvenOutVolume)
+                ToggleRow("Even out volume", "Bring quiet titles up and loud ones down to a common level.", settings.evenOutVolume, vm::setEvenOutVolume)
+                ToggleRow("Keep surround sound", "Turn on only with a receiver or soundbar. Off: surround is mixed down to stereo here, so voices are not quiet on TV speakers.", settings.keepSurround, vm::setKeepSurround)
                 if (!tv) ToggleRow("Show cast button", "Cast to a Chromecast from the player.", settings.showCast, vm::setShowCast)
             }
         }

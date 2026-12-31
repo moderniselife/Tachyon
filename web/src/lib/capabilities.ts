@@ -1,5 +1,6 @@
 import type { ClientProfile } from '../api/types';
 import { hostProfile } from './hostBridge';
+import { readStore, SURROUND_KEY } from './storage';
 
 /** The browser features the profile is built from (injectable for tests). */
 export interface CapabilityEnv {
@@ -82,8 +83,15 @@ export function detectProfile(): ClientProfile {
   });
 }
 
+/** The profile with the stereo request: the server mixes surround down (voices at full level) unless surround is kept. */
+export function withSurround(profile: ClientProfile, keepSurround: boolean): ClientProfile {
+  const { maxAudioChannels: _asked, ...rest } = profile;
+  void _asked;
+  return keepSurround ? rest : { ...rest, maxAudioChannels: 2 };
+}
+
 let cached: ClientProfile | null = null;
 export function clientProfile(): ClientProfile {
   cached ??= hostProfile() ?? detectProfile();
-  return cached;
+  return withSurround(cached, readStore(SURROUND_KEY) === 'on');
 }

@@ -37,7 +37,8 @@ final class WatchVideoController {
         maxWidth: 480,
         maxHeight: 360,
         maxBitrateKbps: 500,
-        hdr: false
+        hdr: false,
+        maxAudioChannels: 2
     )
 
     func start(id: String, client: TachyonClient) async {

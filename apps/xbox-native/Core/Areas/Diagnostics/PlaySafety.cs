@@ -40,6 +40,7 @@ namespace Tachyon.Core.Diagnostics
                 Subtitles = p.Subtitles,
                 Hls = true,
                 HardwareH264Only = p.HardwareH264Only,
+                MaxAudioChannels = p.MaxAudioChannels,
             };
         }
     }

@@ -104,7 +104,7 @@ function AskProfileSection() {
 }
 
 export default function Settings() {
-  const { accent, setAccent, tvSetting, setTvSetting, mode, castEnabled, setCastEnabled, levelVolume, setLevelVolume } = useSettings();
+  const { accent, setAccent, tvSetting, setTvSetting, mode, castEnabled, setCastEnabled, levelVolume, setLevelVolume, keepSurround, setKeepSurround } = useSettings();
   const { user, profile, logout } = useAuth();
   usePageTitle('Settings');
   const ai = useAiStatus();
@@ -164,6 +164,11 @@ export default function Settings() {
           <span>Even out volume between titles</span>
         </label>
         <p className="set-note">Titles mastered much louder than usual are turned down to a common level. The server measures each file in the background, so new titles are levelled once they have been measured.</p>
+        <label className="set-field set-check" htmlFor="set-surround-btn">
+          <input id="set-surround-btn" type="checkbox" className="focusable" checked={keepSurround} onChange={(e) => setKeepSurround(e.target.checked)} />
+          <span>Keep surround sound</span>
+        </label>
+        <p className="set-note">Turn this on only with a receiver or soundbar. Off, surround sound is mixed down to stereo by the server so voices are not quiet on TV speakers, headphones or a laptop. Applies from the next title you play.</p>
       </section>
 
       <AskProfileSection />

@@ -550,6 +550,7 @@ interface PlayRequest {
     subtitles: string[];         // "vtt" "srt" "ass" "pgs"; empty = WebVTT only
     hls: boolean;                // plays HLS fMP4 (default true)
     hardwareH264Only?: boolean;  // convert 10-bit, 4:2:2 and 4:4:4 H.264, which hardware decoders can't play (default false)
+    maxAudioChannels?: number;   // 2 = the client plays stereo: surround is mixed down on the server with the dialogue kept at full level (a player's own downmix makes it about 8 dB quieter); absent keeps surround as it is
   };
   audioIndex?: number;           // a tracks[].index of type audio
   subtitleIndex?: number;        // the subtitle the client will show (tracks[] or subtitles[] index)

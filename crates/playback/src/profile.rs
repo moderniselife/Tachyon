@@ -32,6 +32,17 @@ pub struct ClientProfile {
     /// Plays HLS (fMP4). Defaults to true.
     #[serde(default = "yes")]
     pub hls: bool,
+    /// The most audio channels the client wants. `2` asks for stereo: the server mixes surround
+    /// down itself (see `audio_level`: dialogue stays at full level) instead of leaving it to the
+    /// player, whose own downmix makes dialogue about 8 dB quieter. Absent: surround stays as it is.
+    pub max_audio_channels: Option<i32>,
+}
+
+impl ClientProfile {
+    /// The client plays stereo only (a TV's speakers, headphones, a phone), so surround is mixed down here.
+    pub fn wants_stereo(&self) -> bool {
+        self.max_audio_channels.is_some_and(|c| c <= 2)
+    }
 }
 
 /// The body of `POST /titles/{id}/play`.

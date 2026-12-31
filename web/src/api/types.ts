@@ -289,6 +289,8 @@ export interface ClientProfile {
   hls: boolean;
   /** 10-bit, 4:2:2 and 4:4:4 H.264 must be converted: this device decodes H.264 in hardware only. */
   hardwareH264Only?: boolean;
+  /** 2 = "play me stereo": the server mixes surround down itself with the voices at full level (a player's own downmix makes them about 8 dB quieter). Absent keeps surround as it is. */
+  maxAudioChannels?: number;
 }
 
 export type QualityLevel = 'original' | 'high' | 'medium' | 'low';

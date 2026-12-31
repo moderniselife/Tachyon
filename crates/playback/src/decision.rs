@@ -129,6 +129,9 @@ pub fn conversion_note(
                 .iter()
                 .find(|a| Some(a.index) == d.audio_index)?;
             matches!(d.audio, AudioPlan::Aac { .. } | AudioPlan::Ac3 { .. }).then(|| {
+                if profile.is_some_and(|p| p.supports_audio(&a.codec) && p.wants_stereo()) {
+                    return "Mixing the surround sound down to stereo so voices are louder. The picture is untouched.".to_string();
+                }
                 format!(
                     "Converting the sound: this device can't play {} in a video. The picture is untouched.",
                     loud(&a.codec)
@@ -193,11 +196,19 @@ pub fn decide(media: &MediaInfo, profile: &ClientProfile, sel: &Selection) -> De
             remux.push(format!("audio track {} selected", c.index));
         }
     }
+    // Surround for a client that plays stereo: mixed down here, where dialogue keeps its level
+    // (a player's own downmix makes it about 8 dB quieter).
+    let downmix = profile.wants_stereo() && chosen.is_some_and(|a| a.channels.unwrap_or(2) > 2);
     if let Some(a) = chosen {
         if !profile.supports_audio(&a.codec) {
             remux.push(format!(
                 "audio codec {} is not supported by the client",
                 norm_codec(&a.codec)
+            ));
+        } else if downmix {
+            remux.push(format!(
+                "the client plays stereo, so the {}-channel audio is mixed down here",
+                a.channels.unwrap_or(2)
             ));
         }
     }
@@ -282,7 +293,12 @@ pub fn decide(media: &MediaInfo, profile: &ClientProfile, sel: &Selection) -> De
         Some(a) => {
             let ch = a.channels.unwrap_or(2).clamp(1, 8);
             let codec = norm_codec(&a.codec);
-            if profile.supports_audio(&a.codec) && fmp4_audio(&codec) {
+            if downmix {
+                AudioPlan::Aac {
+                    channels: 2,
+                    bitrate_kbps: 192,
+                }
+            } else if profile.supports_audio(&a.codec) && fmp4_audio(&codec) {
                 AudioPlan::Copy
             } else if ch > 2 && profile.lists_audio("ac3") {
                 AudioPlan::Ac3 {
@@ -298,6 +314,7 @@ pub fn decide(media: &MediaInfo, profile: &ClientProfile, sel: &Selection) -> De
         }
     };
     if matches!(audio_plan, AudioPlan::Aac { .. } | AudioPlan::Ac3 { .. })
+        && !downmix
         && chosen.is_some_and(|a| profile.supports_audio(&a.codec))
     {
         remux.push(format!(
@@ -613,6 +630,64 @@ mod tests {
             &Selection::default(),
         );
         assert_eq!(d.audio, AudioPlan::Copy);
+    }
+
+    #[test]
+    fn a_client_that_wants_stereo_gets_surround_mixed_down_here() {
+        let stereo = |p: ClientProfile| ClientProfile {
+            max_audio_channels: Some(2),
+            ..p
+        };
+        let aac2 = AudioPlan::Aac {
+            channels: 2,
+            bitrate_kbps: 192,
+        };
+        // AC-3 5.1 a TV app would play as it is (then downmix itself, quieter): now mixed here,
+        // the picture still copied. Same for E-AC-3 and AAC 5.1.
+        for codec in ["ac3", "eac3", "aac", "dts"] {
+            let d = decide(
+                &file("mkv", "h264", 1080, codec, 6),
+                &stereo(tv()),
+                &Selection::default(),
+            );
+            assert_eq!(d.method, Method::Remux, "{codec}");
+            assert_eq!(d.video, VideoPlan::Copy, "{codec}");
+            assert_eq!(d.audio, aac2, "{codec}");
+        }
+        // a file the client could play as it is (mp4, 5.1 AAC): direct before, a remux now
+        let mp4 = file("mp4", "h264", 1080, "aac", 6);
+        assert_eq!(
+            decide(&mp4, &safari(), &Selection::default()).method,
+            Method::Direct
+        );
+        let d = decide(&mp4, &stereo(safari()), &Selection::default());
+        assert_eq!((d.method, d.audio.clone()), (Method::Remux, aac2.clone()));
+        assert!(d.reasons.iter().any(|r| r.contains("mixed down here")));
+        // the note people see says what is happening
+        let note = conversion_note(&mp4, Some(&stereo(safari())), &d).unwrap();
+        assert!(note.contains("stereo"), "{note}");
+        // stereo sources, and clients that did not ask, are left alone
+        let st = file("mp4", "h264", 1080, "aac", 2);
+        assert_eq!(
+            decide(&st, &stereo(safari()), &Selection::default()).method,
+            Method::Direct
+        );
+        assert_eq!(
+            decide(&mp4, &safari(), &Selection::default()).audio,
+            AudioPlan::Copy
+        );
+        // 8 channels is not "stereo" either: only 1 or 2 asks for it
+        let eight = ClientProfile {
+            max_audio_channels: Some(8),
+            ..safari()
+        };
+        assert_eq!(
+            decide(&mp4, &eight, &Selection::default()).method,
+            Method::Direct
+        );
+        // the field parses from the apps' JSON
+        let p: ClientProfile = serde_json::from_str(r#"{"maxAudioChannels":2}"#).unwrap();
+        assert!(p.wants_stereo());
     }
 
     #[test]

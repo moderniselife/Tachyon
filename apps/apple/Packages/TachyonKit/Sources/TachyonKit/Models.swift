@@ -575,9 +575,12 @@ public struct PlayProfile: Encodable, Hashable, Sendable {
     public var subtitleFormats: [String]
     /// 10-bit, 4:2:2 and 4:4:4 H.264 must be converted: AVPlayer decodes only the ordinary kind.
     public var hardwareH264Only = true
+    /// 2 asks for stereo: the server mixes surround down itself with the voices at full level (AVPlayer's own
+    /// downmix of 5.1 makes them about 8 dB quieter). nil keeps surround as it is.
+    public var maxAudioChannels: Int?
 
     private enum CodingKeys: String, CodingKey {
-        case containers, videoCodecs, audioCodecs, hls, maxWidth, maxHeight, maxBitrateKbps, hdr, hardwareH264Only
+        case containers, videoCodecs, audioCodecs, hls, maxWidth, maxHeight, maxBitrateKbps, hdr, hardwareH264Only, maxAudioChannels
         case subtitleFormats = "subtitles"
     }
 
@@ -590,8 +593,10 @@ public struct PlayProfile: Encodable, Hashable, Sendable {
         maxHeight: Int? = nil,
         maxBitrateKbps: Int? = nil,
         hdr: Bool = true,
-        subtitleFormats: [String] = ["vtt", "webvtt"]
+        subtitleFormats: [String] = ["vtt", "webvtt"],
+        maxAudioChannels: Int? = nil
     ) {
+        self.maxAudioChannels = maxAudioChannels
         self.containers = containers
         self.videoCodecs = videoCodecs
         self.audioCodecs = audioCodecs
@@ -604,7 +609,8 @@ public struct PlayProfile: Encodable, Hashable, Sendable {
     }
 
     /// What AVPlayer on Apple devices can direct-play.
-    public static let apple = PlayProfile()
+    /// Stereo unless "Keep surround sound" is on in Settings (read from the preferences, so every caller agrees).
+    public static var apple: PlayProfile { PlayProfile(maxAudioChannels: AppSettings.preferredAudioChannels()) }
 }
 
 public struct PlayRequestBody: Encodable, Sendable {

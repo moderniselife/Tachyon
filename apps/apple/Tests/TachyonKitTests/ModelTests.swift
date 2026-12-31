@@ -172,6 +172,21 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(p["hls"] as? Bool, true)
         XCTAssertEqual(p["audioCodecs"] as? [String], ["aac", "ac3", "eac3"])
         XCTAssertEqual(p["hardwareH264Only"] as? Bool, true)
+        // stereo unless "Keep surround sound" is on: the server mixes surround down with the voices at full level
+        XCTAssertEqual(p["maxAudioChannels"] as? Int, 2)
+    }
+
+    func testKeepSurroundLeavesTheChannelLimitOut() throws {
+        let d = try XCTUnwrap(UserDefaults(suiteName: "keep-surround-test"))
+        d.removePersistentDomain(forName: "keep-surround-test")
+        XCTAssertEqual(AppSettings.preferredAudioChannels(defaults: d), 2)
+        let s = AppSettings(defaults: d)
+        XCTAssertFalse(s.keepSurround)
+        s.keepSurround = true
+        XCTAssertNil(AppSettings.preferredAudioChannels(defaults: d))
+        let data = try JSONEncoder().encode(PlayRequestBody(profile: PlayProfile(maxAudioChannels: nil)))
+        let p = try XCTUnwrap((JSONSerialization.jsonObject(with: data) as? [String: Any])?["profile"] as? [String: Any])
+        XCTAssertNil(p["maxAudioChannels"])
     }
 }
 

@@ -29,6 +29,34 @@ class CapabilitiesTest {
         assertFalse(Capabilities.build(setOf("video/avc"), 1080, false, h264High10 = true).hardwareH264Only)
     }
 
+    @Test fun surroundOutputOnlyForHdmiLinksThatTakeMoreThanTwoChannels() {
+        val hdmi = android.media.AudioDeviceInfo.TYPE_HDMI
+        val arc = android.media.AudioDeviceInfo.TYPE_HDMI_ARC
+        val ac3 = android.media.AudioFormat.ENCODING_AC3
+        val pcm = android.media.AudioFormat.ENCODING_PCM_16BIT
+        // a receiver: 8-channel PCM
+        assertTrue(Capabilities.surroundOutput(listOf(Capabilities.AudioOut(hdmi, 8, setOf(pcm)))))
+        // ARC with only Dolby Digital passthrough
+        assertTrue(Capabilities.surroundOutput(listOf(Capabilities.AudioOut(arc, 2, setOf(pcm, ac3)))))
+        // eARC (type 29)
+        assertTrue(Capabilities.surroundOutput(listOf(Capabilities.AudioOut(29, 8, setOf(pcm)))))
+        // a stereo-only TV
+        assertFalse(Capabilities.surroundOutput(listOf(Capabilities.AudioOut(hdmi, 2, setOf(pcm)))))
+        // speaker, headphones, Bluetooth, unknown: stereo even if they claim channels
+        assertFalse(Capabilities.surroundOutput(listOf(Capabilities.AudioOut(android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, 2, setOf(pcm)))))
+        assertFalse(Capabilities.surroundOutput(listOf(Capabilities.AudioOut(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, 8, setOf(ac3)))))
+        assertFalse(Capabilities.surroundOutput(emptyList()))
+    }
+
+    @Test fun anExplicitChoiceBeatsTheDetection() {
+        assertTrue(Capabilities.keepSurround(null, true))
+        assertFalse(Capabilities.keepSurround(null, false))
+        assertTrue(Capabilities.keepSurround(true, false))
+        assertFalse(Capabilities.keepSurround(false, true))
+        assertTrue(Capabilities.surroundNote(null, true).startsWith("Automatic (surround)"))
+        assertTrue(Capabilities.surroundNote(null, false).startsWith("Automatic (stereo)"))
+    }
+
     @Test fun asksForStereoUnlessSurroundIsKept() {
         val p = Capabilities.build(setOf("audio/ac3"), 1080, false)
         assertNull("detection alone asks for nothing", p.maxAudioChannels)

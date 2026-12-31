@@ -90,8 +90,53 @@ export function withSurround(profile: ClientProfile, keepSurround: boolean): Cli
   return keepSurround ? rest : { ...rest, maxAudioChannels: 2 };
 }
 
+/** The person's choice in Settings: 'auto' (the default), 'on' or 'off'. */
+export type SurroundChoice = 'auto' | 'on' | 'off';
+
+export function surroundChoice(stored: string | null): SurroundChoice {
+  return stored === 'on' || stored === 'off' ? stored : 'auto';
+}
+
+/**
+ * True when the browser says its audio output has at least six channels (5.1 or more). A browser can't see a TV or
+ * receiver, only what the operating system has set up for the output, and Safari and Firefox always say two, so
+ * "false" only means "not known": stereo, the safe default.
+ */
+export function outputTakesSurround(maxChannels: number | undefined): boolean {
+  return typeof maxChannels === 'number' && maxChannels >= 6;
+}
+
+/** What the audio output has now (read each time: it changes with headphones and HDMI). */
+export function detectOutputChannels(): number | undefined {
+  try {
+    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) return undefined;
+    const ctx = new Ctx();
+    const n = ctx.destination.maxChannelCount;
+    void ctx.close();
+    return n;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether surround is sent as it is: the choice, or for 'auto' what the output can do. */
+export function keepSurround(choice: SurroundChoice, outputChannels: number | undefined): boolean {
+  return choice === 'on' || (choice === 'auto' && outputTakesSurround(outputChannels));
+}
+
+/** What the Settings row says, the same words in every app. */
+export function surroundNote(choice: SurroundChoice, outputChannels: number | undefined): string {
+  if (choice === 'on') return 'On: surround sound is sent as it is. Use this with a receiver or soundbar.';
+  if (choice === 'off') return 'Off: surround sound is mixed down to stereo, so voices are not quiet on TV speakers.';
+  return outputTakesSurround(outputChannels)
+    ? 'Automatic (surround): this device is set up for surround sound, so it is sent as it is.'
+    : 'Automatic (stereo): surround sound is mixed down to stereo, so voices are not quiet on speakers or headphones.';
+}
+
 let cached: ClientProfile | null = null;
 export function clientProfile(): ClientProfile {
   cached ??= hostProfile() ?? detectProfile();
-  return withSurround(cached, readStore(SURROUND_KEY) === 'on');
+  const choice = surroundChoice(readStore(SURROUND_KEY));
+  return withSurround(cached, keepSurround(choice, choice === 'auto' ? detectOutputChannels() : undefined));
 }

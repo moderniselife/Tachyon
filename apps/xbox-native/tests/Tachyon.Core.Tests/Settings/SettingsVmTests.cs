@@ -179,6 +179,8 @@ namespace Tachyon.Core.Tests
             Assert.Equal("0", plain.Get("even_out_volume"));
             vm.SetKeepSurround(true);
             Assert.Equal("1", plain.Get("keep_surround"));
+            vm.SetKeepSurround(null);
+            Assert.Equal("auto", plain.Get("keep_surround"));
         }
 
         [Fact]

@@ -37,7 +37,7 @@ namespace Tachyon.Core
                     User = Read<User>(plain.Get(KUser)),
                     Profiles = Read<List<Profile>>(plain.Get(KProfiles)) ?? new List<Profile>(),
                     EvenOutVolume = ReadBool(plain.Get(KEvenOut), true),
-                    KeepSurround = ReadBool(plain.Get(KSurround), false),
+                    KeepSurround = ReadChoice(plain.Get(KSurround)),
                     AskProfileOnLaunch = ReadBool(plain.Get(KAskProfile), true),
                 };
                 if (long.TryParse(plain.Get(KAccent), NumberStyles.Integer, CultureInfo.InvariantCulture, out var accent)) s.Accent = accent;
@@ -202,7 +202,7 @@ namespace Tachyon.Core
         public void SetProfile(string id) { plain.Set(KProfile, id); Changed?.Invoke(); }
         public void SetAccent(long argb) { plain.Set(KAccent, argb.ToString(CultureInfo.InvariantCulture)); Changed?.Invoke(); }
         public void SetEvenOutVolume(bool on) { plain.Set(KEvenOut, on ? "1" : "0"); Changed?.Invoke(); }
-        public void SetKeepSurround(bool on) { plain.Set(KSurround, on ? "1" : "0"); Changed?.Invoke(); }
+        public void SetKeepSurround(bool? on) { plain.Set(KSurround, on == null ? "auto" : on.Value ? "1" : "0"); Changed?.Invoke(); }
         public void SetAskProfileOnLaunch(bool on) { plain.Set(KAskProfile, on ? "1" : "0"); Changed?.Invoke(); }
 
         /// <summary>Signs out but remembers the server.</summary>
@@ -232,6 +232,9 @@ namespace Tachyon.Core
             if (string.IsNullOrEmpty(text)) return null;
             try { return TachyonJson.Deserialize<T>(text); } catch (Exception) { return null; }
         }
+
+        /// <summary>"1" and "0" are the person's choice; anything else (never set, "auto") is Automatic.</summary>
+        static bool? ReadChoice(string text) => text == "1" ? true : text == "0" ? false : (bool?)null;
 
         static bool ReadBool(string text, bool fallback) => text == "1" ? true : text == "0" ? false : fallback;
     }

@@ -223,7 +223,7 @@ namespace Tachyon.XboxNative.Player.Engine
             try
             {
                 if (_profile == null) { RunMarker.Step("asking the device what it plays"); _profile = await DeviceProfileProvider.GetAsync(); }
-                var profile = PlaySafety.Profile(DeviceProfileBuilder.WithSurround(_profile, AppSession.Store.Current.KeepSurround), PlaySafe.Step);   // stereo unless "Keep surround sound" is on
+                var profile = PlaySafety.Profile(DeviceProfileBuilder.WithSurround(_profile, await SurroundProbe.KeepAsync()), PlaySafe.Step);   // surround when "Keep surround sound" is On, or Automatic and the output takes it; else stereo
                 RunMarker.Step("asking the server to play (up to " + profile.MaxHeight + "p, HDR " + (profile.Hdr ? "yes" : "no") + ", " + string.Join(" ", profile.VideoCodecs) + ")");
                 var session = channelId != null
                     ? await _api.LivePlayAsync(channelId, profile)

@@ -2,6 +2,8 @@ using System;
 using System.ComponentModel;
 using System.Linq;
 using Tachyon.Core;
+using Tachyon.Core.Playback;
+using Tachyon.XboxNative.Player.Engine;
 using Tachyon.XboxNative.Design;
 using Tachyon.XboxNative.LibraryScreens;
 using Tachyon.XboxNative.RequestScreens;
@@ -51,6 +53,14 @@ namespace Tachyon.XboxNative.SettingsScreens
             AppSession.Store.Changed += OnStore;
             Render();
             _ = StartAsync(vm);
+            _ = RefreshSurroundAsync();
+        }
+
+        /// <summary>Reads the audio output once so "Automatic" can say what it will do, then redraws if that changed.</summary>
+        async System.Threading.Tasks.Task RefreshSurroundAsync()
+        {
+            var before = SurroundProbe.Last;
+            if (await SurroundProbe.ReadAsync() != before && vm != null) Render();
         }
 
         static async System.Threading.Tasks.Task StartAsync(SettingsVm v)
@@ -193,7 +203,13 @@ namespace Tachyon.XboxNative.SettingsScreens
                 Section("Playback", s =>
                 {
                     s.Children.Add(Toggle("even", "Even out volume", "Bring quiet titles up and loud ones down to a common level.", settings.EvenOutVolume, true, on => vm.SetEvenOutVolume(on)));
-                    s.Children.Add(Toggle("surround", "Keep surround sound", "Turn on only with a receiver or soundbar. Off: surround is mixed down to stereo here, so voices are not quiet on TV speakers.", settings.KeepSurround, true, on => vm.SetKeepSurround(on)));
+                    s.Children.Add(Label("Keep surround sound"));
+                    var sur = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
+                    sur.Children.Add(Chip("surround:auto", "Automatic", settings.KeepSurround == null, () => vm.SetKeepSurround(null)));
+                    sur.Children.Add(Chip("surround:on", "On", settings.KeepSurround == true, () => vm.SetKeepSurround(true)));
+                    sur.Children.Add(Chip("surround:off", "Off", settings.KeepSurround == false, () => vm.SetKeepSurround(false)));
+                    s.Children.Add(Pad(sur));
+                    s.Children.Add(Note(SurroundChoice.Note(settings.KeepSurround, SurroundProbe.Last)));
                 });
 
                 Section("Subtitles", s =>

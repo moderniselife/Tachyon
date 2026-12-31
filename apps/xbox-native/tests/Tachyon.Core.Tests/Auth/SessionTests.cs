@@ -74,11 +74,16 @@ namespace Tachyon.Core.Tests
         {
             var store = new SessionStore(new MemoryKeyValueStore(), new MemoryKeyValueStore());
             Assert.True(store.Current.EvenOutVolume);
-            Assert.False(store.Current.KeepSurround);
+            Assert.Null(store.Current.KeepSurround);   // Automatic until chosen
             Assert.True(store.Current.AskProfileOnLaunch);
             Assert.Equal(AppSettings.Accents[0], store.Current.Accent);
             store.SetEvenOutVolume(false); store.SetAskProfileOnLaunch(false); store.SetKeepSurround(true);
             Assert.True(store.Current.KeepSurround);
+            store.SetKeepSurround(false);
+            Assert.False(store.Current.KeepSurround);
+            store.SetKeepSurround(null);
+            Assert.Null(store.Current.KeepSurround);
+            store.SetKeepSurround(true);
             Assert.False(store.Current.EvenOutVolume);
             Assert.False(store.Current.AskProfileOnLaunch);
         }

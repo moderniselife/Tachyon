@@ -17,8 +17,8 @@ namespace Tachyon.Core
         public List<Profile> Profiles { get; set; } = new List<Profile>();
         /// <summary>Turn loud titles down to a common level.</summary>
         public bool EvenOutVolume { get; set; } = true;
-        /// <summary>Keep 5.1 surround as it is (a receiver or soundbar). Off: the server mixes it down to stereo, voices louder.</summary>
-        public bool KeepSurround { get; set; }
+        /// <summary>Keep 5.1 surround as it is. Null = Automatic (what the audio output can do, see SurroundChoice), true = On, false = Off (stereo, voices louder).</summary>
+        public bool? KeepSurround { get; set; }
         /// <summary>"Who's watching?" each time the app starts.</summary>
         public bool AskProfileOnLaunch { get; set; } = true;
 

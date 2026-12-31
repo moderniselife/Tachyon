@@ -1,11 +1,16 @@
 import SwiftUI
 import TachyonKit
+#if os(iOS) || os(tvOS)
+import AVFAudio
+#endif
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var app
     @State private var status = Loadable<ServerStatus>()
     @State private var confirmSignOut = false
     @State private var dubOffer: DubLanguages?
+    /// What the audio output takes now, for the Automatic note; refreshed when the route changes.
+    @State private var outputChannels = AudioOutput.maximumChannels()
 
     var body: some View {
         ScrollView {
@@ -47,13 +52,20 @@ struct SettingsView: View {
                         }
                     }
                     .bodyText(Metrics.pick(14, tv: 26), style: .subheadline)
-                    Toggle(isOn: Binding(get: { app.keepSurround }, set: { app.setKeepSurround($0) })) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Keep surround sound")
-                            Text("Turn on only with a receiver or soundbar. Off: surround is mixed down to stereo here, so voices are not quiet on TV speakers.").foregroundStyle(Palette.muted)
+                    VStack(alignment: .leading, spacing: Metrics.pick(8, tv: 14)) {
+                        Text("Keep surround sound")
+                            .bodyText(Metrics.pick(14, tv: 26), style: .subheadline)
+                        HStack(spacing: Metrics.pick(10, tv: 20)) {
+                            ForEach([(nil, "Automatic"), (true, "On"), (false, "Off")] as [(Bool?, String)], id: \.1) { choice, label in
+                                Button { app.setKeepSurround(choice) } label: { Chip(label: label, selected: app.keepSurround == choice) }
+                                    .buttonStyle(FocusRingStyle(radius: Metrics.pick(17, tv: 28)))
+                                    .accessibilityAddTraits(app.keepSurround == choice ? [.isButton, .isSelected] : [.isButton])
+                            }
                         }
+                        Text(SurroundChoice.note(setting: app.keepSurround, outputChannels: outputChannels)).foregroundStyle(Palette.muted)
+                            .bodyText(Metrics.pick(13, tv: 22), style: .subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .bodyText(Metrics.pick(14, tv: 26), style: .subheadline)
                     #if os(iOS)
                     Toggle(isOn: Binding(get: { app.showCastButton }, set: { app.setShowCastButton($0) })) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -193,6 +205,11 @@ struct SettingsView: View {
         }
         .ambientPage()
         .task { await status.run(app: app) { try await $0.status() } }
+        #if os(iOS) || os(tvOS)
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { _ in
+            outputChannels = AudioOutput.maximumChannels()
+        }
+        #endif
         .task {
             // hidden unless the server has dubbing on and this profile may use it
             guard let client = app.client, await client.dubbingOn(), let offer = try? await client.dubLanguages() else { return }

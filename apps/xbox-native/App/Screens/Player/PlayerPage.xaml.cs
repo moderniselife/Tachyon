@@ -686,7 +686,10 @@ namespace Tachyon.XboxNative.Player
             try
             {
                 var at = lastPos;
-                if (!await api.PlayerServerUpAsync(life.Token)) { if (!gone) BeginRestart(at); return; }
+                var state = await api.PlayerServerStateAsync(life.Token);
+                // slow: a busy server, the picture is only waiting and carries on by itself
+                if (state == ServerState.Slow) { bufferingSinceMs = 0; stallChecking = false; return; }
+                if (state == ServerState.Down) { if (!gone) BeginRestart(at); return; }
                 if (engine != null && await engine.FailIfStoppedAsync()) return;   // an admin ended it: say so, don't open it again
                 // the session died with the server's restart: a new one at the same place
                 if (engine != null && await engine.SessionEndedAsync()) { await ResumeSessionAsync(true, 0, at); return; }
@@ -706,11 +709,11 @@ namespace Tachyon.XboxNative.Player
         async Task HandleFailureAsync()
         {
             var at = lastPos;
-            bool up;
-            if (IsOffline) up = true;   // a file on this device: the server has nothing to do with it
-            else try { up = await api.PlayerServerUpAsync(life.Token); } catch (Exception) { up = true; }
+            var state = ServerState.Up;
+            if (IsOffline) state = ServerState.Up;   // a file on this device: the server has nothing to do with it
+            else try { state = await api.PlayerServerStateAsync(life.Token); } catch (Exception) { state = ServerState.Up; }
             if (gone) return;
-            if (!up) { BeginRestart(at > 0 ? at : (args.StartMs ?? 0)); return; }
+            if (state != ServerState.Up) { BeginRestart(at > 0 ? at : (args.StartMs ?? 0), state == ServerState.Slow); return; }
             if (!IsOffline && engine != null && await engine.SessionEndedAsync()) { await ResumeSessionAsync(true, 0, at > 0 ? at : (args.StartMs ?? 0)); return; }
             status.Show(engine != null && !string.IsNullOrEmpty(engine.FailureMessage) ? engine.FailureMessage : "Something went wrong while playing this.", engine?.FailureCode, engine != null && engine.CanTryAnotherVersion);
             ApplyControls();
@@ -761,12 +764,12 @@ namespace Tachyon.XboxNative.Player
         }
 
         /// <summary>The server went away (a restart or an update): say so calmly and carry on from here when it answers.</summary>
-        void BeginRestart(long atMs)
+        void BeginRestart(long atMs, bool slow = false)
         {
             if (restartLoop || gone) return;
             restartLoop = true;
             var title = lastItem == null ? null : PlayerHeading.Heading(lastItem);
-            restarting.Show(atMs, title);
+            restarting.Show(atMs, title, slow);
             ApplyControls();
             var _ = WaitForServerAsync(atMs);
         }
@@ -778,16 +781,19 @@ namespace Tachyon.XboxNative.Player
                 while (!gone)
                 {
                     await Task.Delay(3000, life.Token);
-                    if (await api.PlayerServerUpAsync(life.Token))
+                    var now = await api.PlayerServerStateAsync(life.Token);
+                    if (now != ServerState.Up)
                     {
-                        restarting.Hide();
-                        restartLoop = false;
-                        stallReopens = 0;
-                        resumed = true;
-                        ApplyControls();
-                        await ReopenAsync(atMs);
-                        return;
+                        restarting.Show(atMs, lastItem == null ? null : PlayerHeading.Heading(lastItem), now == ServerState.Slow);
+                        continue;
                     }
+                    restarting.Hide();
+                    restartLoop = false;
+                    stallReopens = 0;
+                    resumed = true;
+                    ApplyControls();
+                    await ReopenAsync(atMs);
+                    return;
                 }
             }
             catch (Exception) { }

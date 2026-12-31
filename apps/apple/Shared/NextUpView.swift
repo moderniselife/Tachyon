@@ -166,14 +166,16 @@ struct PlayerStatusView: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: Metrics.isTV ? 1000 : 480)
                 Button("Back to the title", action: onClose).buttonStyle(PrimaryButtonStyle())
-            case .restarting(let atMs):
+            case .restarting(let atMs, let slow):
                 Circle().fill(Color.accentColor).frame(width: 14, height: 14)
                     .phaseAnimator([0.3, 1.0]) { c, o in c.opacity(o) } animation: { _ in .easeInOut(duration: 1.2) }
                     .accessibilityHidden(true)
-                Text("Tachyon is restarting")
+                Text(slow ? ServerState.slowTitle : "Tachyon is restarting")
                     .display(Metrics.pick(22, tv: 40), weight: 600)
                     .foregroundStyle(Palette.text)
-                Text("The server is being updated. As soon as it's back, this carries on from \(Format.timecode(ms: atMs)). No need to do anything.")
+                Text(slow
+                     ? ServerState.slowText(live: false, what: "this", at: Format.timecode(ms: atMs))
+                     : "The server is being updated. As soon as it's back, this carries on from \(Format.timecode(ms: atMs)). No need to do anything.")
                     .bodyText(Metrics.pick(15, tv: 24))
                     .foregroundStyle(Palette.soft)
                     .multilineTextAlignment(.center)

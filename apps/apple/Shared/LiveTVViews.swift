@@ -20,6 +20,8 @@ final class LiveController {
     }
 
     var phase: Phase = .loading
+    /// While `.restarting`: true when the server is only slow to answer (busy), not restarting.
+    var serverSlow = false
     /// Nothing has started after 5 s (then 20 s): `StartNotice`'s words show under the spinner.
     var startNotice: String?
     var session: LivePlaySession?
@@ -108,7 +110,8 @@ final class LiveController {
                         guard let self, self.attempt == mine, self.phase == .playing,
                               self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
                               self.player.currentTime().seconds > 0.1, let client = self.client else { return }
-                        if await !client.serverUp() { self.serverGone() }
+                        let state = await client.serverState()
+                        if state == .down { self.serverGone(slow: false) }
                     }
                 }
                 .store(in: &cancellables)
@@ -152,13 +155,15 @@ final class LiveController {
                 self.phase = .stopped(text)
                 return
             }
-            if await client.serverUp() { self.phase = .failed(reason) } else { self.serverGone() }
+            let state = await client.serverState()
+            if state == .up { self.phase = .failed(reason) } else { self.serverGone(slow: state == .slow) }
         }
     }
 
     /// Hold on "Tachyon is restarting" and check every few seconds; when the server answers, start
     /// the channel again (the old session went with the server).
-    private func serverGone() {
+    private func serverGone(slow: Bool) {
+        serverSlow = slow
         if phase == .restarting { return }
         cancellables.removeAll()
         player.pause()
@@ -170,7 +175,9 @@ final class LiveController {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(3))
                 guard let self, let client = self.client, let app = self.app, let id = self.channelId else { return }
-                if await client.serverUp() {
+                let now = await client.serverState()
+                self.serverSlow = now == .slow
+                if now == .up {
                     await self.start(channelId: id, app: app)
                     return
                 }
@@ -357,7 +364,7 @@ struct LivePlayerScreen: View {
                         .padding(.top, 8)
                 }
             case .restarting:
-                ServerRestartingCard(live: true, atMs: 0, title: controller.channelName) { app.livePlaying = nil }
+                ServerRestartingCard(live: true, atMs: 0, title: controller.channelName, slow: controller.serverSlow) { app.livePlaying = nil }
             case .stopped(let message):
                 VStack(spacing: Metrics.pick(18, tv: 32)) {
                     Image(systemName: "stop.circle").font(.system(size: Metrics.pick(32, tv: 56))).foregroundStyle(Palette.muted)
@@ -609,6 +616,7 @@ struct ServerRestartingCard: View {
     let live: Bool
     let atMs: Int
     let title: String?
+    var slow = false
     let onLeave: () -> Void
 
     var body: some View {
@@ -616,10 +624,12 @@ struct ServerRestartingCard: View {
             Circle().fill(Color.accentColor).frame(width: 14, height: 14)
                 .phaseAnimator([0.3, 1.0]) { c, o in c.opacity(o) } animation: { _ in .easeInOut(duration: 1.2) }
                 .accessibilityHidden(true)
-            Text("Tachyon is restarting")
+            Text(slow ? ServerState.slowTitle : "Tachyon is restarting")
                 .display(Metrics.pick(22, tv: 40), weight: 600)
                 .foregroundStyle(Palette.text)
-            Text(live
+            Text(slow
+                 ? ServerState.slowText(live: live, what: title ?? (live ? "the channel" : "this"), at: Format.timecode(ms: atMs))
+                 : live
                  ? "The server is being updated. As soon as it's back, \(title ?? "the channel") comes back on by itself. No need to do anything."
                  : "The server is being updated. As soon as it's back, \(title ?? "this") carries on from \(Format.timecode(ms: atMs)). No need to do anything.")
                 .bodyText(Metrics.pick(15, tv: 24))

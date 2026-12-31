@@ -110,7 +110,7 @@ function LivePlayerInner({ id }: { id: string }) {
   const party = useLiveParty(id);
   // a server restart: "Tachyon is restarting", then the channel starts again by itself
   const [attempt, setAttempt] = useState(0);
-  const { restarting, check } = useServerRestart(() => {
+  const { restarting, slow, check } = useServerRestart(() => {
     sessionRef.current = null;
     started.current = false;
     setSession(null);
@@ -348,7 +348,7 @@ function LivePlayerInner({ id }: { id: string }) {
   }, [muted, session]);
 
   if (restarting) {
-    return <div className="player"><ServerRestarting live atMs={0} title={channel?.name ?? 'the channel'} onLeave={goBack} /></div>;
+    return <div className="player"><ServerRestarting slow={slow} live atMs={0} title={channel?.name ?? 'the channel'} onLeave={goBack} /></div>;
   }
   if (error) {
     return (

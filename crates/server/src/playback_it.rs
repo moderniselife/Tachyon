@@ -220,6 +220,32 @@ async fn remux_and_transcode_through_the_real_router() {
         ]
         .concat(),
     );
+    ffmpeg_ok(
+        &media,
+        "surround.mkv",
+        &[
+            &v264[..],
+            &[
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-g",
+                "48",
+                "-keyint_min",
+                "48",
+                "-sc_threshold",
+                "0",
+                "-c:a",
+                "ac3",
+                "-ac",
+                "6",
+                "-f",
+                "matroska",
+            ],
+        ]
+        .concat(),
+    );
     std::fs::write(media.join("subs.srt.src"), "1\n00:00:01,000 --> 00:00:03,000\nHello <i>embedded</i>\n\n2\n00:00:05,000 --> 00:00:06,500\nSecond\n").unwrap();
     std::fs::write(
         media.join("subs.en.srt"),
@@ -421,6 +447,50 @@ async fn remux_and_transcode_through_the_real_router() {
         // the server restarted, or the session ended: players start a new one (410 session_ended)
         410
     );
+
+    // ---- a TV app that plays stereo: AC-3 5.1 is mixed down here, the picture is copied ----
+    let tv = |channels: Option<i32>| ClientProfile {
+        containers: vec!["mkv".into(), "mp4".into()],
+        video_codecs: vec!["h264".into()],
+        audio_codecs: vec!["aac".into(), "ac3".into()],
+        max_height: Some(1080),
+        hls: true,
+        max_audio_channels: channels,
+        ..Default::default()
+    };
+    let as_is = start("eeeeeeeeeeeeeeeeeeeeeeee", "surround.mkv", tv(None), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        as_is.decision.method,
+        Method::Direct,
+        "{:?}",
+        as_is.decision.reasons
+    );
+    let s = start(
+        "ffffffffffffffffffffffff",
+        "surround.mkv",
+        tv(Some(2)),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(s.decision.method, Method::Remux, "{:?}", s.decision.reasons);
+    let hls_f = format!("{base}/api/v1/hls/ffffffffffffffffffffffff");
+    let (_, init) = get(&client, &format!("{hls_f}/init.mp4")).await;
+    let (st, seg0) = get(&client, &format!("{hls_f}/0.m4s")).await;
+    assert_eq!(st, 200);
+    let f = root.join("stereo0.mp4");
+    std::fs::write(&f, [&init[..], &seg0[..]].concat()).unwrap();
+    let j = ffprobe_json(&f);
+    assert_eq!(stream(&j, "video")["codec_name"], "h264", "picture copied");
+    assert_eq!(stream(&j, "audio")["codec_name"], "aac");
+    assert_eq!(
+        stream(&j, "audio")["channels"],
+        2,
+        "mixed down by the server"
+    );
+    assert_decodes(&f);
 
     // ---- transcode: HEVC + AC-3 for a browser ----
     let s = start("cccccccccccccccccccccccc", "hevc.mkv", browser(), None)

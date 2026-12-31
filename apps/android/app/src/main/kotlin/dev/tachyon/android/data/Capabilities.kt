@@ -47,6 +47,9 @@ object Capabilities {
         )
     }
 
+    /** The profile to send: stereo (the server mixes surround down, voices at full level) unless the person keeps surround. */
+    fun withSurround(p: DeviceProfile, keep: Boolean): DeviceProfile = p.copy(maxAudioChannels = if (keep) null else 2)
+
     private fun decodesHigh10(infos: List<MediaCodecInfo>): Boolean = runCatching {
         infos.any { c ->
             c.supportedTypes.any { it.equals("video/avc", ignoreCase = true) } &&

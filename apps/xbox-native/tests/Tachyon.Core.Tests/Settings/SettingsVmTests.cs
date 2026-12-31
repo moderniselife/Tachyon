@@ -177,6 +177,8 @@ namespace Tachyon.Core.Tests
             var vm = Vm(new StubHandler(), out var plain);
             vm.SetEvenOutVolume(false);
             Assert.Equal("0", plain.Get("even_out_volume"));
+            vm.SetKeepSurround(true);
+            Assert.Equal("1", plain.Get("keep_surround"));
         }
 
         [Fact]

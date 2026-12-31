@@ -57,10 +57,14 @@ class AppContainer(private val context: Context) {
 
     val audio = dev.tachyon.android.audio.AudioHub(context.applicationContext, scope, api) { _settings.value?.conn ?: dev.tachyon.android.data.Conn("") }
 
-    val deviceProfile: dev.tachyon.android.data.DeviceProfile by lazy {
+    private val detectedProfile: dev.tachyon.android.data.DeviceProfile by lazy {
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
         dev.tachyon.android.data.Capabilities.detect(dm.getDisplay(android.view.Display.DEFAULT_DISPLAY))
     }
+
+    /** What this device plays, as sent with every play request: stereo unless "Keep surround sound" is on. */
+    val deviceProfile: dev.tachyon.android.data.DeviceProfile
+        get() = dev.tachyon.android.data.Capabilities.withSurround(detectedProfile, _settings.value?.keepSurround == true)
 
     /** Offline downloads: the local library, the copy jobs and offline progress sync. */
     val offline: dev.tachyon.android.offline.OfflineController by lazy {
@@ -96,7 +100,7 @@ class AppContainer(private val context: Context) {
         scope.launch { offline }
         // The codec list takes long to read on a weak TV and Play needs it: read it now, off the main thread,
         // instead of freezing the screen the first time Play is pressed.
-        scope.launch(Dispatchers.Default) { deviceProfile }
+        scope.launch(Dispatchers.Default) { detectedProfile }
         scope.launch { updater.checkIfDue() }
         api.onUnauthorized = { scope.launch { store.signOut() } }
     }

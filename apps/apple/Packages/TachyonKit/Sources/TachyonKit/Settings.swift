@@ -84,6 +84,18 @@ public final class AppSettings: @unchecked Sendable {
         set { defaults.set(newValue, forKey: "tachyon.evenOutVolume") }
     }
 
+    /// Keep 5.1 surround as it is (for a receiver or soundbar). Off by default: the server then mixes it down to
+    /// stereo with the voices at full level, which is what TV speakers and headphones need.
+    public var keepSurround: Bool {
+        get { defaults.object(forKey: "tachyon.keepSurround") as? Bool ?? false }
+        set { defaults.set(newValue, forKey: "tachyon.keepSurround") }
+    }
+
+    /// The channel limit to send with a play request (`PlayProfile.maxAudioChannels`): 2, or nil when surround is kept.
+    public static func preferredAudioChannels(defaults: UserDefaults = .standard) -> Int? {
+        (defaults.object(forKey: "tachyon.keepSurround") as? Bool ?? false) ? nil : 2
+    }
+
     /// Show "Who's watching?" each time the app starts (as Plex does). On unless switched off.
     public var askProfileOnLaunch: Bool {
         get { defaults.object(forKey: "tachyon.askProfileOnLaunch") as? Bool ?? true }

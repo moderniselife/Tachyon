@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildProfile, type CapabilityEnv } from './capabilities';
+import { buildProfile, withSurround, type CapabilityEnv } from './capabilities';
 
 const supports = (list: string[]) => (t: string) => list.some((x) => t.includes(x));
 
@@ -75,5 +75,14 @@ describe('buildProfile', () => {
     expect(buildProfile(env({ screenHeight: 600 })).maxHeight).toBe(720);
     expect(buildProfile(env({ screenHeight: 1440 })).maxHeight).toBe(1440);
     expect(buildProfile(env({ screenHeight: 3000 })).maxHeight).toBe(2160);
+  });
+
+  it('asks for stereo unless surround sound is kept', () => {
+    const p = buildProfile(env({ plays: ['video/mp4'], types: ['avc1', 'mp4a.40.2', 'ac-3'] }));
+    expect(p.maxAudioChannels).toBeUndefined();
+    expect(withSurround(p, false).maxAudioChannels).toBe(2);
+    expect(withSurround(p, true).maxAudioChannels).toBeUndefined();
+    expect(withSurround(withSurround(p, false), true)).toEqual(p);
+    expect(withSurround(p, false).audioCodecs).toEqual(p.audioCodecs);
   });
 });

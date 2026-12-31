@@ -87,6 +87,8 @@ final class AppModel {
     var requestsStatus: RequestsStatus?
     /// Settings: turn loud titles down to a common level.
     var evenOutVolume: Bool
+    /// Settings: keep 5.1 surround as it is (a receiver); off mixes it down to stereo on the server.
+    var keepSurround: Bool
     /// Settings: show the AirPlay button in the player (iPhone and iPad).
     var showCastButton: Bool
     /// Settings: "Who's watching?" each time the app starts.
@@ -154,6 +156,7 @@ final class AppModel {
         self.tokens = tokens
         self.accent = settings.accent
         self.evenOutVolume = settings.evenOutVolume
+        self.keepSurround = settings.keepSurround
         self.showCastButton = settings.showCastButton
         self.askProfileOnLaunch = settings.askProfileOnLaunch
         self.serverText = settings.serverURL ?? ""
@@ -559,6 +562,11 @@ final class AppModel {
     func setEvenOutVolume(_ on: Bool) {
         evenOutVolume = on
         settings.evenOutVolume = on
+    }
+
+    func setKeepSurround(_ on: Bool) {
+        keepSurround = on
+        settings.keepSurround = on
     }
 
     func setShowCastButton(_ on: Bool) {

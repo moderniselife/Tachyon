@@ -1,4 +1,5 @@
 using System.Linq;
+using Tachyon.Core.Diagnostics;
 using Tachyon.Core.Playback;
 using Xunit;
 
@@ -18,6 +19,19 @@ namespace Tachyon.Core.Tests.Playback
             Assert.Equal(2160, p.MaxHeight);
             Assert.True(p.Hdr);
             Assert.True(p.Hls);
+        }
+
+        [Fact]
+        public void AsksForStereoUnlessSurroundIsKept()
+        {
+            var p = DeviceProfileBuilder.Build(new[] { "h264" }, new[] { "ac3" }, 1080, false);
+            Assert.Null(p.MaxAudioChannels);
+            var stereo = DeviceProfileBuilder.WithSurround(p, false);
+            Assert.Equal(2, stereo.MaxAudioChannels);
+            Assert.Equal(p.AudioCodecs, stereo.AudioCodecs);
+            Assert.Null(DeviceProfileBuilder.WithSurround(p, true).MaxAudioChannels);
+            Assert.Null(p.MaxAudioChannels);   // the cached profile is not changed
+            Assert.Equal(2, PlaySafety.Profile(stereo, PlaySafety.LightVideo).MaxAudioChannels);
         }
 
         [Fact]

@@ -64,7 +64,10 @@ namespace Tachyon.XboxNative.DownloadScreens
         }
 
         /// <summary>DeviceProfileProvider asks the display and must run on the UI thread; the controller calls from anywhere.</summary>
-        static Task<DeviceProfile> ProfileOnUiThread()
+        static async Task<DeviceProfile> ProfileOnUiThread()
+            => DeviceProfileBuilder.WithSurround(await ProfileOnUiThreadRaw(), AppSession.Store.Current.KeepSurround);
+
+        static Task<DeviceProfile> ProfileOnUiThreadRaw()
         {
             var dispatcher = CoreApplication.MainView.CoreWindow.Dispatcher;
             if (dispatcher.HasThreadAccess) return DeviceProfileProvider.GetAsync();

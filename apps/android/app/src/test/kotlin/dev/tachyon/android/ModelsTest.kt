@@ -79,5 +79,9 @@ class ModelsTest {
         val root = kotlinx.serialization.json.Json.parseToJsonElement(txt).let { it as kotlinx.serialization.json.JsonObject }
         val prof = root["profile"] as kotlinx.serialization.json.JsonObject
         assertEquals(setOf("containers", "videoCodecs", "audioCodecs", "maxHeight", "hdr", "subtitles", "hls", "hardwareH264Only"), prof.keys)
+        // stereo asked for: the server mixes surround down with the voices at full level
+        val st = json.encodeToString(PlayRequest.serializer(), PlayRequest(Capabilities.withSurround(p, keep = false)))
+        val sp = (kotlinx.serialization.json.Json.parseToJsonElement(st) as kotlinx.serialization.json.JsonObject)["profile"] as kotlinx.serialization.json.JsonObject
+        assertEquals("2", sp["maxAudioChannels"].toString())
     }
 }

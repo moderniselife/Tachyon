@@ -1,3 +1,6 @@
+/** Settings > Sound > "Keep surround sound" (for a receiver or soundbar). Off unless switched on. */
+export const SURROUND_KEY = 'tachyon.surround';
+
 // localStorage can throw (private mode, blocked storage); never let it break the app.
 export function readStore(key: string): string | null {
   try {

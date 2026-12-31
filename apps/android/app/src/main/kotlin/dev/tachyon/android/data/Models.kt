@@ -324,6 +324,8 @@ data class DeviceProfile(
     val hls: Boolean,
     /** 10-bit, 4:2:2 and 4:4:4 H.264 must be converted: this device's decoders take the ordinary kind only. */
     val hardwareH264Only: Boolean = false,
+    /** 2 = "play me stereo": the server mixes surround down itself and keeps voices at full level (a player's own downmix makes them about 8 dB quieter). Null keeps surround as it is. */
+    val maxAudioChannels: Int? = null,
 )
 
 @Serializable

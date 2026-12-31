@@ -17,6 +17,27 @@ namespace Tachyon.Core.Playback
         /// </summary>
         static readonly HashSet<string> AlwaysTranscodeAudio = new HashSet<string> { "dts", "dts-hd", "truehd" };
 
+        /// <summary>
+        /// The profile to send: stereo (the server mixes surround down, voices at full level) unless the person keeps
+        /// surround for a receiver. Returns a copy; the cached profile is never changed.
+        /// </summary>
+        public static DeviceProfile WithSurround(DeviceProfile p, bool keepSurround)
+        {
+            if (p == null) return null;
+            return new DeviceProfile
+            {
+                Containers = p.Containers,
+                VideoCodecs = p.VideoCodecs,
+                AudioCodecs = p.AudioCodecs,
+                MaxHeight = p.MaxHeight,
+                Hdr = p.Hdr,
+                Subtitles = p.Subtitles,
+                Hls = p.Hls,
+                HardwareH264Only = p.HardwareH264Only,
+                MaxAudioChannels = keepSurround ? (int?)null : 2,
+            };
+        }
+
         /// <param name="videoCodecs">Names from CodecMap (h264, hevc, ...).</param>
         /// <param name="audioCodecs">Names from CodecMap (aac, ac3, eac3, ...).</param>
         /// <param name="maxHeight">The tallest picture the display takes (2160, 1080...).</param>

@@ -37,7 +37,10 @@ pub fn gain_db(codec: &str, measured_lufs: Option<f64>, downmix: bool) -> f32 {
         None => match norm_codec(codec).as_str() {
             // Cinema mixes: measured 5.1 DTS-HD MA remux at -27 LUFS, television at about -23.
             "dts" | "dts-hd" | "dtshd" | "truehd" => 6.0,
-            // Television and most film audio is already at the usual level.
+            // Television and most film audio 5.1 sits around -24 LUFS; mixed down to stereo it
+            // needs a lift to the usual level, so a title nobody has measured yet is not quieter
+            // than its neighbours. Stereo and surround passed on as they are need none.
+            _ if downmix => 3.0,
             _ => 0.0,
         },
     };
@@ -155,6 +158,16 @@ mod tests {
             0.0,
             "already at the usual level"
         );
+    }
+
+    #[test]
+    fn unmeasured_television_audio_is_lifted_only_when_it_is_mixed_down() {
+        assert_eq!(gain_db("ac3", None, true), 3.0);
+        assert_eq!(gain_db("aac", None, true), 3.0);
+        assert_eq!(gain_db("ac3", None, false), 0.0);
+        // a measurement always wins over the default
+        assert_eq!(gain_db("ac3", Some(-24.0), true), 3.0);
+        assert_eq!(gain_db("ac3", Some(-20.0), true), 0.0);
     }
 
     #[test]
@@ -295,6 +308,48 @@ mod tests {
         assert!(
             new_peak <= -0.9,
             "peak {new_peak} dBFS must stay under the limiter"
+        );
+    }
+
+    /// What a TV, console or phone does with the 5.1 the server used to leave it (Media Foundation,
+    /// ExoPlayer, AVPlayer: the ITU downmix, scaled so nothing can clip) against what the server's
+    /// own stereo now is, on speech in the centre channel. Skipped where there is no ffmpeg.
+    #[test]
+    fn server_stereo_is_much_louder_than_the_players_own_downmix_of_surround() {
+        use std::process::Command;
+        if !Command::new("ffmpeg")
+            .arg("-version")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+        {
+            eprintln!("skipped: no ffmpeg here, the chain was not run");
+            return;
+        }
+        let src =
+            "aevalsrc=exprs=0|0|0.35*sin(2*PI*300*t)*lt(mod(t\\,3)\\,2)|0|0|0:s=48000:d=12:c=5.1";
+        let mean = |af: &str| -> f64 {
+            let out = Command::new("ffmpeg")
+                .args(["-v", "info", "-nostats", "-f", "lavfi", "-i", src])
+                .args(["-af", &format!("{af},volumedetect"), "-f", "null", "-"])
+                .output()
+                .unwrap();
+            let log = String::from_utf8_lossy(&out.stderr).to_string();
+            let at = log.rfind("mean_volume:").expect(&log) + "mean_volume:".len();
+            log[at..]
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap()
+        };
+        let players = mean("pan=stereo|FL=0.414*c0+0.293*c2+0.293*c4+0.293*c3|FR=0.414*c1+0.293*c2+0.293*c5+0.293*c3");
+        // A title nobody has measured, AC-3 5.1 from television: the 3 dB default.
+        let ours = mean(&filter(&aac(), 6, gain_db("ac3", None, true)).unwrap());
+        eprintln!("player downmix {players} dB, server stereo {ours} dB");
+        assert!(
+            ours > players + 6.0,
+            "server stereo {ours} dB vs the player's own downmix {players} dB"
         );
     }
 }

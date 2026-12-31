@@ -43,7 +43,14 @@ struct SettingsView: View {
                     Toggle(isOn: Binding(get: { app.evenOutVolume }, set: { app.setEvenOutVolume($0) })) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Even out volume")
-                            Text("Turn loud titles down to a common level.").foregroundStyle(Palette.muted)
+                            Text("Bring quiet titles up and loud ones down to a common level.").foregroundStyle(Palette.muted)
+                        }
+                    }
+                    .bodyText(Metrics.pick(14, tv: 26), style: .subheadline)
+                    Toggle(isOn: Binding(get: { app.keepSurround }, set: { app.setKeepSurround($0) })) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Keep surround sound")
+                            Text("Turn on only with a receiver or soundbar. Off: surround is mixed down to stereo here, so voices are not quiet on TV speakers.").foregroundStyle(Palette.muted)
                         }
                     }
                     .bodyText(Metrics.pick(14, tv: 26), style: .subheadline)

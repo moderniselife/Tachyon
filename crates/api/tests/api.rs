@@ -978,6 +978,19 @@ async fn play_decides_per_client_profile() {
         "mkv",
     )
     .await;
+    // 5.1 AAC in an MP4: a console plays it as it is, and downmixes it itself (dialogue 8 dB quieter)
+    let surround = {
+        let mut a = stream(1, StreamKind::Audio, "aac");
+        a.channels = Some(6);
+        vec![stream(0, StreamKind::Video, "h264"), a]
+    };
+    let (m_surround, f_surround) = add(
+        "Surround Film",
+        "movies/Surround Film (2020).mp4",
+        surround,
+        "mp4",
+    )
+    .await;
     let (m_new, f_new) = add(
         "Unprobed Film",
         "movies/Unprobed Film (2020).mkv",
@@ -1017,6 +1030,45 @@ async fn play_decides_per_client_profile() {
         assert_eq!((p["method"].as_str().unwrap(), p["note"].as_str().unwrap()), (method, note));
         pb.stop(p["id"].as_str().unwrap()).await;
     }
+
+    // The same file for an app that plays stereo (the default in every app): the server mixes the
+    // surround down, picture copied, and tells the player the loudness that now comes out
+    sqlx::query("INSERT INTO file_loudness (file_id, integrated_lufs, true_peak_db) VALUES ($1, -26.0, -3.0)")
+        .bind(f_surround.0)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    let (s, p) = t
+        .call(
+            "POST",
+            &format!("/titles/{}/play", m_surround.0),
+            Some(json!({"profile": console})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    assert_eq!(
+        p["method"], "direct",
+        "5.1 as it is when the app did not ask for stereo"
+    );
+    assert_eq!(p["loudness"]["integratedLufs"], -26.0);
+    let mut stereo = console.clone();
+    stereo["maxAudioChannels"] = json!(2);
+    let (s, p) = t
+        .call(
+            "POST",
+            &format!("/titles/{}/play", m_surround.0),
+            Some(json!({"profile": stereo})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    assert_eq!(p["method"], "remux", "{p}");
+    assert_eq!(
+        p["note"],
+        "Mixing the surround sound down to stereo so voices are louder. The picture is untouched."
+    );
+    // measured -26 LUFS 5.1 to stereo: +5 dB (20 - 26 - 1), so the player is told -21 and asks for nothing more
+    assert_eq!(p["loudness"]["integratedLufs"], -21.0, "{p}");
+    pb.stop(p["id"].as_str().unwrap()).await;
 
     // HEVC + AC-3 for a browser: transcode, with reasons, HLS url and subtitles
     let (s, p) = t

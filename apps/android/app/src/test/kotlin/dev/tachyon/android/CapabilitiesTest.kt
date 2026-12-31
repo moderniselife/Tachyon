@@ -29,6 +29,14 @@ class CapabilitiesTest {
         assertFalse(Capabilities.build(setOf("video/avc"), 1080, false, h264High10 = true).hardwareH264Only)
     }
 
+    @Test fun asksForStereoUnlessSurroundIsKept() {
+        val p = Capabilities.build(setOf("audio/ac3"), 1080, false)
+        assertNull("detection alone asks for nothing", p.maxAudioChannels)
+        assertEquals(2, Capabilities.withSurround(p, keep = false).maxAudioChannels)
+        assertNull(Capabilities.withSurround(p, keep = true).maxAudioChannels)
+        assertEquals(p.audioCodecs, Capabilities.withSurround(p, keep = false).audioCodecs)
+    }
+
     @Test fun aConversionIsToldOnceAndJoinsTheEpisodeNote() {
         val n = StartNotes()
         assertEquals("Converting A.", n.text(null, "Converting A."))

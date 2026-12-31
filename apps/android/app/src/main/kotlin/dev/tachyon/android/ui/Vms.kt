@@ -606,6 +606,7 @@ class SettingsVm(private val app: AppContainer) : ViewModel() {
     fun setNoKids(on: Boolean) { viewModelScope.launch { runCatching { app.api.setPreferences(noKids = on) }.onSuccess { prefs = it } } }
     fun setAccent(a: Long) { viewModelScope.launch { app.store.setAccent(a) } }
     fun setEvenOutVolume(on: Boolean) { viewModelScope.launch { app.store.setEvenOutVolume(on) } }
+    fun setKeepSurround(on: Boolean) { viewModelScope.launch { app.store.setKeepSurround(on) } }
     fun setShowCast(on: Boolean) { viewModelScope.launch { app.store.setShowCast(on) } }
     fun setAskProfileOnLaunch(on: Boolean) { viewModelScope.launch { app.store.setAskProfileOnLaunch(on) } }
     var profileMessage by mutableStateOf<String?>(null); private set

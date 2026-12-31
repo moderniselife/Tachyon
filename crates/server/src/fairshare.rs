@@ -144,6 +144,100 @@ pub fn lanes_wanted(d: &Demand) -> usize {
     n.clamp(2, d.cap.min(MAX_LANES))
 }
 
+/// A source nobody has measured yet (no request answered, no transfer timed): how long a higher
+/// number must hold before one more connection is added, and a lower one before one is given up.
+/// These are the values before the hold times followed the source.
+pub const UNMEASURED_GROW_HOLD: std::time::Duration = std::time::Duration::from_secs(4);
+pub const UNMEASURED_SHRINK_HOLD: std::time::Duration = std::time::Duration::from_secs(10);
+/// One "request time" of a source: the typical answer time (p50) plus the time one segment takes
+/// on one connection. It is held to this range so a broken measurement can't freeze or churn.
+pub const UNIT_MIN: std::time::Duration = std::time::Duration::from_millis(1500);
+pub const UNIT_MAX: std::time::Duration = std::time::Duration::from_secs(30);
+/// A higher number holds this many request times before one more connection is added: by then
+/// one request has finished on the connections already running, so the numbers have seen the
+/// effect of the last change. Fewer connections are given up more slowly (2.5 times as long,
+/// the ratio of the old fixed 4 and 10 seconds), because letting go costs a new handshake and a
+/// new request against the provider's limit to get back.
+pub const GROW_UNITS: f64 = 1.0;
+pub const SHRINK_UNITS: f64 = 2.5;
+
+/// How long a higher and a lower number must hold, from what the source measured: its typical
+/// answer time and the speed of one connection (so how long one segment of `segment_bytes`
+/// takes). A slow source holds longer than a fast one; with nothing measured, the constants above.
+pub fn hold_times(
+    latency_p50_ms: Option<u32>,
+    conn_bps: Option<f64>,
+    segment_bytes: u64,
+) -> (std::time::Duration, std::time::Duration) {
+    if latency_p50_ms.is_none() && conn_bps.is_none_or(|c| c <= 0.0) {
+        return (UNMEASURED_GROW_HOLD, UNMEASURED_SHRINK_HOLD);
+    }
+    let answer = latency_p50_ms.map_or(0.0, |m| f64::from(m) / 1000.0);
+    let segment = conn_bps
+        .filter(|c| *c > 0.0)
+        .map_or(0.0, |c| segment_bytes as f64 * 8.0 / c);
+    let unit = (answer + segment).clamp(UNIT_MIN.as_secs_f64(), UNIT_MAX.as_secs_f64());
+    (
+        std::time::Duration::from_secs_f64(unit * GROW_UNITS),
+        std::time::Duration::from_secs_f64(unit * SHRINK_UNITS),
+    )
+}
+
+/// Smooths a stream's grant: shrinking waits until the lower number has held for
+/// the source's shrink hold, and growing adds one connection once the higher number has held for the source's grow hold, unless the player is
+/// waiting for bytes right now. The wanted number follows the speed the player took bytes at,
+/// which is bursty (a player catching up reads far faster than the film's bitrate: the live
+/// server saw 136, 98, 81 and 19 Mbit/s "needed" within 16 seconds for a 27 Mbit/s file), so
+/// unsmoothed it flipped between 2 and 6 connections every few seconds; each flip opens new
+/// connections (a new TCP and TLS handshake and a request against the provider's limit), which
+/// on a slow source costs more than the connections gain.
+/// Giving everything up (a grant under 2: paused, far ahead, rate limited) is never held.
+#[derive(Debug, Default)]
+pub struct Hold {
+    kept: usize,
+    lower_since: Option<std::time::Instant>,
+    higher_since: Option<std::time::Instant>,
+}
+
+impl Hold {
+    pub fn apply(
+        &mut self,
+        now: std::time::Instant,
+        grant: usize,
+        urgent: bool,
+        (grow, shrink): (std::time::Duration, std::time::Duration),
+    ) -> usize {
+        if grant < 2 {
+            self.kept = grant;
+            self.lower_since = None;
+            return grant;
+        }
+        if grant > self.kept {
+            self.lower_since = None;
+            let since = *self.higher_since.get_or_insert(now);
+            if urgent || self.kept < 2 {
+                self.kept = if urgent { grant } else { 2 };
+                self.higher_since = None;
+            } else if now.duration_since(since) >= grow {
+                self.kept += 1;
+                self.higher_since = Some(now);
+            }
+            return self.kept;
+        }
+        self.higher_since = None;
+        if grant == self.kept {
+            self.lower_since = None;
+            return self.kept;
+        }
+        let since = *self.lower_since.get_or_insert(now);
+        if now.duration_since(since) >= shrink {
+            self.kept = grant;
+            self.lower_since = None;
+        }
+        self.kept
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Entry {
     path: String,
@@ -511,5 +605,102 @@ mod tests {
         s.record_speed(8 << 20, 2.68);
         let c = s.conn_bps().unwrap();
         assert!((c / MBIT - 25.0).abs() < 1.0, "{c}");
+    }
+
+    const FAST: (u32, f64) = (487, 25e6); // p50 0.5 s
+    const SLOW: (u32, f64) = (4145, 25e6); // p50 4.1 s
+    const SEG: u64 = 8 << 20;
+
+    fn holds(src: (u32, f64)) -> (std::time::Duration, std::time::Duration) {
+        hold_times(Some(src.0), Some(src.1), SEG)
+    }
+
+    #[test]
+    fn hold_times_follow_the_source() {
+        let (fg, fs) = holds(FAST);
+        let (sg, ss) = holds(SLOW);
+        assert!(sg > fg && ss > fs, "slow {sg:?}/{ss:?} fast {fg:?}/{fs:?}");
+        // the answer time adds to the segment time one connection needs (2.7 s for 8 MB at 25 Mbit/s)
+        assert!((sg.as_secs_f64() - (4.145 + 2.68)).abs() < 0.1);
+        assert!((ss.as_secs_f64() - 2.5 * sg.as_secs_f64()).abs() < 1e-6);
+        assert!(fg < fs);
+        assert_eq!(
+            hold_times(None, None, SEG),
+            (UNMEASURED_GROW_HOLD, UNMEASURED_SHRINK_HOLD)
+        );
+        // absurd measurements stay in range
+        let (g, _) = hold_times(Some(1), Some(1e12), SEG);
+        assert_eq!(g, UNIT_MIN);
+        let (_, s) = hold_times(Some(900_000), Some(1.0), SEG);
+        assert_eq!(s.as_secs_f64(), UNIT_MAX.as_secs_f64() * SHRINK_UNITS);
+    }
+
+    /// Runs the live 2, 6, 2, 6 pattern (a number every 3 s) and counts the changes.
+    fn changes_for(src: (u32, f64)) -> (usize, usize) {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let mut h = Hold::default();
+        let raw = [2, 6, 2, 2, 6, 2, 6, 2, 2, 6, 2, 2, 2, 2, 2, 6, 2, 6, 2, 2];
+        let (mut changes, mut last, mut top) = (0, 0, 0);
+        for (i, r) in raw.iter().enumerate() {
+            let g = h.apply(
+                t0 + Duration::from_secs(i as u64 * 3),
+                *r,
+                false,
+                holds(src),
+            );
+            if g != last {
+                changes += 1;
+                last = g;
+            }
+            top = top.max(g);
+        }
+        (changes, top)
+    }
+
+    #[test]
+    fn a_grant_that_flips_between_two_and_six_settles_for_fast_and_slow_sources() {
+        let raw_changes = 12; // what the unsmoothed numbers do with this pattern
+        let (fast, fast_top) = changes_for(FAST);
+        let (slow, slow_top) = changes_for(SLOW);
+        assert!(
+            fast < raw_changes / 2 && slow < raw_changes / 2,
+            "{fast} {slow}"
+        );
+        assert!(
+            slow <= fast,
+            "a slow source changes no more often: {slow} vs {fast}"
+        );
+        assert!(
+            slow_top <= fast_top,
+            "and climbs no higher: {slow_top} vs {fast_top}"
+        );
+    }
+
+    #[test]
+    fn growth_is_one_at_a_time_unless_the_player_waits_and_none_is_never_held() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let s = |n| t0 + Duration::from_secs(n);
+        let hold = (Duration::from_secs(4), Duration::from_secs(10));
+        let mut h = Hold::default();
+        assert_eq!(h.apply(s(0), 6, false, hold), 2, "start with two");
+        assert_eq!(
+            h.apply(s(1), 6, false, hold),
+            2,
+            "then one every four seconds"
+        );
+        assert_eq!(h.apply(s(5), 6, false, hold), 3);
+        assert_eq!(h.apply(s(9), 6, false, hold), 4);
+        assert_eq!(
+            h.apply(s(9), 6, true, hold),
+            6,
+            "a waiting player gets it all"
+        );
+        assert_eq!(h.apply(s(10), 3, false, hold), 6, "shrinking waits");
+        assert_eq!(h.apply(s(15), 3, false, hold), 6);
+        assert_eq!(h.apply(s(21), 3, false, hold), 3, "after ten seconds");
+        assert_eq!(h.apply(s(22), 0, false, hold), 0, "paused: at once");
+        assert_eq!(h.apply(s(23), 6, false, hold), 2);
     }
 }

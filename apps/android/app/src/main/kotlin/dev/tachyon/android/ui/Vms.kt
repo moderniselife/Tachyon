@@ -608,6 +608,8 @@ class SettingsVm(private val app: AppContainer) : ViewModel() {
     fun setEvenOutVolume(on: Boolean) { viewModelScope.launch { app.store.setEvenOutVolume(on) } }
     fun setKeepSurround(on: Boolean?) { viewModelScope.launch { app.store.setKeepSurround(on) } }
     fun surroundOutput(): Boolean = app.surroundOutput()
+    fun setAskStillWatching(on: Boolean) { viewModelScope.launch { app.store.setAskStillWatching(on) } }
+    fun setStillWatchingEpisodes(n: Int) { viewModelScope.launch { app.store.setStillWatchingEpisodes(n) } }
     fun setShowCast(on: Boolean) { viewModelScope.launch { app.store.setShowCast(on) } }
     fun setAskProfileOnLaunch(on: Boolean) { viewModelScope.launch { app.store.setAskProfileOnLaunch(on) } }
     var profileMessage by mutableStateOf<String?>(null); private set
@@ -681,6 +683,15 @@ class PlayerVm(
     val slowClock = dev.tachyon.android.util.SlowStartClock()
     /** The player's "Test connection" panel. */
     val connection = ConnectionTester(app.api, viewModelScope)
+    /** The sleep timer and the "Are you still watching?" count live as long as this player does (they carry over from one episode to the next). */
+    val sleep = dev.tachyon.android.util.SleepTimer()
+    val watch = dev.tachyon.android.util.StillWatching()
+    /** Read the Settings > Playback choices into [watch] (they may have changed since the last episode). */
+    fun syncWatch() {
+        val s = app.settings.value
+        watch.enabled = s?.askStillWatching ?: true
+        watch.limit = s?.stillWatchingEpisodes ?: dev.tachyon.android.util.StillWatching.DEFAULT
+    }
     /** Playback speed (voices keep their pitch); kept when the stream restarts. */
     var speed by mutableFloatStateOf(if (courseId != null) courseSpeed else 1f)
 

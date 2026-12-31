@@ -43,6 +43,10 @@ data class Settings(
     val evenOutVolume: Boolean = true,
     /** Keep 5.1 surround as it is. Null = Automatic (on when the output is an HDMI/ARC link that takes surround), true = On, false = Off (stereo, voices louder). */
     val keepSurround: Boolean? = null,
+    /** Keep 5.1 surround as it is (for a receiver or soundbar). Off: the server mixes it down to stereo with the voices louder. */
+    /** "Are you still watching?" after this many episodes in a row start by themselves (off: never ask). */
+    val askStillWatching: Boolean = true,
+    val stillWatchingEpisodes: Int = 3,
     /** Show the Google Cast button in the phone player. */
     val showCast: Boolean = true,
     /** Offline downloads copy only over an unmetered network. */
@@ -67,6 +71,8 @@ class SettingsStore(private val context: Context) {
         val profiles = stringPreferencesKey("profiles")
         val evenOut = booleanPreferencesKey("even_out_volume")
         val keepSurround = booleanPreferencesKey("keep_surround")
+        val askStillWatching = booleanPreferencesKey("ask_still_watching")
+        val stillWatchingEpisodes = androidx.datastore.preferences.core.intPreferencesKey("still_watching_episodes")
         val showCast = booleanPreferencesKey("show_cast")
         val wifiOnly = booleanPreferencesKey("download_wifi_only")
         val askProfile = booleanPreferencesKey("ask_profile_on_launch")
@@ -144,6 +150,8 @@ class SettingsStore(private val context: Context) {
             savedServers = p.saved(),
             evenOutVolume = p[K.evenOut] ?: true,
             keepSurround = p[K.keepSurround],
+            askStillWatching = p[K.askStillWatching] ?: true,
+            stillWatchingEpisodes = dev.tachyon.android.util.StillWatching.valid(p[K.stillWatchingEpisodes] ?: dev.tachyon.android.util.StillWatching.DEFAULT),
             showCast = p[K.showCast] ?: true,
             downloadWifiOnly = p[K.wifiOnly] ?: true,
             askProfileOnLaunch = p[K.askProfile] ?: true,
@@ -181,6 +189,8 @@ class SettingsStore(private val context: Context) {
     suspend fun setAccent(argb: Long) = context.dataStore.edit { it[K.accent] = argb.toString() }
     suspend fun setEvenOutVolume(on: Boolean) = context.dataStore.edit { it[K.evenOut] = on }
     suspend fun setKeepSurround(on: Boolean?) = context.dataStore.edit { if (on == null) it.remove(K.keepSurround) else it[K.keepSurround] = on }
+    suspend fun setAskStillWatching(on: Boolean) = context.dataStore.edit { it[K.askStillWatching] = on }
+    suspend fun setStillWatchingEpisodes(n: Int) = context.dataStore.edit { it[K.stillWatchingEpisodes] = n }
     suspend fun setShowCast(on: Boolean) = context.dataStore.edit { it[K.showCast] = on }
     suspend fun setDownloadWifiOnly(on: Boolean) = context.dataStore.edit { it[K.wifiOnly] = on }
     suspend fun setAskProfileOnLaunch(on: Boolean) = context.dataStore.edit { it[K.askProfile] = on }

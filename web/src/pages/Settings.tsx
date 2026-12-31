@@ -6,6 +6,7 @@ import { DubSettings } from '../components/DubSettings';
 import { IconBack, IconCheck } from '../components/Icons';
 import { RenameProfile } from '../components/RenameProfile';
 import { ASK_PROFILE_KEY, askProfileOnStart, useAuth } from '../lib/auth';
+import { loadStillSettings, saveStillAsk, saveStillLimit, STILL_CHOICES } from '../lib/sleepAndWatch';
 import { ACCENTS, useSettings, type TvSetting } from '../lib/settings';
 import { writeStore } from '../lib/storage';
 import { detectOutputChannels, surroundNote, type SurroundChoice } from '../lib/capabilities';
@@ -110,6 +111,30 @@ function AskProfileSection() {
   );
 }
 
+/** Settings > Playback: "Are you still watching?" after several episodes in a row start by themselves. */
+function StillWatchingSection() {
+  const [{ ask, limit }, setState] = useState(loadStillSettings);
+  return (
+    <section className="set-section" aria-labelledby="set-still">
+      <h2 id="set-still">Playback</h2>
+      <label className="set-field set-check" htmlFor="set-still-btn">
+        <input id="set-still-btn" type="checkbox" className="focusable" checked={ask} onChange={(e) => { saveStillAsk(e.target.checked); setState(loadStillSettings()); }} />
+        <span>Ask if I'm still watching</span>
+      </label>
+      <p className="set-note">After several episodes in a row start by themselves with no button pressed, the player waits for an answer instead of playing the next one. There is also a sleep timer in the player's Audio menu.</p>
+      {ask && (
+        <div className="options" role="radiogroup" aria-label="Ask after this many episodes in a row">
+          {STILL_CHOICES.map((n) => (
+            <button key={n} type="button" role="radio" aria-checked={limit === n} className={`option focusable ${limit === n ? 'is-on' : ''}`} onClick={() => { saveStillLimit(n); setState(loadStillSettings()); }}>
+              <strong>{n} episodes</strong>
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export default function Settings() {
   const { accent, setAccent, tvSetting, setTvSetting, mode, castEnabled, setCastEnabled, levelVolume, setLevelVolume, keepSurround, setKeepSurround } = useSettings();
   const { user, profile, logout } = useAuth();
@@ -181,6 +206,8 @@ export default function Settings() {
         </div>
         <p className="set-note">{surroundNote(keepSurround, detectOutputChannels())} Applies from the next title you play.</p>
       </section>
+
+      <StillWatchingSection />
 
       <AskProfileSection />
 

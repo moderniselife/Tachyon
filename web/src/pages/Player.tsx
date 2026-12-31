@@ -36,6 +36,7 @@ import { progressLabel, translateTargets } from '../lib/ai';
 import { useGeneratedTracks } from '../lib/aiSubtitles';
 import { clientProfile } from '../lib/capabilities';
 import { hasHostPlayer, onHostEvent, sendToHost } from '../lib/hostBridge';
+import { loadStillSettings, looksLikeHostInteraction, sleepChoiceLabel, sleepTimer, SLEEP_CHOICES, stillWatching, STILL_ANSWER_SECS } from '../lib/sleepAndWatch';
 import {
   activeTrackIds, castLoad, castPlayPause, castProfile, castSeek, castSetSubtitles, castSetVolume, castSource, castStopMedia, castToggleMute, endCastSession, getCastState, isLocalOrigin,
   subtitlesToCastTracks,
@@ -68,6 +69,8 @@ const SEEK_MS = 10_000;
 const REPORT_MS = 10_000;
 const NEXT_CARD_MS = 30_000;
 const AUTOPLAY_SECS = 8;
+const SLEEP_ENDED = 'Sleep timer ended. Playback paused.';
+const NO_ANSWER = 'Nobody answered, so playback was stopped.';
 const HIDE_MS = 3200;
 
 /** Artwork for the Cast device: absolute, with the token on the query (images can't send headers). */
@@ -194,6 +197,8 @@ export function PlayerInner({ id }: { id: string }) {
   const [waiting, setWaiting] = useState(true);
   const lastTime = useRef(-1);
   const [ended, setEnded] = useState(false);
+  const endedRef = useRef(false);
+  endedRef.current = ended;
   const [muted, setMuted] = useState(false);
   const [startedIn, setStartedIn] = useState<number | null>(null);
   const [visible, setVisible] = useState(true);
@@ -216,6 +221,11 @@ export function PlayerInner({ id }: { id: string }) {
   // Playback speed; the browser keeps the voice's pitch. Kept across a stream restart.
   const [speed, setSpeed] = useState(1);
   const [countdown, setCountdown] = useState<number | null>(null);
+  // "Are you still watching?" is waiting for an answer; or playback was stopped (sleep timer, no answer): where to carry on from
+  const [asking, setAsking] = useState(false);
+  const [halt, setHalt] = useState<{ message: string; atMs: number; ended: boolean } | null>(null);
+  const haltRef = useRef(halt);
+  haltRef.current = halt;
   const [nextDismissed, setNextDismissed] = useState(false);
   const [fs, setFs] = useState(false);
   const [restartKey, setRestartKey] = useState(0);
@@ -666,6 +676,7 @@ export function PlayerInner({ id }: { id: string }) {
     const abs = (u: string) => new URL(u, window.location.origin).toString();
     let last = s.startMs;
     let lastSent = 0;
+    let hostSeen: { positionMs: number; paused: boolean; at: number } | null = null;
     let done = false;
     const finish = (ms: number, ended: boolean) => {
       if (done) return;
@@ -676,6 +687,9 @@ export function PlayerInner({ id }: { id: string }) {
     };
     const off = onHostEvent((e) => {
       if (e.type === 'progress') {
+        const nowAt = Date.now();
+        if (looksLikeHostInteraction(hostSeen, e, nowAt)) stillWatching.interact();
+        hostSeen = { positionMs: e.positionMs, paused: e.paused, at: nowAt };
         last = e.positionMs;
         setPos(e.positionMs);
         if (e.durationMs > 0) setDur(e.durationMs);
@@ -754,6 +768,65 @@ export function PlayerInner({ id }: { id: string }) {
     const positionMs = cs ? castMs : v && v.currentTime > 0 ? Math.round(v.currentTime * 1000) : s.startMs;
     void api.post(`/sessions/${s.id}/stop`, { positionMs }, { keepalive: true }).catch(() => undefined);
   }, []);
+
+  // Pause, save the place and end the play session on the server (nothing keeps running); the screen says why and offers to carry on.
+  const haltPlayback = useCallback((message: string) => {
+    if (haltRef.current) return;
+    const s = sessionRef.current;
+    const v = videoRef.current;
+    const ended = endedRef.current;
+    const atMs = castingRef.current ? Math.round(getCastState().position * 1000) : v && v.currentTime > 0 ? Math.round(v.currentTime * 1000) : posRef.current;
+    sleepTimer.clear();
+    setAsking(false);
+    setHalt({ message, atMs, ended });
+    if (HOSTED) {
+      sendToHost({ type: 'stop' });
+      if (s && !stopped.current) {
+        stopped.current = true;
+        void api.post(`/sessions/${s.id}/stop`, { positionMs: atMs }, { keepalive: true }).catch(() => undefined);
+      }
+      return;
+    }
+    stop();
+    v?.pause();
+  }, [stop]);
+  const haltRef2 = useRef(haltPlayback);
+  haltRef2.current = haltPlayback;
+  // Carry on from where it stopped with a new play session.
+  const resumeAfterHalt = useCallback(() => {
+    const h = haltRef.current;
+    if (!h) return;
+    stillWatching.interact();
+    setHalt(null);
+    stop();
+    wanted.current = { ...wanted.current, startMs: h.atMs };
+    restartedAt.current = performance.now();
+    sessionRef.current = null;
+    setSession(null);
+    setStartedIn(null);
+    setWaiting(true);
+    setMediaError(null);
+    setEnded(false);
+    setRestartKey((k) => k + 1);
+  }, [stop]);
+
+  // ---- sleep timer and "Are you still watching?" ----
+  useEffect(() => {
+    const on = () => stillWatching.interact();
+    const events = ['keydown', 'pointerdown', 'touchstart'] as const;
+    events.forEach((n) => window.addEventListener(n, on, true));
+    return () => events.forEach((n) => window.removeEventListener(n, on, true));
+  }, []);
+  useEffect(() => {
+    const t = window.setInterval(() => { if (sleepTimer.due() && !haltRef.current) haltRef2.current(SLEEP_ENDED); }, 5000);
+    return () => window.clearInterval(t);
+  }, []);
+  // nobody answered in a minute
+  useEffect(() => {
+    if (!asking) return;
+    const t = window.setTimeout(() => haltRef2.current(NO_ANSWER), STILL_ANSWER_SECS * 1000);
+    return () => window.clearTimeout(t);
+  }, [asking]);
 
   useEffect(() => {
     if (!session || noMedia) return;
@@ -938,7 +1011,7 @@ export function PlayerInner({ id }: { id: string }) {
     goBack();
   }, [dock, goBack]);
   // A message the small window has no room for: show it full size.
-  const needsRoom = !!error || restarting !== null;
+  const needsRoom = !!error || restarting !== null || asking || !!halt;
   useEffect(() => {
     if (mini && needsRoom) dock.expand();
   }, [mini, needsRoom, dock]);
@@ -1013,17 +1086,34 @@ export function PlayerInner({ id }: { id: string }) {
 
   // autoplay countdown after the episode ends
   useEffect(() => {
-    if (!ended || !nextItem || nextDismissed) {
+    if (!ended || !nextItem || nextDismissed || halt) {
       setCountdown(null);
+      return;
+    }
+    if (sleepTimer.stopsAtEnd()) {
+      haltRef2.current(SLEEP_ENDED);
       return;
     }
     setCountdown(AUTOPLAY_SECS);
     const t = window.setInterval(() => setCountdown((c) => (c === null ? null : c - 1)), 1000);
     return () => window.clearInterval(t);
-  }, [ended, nextItem, nextDismissed]);
+  }, [ended, nextItem, nextDismissed, halt]);
   useEffect(() => {
-    if (countdown === 0) playNext();
+    if (countdown !== 0) return;
+    const ask = loadStillSettings();
+    stillWatching.enabled = ask.ask;
+    stillWatching.limit = ask.limit;
+    if (stillWatching.shouldAsk()) {
+      setAsking(true);
+      return;
+    }
+    stillWatching.autoplayStarted();
+    playNext();
   }, [countdown, playNext]);
+  // the end of a film or of the last episode: the sleep timer may be waiting for it
+  useEffect(() => {
+    if (ended && !nextItem && sleepTimer.stopsAtEnd()) haltRef2.current(SLEEP_ENDED);
+  }, [ended, nextItem]);
 
   // ---- stats for nerds ----
   nerdsRef.current = nerds;
@@ -1198,6 +1288,8 @@ export function PlayerInner({ id }: { id: string }) {
     ...(audioTracks.length > 0 ? [{ key: 'tracks-h', label: 'Track', section: true }, ...audioTracks] : []),
     ...dub.items,
     ...qualityItems,
+    { key: 'sleep-h', label: 'Sleep timer', section: true },
+    ...SLEEP_CHOICES.map((c) => ({ key: `sleep-${c}`, label: sleepChoiceLabel(c, !!session && !isEpisode(session.title as EpisodeCard)), selected: sleepTimer.choice === c, onSelect: () => sleepTimer.set(c) })),
     { key: 'speed-h', label: 'Speed', section: true },
     ...(course ? COURSE_SPEEDS : SPEEDS).map((r) => ({ key: `speed-${r}`, label: r === 1 ? 'Normal' : `${r}×`, selected: speed === r, onSelect: () => { setSpeed(r); if (course) saveCourseSpeed.mutate(r); } })),
   ];
@@ -1601,6 +1693,27 @@ export function PlayerInner({ id }: { id: string }) {
       {skip && !nextCardOn && (
         <div className="pl-skip">
           <button type="button" className="btn focusable" onClick={doSkip}>{skip.kind === 'intro' ? 'Skip intro' : nextItem ? (course ? 'Next lesson' : 'Next episode') : 'Skip credits'}</button>
+        </div>
+      )}
+
+      {asking && (
+        <div className="player-msg pl-halt" role="alertdialog" aria-label="Are you still watching?" style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.88)', zIndex: 30 }}>
+          <h2>Are you still watching?</h2>
+          <p>The last {stillWatching.autoplayed} episodes started by themselves. Playback stops in a minute if nobody answers.</p>
+          <div style={{ display: 'flex', gap: 12 }}>
+            <button type="button" autoFocus className="btn btn-primary focusable" onClick={() => { setAsking(false); stillWatching.interact(); playNext(); }}>Keep watching</button>
+            <button type="button" className="btn focusable" onClick={() => goBackRef.current()}>Stop</button>
+          </div>
+        </div>
+      )}
+      {halt && (
+        <div className="player-msg pl-halt" role="alertdialog" aria-label={halt.message} style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.88)', zIndex: 30 }}>
+          <h2>{halt.message}</h2>
+          <div style={{ display: 'flex', gap: 12 }}>
+            {!halt.ended && <button type="button" autoFocus className="btn btn-primary focusable" onClick={resumeAfterHalt}>Resume</button>}
+            {halt.ended && nextItem && <button type="button" autoFocus className="btn btn-primary focusable" onClick={() => { stillWatching.interact(); setHalt(null); playNext(); }}>Play next {course ? 'lesson' : 'episode'}</button>}
+            <button type="button" autoFocus={halt.ended && !nextItem} className="btn focusable" onClick={() => goBackRef.current()}>Leave</button>
+          </div>
         </div>
       )}
 

@@ -257,6 +257,8 @@ namespace Tachyon.Core
 
         public void SetEvenOutVolume(bool on) => store.SetEvenOutVolume(on);
         public void SetKeepSurround(bool? on) => store.SetKeepSurround(on);
+        public void SetAskStillWatching(bool on) => store.SetAskStillWatching(on);
+        public void SetStillWatchingEpisodes(int n) => store.SetStillWatchingEpisodes(n);
 
         /// <summary>
         /// "When Tachyon opens": "ask" (who's watching, each start), "last" (the profile used last), or a profile's id (the

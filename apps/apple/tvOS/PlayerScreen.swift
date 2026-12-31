@@ -18,7 +18,9 @@ struct PlayerScreen: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if controller.phase == .playing {
-                if controller.countdown != nil {
+                if let q = controller.question {
+                    PlayerQuestionView(controller: controller, question: q, onClose: { app.playbackEnded() })
+                } else if controller.countdown != nil {
                     NextUpView(controller: controller)
                 } else {
                     NativePlayer(
@@ -43,6 +45,9 @@ struct PlayerScreen: View {
                         onDub: { controller.chooseDub(language: $0) },
                         onDubMix: { controller.chooseDubMix($0) },
                         onSpeed: { controller.setSpeed($0) },
+                        sleepChoice: controller.sleepTimer.choice,
+                        sleepFilm: controller.isFilm,
+                        onSleep: { controller.setSleep($0) },
                         quality: controller.session?.quality,
                         onQuality: { id in Task { await controller.chooseQuality(id) } },
                         onOriginalQuality: { Task { await controller.backToOriginal() } },
@@ -136,6 +141,9 @@ private struct NativePlayer: UIViewControllerRepresentable {
     let onDub: (String?) -> Void
     let onDubMix: (String) -> Void
     let onSpeed: (Float) -> Void
+    let sleepChoice: SleepChoice
+    let sleepFilm: Bool
+    let onSleep: (SleepChoice) -> Void
     let quality: PlayQuality?
     let onQuality: (String) -> Void
     let onOriginalQuality: () -> Void
@@ -283,6 +291,10 @@ private struct NativePlayer: UIViewControllerRepresentable {
             UIAction(title: statsOn ? "Hide stats" : "Show stats", image: UIImage(systemName: "chart.xyaxis.line"), state: statsOn ? .on : .off) { _ in onStats() },
         ]))
         menus.append(UIMenu(title: "Speed", image: UIImage(systemName: "gauge.with.dots.needle.67percent"), children: speeds))
+        let sleeps: [UIMenuElement] = SleepChoice.allCases.map { c in
+            UIAction(title: c.label(film: sleepFilm), state: c == sleepChoice ? .on : .off) { _ in onSleep(c) }
+        }
+        menus.append(UIMenu(title: "Sleep timer", image: UIImage(systemName: "moon.zzz"), children: sleeps))
         if !menus.isEmpty || !vc.transportBarCustomMenuItems.isEmpty {
             vc.transportBarCustomMenuItems = menus
         }

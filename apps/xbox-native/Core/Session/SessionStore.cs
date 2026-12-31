@@ -1,4 +1,5 @@
 using System;
+using Tachyon.Core.Playback;
 using System.Collections.Generic;
 using System.Globalization;
 
@@ -11,7 +12,7 @@ namespace Tachyon.Core
     public sealed class SessionStore
     {
         const string KServer = "server", KToken = "token", KProfile = "profile", KAccent = "accent",
-            KUser = "user", KProfiles = "profiles", KEvenOut = "even_out_volume", KSurround = "keep_surround", KAskProfile = "ask_profile_on_launch";
+            KUser = "user", KProfiles = "profiles", KEvenOut = "even_out_volume", KSurround = "keep_surround", KAskProfile = "ask_profile_on_launch", KAskStill = "ask_still_watching", KStillN = "still_watching_episodes";
 
         readonly IKeyValueStore plain;
         readonly IKeyValueStore secret;
@@ -39,6 +40,8 @@ namespace Tachyon.Core
                     EvenOutVolume = ReadBool(plain.Get(KEvenOut), true),
                     KeepSurround = ReadChoice(plain.Get(KSurround)),
                     AskProfileOnLaunch = ReadBool(plain.Get(KAskProfile), true),
+                    AskStillWatching = ReadBool(plain.Get(KAskStill), true),
+                    StillWatchingEpisodes = ReadStillN(plain.Get(KStillN)),
                 };
                 if (long.TryParse(plain.Get(KAccent), NumberStyles.Integer, CultureInfo.InvariantCulture, out var accent)) s.Accent = accent;
                 return s;
@@ -203,6 +206,8 @@ namespace Tachyon.Core
         public void SetAccent(long argb) { plain.Set(KAccent, argb.ToString(CultureInfo.InvariantCulture)); Changed?.Invoke(); }
         public void SetEvenOutVolume(bool on) { plain.Set(KEvenOut, on ? "1" : "0"); Changed?.Invoke(); }
         public void SetKeepSurround(bool? on) { plain.Set(KSurround, on == null ? "auto" : on.Value ? "1" : "0"); Changed?.Invoke(); }
+        public void SetAskStillWatching(bool on) { plain.Set(KAskStill, on ? "1" : "0"); Changed?.Invoke(); }
+        public void SetStillWatchingEpisodes(int n) { plain.Set(KStillN, StillWatching.Valid(n).ToString(CultureInfo.InvariantCulture)); Changed?.Invoke(); }
         public void SetAskProfileOnLaunch(bool on) { plain.Set(KAskProfile, on ? "1" : "0"); Changed?.Invoke(); }
 
         /// <summary>Signs out but remembers the server.</summary>
@@ -236,6 +241,7 @@ namespace Tachyon.Core
         /// <summary>"1" and "0" are the person's choice; anything else (never set, "auto") is Automatic.</summary>
         static bool? ReadChoice(string text) => text == "1" ? true : text == "0" ? false : (bool?)null;
 
+        static int ReadStillN(string text) => int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? StillWatching.Valid(n) : StillWatching.Default;
         static bool ReadBool(string text, bool fallback) => text == "1" ? true : text == "0" ? false : fallback;
     }
 }

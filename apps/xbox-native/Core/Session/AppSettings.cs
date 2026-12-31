@@ -19,6 +19,10 @@ namespace Tachyon.Core
         public bool EvenOutVolume { get; set; } = true;
         /// <summary>Keep 5.1 surround as it is. Null = Automatic (what the audio output can do, see SurroundChoice), true = On, false = Off (stereo, voices louder).</summary>
         public bool? KeepSurround { get; set; }
+        /// <summary>Keep 5.1 surround as it is (a receiver or soundbar). Off: the server mixes it down to stereo, voices louder.</summary>
+        /// <summary>"Are you still watching?" after this many episodes in a row start by themselves (off: never ask).</summary>
+        public bool AskStillWatching { get; set; } = true;
+        public int StillWatchingEpisodes { get; set; } = 3;
         /// <summary>"Who's watching?" each time the app starts.</summary>
         public bool AskProfileOnLaunch { get; set; } = true;
 

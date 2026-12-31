@@ -1057,6 +1057,13 @@ impl Q<'_> {
              LEFT JOIN titles se ON t.kind = 'episode' AND se.id = t.parent_id
              LEFT JOIN titles sh ON sh.id = se.parent_id
              WHERE w.profile_id = $1 AND NOT w.played AND w.position_ms > 0 AND t.kind IN ('movie', 'episode')
+               -- an episode left half-watched is dropped once a later one in the same show was finished:
+               -- the show is then up next (below), not back at the old place
+               AND NOT (t.kind = 'episode' AND EXISTS (
+                   SELECT 1 FROM watch_state w2 JOIN titles e2 ON e2.id = w2.title_id
+                   JOIN titles se2 ON se2.id = e2.parent_id
+                   WHERE w2.profile_id = $1 AND w2.played AND se2.parent_id = sh.id
+                     AND w2.last_played > coalesce(w.last_played, '-infinity')))
              ORDER BY w.last_played DESC NULLS LAST LIMIT 40",
         )
         .bind(profile.0)
@@ -2067,22 +2074,19 @@ impl Q<'_> {
 pub(crate) type EpRow = (i64, Option<i64>, Option<bool>, Option<DateTime<Utc>>);
 
 pub(crate) fn pick_next(eps: &[EpRow]) -> Option<i64> {
-    if let Some(e) = eps
-        .iter()
-        .filter(|e| e.2 == Some(false) && e.1.unwrap_or(0) > 0)
-        .max_by_key(|e| e.3)
-    {
-        return Some(e.0);
-    }
-    let last_watched = eps
+    // What the viewer did last decides, not any old half-watched episode: an episode left at 3
+    // minutes in season 6 must not beat the one after the season 7 episode finished since.
+    let latest = eps
         .iter()
         .enumerate()
-        .filter(|(_, e)| e.2 == Some(true))
-        .max_by_key(|(_, e)| e.3)
-        .map(|(i, _)| i);
-    if let Some(i) = last_watched {
-        if let Some(e) = eps[i + 1..].iter().find(|e| e.2 != Some(true)) {
+        .filter(|(_, e)| e.2 == Some(true) || (e.2 == Some(false) && e.1.unwrap_or(0) > 0))
+        .max_by_key(|(_, e)| e.3);
+    if let Some((i, e)) = latest {
+        if e.2 == Some(false) {
             return Some(e.0);
+        }
+        if let Some(n) = eps[i + 1..].iter().find(|e| e.2 != Some(true)) {
+            return Some(n.0);
         }
     }
     eps.iter()
@@ -2354,11 +2358,21 @@ mod tests {
         // In progress wins over next.
         assert_eq!(
             pick_next(&[
-                (1, Some(0), Some(true), t(30)),
+                (1, Some(0), Some(true), t(90)),
                 (2, Some(600), Some(false), t(60)),
                 (3, None, None, None)
             ]),
             Some(2)
+        );
+        // An old half-watched episode does not beat what was finished after it.
+        assert_eq!(
+            pick_next(&[
+                (1, Some(0), Some(true), t(90)),
+                (2, Some(600), Some(false), t(60)),
+                (3, Some(0), Some(true), t(5)),
+                (4, None, None, None)
+            ]),
+            Some(4)
         );
         // Rewatched an old one: continue after the most recent.
         assert_eq!(

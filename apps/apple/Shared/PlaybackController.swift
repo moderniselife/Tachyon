@@ -1046,7 +1046,12 @@ final class PlaybackController {
             let pos = finished ? (s.durationMs ?? positionMs) : positionMs
             let id = s.id
             session = nil
-            Task.detached { try? await client.stop(sessionId: id, positionMs: pos) }
+            // Home's Continue watching and the title pages read again once the server has the place
+            // (asking before it has it brought back the old one).
+            Task { [weak app] in
+                _ = await Task.detached { try? await client.stop(sessionId: id, positionMs: pos) }.value
+                app?.refreshToken += 1
+            }
         }
         teardownPlayback()
         PlaybackDiagnostics.shared.stopSampling(owner: self)

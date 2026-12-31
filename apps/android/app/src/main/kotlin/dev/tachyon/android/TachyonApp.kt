@@ -37,6 +37,8 @@ class AppContainer(private val context: Context) {
     val store = SettingsStore(context)
     /** Goes up when the profile's hide list changes: Home, the libraries and Search read again. */
     var hiddenVersion by mutableStateOf(0)
+    /** Goes up when the server has saved where a play session stopped: Home's Continue watching reads again. */
+    var playedVersion by mutableStateOf(0)
 
     private val _settings = MutableStateFlow<Settings?>(null)
     /** null until DataStore has delivered its first value. */

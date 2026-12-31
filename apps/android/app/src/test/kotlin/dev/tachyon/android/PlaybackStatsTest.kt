@@ -51,4 +51,11 @@ class PlaybackStatsTest {
             "Network speed: 30.0 Mbps", "Stream needs: 8.0 Mbps", "Buffer ahead: 12.3 s", "Stalls: 1 (2.5 s)", "Dropped frames: 3", "Last error: None", "Session: abcd1234")) assertTrue(line, text.contains(line))
         assertFalse(Regex("https?:|token|secret|abcd-1234").containsMatchIn(text))
     }
+
+    @Test fun theTvSignalAndTheAppWindowAreTwoRows() {
+        val rows = PlaybackStats.sections(session, PlaybackStats.Live("ExoPlayer", screen = "1920×1080", output = "3840×2160")).flatMap { it.rows }.toMap()
+        assertEquals("3840×2160", rows["Display output"])
+        assertEquals("1920×1080", rows["App window"])
+        assertNull(rows["Screen"])
+    }
 }

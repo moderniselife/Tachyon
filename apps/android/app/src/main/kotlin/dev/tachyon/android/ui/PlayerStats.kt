@@ -64,7 +64,7 @@ internal class PlayerStatsCollector(private val player: ExoPlayer) : AnalyticsLi
     }
 
     /** Reads the player now. Call on the main thread. */
-    fun read(app: String, device: String, screen: String?, subtitle: String?): PlaybackStats.Live {
+    fun read(app: String, device: String, screen: String?, subtitle: String?, output: String? = null): PlaybackStats.Live {
         val now = System.currentTimeMillis()
         val v = player.videoFormat
         val a = player.audioFormat
@@ -83,10 +83,17 @@ internal class PlayerStatsCollector(private val player: ExoPlayer) : AnalyticsLi
             bufferAheadMs = player.totalBufferedDuration,
             droppedFrames = dropped, stalls = stalls.count, stalledMs = stalls.totalAt(now),
             lastError = lastError ?: player.playerError?.errorCodeName,
-            subtitle = subtitle, app = app, device = device, screen = screen,
+            subtitle = subtitle, app = app, device = device, screen = screen, output = output,
         )
     }
 }
+
+/** The picture size the display is set to (what is sent to the TV), e.g. 3840×2160; null when Android does not say. */
+@Suppress("DEPRECATION")
+private fun displayOutput(context: android.content.Context): String? = runCatching {
+    val wm = context.getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager
+    wm.defaultDisplay.mode.let { "${it.physicalWidth}×${it.physicalHeight}" }
+}.getOrNull()
 
 /** "Stats for nerds": what is playing, how it is delivered and how it is going, refreshed every second. */
 @Composable
@@ -96,9 +103,10 @@ internal fun StatsPanel(session: PlaySession, collector: PlayerStatsCollector, s
     val app = "$flavour ${BuildConfig.VERSION_NAME.removeSuffix("-firetv")}"
     val device = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
     val screen = remember { context.resources.displayMetrics.let { "${it.widthPixels}×${it.heightPixels}" } }
+    val output = remember { displayOutput(context) }
     val sections by produceState(emptyList<PlaybackStats.Section>(), session.id) {
         while (true) {
-            value = PlaybackStats.sections(session, collector.read(app, device, screen, subtitle()))
+            value = PlaybackStats.sections(session, collector.read(app, device, screen, subtitle(), output))
             delay(1000)
         }
     }

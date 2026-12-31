@@ -65,6 +65,8 @@ namespace Tachyon.Core.Playback
         public string App = "";
         public string Device = "";
         public string Screen;
+        /// <summary>What the console sends the TV (HDMI mode), when Windows says; the app itself usually draws at 1920×1080.</summary>
+        public string Output;
     }
 
     public sealed class StatSection
@@ -171,7 +173,8 @@ namespace Tachyon.Core.Playback
             device.Add("App", live.App);
             device.Add("Player", live.PlayerName);
             if (!string.IsNullOrWhiteSpace(live.Device)) device.Add("Device", live.Device);
-            if (!string.IsNullOrEmpty(live.Screen)) device.Add("Screen", live.Screen);
+            if (!string.IsNullOrEmpty(live.Output)) device.Add("Display output", live.Output);
+            if (!string.IsNullOrEmpty(live.Screen)) device.Add("App window", live.Screen);
 
             return new List<StatSection> { what, how, going, device };
         }

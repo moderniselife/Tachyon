@@ -71,5 +71,16 @@ namespace Tachyon.Core.Tests.Playback
                 Assert.Contains(line, text);
             Assert.DoesNotMatch("https?:|token|secret|abcd-1234", text);
         }
+
+        [Fact]
+        public void TheTvSignalAndTheAppWindowAreTwoRows()
+        {
+            var rows = new Dictionary<string, string>();
+            foreach (var sec in PlayerStats.Sections(Session(), new LiveStats { Screen = "1920×1080", Output = "3840×2160" }))
+                foreach (var r in sec.Rows) rows[r.Key] = r.Value;
+            Assert.Equal("3840×2160", rows["Display output"]);
+            Assert.Equal("1920×1080", rows["App window"]);
+            Assert.False(rows.ContainsKey("Screen"));
+        }
     }
 }

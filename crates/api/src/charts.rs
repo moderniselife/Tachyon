@@ -29,6 +29,9 @@ use crate::admin::AdminAuthed;
 use crate::{ApiError, ApiState, Authed};
 
 const KEEP: Duration = Duration::from_secs(6 * 3600);
+/// How many entries a chart has.
+const TOP: usize = 10;
+
 const NETFLIX_TSV: &str = "https://www.netflix.com/tudum/top10/data/all-weeks-countries.tsv";
 
 pub(crate) fn router() -> Router<ApiState> {
@@ -477,6 +480,36 @@ fn item_from(
     })
 }
 
+/// A chart's entries as the people see them: each title once (the first, best-placed one wins:
+/// Netflix lists a show once per season, TMDB lists some anime twice), at most `limit` of them,
+/// numbered 1, 2, 3... in the order given. A title that couldn't be found or shown has been
+/// dropped before this, and Netflix's own number for it with it: we number the places that are
+/// shown, in Netflix's order, so a chart never reads "5, 7, 9". (The other choice, keeping
+/// Netflix's own numbers, leaves holes whenever a title can't be shown.)
+pub(crate) fn ranked_unique(
+    items: impl IntoIterator<Item = ChartItem>,
+    limit: usize,
+) -> Vec<ChartItem> {
+    let mut ids = std::collections::HashSet::new();
+    let mut names = std::collections::HashSet::new();
+    let mut out: Vec<ChartItem> = vec![];
+    for mut it in items {
+        if out.len() >= limit {
+            break;
+        }
+        let tv = it.media_type == "tv";
+        let name = (tv, norm(&it.title));
+        if ids.contains(&(tv, it.tmdb_id)) || names.contains(&name) {
+            continue;
+        }
+        ids.insert((tv, it.tmdb_id));
+        names.insert(name);
+        it.rank = out.len() + 1;
+        out.push(it);
+    }
+    out
+}
+
 /// TMDB provider ids of each service in `region`.
 async fn providers(
     tmdb: &tachyon_metadata::tmdb::TmdbClient,
@@ -578,15 +611,7 @@ async fn popular(
             }
         }
         all.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let ranked = all
-            .into_iter()
-            .take(limit)
-            .enumerate()
-            .map(|(i, (_, mut it))| {
-                it.rank = i + 1;
-                it
-            })
-            .collect();
+        let ranked = ranked_unique(all.into_iter().map(|(_, it)| it), limit);
         if tv {
             out.0 = ranked;
         } else {
@@ -674,15 +699,21 @@ async fn top10(
 ) -> Result<Vec<ChartItem>, String> {
     let entries = custom_list(http, None, &format!("https://mdblist.com/lists/{slug}")).await?;
     let mut items = vec![];
-    for (wanted_tv, id) in entries.into_iter().filter(|(t, _)| *t == tv).take(10) {
+    // a title TMDB can't give is skipped and the next one of the same list takes its place; if
+    // the list then has fewer than ten, the chart is shorter (numbered 1..N): a Top 10 is never
+    // padded from another list such as TMDB popularity, that would invent a ranking
+    for (wanted_tv, id) in entries.into_iter().filter(|(t, _)| *t == tv) {
+        if items.len() >= TOP {
+            break;
+        }
         let path = format!("/{}/{id}", if wanted_tv { "tv" } else { "movie" });
         if let Ok(v) = tmdb.get_json(&path, &[]).await {
-            if let Some(it) = item_from(tmdb, items.len() + 1, wanted_tv, &v) {
+            if let Some(it) = item_from(tmdb, 0, wanted_tv, &v) {
                 items.push(it);
             }
         }
     }
-    Ok(items)
+    Ok(ranked_unique(items, TOP))
 }
 
 /// A public MDBList or Trakt list as (media, tmdb id) pairs, in its order.
@@ -827,16 +858,26 @@ pub(crate) async fn rebuild(state: &ApiState) {
                             Some(rows) if !rows.is_empty() => {
                                 let week = rows[0].week.clone();
                                 for (tv, label) in [(true, "shows"), (false, "films")] {
-                                    let mut items = vec![];
-                                    for r in rows.iter().filter(|r| r.tv == tv) {
-                                        if let Some((_, hit)) = tmdb_match(tmdb, &r.title, tv).await {
-                                            if let Some(mut it) = item_from(tmdb, r.rank, tv, &hit) {
-                                                it.season = r.season.clone().filter(|s| s != &r.title);
-                                                items.push(it);
+                                    let mut mine: Vec<&NetflixRow> = rows.iter().filter(|r| r.tv == tv).collect();
+                                    mine.sort_by_key(|r| r.rank);
+                                    let mut found = vec![];
+                                    for r in mine {
+                                        // Netflix files stand-up specials and the like under
+                                        // "TV" while TMDB has them as films (and the other way
+                                        // round): look under the other kind too
+                                        let mut hit = None;
+                                        for kind in [tv, !tv] {
+                                            if let Some((_, h)) = tmdb_match(tmdb, &r.title, kind).await {
+                                                if let Some(mut it) = item_from(tmdb, r.rank, kind, &h) {
+                                                    it.season = r.season.clone().filter(|s| s != &r.title);
+                                                    hit = Some(it);
+                                                    break;
+                                                }
                                             }
                                         }
+                                        found.extend(hit);
                                     }
-                                    items.sort_by_key(|i| i.rank);
+                                    let items = ranked_unique(found, TOP);
                                     charts.push(Chart {
                                         id: format!("netflix-{label}"),
                                         name: format!("Top 10 {label} on Netflix in {place}"),
@@ -939,14 +980,15 @@ pub(crate) async fn rebuild(state: &ApiState) {
                         match custom_list(&http, trakt.as_deref(), &c.url).await {
                             Ok(entries) => {
                                 let mut items = vec![];
-                                for (i, (tv, id)) in entries.into_iter().take(30).enumerate() {
+                                for (tv, id) in entries.into_iter().take(30) {
                                     let path = format!("/{}/{id}", if tv { "tv" } else { "movie" });
                                     if let Ok(v) = tmdb.get_json(&path, &[]).await {
-                                        if let Some(it) = item_from(tmdb, i + 1, tv, &v) {
+                                        if let Some(it) = item_from(tmdb, 0, tv, &v) {
                                             items.push(it);
                                         }
                                     }
                                 }
+                                let items = ranked_unique(items, 30);
                                 charts.push(Chart {
                                     id: format!("custom-{n}"),
                                     name: c.name.clone(),
@@ -1425,9 +1467,6 @@ async fn certs_of(tmdb: &tachyon_metadata::TmdbClient, tv: bool, id: i64) -> Opt
     Some(c)
 }
 
-/// How many entries a chart has.
-const TOP: usize = 10;
-
 /// The charts cut down to what a profile limited to `max_age` may see, still ten long where the
 /// service has enough: entries the library has and the caller may open (`title_id`), and the
 /// others only when TMDB rates them within the limit in the caller's country, the server's and
@@ -1775,6 +1814,93 @@ mod tests {
             "spares are kept for age-limited profiles"
         );
         assert!(b.at.is_none(), "the next build still runs");
+    }
+
+    /// Netflix's US shows chart as the live file gave it: two stand-up specials filed under TV
+    /// (TMDB has them as films) and Goliath twice (Season 1 and Season 2).
+    #[test]
+    fn netflix_chart_has_no_gaps_or_repeats() {
+        let file = "United States\tUS\t2026-12-27\tTV\t1\tRaising The Cannons\tRaising The Cannons: Season 1\t2\n\
+United States\tUS\t2026-12-27\tTV\t2\tEmily in Paris\tEmily in Paris: Season 6\t1\n\
+United States\tUS\t2026-12-27\tTV\t3\tThe Murder of JonB\u{e9}net Ramsey\tLimited Series\t3\n\
+United States\tUS\t2026-12-27\tTV\t4\tGoliath\tGoliath: Season 1\t1\n\
+United States\tUS\t2026-12-27\tTV\t5\tRaw\tRaw: December 21, 2026\t1\n\
+United States\tUS\t2026-12-27\tTV\t6\tGabriel Iglesias: Lone Star Fluffy\tN/A\t1\n\
+United States\tUS\t2026-12-27\tTV\t7\tDanny Go!\tDanny Go!: Season 3\t5\n\
+United States\tUS\t2026-12-27\tTV\t8\tOz Pearlman: Magic of the Mind\tN/A\t1\n\
+United States\tUS\t2026-12-27\tTV\t9\tThe Hunting Wives\tThe Hunting Wives: Season 2\t5\n\
+United States\tUS\t2026-12-27\tTV\t10\tGoliath\tGoliath: Season 2\t1\n";
+        let rows: Vec<NetflixRow> = file
+            .lines()
+            .filter_map(|l| parse_netflix_line(l, "US"))
+            .collect();
+        assert_eq!(rows.len(), 10);
+        // what TMDB gave back: the specials only as films, the rest as shows; Goliath is one show
+        let found = |unknown: &[&str]| -> Vec<ChartItem> {
+            rows.iter()
+                .filter(|r| !unknown.contains(&r.title.as_str()))
+                .map(|r| ChartItem {
+                    rank: r.rank,
+                    media_type: if r.season.is_none() { "movie" } else { "tv" }.into(),
+                    tmdb_id: if r.title == "Goliath" {
+                        99
+                    } else {
+                        r.rank as i64
+                    },
+                    title: r.title.clone(),
+                    season: r.season.clone(),
+                    ..Default::default()
+                })
+                .collect()
+        };
+        // all found: Goliath's second season is the same show, so nine places, 1 to 9
+        let chart = ranked_unique(found(&[]), TOP);
+        assert_eq!(
+            chart.iter().map(|i| i.rank).collect::<Vec<_>>(),
+            (1..=9).collect::<Vec<_>>()
+        );
+        assert_eq!(chart.iter().filter(|i| i.title == "Goliath").count(), 1);
+        assert_eq!(chart[3].season.as_deref(), Some("Goliath: Season 1"));
+        assert_eq!(chart[5].title, "Gabriel Iglesias: Lone Star Fluffy");
+        // a short chart stays short: nothing is added from another list
+        let short = ranked_unique(found(&[]), TOP);
+        assert_eq!(short.len(), 9);
+        assert_eq!(short.last().unwrap().rank, 9);
+        // one not found at all (as before the fix, with 6 and 8 gone): still no hole
+        let chart = ranked_unique(found(&["Danny Go!", "Raw"]), TOP);
+        assert_eq!(
+            chart.iter().map(|i| i.rank).collect::<Vec<_>>(),
+            (1..=7).collect::<Vec<_>>()
+        );
+        assert_eq!(chart[4].title, "Gabriel Iglesias: Lone Star Fluffy");
+    }
+
+    #[test]
+    fn ranked_unique_makes_ten_from_a_longer_list() {
+        let mk = |id: i64, title: &str| ChartItem {
+            rank: 0,
+            media_type: "tv".into(),
+            tmdb_id: id,
+            title: title.into(),
+            ..Default::default()
+        };
+        let mut list = vec![mk(1, "A"), mk(2, "B"), mk(2, "B again"), mk(3, "C")];
+        list.push(mk(4, "swallowed star"));
+        list.push(mk(5, "Swallowed Star"));
+        list.extend((6..=20).map(|i| mk(i, &format!("T{i}"))));
+        let out = ranked_unique(list, 10);
+        assert_eq!(out.len(), 10);
+        assert_eq!(
+            out.iter().map(|i| i.rank).collect::<Vec<_>>(),
+            (1..=10).collect::<Vec<_>>()
+        );
+        let mut ids: Vec<i64> = out.iter().map(|i| i.tmdb_id).collect();
+        ids.dedup();
+        assert_eq!(ids.len(), 10);
+        assert!(
+            !out.iter().any(|i| i.tmdb_id == 5),
+            "the repeated name goes"
+        );
     }
 
     #[test]

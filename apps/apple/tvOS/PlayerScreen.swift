@@ -79,6 +79,7 @@ struct PlayerScreen: View {
                     phase: controller.phase,
                     title: controller.title,
                     startNotice: controller.startNotice,
+                    startStep: controller.startStep,
                     onRetry: { Task { await controller.retry(app: app, fallbackTitleId: titleId, queue: queue, fileId: fileId) } },
                     onClose: { app.playbackEnded() }
                 )

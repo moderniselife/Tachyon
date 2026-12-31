@@ -131,3 +131,20 @@ async fn a_session_whose_files_were_removed_is_gone() {
     let (s, _) = get(&app, "/hls/abc123/99999.m4s").await;
     assert_eq!(s, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn the_start_stage_says_where_a_start_is() {
+    let (svc, _) = service("stage").await;
+    start(&svc, "stage01").await;
+    let app = tachyon_api::playback_router::<()>(svc);
+    // A converted start that nothing has fetched yet is at its first of three steps.
+    let (s, v) = get(&app, "/sessions/stage01/start").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(
+        v,
+        serde_json::json!({"stage":1,"steps":3,"label":"Contacting storage","ready":false})
+    );
+    // A session that is not there is gone, so the app falls back to its plain spinner.
+    let (s, v) = get(&app, "/sessions/nope/start").await;
+    assert_eq!(s, StatusCode::GONE, "{v}");
+}

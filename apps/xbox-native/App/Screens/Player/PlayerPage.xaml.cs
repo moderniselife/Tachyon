@@ -69,6 +69,11 @@ namespace Tachyon.XboxNative.Player
         readonly Spinner spinner = new Spinner { Visibility = Visibility.Collapsed };
         // "Still starting…" under the spinner after 5 s, a stronger line after 20 s (SlowStartNotice): one clock per play attempt
         readonly TextBlock slowNotice = Kit.Text("", 26, "Ink2Brush");
+        // "Step 2 of 3 · Fetching the first part" above the spinner while the server starts the stream (nothing from an older server)
+        readonly TextBlock stepNotice = Kit.Text("", 26, "Ink2Brush");
+        string stepLine, stepSession;
+        bool stageDone, stageBusy;
+        long lastStageMs = -10000;
         long waitingSinceMs = -1;
         bool startedPlaying, heavyFile;
         readonly PlayerChrome chrome = new PlayerChrome();
@@ -148,6 +153,14 @@ namespace Tachyon.XboxNative.Player
             slowNotice.IsHitTestVisible = false;
             slowNotice.Visibility = Visibility.Collapsed;
             Root.Children.Add(slowNotice);
+            stepNotice.HorizontalAlignment = HorizontalAlignment.Center;
+            stepNotice.VerticalAlignment = VerticalAlignment.Center;
+            stepNotice.Margin = new Thickness(0, 0, 0, 150);
+            stepNotice.TextAlignment = TextAlignment.Center;
+            stepNotice.MaxWidth = 900;
+            stepNotice.IsHitTestVisible = false;
+            stepNotice.Visibility = Visibility.Collapsed;
+            Root.Children.Add(stepNotice);
             Root.Children.Add(chrome);
             skipButton.HorizontalAlignment = HorizontalAlignment.Right;
             skipButton.VerticalAlignment = VerticalAlignment.Bottom;
@@ -467,6 +480,7 @@ namespace Tachyon.XboxNative.Player
             var copy = s.Versions.FirstOrDefault(v => v.FileId == s.FileId);
             heavyFile = copy != null && SlowStartNotice.IsHeavy(copy.Resolution, copy.Hdr);
             lastTitleId = s.Title.Id;
+            stepLine = null; stageDone = false; stepSession = s.Id; lastStageMs = -10000;
             nextDismissed = false;
             countdown = -1;
             ended = false;
@@ -612,6 +626,21 @@ namespace Tachyon.XboxNative.Player
         // the clock: hiding controls, countdown, stalls, restart notice
         // =========================================================================================
 
+        async Task PollStageAsync(string sessionId)
+        {
+            stageBusy = true;
+            try
+            {
+                var st = await api.StartStageAsync(sessionId);
+                if (gone || sessionId != stepSession) return;
+                var line = st == null ? null : st.Line();
+                if (line == null) { stageDone = true; return; }   // an older server: the plain spinner stays
+                stepLine = line;
+                stageDone = st.Ready;
+            }
+            finally { stageBusy = false; }
+        }
+
         void OnTick(object sender, object e)
         {
             if (gone || engine == null) return;
@@ -619,6 +648,11 @@ namespace Tachyon.XboxNative.Player
             var slowText = waitingSinceMs >= 0 && !startedPlaying && spinner.Visibility == Visibility.Visible ? SlowStartNotice.Message(now - waitingSinceMs, heavyFile, resumed) : null;
             if (slowText != null && slowNotice.Text != slowText) slowNotice.Text = slowText;
             slowNotice.Visibility = slowText != null ? Visibility.Visible : Visibility.Collapsed;
+            var starting = !startedPlaying && spinner.Visibility == Visibility.Visible;
+            if (starting && !stageDone && !stageBusy && stepSession != null && now - lastStageMs >= 1500) { lastStageMs = now; var _s = PollStageAsync(stepSession); }
+            var stepText = starting ? stepLine : null;
+            if (stepText != null && stepNotice.Text != stepText) stepNotice.Text = stepText;
+            stepNotice.Visibility = stepText != null ? Visibility.Visible : Visibility.Collapsed;
             if (controls.Tick(now, engine.State == PlayerState.Playing, PlayerSheet.IsOpen)) ApplyControls();
 
             if (ended && HasNextPage && !nextDismissed && countdown >= 0)

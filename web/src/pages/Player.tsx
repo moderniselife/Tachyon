@@ -51,6 +51,7 @@ import { levelFactor } from '../lib/loudness';
 import { useSettings } from '../lib/settings';
 import { usePageTitle } from '../lib/usePageTitle';
 import { SlowStartNotice } from '../player/SlowStartNotice';
+import { stepLine, useStartStage } from '../lib/startStage';
 import { sessionHeavy } from '../lib/slowStart';
 import { SLOW_SOURCE_MS, SOURCE_SLOW, playbackErrorText, probeSessionEnded, probeStopped, sessionEndedFromResponse, stoppedFromResponse, stoppedMessage } from '../lib/playbackErrors';
 import { RESUME_GIVE_UP, RESUME_SILENCE_MS, decideResume } from '../lib/resumeAfterRestart';
@@ -228,6 +229,8 @@ export function PlayerInner({ id }: { id: string }) {
   // notice under the spinner (SlowStartNotice) says so after 5 s and again after 20 s.
   // Stalling mid-play, once it had started: after 10 s say the source is slow.
   const [slowBuffer, setSlowBuffer] = useState(false);
+  // Which step of the start the server is at (an older server says nothing: plain spinner).
+  const startStage = useStartStage(session?.id ?? null, waiting && startedIn === null);
 
   const videoRef = useRef<VideoEx>(null);
   // in a party only once the stream has started (its resume seek and autoplay are done)
@@ -1503,6 +1506,7 @@ export function PlayerInner({ id }: { id: string }) {
       )}
       {session && !noMedia && waiting && !mediaError && !ended && !castError && <div className="pl-spinner" role="status" aria-label="Buffering" />}
       {session && !noMedia && waiting && slowBuffer && startedIn !== null && !mediaError && !ended && !castError && <div className="pl-slow" role="status" aria-live="polite">{SOURCE_SLOW}</div>}
+      {session && !noMedia && !mediaError && !ended && !castError && startStage && <div className="pl-step" role="status" aria-live="polite">{stepLine(startStage)}</div>}
       <SlowStartNotice resumed={resumed} starting={!mediaError && !ended && !castError && !noMedia && (!session || (waiting && startedIn === null))} heavy={sessionHeavy(session)} />
     </>
   );

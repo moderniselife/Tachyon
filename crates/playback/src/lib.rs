@@ -36,7 +36,7 @@ pub use decision::{
 pub use failover::{choose, AltKind, FailoverReport, FileFacts, Siblings, Switch};
 pub use manager::{
     Backend, FetchError, PlaybackConfig, PlaybackService, Sidecar, StartError, StartRequest,
-    Started, SubtitleEntry, DOWNLOADED_BASE, SIDECAR_BASE,
+    StartStage, Started, SubtitleEntry, DOWNLOADED_BASE, SIDECAR_BASE,
 };
 pub use media::{AudioStream, MediaInfo, SubStream, VideoStream};
 pub use profile::{ClientProfile, PlayRequest};

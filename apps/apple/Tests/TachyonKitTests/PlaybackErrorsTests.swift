@@ -32,4 +32,17 @@ final class PlaybackErrorsTests: XCTestCase {
         XCTAssertEqual(StartNotice.firstAfter, 5)
         XCTAssertEqual(StartNotice.secondAfter, 20)
     }
+
+    func testTheStartStepSaysStepAndLabel() throws {
+        let json = #"{"stage":2,"steps":3,"label":"Fetching the first part","ready":false,"extra":1}"#
+        let st = try JSONDecoder().decode(StartStage.self, from: Data(json.utf8))
+        XCTAssertEqual(st.line, "Step 2 of 3 \u{00B7} Fetching the first part")
+        XCTAssertFalse(st.ready)
+    }
+
+    func testAnEmptyStartStepSaysNothing() throws {
+        let st = try JSONDecoder().decode(StartStage.self, from: Data("{}".utf8))
+        XCTAssertNil(st.line)
+        XCTAssertNil(StartStage(stage: 4, steps: 3, label: "x").line)
+    }
 }

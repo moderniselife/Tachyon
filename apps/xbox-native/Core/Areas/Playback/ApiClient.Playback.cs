@@ -25,6 +25,13 @@ namespace Tachyon.Core
         public Task<QualityAdvice> SessionQualityAsync(string sessionId, QualityReport report, CancellationToken ct = default(CancellationToken)) =>
             PlaybackSendAsync<QualityAdvice>(HttpMethod.Post, "/sessions/" + Uri.EscapeDataString(sessionId) + "/quality", report, QuickTimeout, ct);
 
+        /// <summary>GET /sessions/{id}/start: which step the start of a play is at; null from an older server or for a gone session (the plain spinner stays).</summary>
+        public async Task<StartStage> StartStageAsync(string sessionId, CancellationToken ct = default(CancellationToken))
+        {
+            try { return await PlaybackSendAsync<StartStage>(HttpMethod.Get, "/sessions/" + Uri.EscapeDataString(sessionId) + "/start", null, QuickTimeout, ct).ConfigureAwait(false); }
+            catch (Exception) { return null; }
+        }
+
         /// <summary>POST /sessions/{id}/progress: where the picture is (sent every few seconds and on pause).</summary>
         public Task PlaybackProgressAsync(string sessionId, long positionMs, bool paused, CancellationToken ct = default(CancellationToken)) =>
             IsLiveSession(sessionId) ? Task.CompletedTask : // a live channel has no place to save (Core/Areas/LiveTv)

@@ -270,6 +270,7 @@ class ApiClient(
     /** The stalls so far (running totals); the answer says whether to keep the quality, step down or go back up. */
     suspend fun sessionQuality(sessionId: String, stalls: Int, bufferingMs: Long, bandwidthKbps: Long? = null, bufferAheadMs: Long? = null) =
         post("/sessions/$sessionId/quality", QualityAdvice.serializer(), json.encodeToString(QualityReport.serializer(), QualityReport(stalls, bufferingMs, bandwidthKbps, bufferAheadMs)))
+    suspend fun startStage(sessionId: String): StartStage = get("/sessions/$sessionId/start", StartStage.serializer())
     suspend fun progress(sessionId: String, positionMs: Long, paused: Boolean) =
         postUnit("/sessions/$sessionId/progress", json.encodeToString(ProgressBody.serializer(), ProgressBody(positionMs, paused)))
     suspend fun stop(sessionId: String, positionMs: Long) =

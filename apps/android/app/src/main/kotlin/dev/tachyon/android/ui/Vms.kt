@@ -678,6 +678,8 @@ class PlayerVm(
 ) : ViewModel() {
     /** Times how long this play attempt has waited, for the slow-start notices. */
     val slowClock = dev.tachyon.android.util.SlowStartClock()
+    /** Which step the server is at while this session starts; null from an older server (or a gone session): the plain spinner stays. */
+    suspend fun startStage(sessionId: String): dev.tachyon.android.data.StartStage? = runCatching { app.api.startStage(sessionId) }.getOrNull()
     /** The player's "Test connection" panel. */
     val connection = ConnectionTester(app.api, viewModelScope)
     /** Playback speed (voices keep their pitch); kept when the stream restarts. */

@@ -36,6 +36,8 @@ final class PlaybackController {
     var phase: Phase = .loading
     /// Nothing has started playing 5 s (then 20 s) after asking: the words from `StartNotice`, shown with the spinner.
     var startNotice: String?
+    /// "Step 2 of 3 · Fetching the first part" while the server starts the stream (nil from an older server).
+    var startStep: String?
     @ObservationIgnored private var slowTask: Task<Void, Never>?
     var session: PlaySession?
     var title = ""
@@ -219,8 +221,11 @@ final class PlaybackController {
     private func armSlowNotice(for titleId: String) {
         slowTask?.cancel()
         startNotice = nil
+        startStep = nil
         let began = Date()
         slowTask = Task { [weak self] in
+            var lastStage = Date.distantPast
+            var stageDone = false   // ready, or an older server with no such route
             while !Task.isCancelled {
                 guard let self, self.currentTitleId == titleId else { return }
                 switch self.phase {
@@ -228,8 +233,18 @@ final class PlaybackController {
                     // loading, or the stream is open but no picture has arrived yet
                     let heavy = self.session.map { StartNotice.isHeavy(session: $0) } ?? false
                     self.startNotice = StartNotice.message(elapsed: Date().timeIntervalSince(began), heavy: heavy, resumed: self.resumed)
+                    if !stageDone, let id = self.session?.id, let client = self.client, Date().timeIntervalSince(lastStage) >= 1.5 {
+                        lastStage = Date()
+                        if let st = try? await client.startStage(sessionId: id), let line = st.line {
+                            if self.currentTitleId == titleId { self.startStep = line }
+                            stageDone = st.ready
+                        } else {
+                            stageDone = true
+                        }
+                    }
                 default:
                     self.startNotice = nil
+                    self.startStep = nil
                     return
                 }
                 try? await Task.sleep(nanoseconds: 500_000_000)
@@ -362,6 +377,7 @@ final class PlaybackController {
         phase = .loading
         slowTask?.cancel()
         startNotice = nil
+        startStep = nil
         session = nil
         currentSeconds = 0
         durationSeconds = 0

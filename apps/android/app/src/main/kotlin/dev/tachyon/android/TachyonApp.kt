@@ -62,9 +62,15 @@ class AppContainer(private val context: Context) {
         dev.tachyon.android.data.Capabilities.detect(dm.getDisplay(android.view.Display.DEFAULT_DISPLAY))
     }
 
-    /** What this device plays, as sent with every play request: stereo unless "Keep surround sound" is on. */
+    /** Whether the audio output right now (HDMI, ARC, eARC) takes surround sound; read fresh each time. */
+    fun surroundOutput(): Boolean = dev.tachyon.android.data.Capabilities.surroundOutput(context)
+
+    /** What this device plays, as sent with every play request: surround when "Keep surround sound" is On, or Automatic and the output takes it; else stereo. */
     val deviceProfile: dev.tachyon.android.data.DeviceProfile
-        get() = dev.tachyon.android.data.Capabilities.withSurround(detectedProfile, _settings.value?.keepSurround == true)
+        get() = dev.tachyon.android.data.Capabilities.withSurround(
+            detectedProfile,
+            dev.tachyon.android.data.Capabilities.keepSurround(_settings.value?.keepSurround, surroundOutput()),
+        )
 
     /** Offline downloads: the local library, the copy jobs and offline progress sync. */
     val offline: dev.tachyon.android.offline.OfflineController by lazy {

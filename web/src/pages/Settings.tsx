@@ -8,6 +8,7 @@ import { RenameProfile } from '../components/RenameProfile';
 import { ASK_PROFILE_KEY, askProfileOnStart, useAuth } from '../lib/auth';
 import { ACCENTS, useSettings, type TvSetting } from '../lib/settings';
 import { writeStore } from '../lib/storage';
+import { detectOutputChannels, surroundNote, type SurroundChoice } from '../lib/capabilities';
 import { usePageTitle } from '../lib/usePageTitle';
 import { AUDIENCES, audienceOf } from '../lib/audience';
 import TraktSection from './TraktSection';
@@ -20,6 +21,12 @@ import PlexSection from './PlexSection';
 import YouTubeSection from './YouTubeSection';
 
 const ACCENT_NAMES: Record<string, string> = { '#7C9CFF': 'Periwinkle', '#5EEAD4': 'Mint', '#F0B35A': 'Amber', '#F472B6': 'Rose' };
+const SURROUND_OPTIONS: { value: SurroundChoice; label: string }[] = [
+  { value: 'auto', label: 'Automatic' },
+  { value: 'on', label: 'On' },
+  { value: 'off', label: 'Off' },
+];
+
 const TV_OPTIONS: { value: TvSetting; label: string; hint: string }[] = [
   { value: 'auto', label: 'Automatic', hint: 'On large screens without a mouse' },
   { value: 'on', label: 'Always on', hint: '10-foot layout with remote navigation' },
@@ -164,11 +171,15 @@ export default function Settings() {
           <span>Even out volume between titles</span>
         </label>
         <p className="set-note">Titles mastered much louder than usual are turned down to a common level. The server measures each file in the background, so new titles are levelled once they have been measured.</p>
-        <label className="set-field set-check" htmlFor="set-surround-btn">
-          <input id="set-surround-btn" type="checkbox" className="focusable" checked={keepSurround} onChange={(e) => setKeepSurround(e.target.checked)} />
-          <span>Keep surround sound</span>
-        </label>
-        <p className="set-note">Turn this on only with a receiver or soundbar. Off, surround sound is mixed down to stereo by the server so voices are not quiet on TV speakers, headphones or a laptop. Applies from the next title you play.</p>
+        <h3 id="set-surround">Keep surround sound</h3>
+        <div className="options" role="radiogroup" aria-labelledby="set-surround">
+          {SURROUND_OPTIONS.map((o) => (
+            <button key={o.value} type="button" role="radio" aria-checked={keepSurround === o.value} className={`option focusable ${keepSurround === o.value ? 'is-on' : ''}`} onClick={() => setKeepSurround(o.value)}>
+              <strong>{o.label}</strong>
+            </button>
+          ))}
+        </div>
+        <p className="set-note">{surroundNote(keepSurround, detectOutputChannels())} Applies from the next title you play.</p>
       </section>
 
       <AskProfileSection />

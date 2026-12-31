@@ -179,14 +179,32 @@ final class ModelTests: XCTestCase {
     func testKeepSurroundLeavesTheChannelLimitOut() throws {
         let d = try XCTUnwrap(UserDefaults(suiteName: "keep-surround-test"))
         d.removePersistentDomain(forName: "keep-surround-test")
-        XCTAssertEqual(AppSettings.preferredAudioChannels(defaults: d), 2)
+        // Automatic (nothing saved): follows the output
+        XCTAssertEqual(AppSettings.preferredAudioChannels(defaults: d, outputChannels: 2), 2)
+        XCTAssertNil(AppSettings.preferredAudioChannels(defaults: d, outputChannels: 6))
+        XCTAssertNil(AppSettings.preferredAudioChannels(defaults: d, outputChannels: 8))
         let s = AppSettings(defaults: d)
-        XCTAssertFalse(s.keepSurround)
+        XCTAssertNil(s.keepSurround)
+        // an explicit choice always wins
         s.keepSurround = true
-        XCTAssertNil(AppSettings.preferredAudioChannels(defaults: d))
+        XCTAssertNil(AppSettings.preferredAudioChannels(defaults: d, outputChannels: 2))
+        s.keepSurround = false
+        XCTAssertEqual(AppSettings.preferredAudioChannels(defaults: d, outputChannels: 8), 2)
+        s.keepSurround = nil
+        XCTAssertNil(s.keepSurround)
+        XCTAssertNil(AppSettings.preferredAudioChannels(defaults: d, outputChannels: 6))
         let data = try JSONEncoder().encode(PlayRequestBody(profile: PlayProfile(maxAudioChannels: nil)))
         let p = try XCTUnwrap((JSONSerialization.jsonObject(with: data) as? [String: Any])?["profile"] as? [String: Any])
         XCTAssertNil(p["maxAudioChannels"])
+    }
+
+    func testSurroundNoteSaysWhatIsHappening() {
+        XCTAssertTrue(SurroundChoice.note(setting: nil, outputChannels: 8).hasPrefix("Automatic (surround)"))
+        XCTAssertTrue(SurroundChoice.note(setting: nil, outputChannels: 2).hasPrefix("Automatic (stereo)"))
+        XCTAssertTrue(SurroundChoice.note(setting: true, outputChannels: 2).hasPrefix("On:"))
+        XCTAssertTrue(SurroundChoice.note(setting: false, outputChannels: 8).hasPrefix("Off:"))
+        XCTAssertFalse(SurroundChoice.outputTakesSurround(channels: 2))
+        XCTAssertTrue(SurroundChoice.outputTakesSurround(channels: 6))
     }
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildProfile, withSurround, type CapabilityEnv } from './capabilities';
+import { buildProfile, keepSurround, outputTakesSurround, surroundChoice, surroundNote, withSurround, type CapabilityEnv } from './capabilities';
 
 const supports = (list: string[]) => (t: string) => list.some((x) => t.includes(x));
 
@@ -84,5 +84,23 @@ describe('buildProfile', () => {
     expect(withSurround(p, true).maxAudioChannels).toBeUndefined();
     expect(withSurround(withSurround(p, false), true)).toEqual(p);
     expect(withSurround(p, false).audioCodecs).toEqual(p.audioCodecs);
+  });
+
+  it('decides surround by the choice, and for Automatic by the output channels', () => {
+    expect(surroundChoice(null)).toBe('auto');
+    expect(surroundChoice('on')).toBe('on');
+    expect(surroundChoice('off')).toBe('off');
+    expect(surroundChoice('junk')).toBe('auto');
+    expect(outputTakesSurround(8)).toBe(true);
+    expect(outputTakesSurround(6)).toBe(true);
+    expect(outputTakesSurround(2)).toBe(false);
+    expect(outputTakesSurround(undefined)).toBe(false);
+    expect(keepSurround('auto', 8)).toBe(true);
+    expect(keepSurround('auto', 2)).toBe(false);
+    expect(keepSurround('auto', undefined)).toBe(false);
+    expect(keepSurround('on', 2)).toBe(true);
+    expect(keepSurround('off', 8)).toBe(false);
+    expect(surroundNote('auto', 8)).toMatch(/^Automatic \(surround\)/);
+    expect(surroundNote('auto', 2)).toMatch(/^Automatic \(stereo\)/);
   });
 });

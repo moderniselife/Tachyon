@@ -136,7 +136,13 @@ fun SettingsScreen(vm: SettingsVm, profiles: ProfileAdminVm, settings: Settings,
         item {
             Group("Playback") {
                 ToggleRow("Even out volume", "Bring quiet titles up and loud ones down to a common level.", settings.evenOutVolume, vm::setEvenOutVolume)
-                ToggleRow("Keep surround sound", "Turn on only with a receiver or soundbar. Off: surround is mixed down to stereo here, so voices are not quiet on TV speakers.", settings.keepSurround, vm::setKeepSurround)
+                Text("Keep surround sound", fontWeight = FontWeight.SemiBold)
+                Row(Modifier.fillMaxWidth().focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TButton("Automatic", { vm.setKeepSurround(null) }, selected = settings.keepSurround == null)
+                    TButton("On", { vm.setKeepSurround(true) }, selected = settings.keepSurround == true)
+                    TButton("Off", { vm.setKeepSurround(false) }, selected = settings.keepSurround == false)
+                }
+                Text(dev.tachyon.android.data.Capabilities.surroundNote(settings.keepSurround, vm.surroundOutput()), color = TColors.Muted2, fontSize = 13.sp)
                 if (!tv) ToggleRow("Show cast button", "Cast to a Chromecast from the player.", settings.showCast, vm::setShowCast)
             }
         }

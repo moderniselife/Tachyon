@@ -35,6 +35,24 @@ namespace Tachyon.Core.Tests.Playback
         }
 
         [Fact]
+        public void SurroundIsDecidedByTheChoiceAndOtherwiseByTheOutput()
+        {
+            Assert.True(SurroundChoice.OutputTakesSurround(6, false));
+            Assert.True(SurroundChoice.OutputTakesSurround(8, false));
+            Assert.True(SurroundChoice.OutputTakesSurround(2, true));    // Atmos / DTS:X for speakers
+            Assert.False(SurroundChoice.OutputTakesSurround(2, false));
+            Assert.False(SurroundChoice.OutputTakesSurround(0, false));  // not read
+            Assert.True(SurroundChoice.Keep(null, true));
+            Assert.False(SurroundChoice.Keep(null, false));
+            Assert.True(SurroundChoice.Keep(true, false));
+            Assert.False(SurroundChoice.Keep(false, true));
+            Assert.StartsWith("Automatic (surround)", SurroundChoice.Note(null, true));
+            Assert.StartsWith("Automatic (stereo)", SurroundChoice.Note(null, false));
+            Assert.StartsWith("On:", SurroundChoice.Note(true, false));
+            Assert.StartsWith("Off:", SurroundChoice.Note(false, true));
+        }
+
+        [Fact]
         public void AlwaysIncludesBaseline()
         {
             var p = DeviceProfileBuilder.Build(new string[0], new string[0], 1080, false);

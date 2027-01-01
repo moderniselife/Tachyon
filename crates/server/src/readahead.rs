@@ -673,7 +673,6 @@ impl OpenFile {
         let began = Instant::now();
         let mut shown = 0;
         let mut grew = Instant::now() - std::time::Duration::from_secs(10);
-        let mut hold = fairshare::Hold::default();
         loop {
             let running = crew.running();
             let grow = grew.elapsed() >= std::time::Duration::from_secs(4);
@@ -684,13 +683,6 @@ impl OpenFile {
                 .update(self.id, want, running, max, self.source.free_connections());
             // one connection is the ordinary read: fewer than two ends this
             let grant = if want < 2 || g.grant < 2 { 0 } else { g.grant };
-            // more at once, fewer only when the lower number has held for a while
-            let holds = fairshare::hold_times(
-                self.source.health().p50_ms,
-                d.conn_bps,
-                self.cfg.segment_bytes,
-            );
-            let grant = hold.apply(Instant::now(), grant, d.dry, holds);
             if want > running {
                 grew = Instant::now();
             }
@@ -1438,7 +1430,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_viewer_who_needs_more_gets_more_than_two_connections() {
-        // 60 MB at about 1 MB/s a connection; the player "needs" four
+        // 60 MB at about 1 MB/s a connection, read at 1 MB/s... the film "needs" four
         let data: Arc<Vec<u8>> = Arc::new((0..60_000_000u32).map(|i| (i % 249) as u8).collect());
         let (src, most) = slow_source(data.clone()).await;
         let f = open(src, data.len(), 4);
@@ -1453,17 +1445,7 @@ mod tests {
         *f.last_viewed.lock().unwrap() = Some(Instant::now());
         f.note_reader(0);
         f.boost(0);
-        // the player moves on, so there is always work within the window
-        let player = f.clone();
-        let mover = tokio::spawn(async move {
-            for n in 1..200 {
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                *player.last_viewed.lock().unwrap() = Some(Instant::now());
-                player.note_reader(n);
-            }
-        });
-        // two at once, the third when the higher number has held for a few seconds
-        tokio::time::sleep(std::time::Duration::from_millis(6000)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
         assert!(
             most.load(Ordering::SeqCst) >= 3,
             "reads ahead over more than two: {}",
@@ -1471,7 +1453,6 @@ mod tests {
         );
         assert!(most.load(Ordering::SeqCst) <= 5);
         assert!(f.share.snapshot()[0]["connections"].as_u64().unwrap() >= 3);
-        mover.abort();
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

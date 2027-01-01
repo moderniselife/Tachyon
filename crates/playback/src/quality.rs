@@ -372,10 +372,6 @@ const STALLS_TO_ACT: u32 = 2;
 const BUFFERING_TO_ACT_MS: u64 = 8_000;
 /// Time at a lowered level, without a stall, before offering the way back.
 const CALM_BEFORE_RAISE: Duration = Duration::from_secs(8 * 60);
-/// A session the server already lowered must play this long before it may be lowered again.
-/// Each step down starts a new session (a cold buffer, counters from zero), so without this a
-/// thin buffer right after a swap would read as trouble and walk down the ladder.
-const SETTLE_AFTER_LOWER: Duration = Duration::from_secs(90);
 
 const STORAGE_SLOW_START: &str =
     "The storage this is kept on can't deliver it fast enough, so it is slow to start. A lower quality would not help, so it stays as it is.";
@@ -393,8 +389,6 @@ pub fn assess(h: &Health, c: &Context) -> Advice {
     let first_very_slow = h.first_segment.is_some_and(|d| d >= VERY_SLOW_FIRST);
     let (stalls, buffering) = h.recent_stalls();
     let struggling = stalls >= STALLS_TO_ACT || buffering >= BUFFERING_TO_ACT_MS;
-    // Just swapped by the server: give the new session time to fill its buffer before judging it.
-    let settling = c.lowered_by_server && h.began.elapsed() < SETTLE_AFTER_LOWER;
     let ahead = steady.last().map_or(0, |s| s.ahead);
     // The source is measured not to deliver the file's bitrate. Whatever is done with the file
     // afterwards (copied, repackaged, converted, at any quality) every byte of it is still read at
@@ -415,16 +409,15 @@ pub fn assess(h: &Health, c: &Context) -> Advice {
     }
 
     // The player's own measurement of its line comes first: a line that can't carry the bitrate
-    // being played is the limit, whatever the storage does. Only real stalls or buffering confirm
-    // it: a thin buffer alone is normal right after a start or a swap, and the player's estimate
-    // of its line is noisy (it only measures while it is fetching), so neither steps down alone.
+    // being played is the limit, whatever the storage does. (Buffer thin or stalls confirm it.)
     let playing_kbps = match c.level.max_kbps() {
         Some(cap) => c.file_kbps.map_or(cap, |f| f.min(cap)),
         None => c.file_kbps.unwrap_or(0),
     };
     if let (Some(bw), true) = (h.bandwidth_kbps, playing_kbps > 0) {
         let short = (bw as f64) < playing_kbps as f64 * 1.15;
-        if short && struggling && !settling && h.began.elapsed() >= Duration::from_secs(8) {
+        let thin = h.buffer_ahead_ms.is_some_and(|a| a < 8_000);
+        if short && (struggling || thin) && h.began.elapsed() >= Duration::from_secs(8) {
             if let Some(l) = fit_to_line(c.level, bw, c.file_kbps, c.file_height) {
                 if c.can_transcode {
                     return Advice {
@@ -458,7 +451,7 @@ pub fn assess(h: &Health, c: &Context) -> Advice {
         None
     };
 
-    if let Some(cause) = cause.filter(|_| !settling) {
+    if let Some(cause) = cause {
         let lower = next_lower(c.level, c.file_kbps, c.file_height);
         return match (cause, lower) {
             (Cause::Storage, _) => Advice {
@@ -647,54 +640,11 @@ mod tests {
         for _ in 0..4 {
             h.note_segment(sample(7_000, 0, false));
         }
-        h.note_client(2, 9_000, Some(5_000), Some(2_000));
+        h.note_client(0, 0, Some(5_000), Some(2_000));
         let a = assess(&h, &ctx(Method::Remux));
         assert_eq!(a.action, Action::Lower);
         assert_eq!(a.cause, Some(Cause::Connection));
         assert_eq!(a.level, Some(Level::Medium), "4 Mbit/s fits 80% of 5");
-    }
-
-    #[test]
-    fn a_thin_buffer_and_a_low_estimate_without_a_stall_do_not_step_down() {
-        // what the Apple TV sent: no stalls, no buffering, a short line estimate, a thin buffer
-        let mut h = Health::new();
-        h.began = Instant::now() - Duration::from_secs(20);
-        for _ in 0..5 {
-            h.note_segment(sample(800, 1, false));
-        }
-        h.note_client(0, 0, Some(10_000), Some(2_000));
-        assert_eq!(assess(&h, &ctx(Method::Remux)).action, Action::None);
-    }
-
-    #[test]
-    fn a_session_just_lowered_is_not_lowered_again_until_it_settles() {
-        let mut c = ctx(Method::Transcode);
-        c.level = Level::High;
-        c.lowered_by_server = true;
-        let mut h = Health::new();
-        for _ in 0..5 {
-            h.note_segment(sample(20, 8, false));
-        }
-        h.note_client(2, 9_000, Some(3_000), Some(1_000));
-        assert_eq!(assess(&h, &c).action, Action::None, "still settling");
-        h.began = Instant::now() - Duration::from_secs(120);
-        assert_eq!(
-            assess(&h, &c).action,
-            Action::Lower,
-            "real stalls after settling"
-        );
-    }
-
-    #[test]
-    fn no_way_back_offer_in_a_fresh_lowered_session() {
-        let mut c = ctx(Method::Transcode);
-        c.level = Level::High;
-        c.lowered_by_server = true;
-        let mut h = Health::new();
-        for _ in 0..6 {
-            h.note_segment(sample(20, 9, false));
-        }
-        assert_eq!(assess(&h, &c).action, Action::None);
     }
 
     #[test]

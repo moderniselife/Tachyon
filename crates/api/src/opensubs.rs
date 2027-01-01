@@ -54,6 +54,82 @@ fn public(s: &Settings) -> Value {
     json!({ "enabled": s.enabled, "hasKey": !s.api_key.is_empty(), "username": s.username, "hasPassword": !s.password.is_empty() })
 }
 
+/// What OpenSubtitles last told us about the day's download quota (20 a day on a free account).
+/// Once it says "used up" nothing calls its download endpoint until the time it gave, so people
+/// get an answer at once and the automatic fetches don't keep hitting a closed door.
+struct Quota {
+    blocked_until: Option<chrono::DateTime<chrono::Utc>>,
+    remaining: Option<i64>,
+}
+
+static QUOTA: Mutex<Quota> = Mutex::new(Quota {
+    blocked_until: None,
+    remaining: None,
+});
+
+/// Automatic fetches leave this many downloads for people who pick a subtitle themselves.
+const KEEP_FOR_PEOPLE: i64 = 5;
+
+/// The reset time in "... will be renewed in 00 hours and 59 minutes (2027-01-01 23:59:59 UTC)".
+fn parse_reset(msg: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    let end = msg.find(" UTC)")?;
+    let start = msg[..end].rfind('(')? + 1;
+    chrono::NaiveDateTime::parse_from_str(&msg[start..end], "%Y-%m-%d %H:%M:%S")
+        .ok()
+        .map(|n| n.and_utc())
+}
+
+/// Until when downloads are closed after OpenSubtitles refused one with `msg`: the time it gave,
+/// else the next midnight UTC for a quota message, else a short pause (a rate limit).
+fn blocked_until(msg: &str, now: chrono::DateTime<chrono::Utc>) -> chrono::DateTime<chrono::Utc> {
+    if let Some(t) = parse_reset(msg).filter(|t| *t > now) {
+        return t;
+    }
+    let l = msg.to_ascii_lowercase();
+    if l.contains("quota") || l.contains("allowed") {
+        return (now + chrono::Duration::days(1))
+            .date_naive()
+            .and_hms_opt(0, 0, 0)
+            .map(|n| n.and_utc())
+            .unwrap_or(now + chrono::Duration::hours(1));
+    }
+    now + chrono::Duration::seconds(30)
+}
+
+fn quota_error(until: chrono::DateTime<chrono::Utc>) -> ApiError {
+    let mut e = ApiError::unavailable(&format!(
+        "Daily subtitle limit reached; subtitles you've already found still work. Try again after {} UTC.",
+        until.format("%H:%M")
+    ));
+    e.data = Some(json!({ "resetTime": until.to_rfc3339() }));
+    e
+}
+
+/// `Some(reset time)` while downloads are closed.
+fn quota_closed(now: chrono::DateTime<chrono::Utc>) -> Option<chrono::DateTime<chrono::Utc>> {
+    let mut q = QUOTA.lock().unwrap();
+    match q.blocked_until {
+        Some(t) if t > now => Some(t),
+        Some(_) => {
+            q.blocked_until = None;
+            q.remaining = None;
+            None
+        }
+        None => None,
+    }
+}
+
+/// Whether an automatic fetch may download now: not while closed, and not into the last few
+/// downloads of the day, which are kept for people picking a subtitle themselves.
+fn auto_may_download(now: chrono::DateTime<chrono::Utc>) -> bool {
+    quota_closed(now).is_none()
+        && QUOTA
+            .lock()
+            .unwrap()
+            .remaining
+            .is_none_or(|r| r > KEEP_FOR_PEOPLE)
+}
+
 /// The login token, kept for 23 hours (OpenSubtitles tokens last 24).
 static TOKEN: Mutex<Option<(String, String, Instant)>> = Mutex::new(None);
 
@@ -123,6 +199,13 @@ async fn call(
             } else {
                 &msg
             }),
+            406 | 429 if path == "/download" => {
+                let until = blocked_until(&msg, chrono::Utc::now());
+                let mut q = QUOTA.lock().unwrap();
+                q.blocked_until = Some(until);
+                q.remaining = Some(0);
+                quota_error(until)
+            }
             406 | 429 => ApiError::unavailable(if msg.is_empty() {
                 "the OpenSubtitles download quota is used up for today"
             } else {
@@ -137,6 +220,9 @@ async fn call(
                 }
             )),
         });
+    }
+    if path == "/download" {
+        QUOTA.lock().unwrap().remaining = v.get("remaining").and_then(Value::as_i64);
     }
     Ok(v)
 }
@@ -542,45 +628,68 @@ async fn fetch_into(
     .await?;
     let (source, path) =
         target.ok_or_else(|| ApiError::not_found("no such version of this title"))?;
-    let token = login(s).await?;
-    let v = call(
-        s,
-        reqwest::Method::POST,
-        "/download",
-        &[],
-        Some(json!({ "file_id": os_file_id, "sub_format": "srt" })),
-        token.as_deref(),
-    )
-    .await?;
-    let link = v
-        .get("link")
-        .and_then(Value::as_str)
-        .ok_or_else(|| ApiError::bad_gateway("OpenSubtitles gave no download link"))?;
-    let res = client()?
-        .get(link)
-        .send()
-        .await
-        .map_err(|e| ApiError::bad_gateway(&e.without_url().to_string()))?;
-    if !res.status().is_success() {
-        return Err(ApiError::bad_gateway(&format!(
-            "the subtitle download answered {}",
-            res.status()
-        )));
-    }
-    let bytes = res
-        .bytes()
-        .await
-        .map_err(|e| ApiError::bad_gateway(&e.without_url().to_string()))?;
-    if bytes.len() > 4 << 20 {
-        return Err(ApiError::bad_gateway("the subtitle file is too big"));
-    }
-    let text = String::from_utf8_lossy(&bytes).into_owned();
-    let label = label
-        .or_else(|| {
-            v.get("file_name")
+    // a subtitle already downloaded (for any title, file or profile) costs no quota
+    let (v, text, file_name) = match pb.cached_provider_subtitle(os_file_id).await {
+        Some((name, text)) => {
+            let remaining = QUOTA.lock().unwrap().remaining;
+            (
+                json!({ "remaining": remaining, "cached": true }),
+                text,
+                Some(name).filter(|n| !n.is_empty()),
+            )
+        }
+        None => {
+            if let Some(until) = quota_closed(chrono::Utc::now()) {
+                return Err(quota_error(until));
+            }
+            let token = login(s).await?;
+            let v = call(
+                s,
+                reqwest::Method::POST,
+                "/download",
+                &[],
+                Some(json!({ "file_id": os_file_id, "sub_format": "srt" })),
+                token.as_deref(),
+            )
+            .await?;
+            let link = v
+                .get("link")
                 .and_then(Value::as_str)
-                .map(str::to_owned)
-        })
+                .ok_or_else(|| ApiError::bad_gateway("OpenSubtitles gave no download link"))?;
+            let res = client()?
+                .get(link)
+                .send()
+                .await
+                .map_err(|e| ApiError::bad_gateway(&e.without_url().to_string()))?;
+            if !res.status().is_success() {
+                return Err(ApiError::bad_gateway(&format!(
+                    "the subtitle download answered {}",
+                    res.status()
+                )));
+            }
+            let bytes = res
+                .bytes()
+                .await
+                .map_err(|e| ApiError::bad_gateway(&e.without_url().to_string()))?;
+            if bytes.len() > 4 << 20 {
+                return Err(ApiError::bad_gateway("the subtitle file is too big"));
+            }
+            let text = String::from_utf8_lossy(&bytes).into_owned();
+            let name = v
+                .get("file_name")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            if let Err(e) = pb
+                .cache_provider_subtitle(os_file_id, name.as_deref().unwrap_or(""), &text)
+                .await
+            {
+                tracing::warn!(os_file_id, error = %e, "could not keep the downloaded subtitle for reuse");
+            }
+            (v, text, name)
+        }
+    };
+    let label = label
+        .or(file_name)
         .unwrap_or_else(|| format!("OpenSubtitles {os_file_id}"));
     let label = format!("OS {}", label.trim_end_matches(".srt"));
     pb.save_downloaded(&source, &path, lang, &label, &text)
@@ -656,6 +765,10 @@ pub(crate) async fn auto_fetch(
     file_id: Option<i64>,
     lang: &str,
 ) -> Result<bool, ApiError> {
+    // closed for the day (or down to the downloads kept for people): don't even search
+    if !auto_may_download(chrono::Utc::now()) {
+        return Ok(false);
+    }
     // one try per title and language a day: OpenSubtitles' download quota is small
     if !tried_gate(
         &mut TRIED.lock().expect("tried lock"),
@@ -842,6 +955,48 @@ mod tests {
             "en",
             Instant::now() + TRIED_AFTER_FAILURE + Duration::from_secs(1)
         ));
+    }
+
+    #[test]
+    fn the_quota_reset_time_is_read_from_the_message() {
+        use chrono::TimeZone;
+        let now = chrono::Utc.with_ymd_and_hms(2027, 1, 1, 23, 0, 26).unwrap();
+        let msg = "You have downloaded your allowed 20 subtitles for 24h.Your quota will be renewed in 00 hours and 59 minutes (2027-01-01 23:59:59 UTC) ts=1";
+        let t = chrono::Utc
+            .with_ymd_and_hms(2027, 1, 1, 23, 59, 59)
+            .unwrap();
+        assert_eq!(parse_reset(msg), Some(t));
+        assert_eq!(blocked_until(msg, now), t);
+        // no time given: a quota message waits for the next midnight UTC, a rate limit 30 seconds
+        let midnight = chrono::Utc.with_ymd_and_hms(2027, 1, 2, 0, 0, 0).unwrap();
+        assert_eq!(blocked_until("download quota used up", now), midnight);
+        assert_eq!(
+            blocked_until("Too many requests", now),
+            now + chrono::Duration::seconds(30)
+        );
+        assert!(quota_error(t).message.contains("Try again after 23:59 UTC"));
+    }
+
+    #[test]
+    fn automatic_fetches_stop_when_the_quota_is_closed_or_nearly_gone() {
+        let now = chrono::Utc::now();
+        {
+            let mut q = QUOTA.lock().unwrap();
+            q.blocked_until = None;
+            q.remaining = Some(KEEP_FOR_PEOPLE + 1);
+        }
+        assert!(auto_may_download(now));
+        QUOTA.lock().unwrap().remaining = Some(KEEP_FOR_PEOPLE);
+        assert!(!auto_may_download(now), "the last ones are for people");
+        QUOTA.lock().unwrap().blocked_until = Some(now + chrono::Duration::hours(1));
+        assert_eq!(quota_closed(now), Some(now + chrono::Duration::hours(1)));
+        assert!(!auto_may_download(now));
+        assert!(quota_closed(now + chrono::Duration::hours(2)).is_none());
+        assert!(auto_may_download(now + chrono::Duration::hours(2)));
+        *QUOTA.lock().unwrap() = Quota {
+            blocked_until: None,
+            remaining: None,
+        };
     }
 
     #[test]

@@ -271,11 +271,6 @@ impl Backend for LoopbackBackend {
         }
     }
 
-    fn source_stats(&self, source: &str) -> Option<tachyon_playback::source_fit::SourceStats> {
-        let src = self.app.source_opt(source)?;
-        crate::source_speed::stats(&src, self.app.readahead.parallel)
-    }
-
     fn upstream_requests(&self, source: &str) -> u64 {
         self.app
             .source_opt(source)

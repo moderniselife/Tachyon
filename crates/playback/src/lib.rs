@@ -26,7 +26,6 @@ pub mod plan;
 pub mod probe;
 pub mod profile;
 pub mod quality;
-pub mod source_fit;
 pub mod subs;
 pub mod vtt;
 pub mod worker;

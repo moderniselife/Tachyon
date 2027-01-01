@@ -348,12 +348,20 @@ impl Control for JobControl {
 /// Someone is playing a file from `source`: a viewer's read in the last minute. Tachyon's own
 /// background reads (indexing, previews, intro detection, these copies) and the health canary's
 /// test plays do not count, or the copies would wait for ever on a busy library.
+///
+/// A viewer who has just pressed Play (nothing read yet) or whose player is minutes ahead
+/// (nothing read lately) counts too ([`crate::analysis::playing_remote`]): the copy used to start,
+/// or resume, in exactly the seconds a film was starting from the same source.
 fn watching_from(app: &App, source: &str) -> bool {
     app.open
         .lock()
         .unwrap()
         .iter()
         .any(|((s, _), f)| s == source && f.viewed_within(Duration::from_secs(60)))
+        || app
+            .sources
+            .get(source)
+            .is_some_and(|s| crate::analysis::playing_remote(app, s))
 }
 
 pub fn spawn(app: Arc<App>, catalog: Catalog, tasks: Arc<Tasks>) {

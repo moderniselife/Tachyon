@@ -606,7 +606,16 @@ segments are made as fast as they play, how many are ready ahead of the playhead
 player reports. Two or more stalls (or 8 s of buffering) in two minutes lead to `lower` only when a lower
 quality helps: `connection` (segments wait ready and the player still stalls) and `server` (a
 conversion that can't keep up). `storage` (a file copied as it is whose source is too slow to read) is
-reported with `none` and a message, because a lower quality would read the same bytes. After 8
+reported with `none` and a message, because a lower quality would read the same bytes (a re-encode reads
+every byte of the file in real time too). It is also reported, without waiting for stalls, while the first
+segment is still missing and the source's measured speed (one connection times the connections a stream
+may use) cannot carry the file's bitrate. The limits are derived from that source's own measurements: the
+spare speed it needs and how long a missing first segment is waited for come from its request times
+(median and 95th percentile) and how long its plays usually take to the first segment; a source with no
+measurement yet gets fixed defaults (1.3 times the bitrate, 8 s), as before. No fields were added. In that
+case the server itself moves the session to a smaller copy the source can carry, when the title has one,
+and picks such a copy to start with when it chooses among copies (kept for a few minutes, set by the
+source's own numbers, so the choice does not flip-flop; `fileId` in a play request still wins). After 8
 calm minutes at a level the server chose, it answers `raise` with `original`; the player offers the
 way back, it never switches by itself. The reason is also written to the server log
 ("playback quality advice").

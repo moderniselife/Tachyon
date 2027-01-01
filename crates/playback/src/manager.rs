@@ -31,6 +31,7 @@ use crate::plan::{SegmentPlan, SEGMENT_SECS};
 use crate::probe::{run_ffprobe, ProbeResult};
 use crate::profile::{ClientProfile, PlayRequest};
 use crate::quality;
+use crate::source_fit;
 use crate::subs::{self, SidecarName};
 use crate::vtt;
 use crate::worker::{remote_input_url, JobStatus, WorkerHub, WorkerSettings};
@@ -74,6 +75,13 @@ pub trait Backend: Send + Sync + 'static {
     /// Why reads of this file are failing right now (its source is down, or reads through the
     /// loopback stream just failed), or None when nothing is known to be wrong.
     async fn input_trouble(&self, _source: &str, _path: &str) -> Option<String> {
+        None
+    }
+
+    /// What the server measured of this source (speed of a connection, request times). None:
+    /// nothing measured yet, or a source that needs no measuring (a local disk): the rules that
+    /// use it then do nothing.
+    fn source_stats(&self, _source: &str) -> Option<source_fit::SourceStats> {
         None
     }
 
@@ -298,6 +306,8 @@ struct Session {
     want_gen: std::sync::atomic::AtomicU64,
     /// How many times ffmpeg was started for this session.
     starts: std::sync::atomic::AtomicU64,
+    /// The slow-start rule has been looked at for this session (once per session).
+    slow_start_checked: AtomicBool,
     run: AsyncMutex<RunState>,
     init: OnceCell<Bytes>,
     tracks: OnceCell<Vec<TrackInfo>>,
@@ -359,6 +369,8 @@ pub struct PlaybackService {
     probes: Mutex<HashMap<(String, String), (u64, u64)>>,
     /// Sessions whose first segment is still to come, for the "start timeline" log.
     timelines: Mutex<HashMap<String, Timeline>>,
+    /// How long recent plays took to their first segment, per source (ms, newest last).
+    first_segments: Mutex<HashMap<String, std::collections::VecDeque<u64>>>,
     /// AI dubbing: the audio renditions a session offers besides its own.
     dub: std::sync::OnceLock<Arc<dyn crate::dub::DubHook>>,
 }
@@ -531,6 +543,7 @@ impl PlaybackService {
             hub,
             probes: Default::default(),
             timelines: Default::default(),
+            first_segments: Default::default(),
             dub: Default::default(),
         });
         let weak: Weak<Self> = Arc::downgrade(&svc);
@@ -925,6 +938,7 @@ impl PlaybackService {
             }),
             want_gen: std::sync::atomic::AtomicU64::new(0),
             starts: std::sync::atomic::AtomicU64::new(0),
+            slow_start_checked: AtomicBool::new(false),
             run: AsyncMutex::new(RunState {
                 child: None,
                 remote: None,
@@ -1342,9 +1356,22 @@ impl PlaybackService {
     /// different file now (the caller restarts ffmpeg at segment `segment`). Each input is
     /// tried once; false and `exhausted` when none is left.
     async fn fail_over(&self, s: &Arc<Session>, segment: usize, reason: &str) -> bool {
+        self.switch_input(s, segment, reason, false).await
+    }
+
+    /// Moves the session to another input. `slow`: the current file is fine but its source is too
+    /// slow for it (a slow start), so only a copy the source of which can carry it qualifies, the
+    /// file is not blamed, and a copy of the same bytes on the same source is no use.
+    async fn switch_input(
+        &self,
+        s: &Arc<Session>,
+        segment: usize,
+        reason: &str,
+        slow: bool,
+    ) -> bool {
         let cur = s.current();
         // Not when the whole source is down: that says nothing about this file.
-        if !reason.contains("is down") {
+        if !slow && !reason.contains("is down") {
             self.backend
                 .input_failed(&cur.source, &cur.path, reason)
                 .await;
@@ -1359,11 +1386,29 @@ impl PlaybackService {
         };
         // Always compared with the file the session started with (its size and duration are
         // what the segment plan was made from)
-        let Some(sib) = self.backend.siblings(&s.source, &s.path).await else {
+        let Some(mut sib) = self.backend.siblings(&s.source, &s.path).await else {
             return false;
         };
+        if slow {
+            let now = source_fit::need_kbps(sib.current.size, sib.current.duration_ms);
+            sib.others.retain(|o| {
+                let need = source_fit::need_kbps(o.size, o.duration_ms);
+                let lighter = match (now, need) {
+                    (Some(n), Some(m)) => m as f64 <= n as f64 * 0.85,
+                    _ => false,
+                };
+                // another source, or a copy that needs clearly less from this one
+                let better = o.source != cur.source || lighter;
+                better && source_fit::carries(need, self.source_stats(&o.source).as_ref())
+            });
+        }
         loop {
             let Some(choice) = choose(&sib.current, &sib.others, &tried) else {
+                if slow {
+                    // nothing better to move to: the session simply carries on
+                    tracing::info!(session = %s.id, %reason, "no smaller copy this source can carry");
+                    return false;
+                }
                 s.fail.lock().unwrap().exhausted = true;
                 tracing::warn!(session = %s.id, %reason, "no other copy or version to fail over to");
                 return false;
@@ -1423,6 +1468,61 @@ impl PlaybackService {
             s.fail.lock().unwrap().switches.push(sw);
             *s.cur.lock().unwrap() = next;
             return true;
+        }
+    }
+
+    /// What is known of a source: the server's measurements plus how long its plays usually take
+    /// to their first segment (the median of the last twenty, once there are three).
+    fn source_stats(&self, source: &str) -> Option<source_fit::SourceStats> {
+        let mut st = self.backend.source_stats(source)?;
+        let seen = self.first_segments.lock().unwrap();
+        if let Some(v) = seen.get(source).filter(|v| v.len() >= 3) {
+            let mut m: Vec<u64> = v.iter().copied().collect();
+            m.sort_unstable();
+            st.typical_first_ms = Some(m[m.len() / 2]);
+        }
+        Some(st)
+    }
+
+    /// The first segment is late and the source is measured not to carry the file: move the
+    /// session to a smaller copy the source can carry, if there is one, instead of waiting for
+    /// the player to give up. Looked at once per session; a transcode would read the same bytes,
+    /// so nothing else is tried: with no such copy the session carries on and the quality advice
+    /// says the storage is the limit.
+    async fn on_slow_start(&self, s: &Arc<Session>, n: usize) {
+        let waited = {
+            let t = self.timelines.lock().unwrap();
+            match t.get(&s.id) {
+                Some(t) => t.began.elapsed(),
+                None => return, // the first segment is out already
+            }
+        };
+        if s.slow_start_checked.load(Ordering::Relaxed) {
+            return;
+        }
+        let cur = s.current();
+        let stats = self.source_stats(&cur.source);
+        if !source_fit::slow_start(waited, s.quality.file_kbps, stats.as_ref()) {
+            return;
+        }
+        if s.slow_start_checked.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let first_switch = s.fail.lock().unwrap().switches.is_empty();
+        tracing::info!(
+            session = %s.id, source = %cur.source, waited_ms = waited.as_millis() as u64,
+            file_kbps = s.quality.file_kbps, source_kbps = stats.map(|x| x.capacity_kbps()),
+            "slow start: the source cannot carry this file"
+        );
+        if !first_switch {
+            return;
+        }
+        let mut run = s.run.lock().await;
+        let why = "the source is too slow for this file";
+        if self.switch_input(s, n, why, true).await {
+            // what ffmpeg read so far came from the slow copy: start again on the new input
+            self.kill_run(&mut run).await;
+            run.failures = 0;
         }
     }
 
@@ -1601,6 +1701,7 @@ impl PlaybackService {
                 // now rather than hold a connection for a segment nobody is making.
                 return Err(FetchError::NotFound);
             }
+            self.on_slow_start(&s, n).await;
             let now_mark = progress_mark(&s.dir);
             if now_mark != mark.0 {
                 mark = (now_mark, Instant::now());
@@ -1667,6 +1768,7 @@ impl PlaybackService {
             file_height: s.quality.file_height,
             can_transcode,
             lowered_by_server: s.quality.reason.is_some(),
+            source: self.source_stats(&s.current().source),
         };
         let advice = quality::assess(&h, &ctx);
         // said once per change, not on every report
@@ -1701,6 +1803,14 @@ impl PlaybackService {
             return;
         };
         let first_ms = t.began.elapsed().as_millis() as u64;
+        {
+            let mut f = self.first_segments.lock().unwrap();
+            let v = f.entry(t.source.clone()).or_default();
+            if v.len() >= 20 {
+                v.pop_front();
+            }
+            v.push_back(first_ms);
+        }
         let reqs = self
             .backend
             .upstream_requests(&t.source)

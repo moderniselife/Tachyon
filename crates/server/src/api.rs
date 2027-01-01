@@ -36,6 +36,8 @@ pub struct Hooks {
     youtube: std::sync::OnceLock<Arc<tachyon_youtube::YouTube>>,
     /// Titles warmed from a page view, and when (one warm per title every ten minutes).
     warmed: Mutex<std::collections::HashMap<i64, std::time::Instant>>,
+    /// `parallel_per_stream`: the most connections one stream reads a source over.
+    parallel: std::sync::atomic::AtomicUsize,
 }
 
 impl Hooks {
@@ -55,6 +57,7 @@ impl Hooks {
             friends: Default::default(),
             youtube: Default::default(),
             warmed: Default::default(),
+            parallel: std::sync::atomic::AtomicUsize::new(1),
         })
     }
 
@@ -99,6 +102,10 @@ impl Hooks {
 
     pub fn set_sources(&self, s: std::collections::HashMap<String, Arc<tachyon_source::Source>>) {
         let _ = self.sources.set(s);
+    }
+
+    pub fn set_parallel(&self, n: usize) {
+        self.parallel.store(n, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn set_playback(&self, p: Arc<tachyon_playback::PlaybackService>) {
@@ -210,6 +217,14 @@ impl MediaHooks for Hooks {
             .get()
             .and_then(|m| m.get(name).cloned())
             .or_else(|| self.friends.get().and_then(|f| f.source(name)))
+    }
+
+    fn source_stats(&self, name: &str) -> Option<tachyon_playback::source_fit::SourceStats> {
+        let src = self.source(name)?;
+        crate::source_speed::stats(
+            &src,
+            self.parallel.load(std::sync::atomic::Ordering::Relaxed),
+        )
     }
 
     fn source_down(&self, name: &str) -> bool {

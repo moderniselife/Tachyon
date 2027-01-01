@@ -194,6 +194,13 @@ pub trait MediaHooks: Send + Sync + 'static {
         false
     }
 
+    /// What the server measured of this source (speed of one connection, request times). None:
+    /// nothing measured yet, or a source that needs no measuring (a local disk): nothing is
+    /// assumed against it.
+    fn source_stats(&self, _name: &str) -> Option<tachyon_playback::source_fit::SourceStats> {
+        None
+    }
+
     /// The live client of a source, for serving and reading music, photos and books.
     fn source(&self, _name: &str) -> Option<Arc<tachyon_source::Source>> {
         None

@@ -334,7 +334,7 @@ private fun RecordingsTab(vm: RecordingsVm, onPlay: (String) -> Unit) {
 fun LivePlayerScreen(vm: LivePlayerVm, channels: List<Channel>, onExit: () -> Unit) {
     if (vm.restarting) {
         val name = (vm.session as? Load.Ok)?.value?.channel?.name ?: channels.firstOrNull { it.id == vm.channelId }?.name
-        ServerRestarting(0L, { vm.stayAway(); onExit() }, live = true, title = name, slow = vm.serverSlow)
+        ServerRestarting(0L, { vm.stayAway(); onExit() }, live = true, title = name)
         return
     }
     vm.stoppedMessage?.let { msg -> StreamStopped(msg, onLeave = onExit); return }

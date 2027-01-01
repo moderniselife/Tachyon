@@ -238,7 +238,6 @@ namespace Tachyon.XboxNative.Player.Controls
         public event Action LeaveClicked;
         public Button LeaveButton { get; private set; }
         readonly TextBlock body = Kit.Text("", 26, "Ink2Brush");
-        readonly TextBlock heading = Kit.Text(RestartText.Heading, 56, "InkBrush", true);
 
         public RestartingView()
         {
@@ -262,6 +261,7 @@ namespace Tachyon.XboxNative.Player.Controls
             body.TextAlignment = TextAlignment.Center;
             body.TextTrimming = TextTrimming.None;
             body.MaxWidth = 900;
+            var heading = Kit.Text(RestartText.Heading, 56, "InkBrush", true);
             heading.HorizontalAlignment = HorizontalAlignment.Center;
             LeaveButton = Kit.Button(RestartText.LeaveButton);
             LeaveButton.HorizontalAlignment = HorizontalAlignment.Center;
@@ -274,10 +274,9 @@ namespace Tachyon.XboxNative.Player.Controls
             Children.Add(stack);
         }
 
-        public void Show(long atMs, string title, bool slow = false)
+        public void Show(long atMs, string title)
         {
-            heading.Text = slow ? RestartText.SlowHeading : RestartText.Heading;
-            body.Text = slow ? RestartText.SlowBody(atMs, title) : RestartText.Body(atMs, title);
+            body.Text = RestartText.Body(atMs, title);
             Visibility = Visibility.Visible;
             LeaveButton.Focus(FocusState.Programmatic);
         }

@@ -79,55 +79,23 @@ public enum PartySync {
     }
 }
 
-/// What a quick look at the server found. The same rules are in every app.
-public enum ServerState: Equatable, Sendable {
-    case up, slow, down
-
-    /// Anything but a proxy's 502/503/504 means Tachyon itself answered.
-    public static func classify(status: Int) -> ServerState {
-        status == 502 || status == 503 || status == 504 ? .down : .up
-    }
-
-    /// No answer: a timeout is slow, a refused or unreachable connection is down.
-    public static func classify(error: Error) -> ServerState {
-        (error as? URLError)?.code == .timedOut ? .slow : .down
-    }
-
-    public static let slowTitle = "Tachyon is slow to answer"
-    public static func slowText(live: Bool, what: String, at: String) -> String {
-        live
-            ? "The server is busy right now, so \(what) is taking longer than usual. It isn't restarting. We keep trying and carry on by ourselves."
-            : "The server is busy right now, so \(what) is taking longer than usual. It isn't restarting. We keep trying and carry on by ourselves from \(at)."
-    }
-}
-
 public extension TachyonClient {
     /// When the server restarts for an update, if it's about to (unix seconds), from `/server/notice`.
     func restartNotice() async -> Int? {
         await serverNotice()?.restartAt
     }
 
-    /// One look at `/health`: up, slow (no answer in 10 s) or down (refused or unreachable, or a
-    /// proxy's 502/503/504, which is what a restart looks like).
-    func probeServer() async -> ServerState {
-        guard let u = url("/health") else { return .down }
-        var r = URLRequest(url: u, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+    /// The server answers right now (a proxy's 502/503 while Tachyon restarts counts as down).
+    func serverUp() async -> Bool {
+        guard let u = url("/health") else { return false }
+        var r = URLRequest(url: u, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
         r.httpMethod = "GET"
         do {
             let (_, resp) = try await URLSession.shared.data(for: r)
-            return ServerState.classify(status: (resp as? HTTPURLResponse)?.statusCode ?? 0)
+            return ((resp as? HTTPURLResponse)?.statusCode ?? 0) / 100 == 2
         } catch {
-            return ServerState.classify(error: error)
+            return false
         }
-    }
-
-    /// Is Tachyon there? A refusal has to repeat 1.5 s later before it counts as a restart, and a
-    /// timeout is `.slow`, never `.down`: a busy server isn't a restarting one.
-    func serverState() async -> ServerState {
-        let first = await probeServer()
-        guard first == .down else { return first }
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        return await probeServer()
     }
 
     func createParty(titleId: String, positionMs: Int, playing: Bool) async throws -> Party {

@@ -91,7 +91,7 @@ fun PlayerScreen(vm: PlayerVm, onExit: () -> Unit, onMinimise: (() -> Unit)? = n
 @Composable
 private fun PlayerBody(vm: PlayerVm, onExit: () -> Unit, onMinimise: (() -> Unit)?) {
     vm.stoppedMessage?.let { msg -> StreamStopped(msg, onLeave = onExit); return }
-    vm.restartingAt?.let { at -> ServerRestarting(at, onLeave = { vm.stayAway(); onExit() }, slow = vm.serverSlow); return }
+    vm.restartingAt?.let { at -> ServerRestarting(at, onLeave = { vm.stayAway(); onExit() }); return }
     when (val s = vm.session) {
         is Load.Loading -> Box(Modifier.fillMaxSize().background(Color.Black)) { SlowSourceSpinner(true, vm.slowClock, resumed = vm.resumed) }
         is Load.Err -> Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -327,10 +327,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         if (!buffering || !player.playWhenReady || player.currentPosition <= 0) return@LaunchedEffect
         delay(10_000)
         if (!buffering) return@LaunchedEffect
-        val st = vm.serverState()
-        // slow: only a busy server, the picture is waiting and carries on by itself
-        if (st == dev.tachyon.android.util.ServerState.Slow) return@LaunchedEffect
-        if (st == dev.tachyon.android.util.ServerState.Down) { vm.serverGone(player.currentPosition); return@LaunchedEffect }
+        if (!vm.serverUp()) { vm.serverGone(player.currentPosition); return@LaunchedEffect }
         // a restart was announced and 10 s passed with nothing: the old session died with the server
         vm.resumeSession(player.currentPosition, false, dev.tachyon.android.util.ResumeAfterRestart.SILENCE_MS)?.let { vm.resumeError = it; return@LaunchedEffect }
         if (vm.resumed) return@LaunchedEffect
@@ -463,7 +460,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
                 val at = player.currentPosition
                 // the server going away (a restart) isn't a broken stream: wait for it and carry on
                 errScope.launch {
-                    val st = vm.serverState(); if (st != dev.tachyon.android.util.ServerState.Up) { vm.serverGone(at, st); return@launch }
+                    if (!vm.serverUp()) { vm.serverGone(at); return@launch }
                     // a version that won't open: once, move to another one by itself before showing an error
                     if (vm.failedVersion(session, retryWithOther = true, at)) return@launch
                     error = msg
@@ -1538,7 +1535,7 @@ private fun PartyPanel(link: PartyLink, serverBase: String, curPos: () -> Long, 
 
 /** The server is away (a restart or an update): calm, and playback carries on by itself from [atMs]. */
 @Composable
-internal fun ServerRestarting(atMs: Long, onLeave: () -> Unit, live: Boolean = false, title: String? = null, slow: Boolean = false) {
+internal fun ServerRestarting(atMs: Long, onLeave: () -> Unit, live: Boolean = false, title: String? = null) {
     val tv = LocalIsTv.current
     val accent = LocalAccent.current
     val focus = remember { FocusRequester() }
@@ -1549,10 +1546,9 @@ internal fun ServerRestarting(atMs: Long, onLeave: () -> Unit, live: Boolean = f
     Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Color(0x593C488C), Color(0xFF07080D)))), contentAlignment = Alignment.Center) {
         Column(Modifier.widthIn(max = if (tv) 720.dp else 420.dp).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Box(Modifier.size(14.dp).clip(CircleShape).background(accent.copy(alpha = glow)))
-            Text(if (slow) dev.tachyon.android.util.ServerProbe.SLOW_TITLE else "Tachyon is restarting", fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = if (tv) 34.sp else 22.sp)
+            Text("Tachyon is restarting", fontFamily = Display, fontWeight = FontWeight.SemiBold, fontSize = if (tv) 34.sp else 22.sp)
             Text(
-                if (slow) dev.tachyon.android.util.ServerProbe.slowText(live, title ?: if (live) "the channel" else "this", Format.clock(atMs))
-                else if (live) "The server is being updated. As soon as it's back, ${title ?: "the channel"} comes back on by itself. No need to do anything."
+                if (live) "The server is being updated. As soon as it's back, ${title ?: "the channel"} comes back on by itself. No need to do anything."
                 else "The server is being updated. As soon as it's back, ${title ?: "this"} carries on from ${Format.clock(atMs)}. No need to do anything.",
                 color = TColors.Muted2, fontSize = if (tv) 20.sp else 15.sp, lineHeight = if (tv) 28.sp else 22.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )

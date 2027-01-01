@@ -129,8 +129,6 @@ namespace Tachyon.Core.Tests.PlayerUi
             Assert.Equal(0, RestartText.SecondsLeft(100, 112));
             Assert.Equal("Tachyon restarts for an update in 12 s. You'll carry on right where you are.", RestartText.Banner(12));
             Assert.Equal("Tachyon is restarting for an update. You'll carry on right where you are.", RestartText.Banner(0));
-            Assert.Contains("isn't restarting", RestartText.SlowBody(65_000, "Dune"));
-            Assert.Contains("1:05", RestartText.SlowBody(65_000, "Dune"));
         }
 
         [Fact]

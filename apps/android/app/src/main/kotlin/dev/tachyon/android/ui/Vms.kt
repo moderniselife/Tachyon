@@ -13,7 +13,6 @@ import androidx.lifecycle.viewModelScope
 import dev.tachyon.android.AppContainer
 import dev.tachyon.android.data.*
 import dev.tachyon.android.util.PlaybackErrors
-import dev.tachyon.android.util.ServerState
 import dev.tachyon.android.util.StreamRecovery
 import dev.tachyon.android.util.Urls
 import dev.tachyon.android.util.Versions
@@ -714,22 +713,16 @@ class PlayerVm(
     var restartingAt by mutableStateOf<Long?>(null)
         private set
     private var waitJob: Job? = null
-    /** True while the server is only slow to answer (not restarting): the screen says so. */
-    var serverSlow by mutableStateOf(false)
-        private set
-    suspend fun serverState() = app.api.serverState()
+    suspend fun serverUp() = app.api.serverUp()
     val noticeApi: dev.tachyon.android.data.ApiClient get() = app.api
-    fun serverGone(positionMs: Long, state: ServerState = ServerState.Down) {
-        serverSlow = state == ServerState.Slow
+    fun serverGone(positionMs: Long) {
         if (restartingAt != null) return
         restartingAt = positionMs
         waitJob?.cancel()
         waitJob = viewModelScope.launch {
             while (true) {
                 delay(3000)
-                val now = app.api.serverState()
-                serverSlow = now == ServerState.Slow
-                if (now == ServerState.Up) {
+                if (app.api.serverUp()) {
                     val at = restartingAt ?: 0L
                     restartingAt = null
                     resumed = true
@@ -935,7 +928,7 @@ class PlayerVm(
         viewModelScope.launch {
             val r = loading { app.api.play(id, app.deviceProfile, audioIndex, subtitleIndex, startMs, fileId, askQuality, qualityWhy) }
             // nothing answering: the server is restarting, so wait for it instead of failing
-            if (r is Load.Err) { val st = app.api.serverState(); if (st != ServerState.Up) { serverGone(startMs ?: 0L, st); return@launch } }
+            if (r is Load.Err && !app.api.serverUp()) { serverGone(startMs ?: 0L); return@launch }
             if (r is Load.Err && r.code == "stream_stopped") { streamStopped(r.message); return@launch }
             show(r)
         }

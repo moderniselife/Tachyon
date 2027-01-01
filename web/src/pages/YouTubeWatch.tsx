@@ -53,7 +53,7 @@ function Watch({ id }: { id: string }) {
 
   // a server restart: "Tachyon is restarting", then the video starts again where it was
   const [attempt, setAttempt] = useState(0);
-  const { restarting, slow, check } = useServerRestart(() => {
+  const { restarting, check } = useServerRestart(() => {
     setPlay(null);
     setMediaError(null);
     setWaiting(true);
@@ -274,7 +274,7 @@ function Watch({ id }: { id: string }) {
   }, [muted, play]);
 
   if (restarting) {
-    return <div className="player"><ServerRestarting slow={slow} live={!!play?.live} atMs={lastPos.current * 1000} title={play?.video.title ?? 'the video'} onLeave={goBack} /></div>;
+    return <div className="player"><ServerRestarting live={!!play?.live} atMs={lastPos.current * 1000} title={play?.video.title ?? 'the video'} onLeave={goBack} /></div>;
   }
   if (error) {
     return (

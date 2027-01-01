@@ -414,32 +414,27 @@ class LivePlayerVm(private val app: AppContainer, var channelId: String) : ViewM
     /** The server went away (a restart or an update): "Tachyon is restarting", then the channel
      *  starts again by itself. */
     var restarting by mutableStateOf(false); private set
-    /** True while the server is only slow to answer (not restarting). */
-    var serverSlow by mutableStateOf(false); private set
     private var waitJob: kotlinx.coroutines.Job? = null
     init {
         start(channelId)
         if (ActiveParty.code != null && ActiveParty.live) partyLoop()
     }
 
-    fun serverGone(state: dev.tachyon.android.util.ServerState = dev.tachyon.android.util.ServerState.Down) {
-        serverSlow = state == dev.tachyon.android.util.ServerState.Slow
+    fun serverGone() {
         if (restarting) return
         restarting = true
         waitJob?.cancel()
         waitJob = viewModelScope.launch {
             while (true) {
                 kotlinx.coroutines.delay(3000)
-                val now = app.api.serverState()
-                serverSlow = now == dev.tachyon.android.util.ServerState.Slow
-                if (now == dev.tachyon.android.util.ServerState.Up) { restarting = false; start(channelId); return@launch }
+                if (app.api.serverUp()) { restarting = false; start(channelId); return@launch }
             }
         }
     }
 
     /** Something failed: if the server is gone, wait for it; else [orElse] (show the failure). */
     fun checkServer(orElse: () -> Unit) {
-        viewModelScope.launch { val st = app.api.serverState(); if (st == dev.tachyon.android.util.ServerState.Up) orElse() else serverGone(st) }
+        viewModelScope.launch { if (app.api.serverUp()) orElse() else serverGone() }
     }
 
     /** An admin stopped this channel's stream: the words to show until the viewer leaves. */
@@ -521,7 +516,7 @@ class LivePlayerVm(private val app: AppContainer, var channelId: String) : ViewM
         viewModelScope.launch {
             // a start that never answers gives up after 75 s (the server allows 45 s and a retry)
             val r = kotlinx.coroutines.withTimeoutOrNull(75_000) { loading { app.api.livePlay(id, app.deviceProfile) } }
-            if (channelId == id && r is Load.Err) { val st = app.api.serverState(); if (st != dev.tachyon.android.util.ServerState.Up) { serverGone(st); return@launch } }
+            if (channelId == id && r is Load.Err && !app.api.serverUp()) { serverGone(); return@launch }
             if (channelId == id && r is Load.Err && r.code == "stream_stopped") { streamStopped(r.message); return@launch }
             if (channelId == id) session = r ?: Load.Err(dev.tachyon.android.util.PlaybackErrors.CHANNEL_UNAVAILABLE, "channel_unavailable")
         }

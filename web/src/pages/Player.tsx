@@ -6,7 +6,7 @@ import { preferNativeHls } from '../lib/nativeHls';
 import { nextResumeAction } from '../lib/resumeWatch';
 import { useWatchParty } from '../player/useWatchParty';
 import { ServerRestarting } from '../player/ServerRestarting';
-import { serverState, waitForServer, type ServerState } from '../lib/serverUp';
+import { serverUp, waitForServer } from '../lib/serverUp';
 import { RestartNotice, useRestartNotice } from '../player/RestartNotice';
 import { PartyStrip, WatchTogether } from '../player/WatchTogether';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -238,12 +238,6 @@ export function PlayerInner({ id }: { id: string }) {
   const [restartKey, setRestartKey] = useState(0);
   // The server went away (a restart or an update): where to carry on from when it's back.
   const [restarting, setRestarting] = useState<number | null>(null);
-  // while away: false = the server is restarting, true = it is only slow to answer
-  const [slowServer, setSlowServer] = useState(false);
-  const holdFor = useCallback((s: ServerState, at: number) => {
-    setSlowServer(s === 'slow');
-    setRestarting(at);
-  }, []);
   const restartNotice = useRestartNotice(!!session);
   const posRef = useRef(0);
   const [findOpen, setFindOpen] = useState(false);
@@ -331,9 +325,9 @@ export function PlayerInner({ id }: { id: string }) {
         pendingSub.current = null;
         if (cancelled) return;
         // a server that's restarting answers nothing: wait for it instead of failing
-        void serverState().then((up) => {
+        void serverUp().then((up) => {
           if (cancelled) return;
-          if (up !== 'up') holdFor(up, w.startMs ?? posRef.current);
+          if (!up) setRestarting(w.startMs ?? posRef.current);
           else {
             const gone = stoppedMessage(e);
             if (gone !== null) stoppedRef.current(gone);
@@ -345,7 +339,7 @@ export function PlayerInner({ id }: { id: string }) {
     return () => {
       cancelled = true;
     };
-  }, [id, restartKey, fileParam, holdFor]);
+  }, [id, restartKey, fileParam]);
 
   // Switching audio or burning a subtitle in needs a new stream: start one at the current position.
   const switchTo = useCallback((audio: number | null, sub: number | null, q?: { quality: QualitySetting; reason?: string }) => {
@@ -388,11 +382,11 @@ export function PlayerInner({ id }: { id: string }) {
   // A stream that dies mid-play switches to another release of the same title at the same
   // position (same edition first), instead of stopping.
   const streamFailed = useCallback((why: string) => {
-    void serverState().then((up) => {
-      if (up === 'up') streamFailedNow(why);
-      else holdFor(up, posRef.current || sessionRef.current?.startMs || 0);
+    void serverUp().then((up) => {
+      if (up) streamFailedNow(why);
+      else setRestarting(posRef.current || sessionRef.current?.startMs || 0);
     });
-  }, [holdFor]);
+  }, []);
   const streamFailedNow = useCallback((why: string) => {
     const s = sessionRef.current;
     if (s?.fileId) {
@@ -471,7 +465,7 @@ export function PlayerInner({ id }: { id: string }) {
       setError(null);
       setRestarting(null);
       setRestartKey((k) => k + 1);
-    }, 3000, (s) => setSlowServer(s === 'slow'));
+    });
   }, [restarting]);
 
   useEffect(() => {
@@ -517,10 +511,9 @@ export function PlayerInner({ id }: { id: string }) {
   useEffect(() => {
     if (!waiting || paused || startedIn === null || restarting !== null || castingRef.current) return;
     const t = window.setTimeout(() => {
-      void serverState().then((up) => {
-        // slow: the picture is only waiting on a busy server, it keeps going by itself
-        if (up === 'down') holdFor(up, posRef.current);
-        else if (up === 'up' && warnedRef.current) resumeRef.current(false, RESUME_SILENCE_MS);
+      void serverUp().then((up) => {
+        if (!up) setRestarting(posRef.current);
+        else if (warnedRef.current) resumeRef.current(false, RESUME_SILENCE_MS);
       });
     }, RESUME_SILENCE_MS);
     // The server is fine but the stream stopped coming: after 25 s, open it again from here
@@ -534,7 +527,7 @@ export function PlayerInner({ id }: { id: string }) {
       window.clearTimeout(t);
       window.clearTimeout(reopen);
     };
-  }, [waiting, paused, startedIn, restarting, switchTo, holdFor]);
+  }, [waiting, paused, startedIn, restarting, switchTo]);
 
   // Buffering for 10 s: the source is slow.
   useEffect(() => {
@@ -1426,7 +1419,7 @@ export function PlayerInner({ id }: { id: string }) {
   }, [promptAlone, skipShown, nextCardOn]);
 
   if (restarting !== null) {
-    return <div className="player"><ServerRestarting slow={slowServer} atMs={restarting} title={ep ? `${ep.showTitle} ${ep.code}` : title?.title ?? ''} onLeave={() => goBackRef.current()} /></div>;
+    return <div className="player"><ServerRestarting atMs={restarting} title={ep ? `${ep.showTitle} ${ep.code}` : title?.title ?? ''} onLeave={() => goBackRef.current()} /></div>;
   }
 
   if (error) {
@@ -1553,12 +1546,12 @@ export function PlayerInner({ id }: { id: string }) {
                 const gone = await probeStopped(hls);
                 if (gone !== null) stoppedRef.current(gone);
                 else if (played || v?.error?.code === 2) streamFailed(why);
-                else void serverState().then((up) => (up === 'up' ? setMediaError(why) : holdFor(up, posRef.current || session.startMs)));
+                else void serverUp().then((up) => (up ? setMediaError(why) : setRestarting(posRef.current || session.startMs)));
               });
               return;
             }
             if (played || v?.error?.code === 2) streamFailed(why);
-            else void serverState().then((up) => (up === 'up' ? setMediaError(why) : holdFor(up, posRef.current || session.startMs)));
+            else void serverUp().then((up) => (up ? setMediaError(why) : setRestarting(posRef.current || session.startMs)));
           }}
         >
           {gen.subtitles.map((t) => (

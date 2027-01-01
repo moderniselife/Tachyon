@@ -64,9 +64,9 @@ describe('buildProfile', () => {
     expect(buildProfile(env({ types: ['avc1'], hdrDisplay: true })).hdr).toBe(false);
   });
 
-  it('caps the bitrate at 80% of the measured downlink', () => {
-    expect(buildProfile(env({ types: ['avc1'], downlinkMbps: 10 })).maxBitrateKbps).toBe(8000);
-    expect(buildProfile(env({ types: ['avc1'], downlinkMbps: 0.5 })).maxBitrateKbps).toBe(1500);
+  it('sets no bitrate limit from the browser\'s downlink figure (Chrome never reports more than 10 Mbit/s)', () => {
+    expect(buildProfile(env({ types: ['avc1'], downlinkMbps: 10 })).maxBitrateKbps).toBeUndefined();
+    expect(buildProfile(env({ types: ['avc1'], downlinkMbps: 0.5 })).maxBitrateKbps).toBeUndefined();
     expect(buildProfile(env({ types: ['avc1'] })).maxBitrateKbps).toBeUndefined();
   });
 

@@ -65,7 +65,9 @@ export function buildProfile(env: CapabilityEnv): ClientProfile {
   if (!mse('video/mp4; codecs="avc1.6E0028"')) profile.hardwareH264Only = true;
   const h = maxHeightFor(env.screenHeight);
   if (h) profile.maxHeight = h;
-  if (env.downlinkMbps && env.downlinkMbps > 0) profile.maxBitrateKbps = Math.max(1500, Math.round(env.downlinkMbps * 1000 * 0.8));
+  // No bitrate limit from navigator.connection.downlink: browsers round it and Chrome never reports
+  // more than 10 Mbit/s, so it capped every browser at 8 Mbit/s and any bigger file was transcoded.
+  // A viewer who needs a limit picks a quality in the player.
   return profile;
 }
 

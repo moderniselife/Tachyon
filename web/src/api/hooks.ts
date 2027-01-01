@@ -12,7 +12,7 @@ export const keys = {
   titles: (id: string, filter: string, sort: string, categories: string, match: string) => ['titles', id, filter, sort, categories, match] as const,
 };
 
-export const useHome = () => useQuery({ queryKey: keys.home, queryFn: ({ signal }) => api.get<HomeData>('/home', undefined, signal) });
+export const useHome = () => useQuery({ queryKey: keys.home, queryFn: ({ signal }) => api.get<HomeData>('/home', undefined, signal), refetchOnMount: 'always' });
 export const useLibraries = () => useQuery({ queryKey: keys.libraries, queryFn: ({ signal }) => api.get<Library[]>('/libraries', undefined, signal), staleTime: 60_000 });
 export const useStatus = () => useQuery({ queryKey: keys.status, queryFn: ({ signal }) => api.get<ServerStatus>('/status', undefined, signal), staleTime: 30_000 });
 export const useTitle = (id: string) => useQuery({ queryKey: keys.title(id), queryFn: ({ signal }) => api.get<TitleDetail>(`/titles/${id}`, undefined, signal) });

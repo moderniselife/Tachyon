@@ -374,7 +374,12 @@ namespace Tachyon.XboxNative.Player
             try { await eng.StopAsync(); } catch (Exception) { }
             eng.Dispose();
             if (open == 0) RunMarker.Running();
+            // the server has the place now: Home (Continue watching) reads again; asking before it did got the old one
+            try { PlaceSaved?.Invoke(); } catch (Exception) { }
         }
+
+        /// <summary>Raised (off the UI thread) once a play session has been stopped and the server has where it ended.</summary>
+        public static event Action PlaceSaved;
 
         async Task StartAsync()
         {

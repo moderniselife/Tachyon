@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { SUB_STEP_MS, applyTiming, nudge, syncSubtitleTracks, timingLabel } from '../lib/subtitleTiming';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -172,6 +173,11 @@ export function PlayerInner({ id }: { id: string }) {
   // The volume the viewer chose; the element plays it times the levelling factor.
   const userVol = useRef(1);
   const navigate = useNavigate();
+  const qc = useQueryClient();
+  // what was just played changes Home (Continue watching) and the title pages: refetch once the server has the place
+  const refreshHome = useCallback(() => {
+    for (const k of ['home', 'title', 'children']) void qc.invalidateQueries({ queryKey: [k] });
+  }, [qc]);
   const location = useLocation();
   const search = useMemo(() => new URLSearchParams(dock.target.search), [dock.target.search]);
   const navState = dock.target.state;
@@ -692,7 +698,7 @@ export function PlayerInner({ id }: { id: string }) {
       if (done) return;
       done = true;
       stopped.current = true;
-      void api.post(`/sessions/${s.id}/stop`, { positionMs: Math.round(ms) }, { keepalive: true }).catch(() => undefined);
+      void api.post(`/sessions/${s.id}/stop`, { positionMs: Math.round(ms) }, { keepalive: true }).catch(() => undefined).finally(refreshHome);
       if (ended) setEnded(true);
     };
     const off = onHostEvent((e) => {
@@ -741,7 +747,7 @@ export function PlayerInner({ id }: { id: string }) {
       sendToHost({ type: 'stop' });
       finish(last, false);
     };
-  }, [session, noMedia]);
+  }, [session, noMedia, refreshHome]);
 
   // ---- progress reporting ----
   // An admin stopped this stream: the next progress report is answered 410 with their message.
@@ -776,8 +782,8 @@ export function PlayerInner({ id }: { id: string }) {
     if (!s || stopped.current) return;
     stopped.current = true;
     const positionMs = cs ? castMs : v && v.currentTime > 0 ? Math.round(v.currentTime * 1000) : s.startMs;
-    void api.post(`/sessions/${s.id}/stop`, { positionMs }, { keepalive: true }).catch(() => undefined);
-  }, []);
+    void api.post(`/sessions/${s.id}/stop`, { positionMs }, { keepalive: true }).catch(() => undefined).finally(refreshHome);
+  }, [refreshHome]);
 
   // Pause, save the place and end the play session on the server (nothing keeps running); the screen says why and offers to carry on.
   const haltPlayback = useCallback((message: string) => {

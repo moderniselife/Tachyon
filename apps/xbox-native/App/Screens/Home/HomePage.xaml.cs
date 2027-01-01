@@ -43,7 +43,16 @@ namespace Tachyon.XboxNative.Home
             ImpressionTracker.Start();
             AskTune();
             _ = vm.RefreshAsync();
+            Player.PlayerPage.PlaceSaved += OnPlaceSaved;
         }
+
+        protected override void OnNavigatedFrom(NavigationEventArgs e)
+        {
+            Player.PlayerPage.PlaceSaved -= OnPlaceSaved;
+        }
+
+        // a play session ended after Home came back: Continue watching asks again
+        void OnPlaceSaved() => _ = vm.RefreshAsync();
 
         void OnVmChanged(object sender, PropertyChangedEventArgs e)
         {

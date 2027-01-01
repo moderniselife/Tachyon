@@ -170,6 +170,7 @@ class HomeVm(private val app: AppContainer) : ViewModel() {
         refresh()
         // a category was hidden or brought back in Settings
         viewModelScope.launch { snapshotFlow { app.hiddenVersion }.drop(1).collect { refresh() } }
+        viewModelScope.launch { snapshotFlow { app.playedVersion }.drop(1).collect { refresh() } }
     }
     fun refresh() {
         viewModelScope.launch {
@@ -1040,6 +1041,10 @@ class PlayerVm(
     fun streamStopped(message: String?) { if (stoppedMessage == null) stoppedMessage = PlaybackErrors.stopped(message) }
 
     fun stop(sessionId: String, positionMs: Long) {
-        app.scope.launch { runCatching { app.api.stop(sessionId, positionMs) } }
+        app.scope.launch {
+            runCatching { app.api.stop(sessionId, positionMs) }
+            // Home may already be back on screen and asking: it asks again once the place is saved
+            app.playedVersion += 1
+        }
     }
 }

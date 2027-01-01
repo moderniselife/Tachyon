@@ -675,6 +675,62 @@ async fn marked_watched_stays_out_of_continue_watching() {
     t.finish().await;
 }
 
+/// A half-watched episode left behind must not win over what was finished after it: with the
+/// first episode left at the 10 minute mark and the second finished since, Continue watching and
+/// the show's Play both offer the third (they used to go back to the first).
+#[tokio::test]
+async fn old_half_watched_episode_does_not_beat_a_later_finished_one() {
+    let mut t = t!();
+    let w = world(&t).await;
+    t.admin().await;
+    let (show, eps) = t
+        .show(
+            w.shows,
+            "Resume Order",
+            2015,
+            json!({"genres": ["Drama"]}),
+            1,
+            3,
+        )
+        .await;
+    let pid: i64 = sqlx::query_scalar("SELECT id FROM profiles ORDER BY id LIMIT 1")
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+    for (ep, ms, played, ago) in [(eps[0], 600_000_i64, false, 120), (eps[1], 0, true, 5)] {
+        sqlx::query(
+            "INSERT INTO watch_state (profile_id, title_id, position_ms, played, last_played)
+             VALUES ($1, $2, $3, $4, now() - make_interval(mins => $5::int))",
+        )
+        .bind(pid)
+        .bind(ep.0)
+        .bind(ms)
+        .bind(played)
+        .bind(ago)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    }
+    let home = t.get("/home").await;
+    let row = home["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "continue")
+        .expect("continue row");
+    let items: Vec<&Value> = row["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["showId"].as_str() == Some(show.0.to_string().as_str()))
+        .collect();
+    assert_eq!(items.len(), 1, "{home}");
+    assert_eq!(items[0]["id"], eps[2].0.to_string(), "{home}");
+    let next = t.get(&format!("/titles/{}/next", show.0)).await;
+    assert_eq!(next["id"], eps[2].0.to_string());
+    t.finish().await;
+}
+
 /// Browse order: Top rated (the score, unrated last) and Most watched (by how many profiles
 /// played it, a show counting through its episodes, ties by score), with rows to find, and
 /// combined with paging (with a category: see discover.rs).

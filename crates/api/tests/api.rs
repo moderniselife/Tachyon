@@ -1501,6 +1501,8 @@ async fn parental_limits_and_profile_pins() {
 }
 
 /// A stand-in OpenSubtitles: key check, search, login, download link, the file itself.
+static OS_DOWNLOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 async fn fake_os(
     headers: axum::http::HeaderMap,
     method: axum::http::Method,
@@ -1512,6 +1514,15 @@ async fn fake_os(
         .and_then(|h| h.to_str().ok())
         .unwrap_or("")
         .to_string();
+    if uri.path() == "/api/v1/download" && body.contains("\"file_id\":43") {
+        return (
+            StatusCode::NOT_ACCEPTABLE,
+            json!({"message": "You have downloaded your allowed 20 subtitles for 24h.Your quota will be renewed in 00 hours and 59 minutes (2099-01-01 23:59:59 UTC)"}).to_string(),
+        );
+    }
+    if uri.path() == "/api/v1/download" {
+        OS_DOWNLOADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
     if uri.path() == "/files/sub.srt" {
         return (
             StatusCode::OK,
@@ -1652,6 +1663,46 @@ async fn opensubtitles_search_and_download_become_tracks() {
         .await;
     assert_eq!(s, StatusCode::OK, "{d}");
     assert_eq!(d["remaining"], 19);
+
+    // The same subtitle again (a second press, another profile) is kept already: no second
+    // download from OpenSubtitles.
+    let (s, d) = t
+        .call(
+            "POST",
+            &format!("/titles/{}/subtitles/download", m.0),
+            Some(json!({"osFileId": 42, "language": "en"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{d}");
+    assert_eq!(OS_DOWNLOADS.load(std::sync::atomic::Ordering::SeqCst), 1);
+    // A subtitle that is not kept hits the daily limit: a plain answer with the reset time, and
+    // OpenSubtitles is not asked again meanwhile.
+    for _ in 0..2 {
+        let (s, d) = t
+            .call(
+                "POST",
+                &format!("/titles/{}/subtitles/download", m.0),
+                Some(json!({"osFileId": 43, "language": "en"})),
+            )
+            .await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{d}");
+        assert!(
+            d["error"]["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("Daily subtitle limit reached; subtitles you've already found still work. Try again after 23:59 UTC"),
+            "{d}"
+        );
+    }
+    // ...while what is kept still works
+    let (s, _) = t
+        .call(
+            "POST",
+            &format!("/titles/{}/subtitles/download", m.0),
+            Some(json!({"osFileId": 42, "language": "en"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
 
     // The download is a track of the file from now on.
     let (s, p) = t

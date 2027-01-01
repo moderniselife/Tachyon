@@ -1907,6 +1907,39 @@ impl PlaybackService {
         Ok(file)
     }
 
+    fn os_cache_dir(&self) -> PathBuf {
+        self.cfg.transcode_dir.join("os-subtitles")
+    }
+
+    /// A subtitle already downloaded from OpenSubtitles (by its file id): `(name, text)`. Lets the
+    /// same subtitle be attached to another title, file or profile without using the provider's
+    /// small daily download quota again.
+    pub async fn cached_provider_subtitle(&self, id: i64) -> Option<(String, String)> {
+        let dir = self.os_cache_dir();
+        let text = tokio::fs::read_to_string(dir.join(format!("{id}.srt")))
+            .await
+            .ok()?;
+        let name = tokio::fs::read_to_string(dir.join(format!("{id}.name")))
+            .await
+            .unwrap_or_default();
+        Some((name, text))
+    }
+
+    /// Keeps a downloaded OpenSubtitles file by its id (see [`Self::cached_provider_subtitle`]).
+    pub async fn cache_provider_subtitle(
+        &self,
+        id: i64,
+        name: &str,
+        text: &str,
+    ) -> std::io::Result<()> {
+        let dir = self.os_cache_dir();
+        tokio::fs::create_dir_all(&dir).await?;
+        tokio::fs::write(dir.join(format!("{id}.name")), name).await?;
+        let tmp = dir.join(format!("{id}.tmp"));
+        tokio::fs::write(&tmp, text).await?;
+        tokio::fs::rename(&tmp, dir.join(format!("{id}.srt"))).await
+    }
+
     /// Downloaded subtitles of a file: `(file, language, label)`, in name order.
     pub async fn downloaded(&self, source: &str, path: &str) -> Vec<(PathBuf, String, String)> {
         let Ok(mut rd) = tokio::fs::read_dir(self.downloaded_dir(source, path)).await else {

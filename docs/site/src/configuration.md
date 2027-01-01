@@ -37,7 +37,7 @@ sources = []                            # add them in the web app, or [[sources]
 | --- | --- | --- |
 | `segment_mb` | `8` | Size of each read-ahead segment fetched from a source. |
 | `prefetch_segments` | `4` | Segments fetched ahead of the one being read. |
-| `parallel_per_stream` | `6` | Most connections one stream may read ahead over: what the file needs, and its fair share of the source, up to this. |
+| `parallel_per_stream` | `3` | Connections one stream may use at once. |
 | `start_chunk_mb` | `0` | Media bytes cached after each file's header with its index (0 = index only). |
 | `start_chunk_seconds` | `0` | Instead of megabytes: seconds of media cached after the header, sized from the file's bitrate. Wins over `start_chunk_mb`; a source's own value wins over both. |
 | `auto_index` | `true` | Build a file's index in the background the first time it is opened. |

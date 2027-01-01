@@ -41,8 +41,6 @@ pub struct SourceInfo {
     pub has_auth: bool,
     pub max_connections: usize,
     pub connections_in_use: usize,
-    /// Streams reading ahead over several connections right now: file, connections, share.
-    pub readahead: Vec<serde_json::Value>,
     pub start_chunk_seconds: Option<f64>,
     /// The request budget learned from the provider pushing back (429s), when it has.
     pub learned_requests_per_minute: Option<u32>,
@@ -884,7 +882,7 @@ pub(crate) fn defs() -> Vec<Def> {
         // Read when the server starts. The config file's value is the default shown; saving here overrides it.
         Def { min: Some(1.0), max: Some(512.0), ..d("segment_mb", "Read-ahead segment size (MB)", "streaming", Ty::Int, json!(8), true, "How much of a file is fetched from a source in one piece while streaming. Bigger pieces mean fewer requests to the source.") },
         Def { min: Some(0.0), max: Some(64.0), ..d("prefetch_segments", "Segments fetched ahead", "streaming", Ty::Int, json!(4), true, "How many pieces are fetched ahead of the one being played. More smooths out slow sources and uses more memory and requests.") },
-        Def { min: Some(1.0), max: Some(64.0), ..d("parallel_per_stream", "Connections per stream", "streaming", Ty::Int, json!(6), true, "Most connections one stream may read ahead over. It uses what the file needs and its fair share of the source allows, never more than the source's own connection limit.") },
+        Def { min: Some(1.0), max: Some(64.0), ..d("parallel_per_stream", "Connections per stream", "streaming", Ty::Int, json!(3), true, "Most connections one stream may use at once, within each source's own connection limit.") },
         Def { min: Some(0.0), max: Some(4096.0), ..d("start_chunk_mb", "Start chunk size (MB)", "streaming", Ty::Int, json!(0), true, "Media saved after each file's header so playback starts instantly (0 = save only the index). A source's own start chunk seconds, or the seconds below, win over this.") },
         Def { min: Some(0.0), max: Some(600.0), ..d("start_chunk_seconds", "Start chunk length (seconds)", "streaming", Ty::Number, json!(0), true, "Seconds of media saved after each header, sized from the file's bitrate (0 = use the size above). A source's own value wins.") },
         d("auto_index", "Index files when first played", "streaming", Ty::Bool, json!(true), true, "Build a file's index in the background the first time it is opened, so seeking is fast from then on."),
@@ -1274,13 +1272,7 @@ async fn source_rows(st: &ApiState) -> Result<Vec<Value>, ApiError> {
                 "slowMs": field(json!(now.slow_ms), json!(file.slow_ms), json!(over_t.slow_ms)),
                 "linkCacheSecs": field(json!(now.link_cache_secs), json!(file.link_cache_secs), json!(over_t.link_cache_secs)),
             });
-            let in_use = info.as_ref().map(|i| {
-                let mut c = json!({ "inUse": i.connections_in_use, "max": i.max_connections });
-                if !i.readahead.is_empty() {
-                    c["readahead"] = json!(i.readahead);
-                }
-                c
-            });
+            let in_use = info.as_ref().map(|i| json!({ "inUse": i.connections_in_use, "max": i.max_connections }));
             // Only a whitelist of the stored config: it is a catalog row, but never trust it with secrets.
             let base_url = info.as_ref().and_then(|i| i.base_url.clone()).or_else(|| r.config.get("base_url").and_then(Value::as_str).map(redact_url));
             let root = info.as_ref().and_then(|i| i.root.clone()).or_else(|| r.config.get("root").and_then(Value::as_str).map(str::to_owned));

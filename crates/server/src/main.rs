@@ -17,7 +17,6 @@ mod copy;
 mod course_ai;
 mod course_covers;
 mod events;
-mod fairshare;
 mod focus;
 mod hdhr_http;
 mod indexer;
@@ -289,9 +288,7 @@ fn default_window() -> u64 {
     4
 }
 fn default_parallel() -> usize {
-    // The most connections one stream may read ahead over; it uses what the file needs and its
-    // share of the source allows, up to this (see fairshare.rs).
-    6
+    3
 }
 fn default_true() -> bool {
     true

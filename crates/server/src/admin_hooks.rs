@@ -720,7 +720,6 @@ impl AdminHooks for ServerAdmin {
             has_auth: c.user.is_some() || c.password.is_some(),
             max_connections: max,
             connections_in_use: max.saturating_sub(free),
-            readahead: crate::fairshare::share_for(name).snapshot(),
             start_chunk_seconds: self
                 .live
                 .get(name)
@@ -1084,7 +1083,7 @@ pub fn config_entries(cfg: &crate::Config) -> Vec<ConfigEntry> {
         e("sources", json!(cfg.sources.iter().map(|s| s.name.clone()).collect::<Vec<_>>()), "Sources, with their URLs and credentials, are defined in the config file."),
         e("segment_mb", json!(cfg.segment_mb), "Read-ahead segment size."),
         e("prefetch_segments", json!(cfg.prefetch_segments), "Segments fetched ahead of the one being read."),
-        e("parallel_per_stream", json!(cfg.parallel_per_stream), "Most connections one stream may read ahead over."),
+        e("parallel_per_stream", json!(cfg.parallel_per_stream), "Connections one stream may use at once."),
         e("start_chunk_mb", json!(cfg.start_chunk_mb), "Media cached after each header, in MB."),
         e("start_chunk_seconds", json!(cfg.start_chunk_seconds), "Media cached after each header, in seconds (wins over start_chunk_mb)."),
         e("auto_index", json!(cfg.auto_index), "Build an index in the background the first time a file is opened."),

@@ -84,6 +84,7 @@ pub fn file_key(key: &str) -> Option<&'static str> {
         "hwaccel_device" => "hwaccel_device",
         "max_transcodes" => "max_transcodes",
         "prefer_workers" => "prefer_workers",
+        "auto_step_down" => "auto_step_down",
         "worker_dead_secs" => "worker_dead_secs",
         "worker_stall_secs" => "worker_stall_secs",
         "worker_key" => "worker_key",
@@ -118,6 +119,7 @@ pub fn section(key: &str) -> &'static str {
         | "hwaccel_device"
         | "max_transcodes"
         | "prefer_workers"
+        | "auto_step_down"
         | "worker_dead_secs"
         | "worker_stall_secs" => "playback",
         "segment_mb"

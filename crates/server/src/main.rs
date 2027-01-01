@@ -1757,6 +1757,7 @@ impl Config {
             u("max_transcodes").map(|v| v as usize)
         );
         set!(self.playback.prefer_workers, b("prefer_workers"));
+        set!(self.playback.auto_step_down, b("auto_step_down"));
         set!(self.playback.worker_dead_secs, u("worker_dead_secs"));
         set!(self.playback.worker_stall_secs, u("worker_stall_secs"));
         if let Some(v) = nonempty("worker_key").filter(|v| !v.is_empty()) {

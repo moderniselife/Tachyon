@@ -373,6 +373,22 @@ const CALM_BEFORE_RAISE: Duration = Duration::from_secs(8 * 60);
 const LOWER_CONNECTION: &str =
     "Playing in lower quality to keep it smooth (your connection can't keep up with the original).";
 
+/// Advice to step down is kept only when the server allows it (`auto_step_down`). A step down is
+/// a transcode of the same file: when the storage is slow it reads the same slow file and adds an
+/// encode, so players kept falling back to transcoding and stalled more. Off: the player keeps
+/// the original quality; the cause is still reported.
+pub fn allow_step_down(advice: Advice, allowed: bool) -> Advice {
+    if advice.action == Action::Lower && !allowed {
+        return Advice {
+            action: Action::None,
+            level: None,
+            cause: advice.cause,
+            message: None,
+        };
+    }
+    advice
+}
+
 pub fn assess(h: &Health, c: &Context) -> Advice {
     if !c.auto {
         return Advice::none();
@@ -686,5 +702,25 @@ mod tests {
             None,
             "auto starts at the original"
         );
+    }
+
+    #[test]
+    fn a_step_down_is_held_back_unless_the_server_allows_it() {
+        let lower = Advice {
+            action: Action::Lower,
+            level: Some(Level::Medium),
+            cause: Some(Cause::Server),
+            message: Some("x".into()),
+        };
+        let held = allow_step_down(lower.clone(), false);
+        assert_eq!(held.action, Action::None);
+        assert_eq!(held.level, None);
+        assert_eq!(held.cause, Some(Cause::Server));
+        assert_eq!(allow_step_down(lower.clone(), true), lower);
+        let raise = Advice {
+            action: Action::Raise,
+            ..lower
+        };
+        assert_eq!(allow_step_down(raise.clone(), false), raise);
     }
 }

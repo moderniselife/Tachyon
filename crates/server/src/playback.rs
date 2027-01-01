@@ -62,6 +62,11 @@ pub struct PlaybackSettings {
     /// first one) is taken back.
     #[serde(default = "default_worker_stall_secs")]
     pub worker_stall_secs: u64,
+    /// Let the server tell players to step down to a lower quality (a transcode) when playback
+    /// struggles. Off by default: on a slow source a transcode reads the same slow file and
+    /// adds an encode, so it made playback worse, not better.
+    #[serde(default)]
+    pub auto_step_down: bool,
 }
 
 fn default_true() -> bool {
@@ -98,6 +103,7 @@ impl Default for PlaybackSettings {
             max_transcodes: default_max_transcodes(),
             probe_per_minute: default_probe_per_minute(),
             worker_key: None,
+            auto_step_down: false,
             prefer_workers: true,
             worker_dead_secs: default_worker_dead_secs(),
             worker_stall_secs: default_worker_stall_secs(),
@@ -168,6 +174,7 @@ pub async fn build(
     );
     cfg.max_transcodes = settings.max_transcodes.max(1);
     cfg.workers = worker_settings(settings);
+    cfg.auto_step_down = settings.auto_step_down;
     if cfg.workers.is_some() {
         tracing::info!(
             prefer = settings.prefer_workers,

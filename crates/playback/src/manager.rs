@@ -102,6 +102,8 @@ pub struct PlaybackConfig {
     /// ffmpeg making no progress for this long while the input is known to be failing counts
     /// as a dead input (the session then fails over).
     pub stall_secs: u64,
+    /// The server may advise players to step down to a lower quality. Off: advice never lowers.
+    pub auto_step_down: bool,
 }
 
 impl PlaybackConfig {
@@ -117,6 +119,7 @@ impl PlaybackConfig {
             wait_secs: 60,
             workers: None,
             stall_secs: 15,
+            auto_step_down: false,
         }
     }
 }
@@ -1668,7 +1671,7 @@ impl PlaybackService {
             can_transcode,
             lowered_by_server: s.quality.reason.is_some(),
         };
-        let advice = quality::assess(&h, &ctx);
+        let advice = quality::allow_step_down(quality::assess(&h, &ctx), self.cfg.auto_step_down);
         // said once per change, not on every report
         let level = advice
             .level

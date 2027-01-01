@@ -1124,6 +1124,7 @@ pub fn config_entries(cfg: &crate::Config) -> Vec<ConfigEntry> {
         e("hwaccel_device", cfg.playback.hwaccel_device.clone().map(Value::from).unwrap_or(Value::Null), "Render node or GPU number for the hardware encoder."),
         e("max_transcodes", json!(cfg.playback.max_transcodes), "Video re-encodes at once."),
         e("prefer_workers", json!(cfg.playback.prefer_workers), "Give transcodes to remote workers first."),
+        e("auto_step_down", json!(cfg.playback.auto_step_down), "Tell players to step down to a lower quality when playback stalls."),
         e("worker_dead_secs", json!(cfg.playback.worker_dead_secs), "A silent worker counts as gone after this many seconds."),
         e("worker_stall_secs", json!(cfg.playback.worker_stall_secs), "A stuck worker job is taken back after this many seconds."),
         e("worker_key", secret(cfg.playback.worker_key.is_some()), "Secret that remote transcode workers sign in with."),

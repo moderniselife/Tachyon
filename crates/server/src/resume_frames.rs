@@ -165,14 +165,12 @@ impl Worker {
         let Some((source, path, duration_ms)) = file_of(&self.catalog, title).await? else {
             return Ok(Some(false));
         };
-        // Somebody playing from this remote source is owed its bandwidth; the next pass
-        // comes back to this card.
-        if self
-            .app
-            .sources
-            .get(&source)
-            .is_some_and(|s| crate::analysis::watched_remote(&self.app, s))
-        {
+        // Somebody playing from this remote source is owed its bandwidth, including a viewer who
+        // just pressed Play or is minutes ahead (nothing read lately); the next pass comes back.
+        if self.app.sources.get(&source).is_some_and(|s| {
+            crate::analysis::watched_remote(&self.app, s)
+                || crate::analysis::playing_remote(&self.app, s)
+        }) {
             return Ok(Some(false));
         }
         let url = crate::playback::sparse_url(self.backend.loopback_url(&source, &path));

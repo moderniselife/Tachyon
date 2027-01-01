@@ -46,6 +46,14 @@ thousands of people run it.
    signing, Gradle/Xcode/project files or lockfiles get a red "review with care" check and need a
    code owner's review. Don't add workflows that run on pull requests with secrets.
 
+6. **Every server, not just the one in the report.** Tachyon runs on fast local disks and on slow,
+   rate-limited remote sources, with one viewer or many, on every app. A change to how Tachyon
+   behaves says in the commit what it does for each of those. A fix for a rare situation only acts
+   when that situation is detected, or is a setting that is off by default; a new default is only
+   for something better for everyone. Measure before and after, one behaviour change at a time.
+   Changes to playback, sessions, sources and requests (listed in `.github/CODEOWNERS`) get a red
+   "review with care" check and the owner's review.
+
 **Apple drawing:** never stack `.shadow` modifiers. It restarted iPhones on rotation; read
 [docs/apple-rendering.md](docs/apple-rendering.md) before drawing outlines or heavy effects.
 

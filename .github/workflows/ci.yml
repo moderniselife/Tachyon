@@ -40,6 +40,32 @@ jobs:
           fi
           echo "No changes to CI, deploy, signing or dependencies."
 
+  careful-areas:
+    name: Changes to playback, sessions or sources (review with care)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Files that change how playback works for everyone
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          changed=$(git diff --name-only "$BASE" HEAD -- crates/server/src/readahead.rs \
+            crates/server/src/copy.rs crates/source-client crates/playback/src/decision.rs \
+            crates/playback/src/manager.rs crates/playback/src/quality.rs crates/playback/src/hls.rs \
+            crates/playback/src/profile.rs crates/api/src/lib.rs crates/api/src/queries.rs \
+            crates/api/src/fulfil.rs crates/api/src/requests.rs web/src/pages/Player.tsx \
+            web/src/lib/capabilities.ts apps/android/app/src/main/kotlin/dev/tachyon/android/ui/PlayerScreen.kt \
+            apps/xbox-native/App/Player apps/apple/Shared/PlaybackController.swift | head -60)
+          if [ -n "$changed" ]; then
+            echo "::error::This pull request changes how playback, sessions, sources or requests work for every server. Check who else it affects, that it only acts when the problem happens, and the before/after numbers in the commit:"
+            printf '%s\n' "$changed" | sed 's/^/  /'
+            exit 1
+          fi
+          echo "No changes to playback, sessions, sources or requests."
+
   # Job-level `if` cannot call hashFiles (it runs before checkout), so detect the native apps here.
   detect:
     runs-on: ubuntu-latest

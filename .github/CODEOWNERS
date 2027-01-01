@@ -10,3 +10,22 @@
 /apps/xbox-native/*.csproj @moderniselife
 /apps/xbox-native/Core/*.csproj @moderniselife
 /apps/xbox-native/tests/*/*.csproj @moderniselife
+
+# How playback, sessions, sources and requests work for every server: the owner reviews changes.
+/crates/server/src/readahead.rs @moderniselife
+/crates/server/src/copy.rs   @moderniselife
+/crates/source-client/       @moderniselife
+/crates/playback/src/decision.rs @moderniselife
+/crates/playback/src/manager.rs @moderniselife
+/crates/playback/src/quality.rs @moderniselife
+/crates/playback/src/hls.rs  @moderniselife
+/crates/playback/src/profile.rs @moderniselife
+/crates/api/src/lib.rs       @moderniselife
+/crates/api/src/queries.rs   @moderniselife
+/crates/api/src/fulfil.rs    @moderniselife
+/crates/api/src/requests.rs  @moderniselife
+/web/src/pages/Player.tsx    @moderniselife
+/web/src/lib/capabilities.ts @moderniselife
+/apps/android/app/src/main/kotlin/dev/tachyon/android/ui/PlayerScreen.kt @moderniselife
+/apps/xbox-native/App/Player/ @moderniselife
+/apps/apple/Shared/PlaybackController.swift @moderniselife

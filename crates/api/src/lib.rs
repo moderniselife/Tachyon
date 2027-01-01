@@ -1554,6 +1554,7 @@ async fn play_title(
     playsessions::created(&state, &session_id, &session, play.file_id.parse().ok()).await;
     let started = automation::snapshot(&session_id, &session);
     let mut replaced = Vec::new();
+    let mut ended = Vec::new();
     {
         let mut sessions = state.sessions.lock().expect("sessions lock");
         sessions.retain(|_, s| s.last_seen.elapsed().as_secs() < 6 * 3600);
@@ -1576,12 +1577,26 @@ async fn play_title(
                 if !s.gone {
                     replaced.push(automation::snapshot(&id, &s));
                 }
+                ended.push((id, s.meta.history, s.meta.position_ms));
             }
         }
         sessions.insert(session_id, session);
     }
     for r in replaced {
         state.automation_emit("play.stop", r, "replaced");
+    }
+    // A replaced session is over: stop its ffmpeg now (it kept reading from the source until the
+    // idle timeout, up to ten minutes when paused) and end its history row (left open, it showed
+    // as a play of 0 minutes).
+    for (id, history, position_ms) in ended {
+        playsessions::forget(&state, &id).await;
+        if let Some(pb) = state.hooks.playback() {
+            pb.stop(&id).await;
+        }
+        if let Some(f) = &state.friends {
+            f.release(&id).await;
+        }
+        admin::session_progress(&state, history, position_ms).await;
     }
     state.automation_emit("play.start", started, "");
     Ok(Json(play))

@@ -3141,3 +3141,50 @@ async fn update_poll_settings_votes_and_links() {
     assert_eq!(s, StatusCode::NOT_FOUND);
     t.finish().await;
 }
+
+/// Pressing Play again on the same device (an app's retry or restart) replaces the old session:
+/// it leaves Now Playing and its history row ends when the new one starts.
+#[tokio::test]
+async fn a_replaced_session_is_ended_in_the_history() {
+    let mut t = t!();
+    t.setup_admin().await;
+    let (_, _, show, _) = t.seed().await;
+    t.post_ok(
+        "/admin/users",
+        json!({"name": "viewer", "password": "pw reweiv 2026"}),
+    )
+    .await;
+    let viewer = t.login("viewer", "pw reweiv 2026").await;
+    let hdr = [
+        ("x-tachyon-client", "Tachyon Web"),
+        ("x-forwarded-for", "203.0.113.7"),
+    ];
+    let mut ids = vec![];
+    for _ in 0..2 {
+        let (s, play) = t
+            .send(
+                "POST",
+                &format!("/titles/{}/play", show.0),
+                Some(json!({})),
+                Some(&viewer),
+                &hdr,
+            )
+            .await;
+        assert_eq!(s, StatusCode::OK, "{play}");
+        ids.push(play["id"].as_str().unwrap().to_owned());
+    }
+    let live = t.get("/admin/sessions").await;
+    let list = live["sessions"].as_array().unwrap();
+    assert_eq!(list.len(), 1, "{live}");
+    assert_eq!(list[0]["id"], ids[1].as_str());
+    let closed: bool = sqlx::query_scalar(
+        "SELECT a.ended_at >= b.started_at FROM play_history a, play_history b \
+         WHERE a.session_id = $1 AND b.session_id = $2",
+    )
+    .bind(&ids[0])
+    .bind(&ids[1])
+    .fetch_one(t.cat.pool())
+    .await
+    .unwrap();
+    assert!(closed, "the replaced play ends when the new one starts");
+}

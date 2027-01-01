@@ -18,4 +18,10 @@ class ResumeWatchTest {
         assertEquals(Action.REOPEN, ResumeWatch.next(12, moved = false, nudged = true))
         assertEquals(Action.REOPEN, ResumeWatch.next(12, moved = false, nudged = false))
     }
+
+    @Test fun theFirstLoadIsNotAStall() {
+        assertEquals(false, ResumeWatch.arms(started = false, positionMs = 600_000))
+        assertEquals(false, ResumeWatch.arms(started = true, positionMs = 0))
+        assertEquals(true, ResumeWatch.arms(started = true, positionMs = 600_000))
+    }
 }

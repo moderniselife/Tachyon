@@ -22,5 +22,13 @@ namespace Tachyon.Core.Tests.Playback
             Assert.Equal(ResumeAction.Reopen, ResumeWatch.Next(12, false, true));
             Assert.Equal(ResumeAction.Reopen, ResumeWatch.Next(12, false, false));
         }
+
+        [Fact]
+        public void The_first_load_is_not_a_stall()
+        {
+            Assert.False(ResumeWatch.Arms(false, 600_000));
+            Assert.False(ResumeWatch.Arms(true, 0));
+            Assert.True(ResumeWatch.Arms(true, 600_000));
+        }
     }
 }

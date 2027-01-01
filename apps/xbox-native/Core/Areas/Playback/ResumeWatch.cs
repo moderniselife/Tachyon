@@ -13,6 +13,12 @@ namespace Tachyon.Core.Playback
         public const double NudgeAfterSeconds = 5;
         public const double ReopenAfterSeconds = 12;
 
+        /// <summary>
+        /// Whether there is a stalled stream to recover at all: only after a picture has played. The first load also
+        /// sits at the resume position wanting to play, and on a slow source that takes a while.
+        /// </summary>
+        public static bool Arms(bool hasPlayed, long positionMs) { return hasPlayed && positionMs > 0; }
+
         /// <param name="elapsed">Seconds since play was pressed.</param>
         /// <param name="moved">The picture has moved on from where it was.</param>
         /// <param name="nudged">The player was already asked to load again.</param>

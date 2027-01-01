@@ -287,6 +287,7 @@ namespace Tachyon.XboxNative.Player.Engine
         async Task BeginAsync(PlaySession session, MediaSource source, OpenOptions options, int gen, MediaPlaybackList list = null)
         {
             _session = session;
+            HasPlayed = false;
             QualityOnOpened();
             _nextUp.Capture(session);
             _startAtOpen = options.StartMs.HasValue ? options.StartMs.Value : PlaybackLogic.ResumeAt(session.StartMs, session.DurationMs);
@@ -540,10 +541,15 @@ namespace Tachyon.XboxNative.Player.Engine
             catch (Exception) { /* a track that cannot be switched off is left alone */ }
         }
 
+        /// <summary>A picture has played in this session: from then on, waiting is a stall and not a slow start.</summary>
+        public bool HasPlayed { get; private set; }
+
         void OnPlaybackState(MediaPlaybackState s)
         {
             if (_mp == null || State == PlayerState.Failed || State == PlayerState.Ended) return;
             var wasPaused = State == PlayerState.Paused;
+            var hadPlayed = HasPlayed;
+            if (s == MediaPlaybackState.Playing) HasPlayed = true;
             QualityOnState(s);
             switch (s)
             {
@@ -553,7 +559,7 @@ namespace Tachyon.XboxNative.Player.Engine
                 case MediaPlaybackState.Buffering: SetState(PlayerState.Buffering); break;
             }
             // play pressed after a pause: make sure it starts (see ResumeWatch)
-            if (wasPaused && s != MediaPlaybackState.Paused && PositionMs > 0 && Remote(_session) && !_ytLive && _externalKind == null && _offlinePath == null)
+            if (wasPaused && s != MediaPlaybackState.Paused && ResumeWatch.Arms(hadPlayed, PositionMs) && Remote(_session) && !_ytLive && _externalKind == null && _offlinePath == null)
             {
                 _resumeSince = Environment.TickCount == 0 ? 1 : Environment.TickCount;
                 _resumeFrom = PositionMs;
@@ -890,12 +896,23 @@ namespace Tachyon.XboxNative.Player.Engine
 
         public int CurrentChapter { get { return _session == null ? -1 : ChapterLogic.At(_session.Chapters, PositionMs); } }
 
+        /// <summary>
+        /// A new session for what plays now, from <paramref name="startMs"/>, with the same version, audio and subtitles
+        /// (a stall or a restart). False when there is no session to take them from: the caller opens the title itself.
+        /// </summary>
+        public async Task<bool> TryReopenAsync(long? startMs)
+        {
+            if (_session == null || _titleId == null || State == PlayerState.Failed || _offlinePath != null || _externalKind != null || !Remote(_session)) return false;
+            await ReloadAsync(null, null, startMs);
+            return true;
+        }
+
         /// <summary>Starts a new session for the same title at the current place (audio / picture subtitle / version changes).</summary>
-        async Task ReloadAsync(SubtitleTrack textSubtitle = null, string fileId = null)
+        async Task ReloadAsync(SubtitleTrack textSubtitle = null, string fileId = null, long? startMs = null)
         {
             if (_offlinePath != null || _externalKind != null) return;   // a download, a video from YouTube or a book is one stream: nothing to start again
             var titleId = _titleId;
-            var pos = PositionMs;
+            var pos = startMs ?? PositionMs;
             _dubCarryNext = true;   // the same film again: the dub choice stays
             var opts = new OpenOptions
             {

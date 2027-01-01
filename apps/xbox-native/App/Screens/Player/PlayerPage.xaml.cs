@@ -771,7 +771,7 @@ namespace Tachyon.XboxNative.Player
             else UpdateNextCard();
 
             // stuck loading in the middle of a film: if the server has gone, that is why; else open it again from here
-            if (!IsOffline && engine.State == PlayerState.Buffering && lastPos > 0)
+            if (!IsOffline && engine.State == PlayerState.Buffering && ResumeWatch.Arms(engine.HasPlayed, lastPos))
             {
                 if (bufferingSinceMs == 0) bufferingSinceMs = now;
                 else if (!stallChecking && now - bufferingSinceMs > 10_000) { stallChecking = true; var _ = CheckStallAsync(); }
@@ -865,6 +865,7 @@ namespace Tachyon.XboxNative.Player
                 return;
             }
             if (IsBook) { await StartBookAsync(startMs ?? (lastPos > 0 ? (long?)lastPos : null)); return; }
+            if (await engine.TryReopenAsync(startMs)) return;   // same version, audio and subtitles
             var id = lastTitleId ?? args.TitleId;
             if (string.IsNullOrEmpty(id)) return;
             await engine.OpenAsync(id, new OpenOptions { StartMs = startMs });

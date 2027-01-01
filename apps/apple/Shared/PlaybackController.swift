@@ -545,7 +545,8 @@ final class PlaybackController {
                     self.isBuffering = status == .waitingToPlayAtSpecifiedRate
                     // play pressed after a pause: make sure it starts (see ResumeWatch)
                     if status == .paused { self.resumeTask?.cancel() }
-                    else if self.lastControlStatus == .paused, self.currentSeconds > 0 { self.watchResume() }
+                    // not during the first load (startedInMs is set by the first picture): that is a slow start, not a stall
+                    else if self.lastControlStatus == .paused, self.currentSeconds > 0, self.startedInMs != nil { self.watchResume() }
                     self.lastControlStatus = status
                     self.trackStall(status)
                     // stuck loading mid-play for a while: if the server has gone, that's why
@@ -565,7 +566,8 @@ final class PlaybackController {
                             // the server is fine but the stream has stopped coming: after 25 s in all,
                             // open it again from here (a fresh session), at most twice a play
                             try? await Task.sleep(nanoseconds: 15_000_000_000)
-                            guard !Task.isCancelled, self.isBuffering, self.stallReloads < 2,
+                            // never during the first load: each reopen is another play session
+                            guard !Task.isCancelled, self.isBuffering, self.startedInMs != nil, self.stallReloads < 2,
                                   let app = self.app, let id = self.currentTitleId else { return }
                             self.stallReloads += 1
                             let at = self.positionMs

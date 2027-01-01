@@ -12,6 +12,12 @@ object ResumeWatch {
     const val NUDGE_AFTER = 5
     const val REOPEN_AFTER = 12
 
+    /**
+     * Whether there is a stalled stream to recover at all: only after a picture has played. The first load also
+     * sits at the resume position wanting to play, and on a slow source that takes a while.
+     */
+    fun arms(started: Boolean, positionMs: Long): Boolean = started && positionMs > 0
+
     /** [elapsed] seconds since play was pressed; [moved] the picture has moved on; [nudged] the player was already asked. */
     fun next(elapsed: Int, moved: Boolean, nudged: Boolean): Action = when {
         moved -> Action.WAIT

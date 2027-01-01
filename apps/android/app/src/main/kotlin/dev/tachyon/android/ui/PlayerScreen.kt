@@ -322,6 +322,8 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     var playing by remember { mutableStateOf(player.isPlaying) }
     var buffering by remember { mutableStateOf(player.playbackState != Player.STATE_READY && player.playbackState != Player.STATE_ENDED) }
     val errScope = androidx.compose.runtime.rememberCoroutineScope()
+    // true once a picture has played: after that, buffering is a stall, not a slow start
+    var started by remember { mutableStateOf(player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED) }
     // stuck loading mid-play for a while: if the server has gone, that's why
     LaunchedEffect(buffering) {
         if (!buffering || !player.playWhenReady || player.currentPosition <= 0) return@LaunchedEffect
@@ -333,12 +335,13 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
         if (vm.resumed) return@LaunchedEffect
         // the server is fine but the stream stopped coming: after 25 s, open it again from here
         delay(15_000)
-        if (buffering && player.playWhenReady) vm.reopenAfterStall(player.currentPosition)
+        // never during the first load: a slow source isn't a stall, and each reopen is another play session
+        if (buffering && player.playWhenReady && dev.tachyon.android.util.ResumeWatch.arms(started, player.currentPosition)) vm.reopenAfterStall(player.currentPosition)
     }
     // play pressed after a pause and nothing starts (dead connections after a long pause): see ResumeWatch
     var wantsPlay by remember { mutableStateOf(player.playWhenReady) }
     LaunchedEffect(wantsPlay) {
-        if (!wantsPlay || player.currentPosition <= 0 || player.isPlaying) return@LaunchedEffect
+        if (!wantsPlay || !dev.tachyon.android.util.ResumeWatch.arms(started, player.currentPosition) || player.isPlaying) return@LaunchedEffect
         val from = player.currentPosition
         var nudged = false
         var elapsed = 0
@@ -362,9 +365,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     val stats = remember(player) { PlayerStatsCollector(player) }
     DisposableEffect(stats) { stats.attach(); onDispose { stats.detach() } }
     var error by remember { mutableStateOf(player.playerError?.let { it.localizedMessage ?: "Playback failed (${it.errorCodeName})" }) }
-    // true once a picture has played: after that, buffering is a stall, not a slow start
     LaunchedEffect(vm.resumeError) { vm.resumeError?.let { error = it } }
-    var started by remember { mutableStateOf(player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED) }
     LaunchedEffect(started) { if (started) vm.slowClock.stop() }
     var tracks by remember { mutableStateOf(player.currentTracks) }
     var controls by remember { mutableStateOf(true) }

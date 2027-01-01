@@ -46,23 +46,6 @@ data class ConnectionResult(
 
 /** The arithmetic and wording of the connection test, away from Android so it is tested. */
 object ConnectionLogic {
-    /**
-     * How long each step may take. A slow link must not make the test slow: it stops reading at the
-     * budget and works with what arrived (the same numbers in every app).
-     */
-    const val PINGS = 3
-    const val PING_BUDGET_MS = 2_000L
-    const val DOWNLOAD_BUDGET_MS = 3_000L
-    const val MAX_READS = 3
-    /** A device this fast needs no more reading: nothing plays faster than this. */
-    const val ENOUGH_MBPS = 60.0
-    /** The server reads from the source for at most 6 seconds. */
-    const val TITLE_TEST_MS = 12_000L
-
-    /** Whether to take another download after [reads] of them in [elapsedMs], the last at [mbps]. */
-    fun moreReads(reads: Int, elapsedMs: Long, mbps: Double): Boolean =
-        reads < MAX_READS && elapsedMs < DOWNLOAD_BUDGET_MS && mbps < ENOUGH_MBPS
-
     fun median(xs: List<Double>): Double = if (xs.isEmpty()) 0.0 else xs.sorted()[xs.size / 2]
 
     /** Mbit/s of `bytes` read in `nanos`; 0 when nothing measurable arrived. */

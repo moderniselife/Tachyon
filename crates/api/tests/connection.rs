@@ -255,10 +255,7 @@ async fn a_title_test_reads_from_the_source_and_names_the_slow_part() {
     assert_eq!(st, StatusCode::OK, "{v}");
     assert_eq!(v["sourceKind"], "local", "{v}");
     assert_eq!(v["sourceTested"], true);
-    // it stops reading as soon as the speed is clear, so anywhere up to the whole 3 MB
-    let read = v["sampleBytes"].as_u64().unwrap();
-    let v_first_read = read;
-    assert!((1..=3_000_000).contains(&read), "{v}");
+    assert_eq!(v["sampleBytes"], 3_000_000);
     assert!(v["sourceMbps"].as_f64().unwrap() > 0.0);
     assert!(v["firstByteMs"].is_u64());
     assert!(v["fileId"].as_str().unwrap().parse::<i64>().is_ok());
@@ -302,13 +299,12 @@ async fn a_title_test_reads_from_the_source_and_names_the_slow_part() {
     assert_eq!(last["titleId"], heat.0.to_string());
     assert_eq!(last["name"], "Heat");
 
-    // the same file again within two minutes is answered from the sample just read: it costs no
-    // slot of the 12 a minute, so repeating the test (leaving and coming back) is never held back
-    let again = v_first_read;
-    for _ in 0..15 {
-        let (st, v) = t.json(&format!("{path}?clientMbps=100")).await;
-        assert_eq!(st, StatusCode::OK, "{v}");
-        assert_eq!(v["sampleBytes"].as_u64().unwrap(), again, "{v}");
+    // four a minute (two are used): two more fit, the one after is held back
+    for _ in 0..2 {
+        let (st, _) = t.json(&format!("{path}?clientMbps=100")).await;
+        assert_eq!(st, StatusCode::OK);
     }
+    let (st, v) = t.json(&format!("{path}?clientMbps=100")).await;
+    assert_eq!(st, StatusCode::TOO_MANY_REQUESTS, "{v}");
     t.finish().await;
 }

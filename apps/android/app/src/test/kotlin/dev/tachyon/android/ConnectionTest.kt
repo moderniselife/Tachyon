@@ -28,18 +28,6 @@ class ConnectionTest {
         assertEquals(0.0, ConnectionLogic.median(emptyList()), 0.0)
     }
 
-    @Test fun aSlowLinkIsNotReadForMinutes() {
-        // one read of a fast link is enough
-        assertFalse(ConnectionLogic.moreReads(1, 100, ConnectionLogic.ENOUGH_MBPS + 1))
-        // a slow one is read again only while the budget lasts
-        assertTrue(ConnectionLogic.moreReads(1, 500, 2.0))
-        assertFalse(ConnectionLogic.moreReads(1, ConnectionLogic.DOWNLOAD_BUDGET_MS, 2.0))
-        assertFalse(ConnectionLogic.moreReads(ConnectionLogic.MAX_READS, 100, 2.0))
-        // the whole device step is bounded: pings, then reads, then the title step
-        val worst = ConnectionLogic.PING_BUDGET_MS + ConnectionLogic.DOWNLOAD_BUDGET_MS + ConnectionLogic.TITLE_TEST_MS
-        assertTrue(worst <= 20_000)
-    }
-
     @Test fun speedTextShowsBothUnits() {
         assertEquals("80.0 Mbit/s (10.0 MB/s)", ConnectionLogic.speedText(80.0))
         assertEquals("9.5 Mbit/s (1.2 MB/s)", ConnectionLogic.speedText(9.5))

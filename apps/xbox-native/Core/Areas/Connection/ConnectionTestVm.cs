@@ -43,8 +43,7 @@ namespace Tachyon.Core
             {
                 Line = "Measuring the delay…";
                 var pings = new List<double>();
-                var pingWatch = Stopwatch.StartNew();
-                while (pings.Count < ConnectionLogic.Pings && (pings.Count == 0 || pingWatch.Elapsed < ConnectionLogic.PingBudget))
+                for (var i = 0; i < 5; i++)
                 {
                     var t = Stopwatch.StartNew();
                     await api.ConnectionPingAsync(ct).ConfigureAwait(false);
@@ -54,14 +53,9 @@ namespace Tachyon.Core
                 Line = "Measuring the download speed…";
                 var began = Stopwatch.StartNew();
                 var reads = new List<ConnectionRead>();
-                var mbps = 0.0;
-                while (reads.Count == 0 || ConnectionLogic.MoreReads(reads.Count, began.Elapsed, mbps))
-                {
-                    var left = ConnectionLogic.DownloadBudget - began.Elapsed;
-                    if (left < TimeSpan.FromMilliseconds(300)) left = TimeSpan.FromMilliseconds(300);
-                    reads.Add(await api.ConnectionDownloadAsync(8L * 1024 * 1024, ct, left).ConfigureAwait(false));
-                    mbps = ConnectionLogic.Mbps(reads);
-                }
+                while (reads.Count < 4 && began.Elapsed < TimeSpan.FromSeconds(5))
+                    reads.Add(await api.ConnectionDownloadAsync(8L * 1024 * 1024, ct).ConfigureAwait(false));
+                var mbps = ConnectionLogic.Mbps(reads);
                 var pingMs = (int)Math.Round(ping);
                 var device = await api.ConnectionVerdictAsync(mbps, pingMs, ct).ConfigureAwait(false);
                 var id = titleId;

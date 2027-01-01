@@ -12,10 +12,6 @@ import dev.tachyon.android.data.ApiClient
 import dev.tachyon.android.data.ConnectionLogic
 import dev.tachyon.android.data.ConnectionResult
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withTimeoutOrNull
-import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -40,40 +36,35 @@ class ConnectionTester(private val api: ApiClient, private val scope: CoroutineS
         if (state is State.Running) return
         job = scope.launch {
             try {
-                coroutineScope {
-                    // the title played last is looked up while the device is measured
-                    val last = if (titleId == null && useLastPlayed) async { api.connectionSampleTitle() } else null
-                    state = State.Running("Measuring the delay…")
-                    val pings = mutableListOf<Double>()
-                    val pingStart = System.nanoTime()
-                    while (pings.size < ConnectionLogic.PINGS && (pings.isEmpty() || (System.nanoTime() - pingStart) / 1_000_000 < ConnectionLogic.PING_BUDGET_MS)) {
-                        val t = System.nanoTime()
-                        api.connectionPing()
-                        pings += (System.nanoTime() - t) / 1e6
-                    }
-                    val ping = ConnectionLogic.median(pings)
-                    state = State.Running("Measuring the download speed…")
-                    val began = System.nanoTime()
-                    val reads = mutableListOf<Pair<Long, Long>>()
-                    var mbps = 0.0
-                    while (reads.isEmpty() || ConnectionLogic.moreReads(reads.size, (System.nanoTime() - began) / 1_000_000, mbps)) {
-                        val left = maxOf(300L, ConnectionLogic.DOWNLOAD_BUDGET_MS - (System.nanoTime() - began) / 1_000_000)
-                        reads += api.connectionDownload(8L * 1024 * 1024, left)
-                        mbps = ConnectionLogic.mbps(reads)
-                    }
-                    val pingMs = Math.round(ping)
-                    // the device's own verdict is fetched while the server reads from the source
-                    val deviceVerdict = async { api.connectionVerdict(mbps, pingMs).verdict }
-                    var id = titleId
-                    var name: String? = null
-                    last?.await()?.let { id = it.titleId; name = it.name }
-                    val title = id?.let {
-                        state = State.Running("Testing the server's link to where this is stored…")
-                        withTimeoutOrNull(ConnectionLogic.TITLE_TEST_MS) { api.titleConnectionTest(it, mbps, pingMs) }
-                            ?: throw IOException("The server took too long to read this from where it is stored.")
-                    }
-                    state = State.Done(ConnectionResult(mbps, ping, deviceVerdict.await(), title, name))
+                state = State.Running("Measuring the delay…")
+                val pings = (1..5).map {
+                    val t = System.nanoTime()
+                    api.connectionPing()
+                    (System.nanoTime() - t) / 1e6
                 }
+                val ping = ConnectionLogic.median(pings)
+                state = State.Running("Measuring the download speed…")
+                val began = System.nanoTime()
+                val reads = mutableListOf<Pair<Long, Long>>()
+                var i = 0
+                while (i < 4 && (System.nanoTime() - began) < 5_000_000_000L) {
+                    reads += api.connectionDownload(8L * 1024 * 1024)
+                    i++
+                }
+                val mbps = ConnectionLogic.mbps(reads)
+                val device = api.connectionVerdict(mbps, Math.round(ping)).verdict
+                var id = titleId
+                var name: String? = null
+                if (id == null && useLastPlayed) {
+                    val last = api.connectionSampleTitle()
+                    id = last.titleId
+                    name = last.name
+                }
+                val title = id?.let {
+                    state = State.Running("Testing the server's link to where this is stored…")
+                    api.titleConnectionTest(it, mbps, Math.round(ping))
+                }
+                state = State.Done(ConnectionResult(mbps, ping, device, title, name))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

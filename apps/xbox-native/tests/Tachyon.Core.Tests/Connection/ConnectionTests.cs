@@ -15,11 +15,11 @@ namespace Tachyon.Core.Tests
             + "\"verdict\":{\"code\":\"source_slow\",\"text\":\"The server's link to where this is stored is the slow part.\",\"needMbps\":12.0}}";
         const string DeviceVerdict = "{\"verdict\":{\"code\":\"fast_4k\",\"text\":\"Fast.\"}}";
 
-        /// <summary>The three pings and the one download a quick connection makes (8 MB: far over 60 Mbit/s however busy the machine).</summary>
+        /// <summary>The five pings and the four downloads a quick connection makes.</summary>
         static StubHandler Measured(StubHandler h)
         {
-            for (var i = 0; i < ConnectionLogic.Pings; i++) h.Empty();
-            h.Bytes(8_000_000);
+            for (var i = 0; i < 5; i++) h.Empty();
+            for (var i = 0; i < 4; i++) h.Bytes(200_000);
             return h;
         }
 
@@ -50,27 +50,6 @@ namespace Tachyon.Core.Tests
             Assert.Equal(0.0, ConnectionLogic.Mbps(10, TimeSpan.Zero));
             Assert.Equal(5.0, ConnectionLogic.Median(new List<double> { 9, 1, 5 }));
             Assert.Equal(0.0, ConnectionLogic.Median(new List<double>()));
-        }
-
-        [Fact]
-        public void A_slow_link_is_not_read_for_minutes()
-        {
-            // one read of a fast link is enough
-            Assert.False(ConnectionLogic.MoreReads(1, TimeSpan.FromMilliseconds(100), ConnectionLogic.EnoughMbps + 1));
-            // a slow one is read again only while the budget lasts
-            Assert.True(ConnectionLogic.MoreReads(1, TimeSpan.FromMilliseconds(500), 2));
-            Assert.False(ConnectionLogic.MoreReads(1, ConnectionLogic.DownloadBudget, 2));
-            Assert.False(ConnectionLogic.MoreReads(ConnectionLogic.MaxReads, TimeSpan.FromMilliseconds(100), 2));
-        }
-
-        [Fact]
-        public async Task A_download_that_runs_out_of_time_keeps_what_arrived()
-        {
-            var h = new StubHandler().Slow(1000, TimeSpan.FromSeconds(30));
-            var started = DateTime.UtcNow;
-            var read = await Make.Api(h).ConnectionDownloadAsync(8_388_608, default(System.Threading.CancellationToken), TimeSpan.FromMilliseconds(400));
-            Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(10), "ended at the budget, not when the data finished");
-            Assert.True(read.Bytes >= 0);
         }
 
         [Fact]
@@ -134,8 +113,7 @@ namespace Tachyon.Core.Tests
             await vm.StartAsync("42");
             Assert.Equal(ConnectionTestVm.Phase.Done, vm.State);
             var paths = h.Requests.Select(r => r.PathAndQuery).ToList();
-            Assert.Equal(3, paths.Count(p => p == "/api/v1/connection/ping"));
-            Assert.Single(paths, p => p.StartsWith("/api/v1/connection/test?bytes="));
+            Assert.Equal(5, paths.Count(p => p == "/api/v1/connection/ping"));
             Assert.Contains(paths, p => p.StartsWith("/api/v1/connection/test?bytes="));
             Assert.Contains(paths, p => p.StartsWith("/api/v1/connection/verdict?mbps="));
             var last = paths.Last();

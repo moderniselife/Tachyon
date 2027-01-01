@@ -2,10 +2,6 @@ package dev.tachyon.android.data
 
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.ensureActive
-import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
@@ -292,12 +288,10 @@ class ApiClient(
         get("/titles/$id/connection-test", TitleConnectionTest.serializer(), mapOf("clientMbps" to "%.2f".format(java.util.Locale.US, clientMbps), "pingMs" to pingMs.toString()))
 
     /**
-     * Downloads up to `bytes` of test data, for at most `budgetMs` (a slow link is measured with
-     * what arrived in time, not waited for), and returns how many bytes arrived after the first
-     * chunk and how many nanoseconds they took (the wait for the first byte is the delay, not the
-     * speed). Leaving (the coroutine cancelled) hangs up at once.
+     * Downloads `bytes` of test data and returns how many bytes arrived after the first chunk and
+     * how many nanoseconds they took (the wait for the first byte is the delay, not the speed).
      */
-    suspend fun connectionDownload(bytes: Long, budgetMs: Long = ConnectionLogic.DOWNLOAD_BUDGET_MS): Pair<Long, Long> {
+    suspend fun connectionDownload(bytes: Long): Pair<Long, Long> {
         val c = conn()
         val base = c.baseUrl.trimEnd('/')
         if (base.isEmpty()) throw IOException("No server set")
@@ -307,34 +301,20 @@ class ApiClient(
             c.profileId?.let { header("X-Tachyon-Profile", it) }
             header("Accept", "application/octet-stream")
         }.build()
-        val call = http.newCall(req)
-        // the whole call, body included, ends at the budget
-        call.timeout().timeout(budgetMs, TimeUnit.MILLISECONDS)
+        val resp = http.newCall(req).await()
         return withContext(Dispatchers.IO) {
-            // a blocking read does not notice the coroutine being cancelled: hang up instead
-            val onLeave = launch { try { awaitCancellation() } finally { call.cancel() } }
-            try {
+            resp.use { r ->
+                if (!r.isSuccessful) throw ApiException(r.code, "http_${r.code}", r.message.ifBlank { "The server did not send the test data." })
+                val src = r.body?.source() ?: throw IOException("The server did not send the test data.")
+                val buf = ByteArray(64 * 1024)
                 var first = -1L
                 var after = 0L
-                try {
-                    call.execute().use { r ->
-                        if (!r.isSuccessful) throw ApiException(r.code, "http_${r.code}", r.message.ifBlank { "The server did not send the test data." })
-                        val src = r.body?.source() ?: throw IOException("The server did not send the test data.")
-                        val buf = ByteArray(64 * 1024)
-                        while (true) {
-                            val n = src.read(buf)
-                            if (n < 0) break
-                            if (first < 0) first = System.nanoTime() else after += n
-                        }
-                    }
-                } catch (e: IOException) {
-                    // the budget ran out (or the link dropped) part way: what arrived counts
-                    coroutineContext.ensureActive()
-                    if (first < 0) throw e
+                while (true) {
+                    val n = src.read(buf)
+                    if (n < 0) break
+                    if (first < 0) first = System.nanoTime() else after += n
                 }
                 if (first < 0) 0L to 0L else after to (System.nanoTime() - first)
-            } finally {
-                onLeave.cancel()
             }
         }
     }

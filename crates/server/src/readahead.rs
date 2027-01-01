@@ -41,6 +41,8 @@ const STALL: std::time::Duration = std::time::Duration::from_secs(12);
 
 /// How long a viewer reads at the very edge of what has arrived before a second connection helps.
 pub const DRY: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long a viewer stays short with the connections it has before it gets one more.
+pub const STEP: std::time::Duration = std::time::Duration::from_secs(30);
 /// A viewer who asked for nothing this long was paused or had enough, not waiting.
 const RESTED: std::time::Duration = std::time::Duration::from_secs(3);
 
@@ -49,11 +51,63 @@ const RESTED: std::time::Duration = std::time::Duration::from_secs(3);
 const STRIDE_BYTES: u64 = 64 << 20;
 const MAX_STRIDE: u64 = 8;
 
+/// Never more connections than this for one stream, whatever `parallel_per_stream` says.
+pub const MAX_LANES: usize = 4;
+/// Headroom over a film's average bitrate (scenes vary; a connection's speed too).
+const HEADROOM: f64 = 1.4;
+/// What one connection to a source gives before anything was measured: about what the WebDAV
+/// source gives (2.5 to 3.3 MB/s per connection).
+const DEFAULT_CONN_BPS: f64 = 2_500_000.0;
+
+/// What one connection to each source has been giving, learned from long reads (bytes a second).
+static CONN_SPEED: std::sync::LazyLock<Mutex<std::collections::HashMap<String, f64>>> =
+    std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+
+/// What one connection to `source` gives, as far as we know.
+pub fn conn_speed(source: &str) -> f64 {
+    CONN_SPEED
+        .lock()
+        .unwrap()
+        .get(source)
+        .copied()
+        .unwrap_or(DEFAULT_CONN_BPS)
+}
+
+/// A long read from `source` gave `bytes` in `secs` over one connection.
+fn learn_speed(source: &str, bytes: u64, secs: f64) {
+    if bytes < (8 << 20) || secs <= 0.0 {
+        return;
+    }
+    let got = bytes as f64 / secs;
+    let mut m = CONN_SPEED.lock().unwrap();
+    let e = m.entry(source.to_owned()).or_insert(got);
+    *e = *e * 0.7 + got * 0.3;
+}
+
+/// How many connections a film of `bitrate` (bytes a second) needs when each gives `per_conn`:
+/// one more than the film's bitrate over a connection's speed would leave nothing to spare.
+pub fn lanes_needed(bitrate: f64, per_conn: f64, max: usize) -> usize {
+    if per_conn <= 0.0 || bitrate <= 0.0 {
+        return 1;
+    }
+    ((bitrate * HEADROOM / per_conn).ceil() as usize).clamp(1, max.max(1))
+}
+
 #[derive(Debug, Clone, PartialEq)]
 enum Status {
     Loading,
     Done,
     Failed(String),
+}
+
+/// Where the readers are, for a connection waiting its turn (see `OpenFile::lane`).
+enum Near {
+    /// Nobody has read lately: paused, or gone.
+    Idle,
+    /// Every reader is already past this stretch (it sought forward).
+    Passed,
+    /// A reader is behind this stretch and will get to it.
+    Behind,
 }
 
 pub struct Segment {
@@ -131,12 +185,16 @@ impl Segment {
 pub struct ReadaheadConfig {
     pub segment_bytes: u64,
     pub window: u64,
-    /// Connections one stream may use at once. Reading ahead is one running read per file; with 2
-    /// or more here, a viewer who runs dry on it gets a second one (see `OpenFile::boost`).
+    /// Connections one stream may use at once (at most [`MAX_LANES`]). Reading ahead is one running
+    /// read per file; with 2 or more here, a film that needs more gets them (see `OpenFile::watch_supply`).
+    /// 2 = never more than two.
     pub parallel: usize,
     pub keep: usize,
     /// See [`DRY`]; tests use less.
     pub dry: std::time::Duration,
+    /// How long a viewer stays short of bytes, with the connections it has, before it gets one more;
+    /// and half the least time between two changes. 30 s; tests use less.
+    pub step: std::time::Duration,
 }
 
 pub struct OpenFile {
@@ -164,8 +222,17 @@ pub struct OpenFile {
     /// Since when a viewer has been waiting for bytes as they arrive (None: there are some to spare).
     /// With when they last asked.
     dry_since: Mutex<Option<(Instant, Instant)>>,
-    /// Two connections are reading ahead (see `boost`).
+    /// More than one connection is reading ahead (see `boost`).
     boosted: AtomicBool,
+    /// How many connections are reading ahead right now, where the next one starts, and when the
+    /// count last changed.
+    lanes: std::sync::atomic::AtomicUsize,
+    lane_next: Mutex<Option<Arc<Mutex<u64>>>>,
+    lanes_changed: Mutex<Option<Instant>>,
+    /// The film's average bitrate (bytes a second) from the index, when known.
+    bitrate: Option<f64>,
+    /// A viewer started reading (the count for a known bitrate is decided once, then).
+    sized: AtomicBool,
 }
 
 impl OpenFile {
@@ -175,6 +242,21 @@ impl OpenFile {
         size: u64,
         index: Option<Arc<Entry>>,
         cfg: Arc<ReadaheadConfig>,
+    ) -> Arc<Self> {
+        let bitrate = index.as_ref().and_then(|e| {
+            let ms = e.meta.duration_ms.filter(|&d| d >= 60_000)?;
+            Some(size as f64 / (ms as f64 / 1000.0))
+        });
+        Self::with_bitrate(source, path, size, index, cfg, bitrate)
+    }
+
+    fn with_bitrate(
+        source: Arc<Source>,
+        path: String,
+        size: u64,
+        index: Option<Arc<Entry>>,
+        cfg: Arc<ReadaheadConfig>,
+        bitrate: Option<f64>,
     ) -> Arc<Self> {
         Arc::new(Self {
             source,
@@ -191,6 +273,11 @@ impl OpenFile {
             tail: RwLock::new(None),
             dry_since: Mutex::new(None),
             boosted: AtomicBool::new(false),
+            lanes: std::sync::atomic::AtomicUsize::new(0),
+            lane_next: Mutex::new(None),
+            lanes_changed: Mutex::new(None),
+            bitrate,
+            sized: AtomicBool::new(false),
         })
     }
 
@@ -224,13 +311,37 @@ impl OpenFile {
         (STRIDE_BYTES / self.cfg.segment_bytes).clamp(1, MAX_STRIDE)
     }
 
-    /// Segments fetched ahead of a reader: more while two connections take turns.
+    /// Segments fetched ahead of a reader: a stretch more for each connection taking turns.
     fn window(&self) -> u64 {
         if self.boosted.load(Ordering::Acquire) {
-            self.cfg.window + 2 * self.stride()
+            let lanes = self.lanes.load(Ordering::Acquire).max(2) as u64;
+            self.cfg.window + lanes * self.stride()
         } else {
             self.cfg.window
         }
+    }
+
+    /// The most connections this stream may use.
+    fn max_lanes(&self) -> usize {
+        self.cfg.parallel.clamp(1, MAX_LANES)
+    }
+
+    /// Connections this film needs: from its bitrate and what a connection to its source gives,
+    /// at least two (it is only asked once one is not enough).
+    fn lanes_wanted(&self) -> usize {
+        let need = self
+            .bitrate
+            .map(|b| lanes_needed(b, conn_speed(self.source.name()), self.max_lanes()))
+            .unwrap_or(2);
+        need.clamp(2.min(self.max_lanes()), self.max_lanes())
+    }
+
+    /// Whether the source has room for another connection for this stream.
+    fn room_for_more(&self) -> bool {
+        self.cfg.parallel >= 2
+            && self.source.kind() != tachyon_source::SourceKind::Local
+            && !self.source.recently_busy()
+            && self.source.free_connections() >= 3
     }
 
     /// Where the kept tail starts (the file's size when there is none).
@@ -350,6 +461,26 @@ impl OpenFile {
         }
     }
 
+    /// Where the readers are, for a connection waiting to fetch up to segment `to`.
+    fn reader_near(&self, to: u64) -> Near {
+        let now = Instant::now();
+        let recent: Vec<u64> = self
+            .readers
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, t)| now.duration_since(*t) < std::time::Duration::from_secs(20))
+            .map(|(at, _)| *at)
+            .collect();
+        if recent.is_empty() {
+            Near::Idle
+        } else if recent.iter().all(|&at| at > to + 2) {
+            Near::Passed
+        } else {
+            Near::Behind
+        }
+    }
+
     /// Whether segment `n` is within the window ahead of (or just behind) any recent reader.
     fn wanted(&self, n: u64) -> bool {
         let now = Instant::now();
@@ -425,9 +556,43 @@ impl OpenFile {
         }
     }
 
-    /// Notices a viewer who has been reading bytes as they arrive for a while: the one connection gives
-    /// less than the film needs.
+    /// Decides how many connections read ahead for a viewer.
+    ///
+    /// A film whose bitrate is known and needs more than one connection gets what it needs as soon as a
+    /// viewer starts reading. Otherwise a viewer who has been reading bytes as they arrive for `dry`
+    /// gets two. After that the count only goes up, one at a time, when the viewer has still been short
+    /// for `step` and the last change was at least twice that ago; it never drops while the viewer is
+    /// reading (all of them end together when the viewer pauses or goes elsewhere). Changing it every
+    /// few seconds made every stream slower than one connection.
     fn watch_supply(self: &Arc<Self>, n: u64, now: Instant) {
+        // (once per start, and not again within twice the step of the last change: a player that
+        // stops reading while its buffer is full must not open and close connections over and over)
+        let settled = |now: Instant| {
+            self.lanes_changed
+                .lock()
+                .unwrap()
+                .is_none_or(|c| now.saturating_duration_since(c) >= self.cfg.step * 2)
+        };
+        // Only once the viewer's first bytes have come: opening them all together with the viewer's
+        // own first request made that request wait (20 s for a second 4K stream).
+        let got_some = || {
+            self.segments
+                .lock()
+                .unwrap()
+                .values()
+                .any(|s| s.progress.borrow().1 == Status::Done)
+        };
+        if !self.sized.load(Ordering::Acquire)
+            && got_some()
+            && !self.sized.swap(true, Ordering::AcqRel)
+            && settled(now)
+            && self
+                .bitrate
+                .is_some_and(|b| lanes_needed(b, conn_speed(self.source.name()), MAX_LANES) >= 2)
+            && self.room_for_more()
+        {
+            self.boost(n, self.lanes_wanted());
+        }
         let arrived = self
             .segments
             .lock()
@@ -444,24 +609,33 @@ impl OpenFile {
             _ => now,
         };
         *dry = Some((since, now));
-        if now.duration_since(since) < self.cfg.dry
-            || self.cfg.parallel < 2
-            || self.source.kind() == tachyon_source::SourceKind::Local
-            || self.source.recently_busy()
-            || self.source.free_connections() < 3
-        {
+        let short = now.duration_since(since);
+        if self.boosted.load(Ordering::Acquire) {
+            if short < self.cfg.step
+                || !settled(now)
+                || self.lanes.load(Ordering::Acquire) >= self.max_lanes()
+                || !self.room_for_more()
+            {
+                return;
+            }
+            *dry = None;
+            drop(dry);
+            self.add_lane();
+            return;
+        }
+        if short < self.cfg.dry || !self.room_for_more() {
             return;
         }
         *dry = None;
         drop(dry);
-        self.boost(n);
+        self.boost(n, self.lanes_wanted());
     }
 
-    /// Two connections that take turns: each fetches a stretch of the file (`stride`) while the other
-    /// fetches the one after it. For sources that limit the speed of each connection, like many WebDAV
-    /// servers, to less than a Blu-ray remux needs. It ends when the reader pauses or goes elsewhere.
-    fn boost(self: &Arc<Self>, n: u64) {
-        if self.boosted.swap(true, Ordering::AcqRel) {
+    /// Connections that take turns: each fetches a stretch of the file (`stride`) while the others
+    /// fetch the ones after it. For sources that limit the speed of each connection, like many WebDAV
+    /// servers, to less than a Blu-ray remux needs. They end when the reader pauses or goes elsewhere.
+    fn boost(self: &Arc<Self>, n: u64, count: usize) {
+        if count < 2 || self.boosted.swap(true, Ordering::AcqRel) {
             return;
         }
         // The running read carries on up to the first stretch, and stops there.
@@ -469,16 +643,53 @@ impl OpenFile {
             .filling
             .lock()
             .unwrap()
-            .range(n..=n + self.window())
+            .range(n..=n + self.cfg.window)
             .next_back()
             .copied()
             .unwrap_or(n);
-        tracing::info!(path = %self.path, "one connection is too slow for this; reading ahead over two");
+        tracing::info!(
+            path = %self.path,
+            connections = count,
+            bitrate_mbps = self.bitrate.map(|b| (b * 8.0 / 1e6).round() as u64),
+            "one connection is too slow for this; reading ahead over more"
+        );
         let next = Arc::new(Mutex::new(at + (self.stride() / 2).max(1)));
+        *self.lane_next.lock().unwrap() = Some(next.clone());
+        *self.lanes_changed.lock().unwrap() = Some(Instant::now());
+        // one after another, a second apart: a source answers a burst of new requests slowly
+        for i in 0..count {
+            self.spawn_lane(next.clone(), std::time::Duration::from_secs(i as u64));
+        }
+    }
+
+    /// One more connection for a stream that is still short with the ones it has.
+    fn add_lane(self: &Arc<Self>) {
+        let Some(next) = self.lane_next.lock().unwrap().clone() else {
+            return;
+        };
+        if !self.boosted.load(Ordering::Acquire) {
+            return;
+        }
+        *self.lanes_changed.lock().unwrap() = Some(Instant::now());
+        let count = self.lanes.load(Ordering::Acquire) + 1;
+        tracing::info!(path = %self.path, connections = count, "still short of bytes; one more connection");
+        self.spawn_lane(next, std::time::Duration::ZERO);
+    }
+
+    fn spawn_lane(self: &Arc<Self>, next: Arc<Mutex<u64>>, after: std::time::Duration) {
+        self.lanes.fetch_add(1, Ordering::AcqRel);
         let this = self.clone();
         tokio::spawn(async move {
-            tokio::join!(this.clone().lane(next.clone()), this.clone().lane(next));
-            this.boosted.store(false, Ordering::Release);
+            if !after.is_zero() {
+                tokio::time::sleep(after).await;
+            }
+            this.clone().lane(next).await;
+            if this.lanes.fetch_sub(1, Ordering::AcqRel) == 1 {
+                *this.lane_next.lock().unwrap() = None;
+                this.boosted.store(false, Ordering::Release);
+                // after a pause or a seek, the next read decides again from the start
+                this.sized.store(false, Ordering::Release);
+            }
         });
     }
 
@@ -494,12 +705,29 @@ impl OpenFile {
             if from > last {
                 return;
             }
+            // Wait until the whole stretch is within the window ahead of the reader. A connection
+            // that got ahead waits its turn instead of ending: ending and opening again is exactly
+            // the churn that made every stream slower. It ends when the reader stops reading
+            // (paused, or gone) or has gone somewhere else for a while.
+            let to = (from + self.stride() - 1).min(last);
             let waited = Instant::now();
-            while !self.wanted(from) {
-                if waited.elapsed() > std::time::Duration::from_secs(20) {
+            let mut passed = false;
+            while !self.wanted(to) {
+                match self.reader_near(to) {
+                    Near::Idle => return,
+                    Near::Passed => {
+                        passed = true;
+                        break;
+                    }
+                    Near::Behind => {}
+                }
+                if waited.elapsed() > std::time::Duration::from_secs(120) {
                     return;
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            }
+            if passed {
+                continue;
             }
             // what nobody has yet, in runs that one request can fetch
             let mut runs: Vec<Vec<Arc<Segment>>> = vec![vec![]];
@@ -531,6 +759,8 @@ impl OpenFile {
     async fn fetch_run(self: &Arc<Self>, run: Vec<Arc<Segment>>) -> bool {
         let end = run.last().map_or(0, |s| s.start + s.len - 1);
         let mut body: Option<RangeStream> = None;
+        // what this connection gave once it was sending: bytes, and since when
+        let mut sent: (u64, Option<Instant>) = (0, None);
         let mut rest = Bytes::new();
         let mut run = run.into_iter();
         while let Some(seg) = run.next() {
@@ -563,7 +793,11 @@ impl OpenFile {
                     }
                 };
                 match got {
-                    Some(c) => rest = c,
+                    Some(c) => {
+                        sent.1.get_or_insert_with(Instant::now);
+                        sent.0 += c.len() as u64;
+                        rest = c
+                    }
                     None => {
                         body = None;
                         attempts += 1;
@@ -577,6 +811,9 @@ impl OpenFile {
                 return false;
             }
             seg.finish(Status::Done);
+        }
+        if let Some(t) = sent.1 {
+            learn_speed(self.source.name(), sent.0, t.elapsed().as_secs_f64());
         }
         true
     }
@@ -802,6 +1039,7 @@ mod tests {
             parallel: 2,
             keep: 8,
             dry: DRY,
+            step: STEP,
         });
         let f = OpenFile::new(
             local_source(&dir),
@@ -838,6 +1076,7 @@ mod tests {
             parallel: 1,
             keep: 4,
             dry: DRY,
+            step: STEP,
         });
         let f = OpenFile::new(local_source(&dir), "f.bin".into(), 50_000, None, cfg);
         let d = std::time::Duration::from_secs(120);
@@ -867,6 +1106,7 @@ mod tests {
             parallel: 1,
             keep: 4,
             dry: DRY,
+            step: STEP,
         });
         let f = OpenFile::new(
             local_source(&dir),
@@ -939,6 +1179,7 @@ mod tests {
             parallel: 1,
             keep: 12,
             dry: DRY,
+            step: STEP,
         });
         let f = OpenFile::new(src, "f.bin".into(), data.len() as u64, None, cfg);
         let mut got = Vec::new();
@@ -1050,6 +1291,7 @@ mod tests {
             parallel,
             keep: 8,
             dry: std::time::Duration::from_millis(300),
+            step: std::time::Duration::from_millis(600),
         });
         OpenFile::new(src, "f.bin".into(), size as u64, None, cfg)
     }
@@ -1119,5 +1361,144 @@ mod tests {
         // waiting all along is
         f.watch_supply(0, at(60_400));
         assert!(f.boosted.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn connections_follow_the_films_bitrate() {
+        let mb = 1_000_000.0;
+        // a 1080p Blu-ray remux (30 Mbit/s) over a 2.9 MB/s connection: two
+        assert_eq!(lanes_needed(30.0 * mb / 8.0, 2.9 * mb, 4), 2);
+        // a 4K remux (80 Mbit/s): as many as allowed, never more
+        assert_eq!(lanes_needed(80.0 * mb / 8.0, 2.9 * mb, 4), 4);
+        assert_eq!(lanes_needed(80.0 * mb / 8.0, 2.9 * mb, 2), 2);
+        // an ordinary file (8 Mbit/s): one
+        assert_eq!(lanes_needed(8.0 * mb / 8.0, 2.9 * mb, 4), 1);
+        assert_eq!(lanes_needed(0.0, 2.9 * mb, 4), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_viewer_still_short_gets_one_more_at_a_time_up_to_the_limit() {
+        let data: Arc<Vec<u8>> = Arc::new((0..16_000_000u32).map(|i| (i % 239) as u8).collect());
+        let (src, most) = slow_source(data.clone()).await;
+        let f = open(src.clone(), data.len(), 2);
+        let t = Instant::now();
+        assert!(read_through(&f, 0, 16_000_000).await == data[..]);
+        let two = t.elapsed();
+        assert!(
+            most.load(Ordering::SeqCst) <= 3,
+            "parallel_per_stream = 2 stays at two"
+        );
+
+        let (src, most) = slow_source(data.clone()).await;
+        let f = open(src, data.len(), 4);
+        let t = Instant::now();
+        let mut seen = 0;
+        let mut pos = 0u64;
+        let end = 16_000_000u64;
+        while pos < end {
+            let n = pos / f.segment_bytes();
+            f.ensure_window(n);
+            let seg = f.segment(n);
+            let b = seg.read(pos - seg.start, end - pos).await.unwrap();
+            pos += b.len() as u64;
+            seen = seen.max(f.lanes.load(Ordering::SeqCst));
+            assert!(f.lanes.load(Ordering::SeqCst) <= MAX_LANES);
+        }
+        let four = t.elapsed();
+        assert!(seen >= 3, "it asked for more than two ({seen})");
+        // the running read plus at most four that take turns
+        assert!(most.load(Ordering::SeqCst) <= MAX_LANES + 1);
+        assert!(four < two, "{four:?} with up to four, {two:?} with two");
+    }
+
+    #[tokio::test]
+    async fn the_count_never_changes_faster_than_twice_the_step() {
+        let data: Arc<Vec<u8>> = Arc::new(vec![5u8; 5_000_000]);
+        let (src, _) = slow_source(data.clone()).await;
+        let f = open(src, data.len(), 4);
+        let t = Instant::now();
+        let at = |ms: u64| t + std::time::Duration::from_millis(ms);
+        f.watch_supply(0, at(0));
+        f.watch_supply(0, at(400));
+        assert!(f.boosted.load(Ordering::Relaxed));
+        let lanes = f.lanes.load(Ordering::Relaxed);
+        let changed = f.lanes_changed.lock().unwrap().unwrap();
+        // short all along, but less than twice the step since the last change: no change
+        f.watch_supply(0, changed + std::time::Duration::from_millis(700));
+        assert_eq!(f.lanes.load(Ordering::Relaxed), lanes);
+        assert_eq!(f.lanes_changed.lock().unwrap().unwrap(), changed);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_big_film_read_from_the_middle_gets_its_connections_at_once_and_its_bytes() {
+        let data: Arc<Vec<u8>> = Arc::new((0..12_000_000u32).map(|i| (i % 233) as u8).collect());
+        let (src, most) = slow_source(data.clone()).await;
+        let cfg = Arc::new(ReadaheadConfig {
+            segment_bytes: 100_000,
+            window: 4,
+            parallel: 4,
+            keep: 8,
+            dry: std::time::Duration::from_millis(300),
+            step: std::time::Duration::from_millis(600),
+        });
+        // needs about 3 MB/s; each connection gives about 1
+        let f = OpenFile::with_bitrate(
+            src,
+            "f.bin".into(),
+            data.len() as u64,
+            None,
+            cfg,
+            Some(2_000_000.0),
+        );
+        let got = tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            read_through(&f, 6_000_000, 12_000_000),
+        )
+        .await
+        .expect("the read finishes");
+        assert!(got == data[6_000_000..]);
+        assert!(most.load(Ordering::SeqCst) >= 3);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn connections_that_get_ahead_of_the_viewer_wait_instead_of_ending() {
+        let data: Arc<Vec<u8>> = Arc::new((0..9_000_000u32).map(|i| (i % 229) as u8).collect());
+        let (src, _) = slow_source(data.clone()).await;
+        let cfg = Arc::new(ReadaheadConfig {
+            segment_bytes: 100_000,
+            window: 4,
+            parallel: 4,
+            keep: 8,
+            dry: std::time::Duration::from_millis(300),
+            step: std::time::Duration::from_secs(60),
+        });
+        let f = OpenFile::with_bitrate(
+            src,
+            "f.bin".into(),
+            data.len() as u64,
+            None,
+            cfg,
+            Some(2_000_000.0),
+        );
+        // a viewer slower than the connections: about 1.5 MB/s against about 2
+        let (mut pos, end) = (0u64, 8_000_000u64);
+        let mut fewest = usize::MAX;
+        while pos < end {
+            let n = pos / f.segment_bytes();
+            f.ensure_window(n);
+            let seg = f.segment(n);
+            let b = seg.read(pos - seg.start, 100_000).await.unwrap();
+            assert!(b[..] == data[pos as usize..pos as usize + b.len()]);
+            pos += b.len() as u64;
+            // (near the end they finish the file and end, as they should)
+            if (1_000_000..6_000_000).contains(&pos) {
+                fewest = fewest.min(f.lanes.load(Ordering::SeqCst));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(66)).await;
+        }
+        assert!(
+            fewest >= 2,
+            "a connection ended while the viewer was reading ({fewest} left)"
+        );
     }
 }

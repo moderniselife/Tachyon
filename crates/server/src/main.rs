@@ -1831,6 +1831,7 @@ fn load_with(path: &std::path::Path, web: WebAdditions) -> anyhow::Result<Arc<Ap
             parallel: cfg.parallel_per_stream,
             keep: (cfg.prefetch_segments as usize + 4).max(8),
             dry: readahead::DRY,
+            step: readahead::STEP,
         }),
         start_chunk: cfg.start_chunk_mb << 20,
         start_chunk_seconds: cfg.start_chunk_seconds,
@@ -2740,6 +2741,7 @@ mod tests {
                 parallel: 1,
                 keep: 8,
                 dry: readahead::DRY,
+                step: readahead::STEP,
             }),
         );
         let end = data.len() as u64 - 1;

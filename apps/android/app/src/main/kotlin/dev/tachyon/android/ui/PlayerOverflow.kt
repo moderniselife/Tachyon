@@ -28,6 +28,18 @@ internal object PlayerOverflow {
         return n
     }
 
+    /** Space kept between the title card and the chips. */
+    const val TITLE_GAP_DP = 16f
+
+    /**
+     * Width the chips may use in the top line: the screen less both gutters and, beside the title card, the card's own
+     * width (measured; [TITLE_RESERVE_DP] until it has been) and a gap. A long title makes the card wider, so fewer chips fit.
+     */
+    fun chipsRoom(screenDp: Float, gutterDp: Float, narrow: Boolean, titleCardDp: Float?): Float {
+        val beside = if (narrow) 0f else (titleCardDp ?: TITLE_RESERVE_DP) + gutterDp + TITLE_GAP_DP
+        return screenDp - 2 * gutterDp - beside
+    }
+
     /** The tallest the stats panel may be: the screen less the system bars and the margin around the panel. */
     fun statsMaxHeight(availableDp: Float, marginDp: Float = 24f): Float = (availableDp - 2 * marginDp).coerceAtLeast(160f)
 }

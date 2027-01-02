@@ -699,9 +699,14 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
     // a restart was announced: from now on, silence from the player means the session may be gone
     LaunchedEffect(updateBanner.restartAt) { if (updateBanner.restartAt != null) vm.warned = true }
     fun back() { if (canMinimise) minimise() else stopAndLeave(onExit) }
+    var topMoreOpen by remember { mutableStateOf(false) }
+    val topMoreFocus = remember { FocusRequester() }
+    LaunchedEffect(controls) { if (!controls) topMoreOpen = false }
     // One place for Back: the system's Back (gesture, button) and the remote's Back key (below) both come here
     fun handleBack() {
         vm.watch.interact()
+        // the top bar's "More" list is open: Back closes it and puts focus back on More
+        if (topMoreOpen && controls) { topMoreOpen = false; runCatching { topMoreFocus.requestFocus() }; return }
         if (asking) { stopAndLeave(onExit); return }
         if (haltMessage != null) { onExit(); return }
         when (BackLogic.step(menu != Menu.None, updateBanner.focused, promptAlone, tv, controls, playing)) {
@@ -842,6 +847,7 @@ private fun PlayerContent(vm: PlayerVm, session: PlaySession, onExit: () -> Unit
             qualityShown = session.quality != null && castSession == null,
             onOriginalQuality = if (session.quality?.automatic == true) ({ vm.chooseQuality("original", false, player.currentPosition); poke() }) else null,
             sleepLabel = vm.sleep.label(),
+            moreOpen = topMoreOpen, onMoreOpen = { topMoreOpen = it }, moreFocus = topMoreFocus,
             partyLabel = vm.party.party?.let { p -> if (p.members.size > 1) "Together · ${p.members.size}" else "Party ${p.code}" } ?: "Watch together",
           )
         }
@@ -1056,13 +1062,17 @@ internal fun PlayerControls(
     qualityShown: Boolean = false,
     sleepLabel: String? = null,
     onOriginalQuality: (() -> Unit)? = null,
+    /** The top bar's "More" list: open or not is kept by the caller so Back can close it. */
+    moreOpen: Boolean = false, onMoreOpen: (Boolean) -> Unit = {}, moreFocus: FocusRequester = remember { FocusRequester() },
 ) {
           BoxWithConstraints(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x80000000), Color.Transparent, Color(0x99000000)))))
             val gutter = if (tv) 40.dp else 16.dp
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            var titleCardDp by remember { mutableStateOf<Float?>(null) }
             // Back + title, top left.
             Row(
-                Modifier.align(Alignment.TopStart).padding(horizontal = gutter, vertical = 16.dp).glass(CircleShape).padding(start = 6.dp, end = 18.dp, top = 6.dp, bottom = 6.dp),
+                Modifier.align(Alignment.TopStart).onSizeChanged { titleCardDp = with(density) { it.width.toDp().value } }.padding(horizontal = gutter, vertical = 16.dp).glass(CircleShape).padding(start = 6.dp, end = 18.dp, top = 6.dp, bottom = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Back", fontWeight = FontWeight.Medium, fontSize = 14.sp, modifier = Modifier.tvClickable(999f, tv) { onBack() }.background(Color(0x1FFFFFFF), CircleShape).padding(horizontal = 14.dp, vertical = 8.dp))
@@ -1088,12 +1098,12 @@ internal fun PlayerControls(
             }
             // Narrow (a phone held upright): own line under the title. Wider: beside the title, unless they would run into it.
             val narrow = !tv && maxWidth.value < PlayerOverflow.NARROW_DP
-            val fit = if (tv) chips.size else PlayerOverflow.visibleCount(
+            val fit = PlayerOverflow.visibleCount(
                 chips.map { PlayerOverflow.chipWidth(it.first) },
-                maxWidth.value - 2 * gutter.value - if (narrow) 0f else PlayerOverflow.TITLE_RESERVE_DP,
+                PlayerOverflow.chipsRoom(maxWidth.value, gutter.value, narrow, titleCardDp),
             )
-            if (!tv && fit < chips.size) {
-                var more by remember { mutableStateOf(false) }
+            if (fit < chips.size) {
+                val more = moreOpen
                 val shown = chips.take(fit)
                 Column(
                     if (narrow) Modifier.align(Alignment.TopStart).padding(start = gutter, end = gutter, top = 76.dp)
@@ -1101,13 +1111,13 @@ internal fun PlayerControls(
                     verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = if (narrow) Alignment.Start else Alignment.End,
                 ) {
                     Row(Modifier.glass(CircleShape).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        shown.forEach { (label, on, act) -> PlayerChip(label, on, act) }
-                        PlayerChip(if (more) "Less" else "More", more) { more = !more }
+                        shown.forEach { (label, on, act) -> PlayerChip(label, on, onClick = act) }
+                        PlayerChip(if (more) "Less" else "More", more, Modifier.focusRequester(moreFocus)) { onMoreOpen(!more) }
                     }
                     if (more) {
                         @OptIn(ExperimentalLayoutApi::class)
                         FlowRow(Modifier.glass(RoundedCornerShape(24.dp)).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            chips.drop(fit).forEach { (label, on, act) -> PlayerChip(label, on) { more = false; act() } }
+                            chips.drop(fit).forEach { (label, on, act) -> PlayerChip(label, on) { onMoreOpen(false); act() } }
                         }
                     }
                 }
@@ -1116,7 +1126,7 @@ internal fun PlayerControls(
                     Modifier.align(Alignment.TopEnd).padding(horizontal = gutter, vertical = 16.dp).glass(CircleShape).padding(6.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    chips.forEach { (label, on, act) -> PlayerChip(label, on, act) }
+                    chips.forEach { (label, on, act) -> PlayerChip(label, on, onClick = act) }
                 }
             }
             Column(Modifier.align(Alignment.BottomCenter).padding(horizontal = gutter, vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1139,11 +1149,11 @@ internal fun PlayerControls(
 }
 
 @Composable
-private fun PlayerChip(label: String, selected: Boolean = false, onClick: () -> Unit) {
+private fun PlayerChip(label: String, selected: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val tv = LocalIsTv.current
     Text(
         label, color = TColors.Text, fontWeight = FontWeight.Medium, fontSize = 14.sp, maxLines = 1,
-        modifier = Modifier.tvClickable(999f, tv, onClick).background(if (selected) LocalAccent.current.copy(alpha = 0.30f) else Color.Transparent, CircleShape).padding(horizontal = 14.dp, vertical = 9.dp),
+        modifier = modifier.tvClickable(999f, tv, onClick).background(if (selected) LocalAccent.current.copy(alpha = 0.30f) else Color.Transparent, CircleShape).padding(horizontal = 14.dp, vertical = 9.dp),
     )
 }
 

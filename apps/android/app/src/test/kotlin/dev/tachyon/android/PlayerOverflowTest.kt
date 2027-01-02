@@ -36,4 +36,23 @@ class PlayerOverflowTest {
         assertEquals(312f, PlayerOverflow.statsMaxHeight(360f), 0.01f)
         assertEquals(160f, PlayerOverflow.statsMaxHeight(100f), 0.01f)
     }
+
+    @Test fun `chips never run into the title card, and a longer title leaves fewer chips`() {
+        // a TV, 960dp wide, 40dp gutters
+        val short = PlayerOverflow.visibleCount(widths, PlayerOverflow.chipsRoom(960f, 40f, false, 200f))
+        val long = PlayerOverflow.visibleCount(widths, PlayerOverflow.chipsRoom(960f, 40f, false, 620f))
+        assertTrue("short $short long $long", long < short)
+        assertTrue("long $long", long in 1 until labels.size)
+        val room = PlayerOverflow.chipsRoom(960f, 40f, false, 620f)
+        val used = widths.take(long).sum() + PlayerOverflow.CHIP_GAP_DP * long + PlayerOverflow.moreWidth + PlayerOverflow.CAPSULE_PAD_DP
+        assertTrue("used $used room $room", used <= room)
+    }
+
+    @Test fun `everything fits on a very wide screen with a short title`() {
+        assertEquals(labels.size, PlayerOverflow.visibleCount(widths, PlayerOverflow.chipsRoom(1920f, 40f, false, 300f)))
+    }
+
+    @Test fun `a narrow screen puts the chips on their own line`() {
+        assertEquals(328f, PlayerOverflow.chipsRoom(360f, 16f, true, 250f), 0.01f)
+    }
 }

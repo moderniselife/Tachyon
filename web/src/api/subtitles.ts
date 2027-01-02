@@ -5,7 +5,7 @@ export interface SubtitlesStatus {
   enabled: boolean;
 }
 
-/** One OpenSubtitles result for a title (`GET /titles/{id}/subtitles/search`). */
+/** One subtitle result for a title (`GET /titles/{id}/subtitles/search`). */
 export interface SubtitleHit {
   osFileId: number;
   language: string;
@@ -16,6 +16,8 @@ export interface SubtitleHit {
   aiTranslated: boolean;
   trusted: boolean;
   fps: number | null;
+  /** "OpenSubtitles", "SubDL", "Gestdown" or "SubSource"; absent from older servers. */
+  provider?: string;
 }
 
 export interface SubtitleDownload {
@@ -24,12 +26,21 @@ export interface SubtitleDownload {
   resetTime: string | null;
 }
 
-/** `GET /admin/subtitles/config`; the key and password are write-only. */
+/** One of the other providers; keys are write-only. */
+export interface SubtitleProvider {
+  enabled: boolean;
+  hasKey?: boolean;
+}
+
+/** `GET /admin/subtitles/config`; the keys and password are write-only. */
 export interface SubtitlesConfig {
   enabled: boolean;
   hasKey: boolean;
   username: string;
   hasPassword: boolean;
+  subdl?: SubtitleProvider;
+  gestdown?: SubtitleProvider;
+  subsource?: SubtitleProvider;
 }
 
 export interface SubtitlesConfigInput {
@@ -37,6 +48,9 @@ export interface SubtitlesConfigInput {
   apiKey?: string;
   username?: string;
   password?: string;
+  subdl?: { enabled?: boolean; apiKey?: string };
+  gestdown?: { enabled?: boolean };
+  subsource?: { enabled?: boolean; apiKey?: string };
 }
 
 export interface SubtitlesTest {

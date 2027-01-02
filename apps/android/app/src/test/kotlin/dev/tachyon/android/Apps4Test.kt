@@ -111,6 +111,7 @@ class SubtitleLogicTest {
         assertEquals("12,400 downloads · 23.976 fps", SubtitleLogic.meta(hits[0]))
         assertEquals("1 download", SubtitleLogic.meta(hits[1]))
         assertEquals("5 downloads · 25 fps", SubtitleLogic.meta(hits[0].copy(downloads = 5, fps = 25.0)))
+        assertEquals("SubDL", SubtitleLogic.meta(hits[1].copy(downloads = 0, provider = "SubDL")))
     }
 
     @Test fun downloadResultAndNewTrack() {

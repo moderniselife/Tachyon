@@ -1,6 +1,7 @@
-//! Subtitle search and download from OpenSubtitles.com (REST API v1). An admin saves an API key
-//! (free from opensubtitles.com/consumers) and, for more than 5 downloads a day, an account.
-//! Downloads are stored as WebVTT next to the playback cache and show up as subtitle tracks of
+//! Subtitle search and download: from OpenSubtitles.com (REST API v1), and with it SubDL,
+//! Gestdown and SubSource (see [`crate::subproviders`]). For OpenSubtitles an admin saves an API
+//! key (free from opensubtitles.com/consumers) and, for more than 5 downloads a day, an
+//! account. Downloads are stored as WebVTT next to the playback cache and show up as subtitle tracks of
 //! that file (index 2000+).
 
 use std::sync::Mutex;
@@ -14,6 +15,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use crate::admin::AdminAuthed;
+use crate::subproviders::{self as providers, Config, Found, Provider, Wanted};
 use crate::{parse_id, ApiError, ApiState, Authed};
 
 const KEY: &str = "opensubtitles";
@@ -29,6 +31,10 @@ struct Settings {
     password: String,
     /// For tests and mirrors.
     base_url: String,
+    /// The other providers.
+    subdl: Config,
+    gestdown: Config,
+    subsource: Config,
 }
 
 impl Settings {
@@ -38,6 +44,38 @@ impl Settings {
         } else {
             self.base_url.trim_end_matches('/')
         }
+    }
+
+    fn os_ready(&self) -> bool {
+        self.enabled && !self.api_key.is_empty()
+    }
+
+    /// Gestdown needs no account and costs no quota, so it comes on by itself where the admin
+    /// already turned subtitle downloads on. A server that never set subtitles up keeps sending
+    /// nothing to anyone until its admin chooses to.
+    fn gestdown_on(&self) -> bool {
+        self.gestdown.enabled.unwrap_or(self.enabled)
+    }
+
+    fn subdl_on(&self) -> bool {
+        self.subdl.enabled.unwrap_or(!self.subdl.api_key.is_empty())
+    }
+
+    fn subsource_on(&self) -> bool {
+        self.subsource
+            .enabled
+            .unwrap_or(!self.subsource.api_key.is_empty())
+    }
+
+    /// The saved settings of a provider that can be used, if it can.
+    fn other(&self, p: Provider) -> Option<&Config> {
+        let (on, c, needs_key) = match p {
+            Provider::SubDl => (self.subdl_on(), &self.subdl, true),
+            Provider::Gestdown => (self.gestdown_on(), &self.gestdown, false),
+            Provider::SubSource => (self.subsource_on(), &self.subsource, true),
+            Provider::OpenSubtitles => return None,
+        };
+        (on && !(needs_key && c.api_key.is_empty())).then_some(c)
     }
 }
 
@@ -51,7 +89,12 @@ async fn settings(pool: &PgPool) -> Result<Settings, ApiError> {
 }
 
 fn public(s: &Settings) -> Value {
-    json!({ "enabled": s.enabled, "hasKey": !s.api_key.is_empty(), "username": s.username, "hasPassword": !s.password.is_empty() })
+    json!({
+        "enabled": s.enabled, "hasKey": !s.api_key.is_empty(), "username": s.username, "hasPassword": !s.password.is_empty(),
+        "subdl": { "enabled": s.subdl_on(), "hasKey": !s.subdl.api_key.is_empty() },
+        "gestdown": { "enabled": s.gestdown_on() },
+        "subsource": { "enabled": s.subsource_on(), "hasKey": !s.subsource.api_key.is_empty() },
+    })
 }
 
 /// What OpenSubtitles last told us about the day's download quota (20 a day on a free account).
@@ -206,6 +249,11 @@ async fn call(
                 q.remaining = Some(0);
                 quota_error(until)
             }
+            429 if path == "/subtitles" => {
+                let until = chrono::Utc::now() + chrono::Duration::seconds(60);
+                providers::block(s.base(), "search", until);
+                ApiError::unavailable("OpenSubtitles asked Tachyon to wait. Try again in a minute.")
+            }
             406 | 429 => ApiError::unavailable(if msg.is_empty() {
                 "the OpenSubtitles download quota is used up for today"
             } else {
@@ -257,7 +305,7 @@ async fn login(s: &Settings) -> Result<Option<String>, ApiError> {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Hit {
-    /// OpenSubtitles file id: pass to download.
+    /// Pass to download. OpenSubtitles' file id; negative for the other providers.
     pub os_file_id: i64,
     pub language: String,
     pub release: String,
@@ -267,6 +315,60 @@ pub struct Hit {
     pub ai_translated: bool,
     pub trusted: bool,
     pub fps: Option<f64>,
+    /// Where it came from, e.g. "SubDL".
+    pub provider: &'static str,
+}
+
+impl Hit {
+    /// An OpenSubtitles file known only by its number (what a download request carries).
+    fn os(os_file_id: i64) -> Hit {
+        Hit {
+            os_file_id,
+            language: String::new(),
+            release: String::new(),
+            downloads: 0,
+            hearing_impaired: false,
+            machine_translated: false,
+            ai_translated: false,
+            trusted: false,
+            fps: None,
+            provider: Provider::OpenSubtitles.name(),
+        }
+    }
+}
+
+impl From<&Found> for Hit {
+    fn from(f: &Found) -> Hit {
+        Hit {
+            os_file_id: f.number(),
+            language: f.language.clone(),
+            release: f.release.clone(),
+            downloads: f.downloads.unwrap_or(0),
+            hearing_impaired: f.hearing_impaired,
+            machine_translated: f.machine_translated,
+            ai_translated: f.ai_translated,
+            trusted: f.trusted,
+            fps: f.fps,
+            provider: f.provider.name(),
+        }
+    }
+}
+
+impl From<Hit> for Found {
+    fn from(h: Hit) -> Found {
+        Found {
+            provider: Provider::OpenSubtitles,
+            id: h.os_file_id.to_string(),
+            language: h.language,
+            release: h.release,
+            downloads: Some(h.downloads),
+            hearing_impaired: h.hearing_impaired,
+            machine_translated: h.machine_translated,
+            ai_translated: h.ai_translated,
+            trusted: h.trusted,
+            fps: h.fps,
+        }
+    }
 }
 
 /// Search results as hits, most downloaded first; trusted and human-made first on ties.
@@ -314,6 +416,7 @@ pub fn hits_from(v: &Value) -> Vec<Hit> {
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
                 fps: a.get("fps").and_then(Value::as_f64).filter(|f| *f > 0.0),
+                provider: Provider::OpenSubtitles.name(),
             })
         })
         .collect();
@@ -339,8 +442,12 @@ pub(crate) fn admin_router() -> Router<ApiState> {
         .route("/subtitles/test", post(admin_test))
 }
 
+/// Whether any provider can be searched.
 fn ready(s: &Settings) -> bool {
-    s.enabled && !s.api_key.is_empty()
+    s.os_ready()
+        || [Provider::SubDl, Provider::Gestdown, Provider::SubSource]
+            .into_iter()
+            .any(|p| s.other(p).is_some())
 }
 
 async fn status(State(state): State<ApiState>, _a: Authed) -> Result<Json<Value>, ApiError> {
@@ -511,6 +618,180 @@ async fn find_hits(
     }
 }
 
+/// How long one provider may take when there are others to list.
+const PROVIDER_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// What the other providers need to know about a title, and the name of the file that would be
+/// played (`file_id`, or the best copy), which release names are compared with.
+async fn wanted(
+    pool: &PgPool,
+    id: i64,
+    file_id: Option<i64>,
+) -> Result<(Wanted, String), ApiError> {
+    type Row = (
+        String,
+        String,
+        Option<i32>,
+        Option<i32>,
+        Option<i32>,
+        Option<i64>,
+        Option<String>,
+        Option<i64>,
+    );
+    let r: Option<Row> = sqlx::query_as(
+        "SELECT t.kind, coalesce(sh.name, t.name), coalesce(t.year, sh.year), se.season_number, t.episode_number,
+                CASE WHEN t.kind = 'episode' THEN sh.tmdb_id ELSE t.tmdb_id END,
+                CASE WHEN t.kind = 'episode' THEN coalesce(sh.imdb_id, sh.metadata->>'imdbId') ELSE coalesce(t.imdb_id, t.metadata->>'imdbId') END,
+                CASE WHEN t.kind = 'episode' THEN sh.tvdb_id ELSE t.tvdb_id END
+         FROM titles t LEFT JOIN titles se ON se.id = t.parent_id AND t.kind = 'episode' LEFT JOIN titles sh ON sh.id = se.parent_id
+         WHERE t.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    let Some((kind, name, year, season, ep, tmdb, imdb, tvdb)) = r else {
+        return Err(ApiError::not_found("no such title"));
+    };
+    let episode = match kind.as_str() {
+        "episode" => season.zip(ep),
+        _ => None,
+    };
+    let path: Option<String> = sqlx::query_scalar(
+        "SELECT q.path FROM file_quality q JOIN sources s ON s.id = q.source_id
+         WHERE q.title_id = $1 AND q.state = 'available' AND ($2::bigint IS NULL OR q.file_id = $2)
+         ORDER BY (s.health = 'down'), q.score DESC, q.size DESC LIMIT 1",
+    )
+    .bind(id)
+    .bind(file_id)
+    .fetch_optional(pool)
+    .await?;
+    let file = path
+        .as_deref()
+        .and_then(|p| p.rsplit(['/', '\\']).next())
+        .unwrap_or("")
+        .to_string();
+    let imdb = imdb
+        .and_then(|i| i.trim_start_matches("tt").parse::<u64>().ok())
+        .map(|n| format!("tt{n:07}"));
+    Ok((
+        Wanted {
+            episode,
+            name,
+            year,
+            tmdb,
+            imdb,
+            tvdb,
+        },
+        file,
+    ))
+}
+
+/// One provider's search under its time limit. `None` when it isn't asked.
+async fn timed(
+    p: Provider,
+    limit: Option<Duration>,
+    search: Option<impl std::future::Future<Output = Result<Vec<Found>, ApiError>>>,
+) -> Option<Result<Vec<Found>, ApiError>> {
+    let search = search?;
+    Some(match limit {
+        Some(limit) => tokio::time::timeout(limit, search)
+            .await
+            .unwrap_or_else(|_| {
+                Err(ApiError::bad_gateway(&format!(
+                    "{} took too long to answer",
+                    p.name()
+                )))
+            }),
+        None => search.await,
+    })
+}
+
+/// Every provider's subtitles for a title in `lang`, as one list, best first. A provider that
+/// fails is left out; its error is returned only when there is nothing to show. With
+/// `skip_os`, OpenSubtitles is not asked (the automatic fetch when it has no downloads to spare).
+async fn find_all(
+    s: &Settings,
+    pool: &PgPool,
+    id: i64,
+    file_id: Option<i64>,
+    lang: &str,
+    skip_os: bool,
+) -> Result<Vec<Found>, ApiError> {
+    // films and episodes only, and episodes need their numbers
+    lookup(pool, id).await?;
+    let (want, file) = wanted(pool, id, file_id).await?;
+    let os = s.os_ready() && !skip_os;
+    let subdl = s.other(Provider::SubDl);
+    let gestdown = s
+        .other(Provider::Gestdown)
+        .filter(|_| want.episode.is_some());
+    let subsource = s.other(Provider::SubSource);
+    let asked = [os, subdl.is_some(), gestdown.is_some(), subsource.is_some()];
+    let limit = (asked.iter().filter(|a| **a).count() > 1).then_some(PROVIDER_TIMEOUT);
+    let os_search = os.then_some(async {
+        if let Some(until) = providers::blocked(s.base(), "search") {
+            return Err(ApiError::unavailable(&format!(
+                "OpenSubtitles asked Tachyon to wait. Try again after {} UTC.",
+                until.format("%H:%M")
+            )));
+        }
+        let hits = find_hits(s, pool, id, lang, true).await?;
+        Ok(hits.into_iter().map(Found::from).collect())
+    });
+    let answers = tokio::join!(
+        timed(Provider::OpenSubtitles, limit, os_search),
+        timed(
+            Provider::SubDl,
+            limit,
+            subdl.map(|c| providers::subdl_search(c, &want, lang))
+        ),
+        timed(
+            Provider::Gestdown,
+            limit,
+            gestdown.map(|c| providers::gestdown_search(c, &want, lang))
+        ),
+        timed(
+            Provider::SubSource,
+            limit,
+            subsource.map(|c| providers::subsource_search(c, &want, lang))
+        ),
+    );
+    let mut found = Vec::new();
+    let mut failed = None;
+    for (p, answer) in [
+        (Provider::OpenSubtitles, answers.0),
+        (Provider::SubDl, answers.1),
+        (Provider::Gestdown, answers.2),
+        (Provider::SubSource, answers.3),
+    ] {
+        match answer {
+            Some(Ok(hits)) => {
+                tracing::info!(
+                    title = id,
+                    provider = p.name(),
+                    found = hits.len(),
+                    "subtitle search"
+                );
+                found.extend(hits);
+            }
+            Some(Err(e)) => {
+                tracing::warn!(title = id, provider = p.name(), error = %e.message, "subtitle search failed");
+                failed.get_or_insert(e);
+            }
+            None => {}
+        }
+    }
+    if found.is_empty() {
+        if let Some(e) = failed {
+            return Err(e);
+        }
+    }
+    let closed = quota_closed(chrono::Utc::now()).map(|_| Provider::OpenSubtitles);
+    let found = providers::merge(found, &file, closed);
+    providers::remember(&found);
+    Ok(found)
+}
+
 fn langs(raw: Option<&str>) -> Result<String, ApiError> {
     let l: Vec<String> = raw
         .unwrap_or("en")
@@ -543,16 +824,16 @@ async fn search(
     let s = configured(&state).await?;
     let tid = parse_id(&id)?;
     state.qa(&a).await?.check_title(tid).await?;
-    let items = find_hits(
+    let found = find_all(
         &s,
         state.catalog.pool(),
         tid.0,
+        None,
         &langs(q.lang.as_deref())?,
-        true,
+        false,
     )
     .await?;
-    // what came back, so "none found" can be told from a bad lookup
-    tracing::info!(title = tid.0, found = items.len(), "subtitle search");
+    let items: Vec<Hit> = found.iter().map(Hit::from).collect();
     Ok(Json(json!({ "items": items })))
 }
 
@@ -587,29 +868,33 @@ async fn download(
         ),
         None => None,
     };
-    let v = fetch_into(
-        &state,
-        &s,
-        tid.0,
-        file_id,
-        b.os_file_id,
-        &lang,
-        b.label.clone(),
-    )
-    .await?;
+    let choice = if b.os_file_id < 0 {
+        providers::remembered(b.os_file_id).ok_or_else(|| {
+            ApiError::bad_request("That search result is too old. Search again and pick one.")
+        })?
+    } else {
+        if !s.os_ready() {
+            return Err(ApiError::not_found(
+                "OpenSubtitles is not set up on this server",
+            ));
+        }
+        Found::from(Hit::os(b.os_file_id))
+    };
+    let v = fetch_into(&state, &s, tid.0, file_id, &choice, &lang, b.label.clone()).await?;
     Ok(Json(
         json!({ "saved": true, "remaining": v.get("remaining"), "resetTime": v.get("reset_time_utc") }),
     ))
 }
 
-/// Downloads OpenSubtitles file `os_file_id` and keeps it with the title's file (`file_id`, or
-/// its best copy) in `lang`. Returns OpenSubtitles' answer (download quota).
+/// Downloads a search result and keeps it with the title's file (`file_id`, or its best copy)
+/// in `lang`. Returns OpenSubtitles' answer (download quota); `remaining` is absent for the
+/// other providers.
 async fn fetch_into(
     state: &ApiState,
     s: &Settings,
     title: i64,
     file_id: Option<i64>,
-    os_file_id: i64,
+    choice: &Found,
     lang: &str,
     label: Option<String>,
 ) -> Result<Value, ApiError> {
@@ -628,15 +913,44 @@ async fn fetch_into(
     .await?;
     let (source, path) =
         target.ok_or_else(|| ApiError::not_found("no such version of this title"))?;
-    // a subtitle already downloaded (for any title, file or profile) costs no quota
-    let (v, text, file_name) = match pb.cached_provider_subtitle(os_file_id).await {
+    let other = choice.provider != Provider::OpenSubtitles;
+    let os_file_id = choice.number();
+    // an archive can hold a whole season, so the other providers need to know the episode
+    let episode = if other {
+        wanted(state.catalog.pool(), title, file_id)
+            .await?
+            .0
+            .episode
+    } else {
+        None
+    };
+    let key = choice.cache_key(episode);
+    // a subtitle already downloaded (for any title, file or profile) is not downloaded again
+    let (v, text, file_name) = match pb.cached_provider_subtitle(&key).await {
         Some((name, text)) => {
-            let remaining = QUOTA.lock().unwrap().remaining;
+            let remaining = (!other).then(|| QUOTA.lock().unwrap().remaining).flatten();
             (
                 json!({ "remaining": remaining, "cached": true }),
                 text,
                 Some(name).filter(|n| !n.is_empty()),
             )
+        }
+        None if other => {
+            let c = s.other(choice.provider).ok_or_else(|| {
+                ApiError::not_found(&format!(
+                    "{} is not set up on this server",
+                    choice.provider.name()
+                ))
+            })?;
+            let text = providers::download(c, choice, episode).await?;
+            let name = Some(choice.release.clone()).filter(|n| !n.is_empty());
+            if let Err(e) = pb
+                .cache_provider_subtitle(&key, name.as_deref().unwrap_or(""), &text)
+                .await
+            {
+                tracing::warn!(provider = choice.provider.name(), error = %e, "could not keep the downloaded subtitle for reuse");
+            }
+            (json!({}), text, name)
         }
         None => {
             if let Some(until) = quota_closed(chrono::Utc::now()) {
@@ -680,7 +994,7 @@ async fn fetch_into(
                 .and_then(Value::as_str)
                 .map(str::to_owned);
             if let Err(e) = pb
-                .cache_provider_subtitle(os_file_id, name.as_deref().unwrap_or(""), &text)
+                .cache_provider_subtitle(&key, name.as_deref().unwrap_or(""), &text)
                 .await
             {
                 tracing::warn!(os_file_id, error = %e, "could not keep the downloaded subtitle for reuse");
@@ -688,9 +1002,11 @@ async fn fetch_into(
             (v, text, name)
         }
     };
-    let label = label
-        .or(file_name)
-        .unwrap_or_else(|| format!("OpenSubtitles {os_file_id}"));
+    let label = label.or(file_name).unwrap_or_else(|| {
+        let what = if other { &choice.language } else { &choice.id };
+        format!("{} {what}", choice.provider.name())
+    });
+    // "OS " is how every app, old ones included, knows a downloaded track
     let label = format!("OS {}", label.trim_end_matches(".srt"));
     pb.save_downloaded(&source, &path, lang, &label, &text)
         .await
@@ -699,7 +1015,7 @@ async fn fetch_into(
 }
 
 /// The language a profile wants subtitles in automatically ("always on" with a preferred
-/// language), when OpenSubtitles is set up on this server.
+/// language), when a subtitle provider is set up on this server.
 pub(crate) async fn auto_language(
     state: &ApiState,
     profile: tachyon_catalog::ProfileId,
@@ -757,7 +1073,7 @@ fn tried_done(t: &mut TriedList, title: i64, lang: &str, failed: bool) {
 
 static TRIED: Mutex<TriedList> = Mutex::new(Vec::new());
 
-/// Finds the best OpenSubtitles match for a title in `lang` and keeps it with the file. `false`
+/// Finds the best match for a title in `lang` and keeps it with the file. `false`
 /// when there was none.
 pub(crate) async fn auto_fetch(
     state: &ApiState,
@@ -765,11 +1081,16 @@ pub(crate) async fn auto_fetch(
     file_id: Option<i64>,
     lang: &str,
 ) -> Result<bool, ApiError> {
-    // closed for the day (or down to the downloads kept for people): don't even search
-    if !auto_may_download(chrono::Utc::now()) {
+    // only OpenSubtitles, and it is closed for the day (or down to the downloads kept for
+    // people): don't even search
+    let s = configured(state).await?;
+    let another = [Provider::SubDl, Provider::Gestdown, Provider::SubSource]
+        .into_iter()
+        .any(|p| s.other(p).is_some());
+    if !another && !auto_may_download(chrono::Utc::now()) {
         return Ok(false);
     }
-    // one try per title and language a day: OpenSubtitles' download quota is small
+    // one try per title and language a day: download quotas are small
     if !tried_gate(
         &mut TRIED.lock().expect("tried lock"),
         title,
@@ -798,31 +1119,55 @@ async fn auto_fetch_once(
     lang: &str,
 ) -> Result<bool, ApiError> {
     let s = configured(state).await?;
-    // by name too, like the Find subtitles search: a show OpenSubtitles files under another id
-    // has no hit by id, and the person then had to download it by hand
-    let mut hits = find_hits(&s, state.catalog.pool(), title, &langs(Some(lang))?, true).await?;
-    // best first (people-made, trusted, most downloaded); plain over hearing-impaired
-    hits.sort_by_key(|h| h.machine_translated || h.ai_translated);
-    let Some(best) = hits
-        .iter()
-        .find(|h| !h.hearing_impaired && !h.machine_translated && !h.ai_translated)
-        .or_else(|| hits.first())
-    else {
-        tracing::info!(title, lang, "no subtitles found for the automatic fetch");
-        return Ok(false);
-    };
-    fetch_into(
-        state,
+    // OpenSubtitles keeps its last downloads for people; the others carry on without it
+    let spare = auto_may_download(chrono::Utc::now());
+    let found = find_all(
         &s,
+        state.catalog.pool(),
         title,
         file_id,
-        best.os_file_id,
-        lang,
-        Some(best.release.clone()),
+        &langs(Some(lang))?,
+        !spare,
     )
     .await?;
-    tracing::info!(title, lang, release = %best.release, "subtitles fetched automatically");
-    Ok(true)
+    // the list is best first; plain over hearing-impaired and translated
+    let mut usable: Vec<&Found> = found.iter().collect();
+    usable.sort_by_key(|f| f.hearing_impaired || f.machine_translated || f.ai_translated);
+    let mut failed = None;
+    // if the best one can't be had (quota, a bad archive), try the next
+    for best in usable.into_iter().take(3) {
+        match fetch_into(
+            state,
+            &s,
+            title,
+            file_id,
+            best,
+            lang,
+            Some(best.release.clone()).filter(|r| !r.is_empty()),
+        )
+        .await
+        {
+            Ok(_) => {
+                tracing::info!(title, lang, provider = best.provider.name(), release = %best.release, "subtitles fetched automatically");
+                return Ok(true);
+            }
+            Err(e) => {
+                tracing::warn!(title, lang, provider = best.provider.name(), error = %e.message, "could not fetch that subtitle");
+                failed = Some(e);
+            }
+        }
+    }
+    match failed {
+        Some(e) => Err(e),
+        // nothing, but OpenSubtitles was not asked: look again once it has downloads
+        None if !spare && s.os_ready() => Err(ApiError::unavailable(
+            "no subtitles found without OpenSubtitles",
+        )),
+        None => {
+            tracing::info!(title, lang, "no subtitles found for the automatic fetch");
+            Ok(false)
+        }
+    }
 }
 
 async fn admin_config(
@@ -832,7 +1177,8 @@ async fn admin_config(
     Ok(Json(public(&settings(state.catalog.pool()).await?)))
 }
 
-/// `{enabled?, apiKey?, username?, password?}`; empty strings clear, missing keys keep.
+/// `{enabled?, apiKey?, username?, password?, subdl?: {enabled?, apiKey?}, gestdown?:
+/// {enabled?}, subsource?: {enabled?, apiKey?}}`; empty strings clear, missing keys keep.
 fn merged(cur: &Settings, b: &Value) -> Result<Settings, ApiError> {
     let mut s = cur.clone();
     if let Some(v) = b.get("enabled") {
@@ -855,6 +1201,30 @@ fn merged(cur: &Settings, b: &Value) -> Result<Settings, ApiError> {
     }
     if let Some(v) = b.get("baseUrl") {
         s.base_url = v.as_str().unwrap_or("").trim().to_string();
+    }
+    for (name, slot) in [
+        ("subdl", &mut s.subdl),
+        ("gestdown", &mut s.gestdown),
+        ("subsource", &mut s.subsource),
+    ] {
+        let Some(p) = b.get(name) else { continue };
+        if let Some(v) = p.get("enabled") {
+            slot.enabled = Some(v.as_bool().ok_or_else(|| {
+                ApiError::bad_request(&format!("{name}.enabled must be true or false"))
+            })?);
+        }
+        for (k, field) in [
+            ("apiKey", &mut slot.api_key),
+            ("baseUrl", &mut slot.base_url),
+        ] {
+            if let Some(v) = p.get(k) {
+                *field = v
+                    .as_str()
+                    .ok_or_else(|| ApiError::bad_request(&format!("{name}.{k} must be text")))?
+                    .trim()
+                    .to_string();
+            }
+        }
     }
     Ok(s)
 }
@@ -1009,6 +1379,30 @@ mod tests {
     }
 
     #[test]
+    fn providers_are_on_when_they_have_what_they_need() {
+        let fresh = Settings::default();
+        // a server that never set subtitles up sends nothing anywhere by itself
+        assert!(fresh.other(Provider::Gestdown).is_none());
+        let os_on = merged(&fresh, &json!({"apiKey": "test-key", "enabled": true})).unwrap();
+        assert!(os_on.other(Provider::Gestdown).is_some());
+        let fresh = merged(&fresh, &json!({"gestdown": {"enabled": true}})).unwrap();
+        assert!(fresh.other(Provider::Gestdown).is_some());
+        assert!(fresh.other(Provider::SubDl).is_none());
+        assert!(fresh.other(Provider::SubSource).is_none());
+        let s = merged(&fresh, &json!({"subdl": {"apiKey": "test-key"}})).unwrap();
+        assert!(s.other(Provider::SubDl).is_some());
+        let s = merged(&s, &json!({"subdl": {"enabled": false}})).unwrap();
+        assert!(s.other(Provider::SubDl).is_none());
+        // downloads switched off before there were other providers: nothing comes on by itself
+        let off = merged(
+            &Settings::default(),
+            &json!({"apiKey": "test-key", "enabled": false}),
+        )
+        .unwrap();
+        assert!(!ready(&off));
+    }
+
+    #[test]
     fn secrets_stay_out_of_the_public_view() {
         let s = Settings {
             enabled: true,
@@ -1016,9 +1410,19 @@ mod tests {
             username: "u".into(),
             password: "p".into(),
             base_url: String::new(),
+            subdl: Config {
+                api_key: "test-subdl-key".into(),
+                ..Config::default()
+            },
+            gestdown: Config::default(),
+            subsource: Config {
+                api_key: "test-subsource-key".into(),
+                ..Config::default()
+            },
         };
         let p = public(&s).to_string();
         assert!(!p.contains("\"k\"") && !p.contains("\"p\""));
+        assert!(!p.contains("test-subdl-key") && !p.contains("test-subsource-key"));
         assert_eq!(merged(&s, &json!({"password": ""})).unwrap().password, "");
     }
 }

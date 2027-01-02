@@ -84,7 +84,7 @@ a 3,434-file anime library.
 - **Playback:** direct play, remux and transcode (NVENC, QSV, VAAPI, VideoToolbox or software)
   with HLS, remote transcode workers, bitrate caps, mid-stream failover to another copy of the
   file, chapters, intro and credits markers, trickplay, loudness levelling, subtitles
-  (embedded, external, OpenSubtitles, AI transcription and translation), Chromecast and AirPlay,
+  (embedded, external, OpenSubtitles, SubDL, Gestdown and SubSource, AI transcription and translation), Chromecast and AirPlay,
   and offline downloads.
 - **Live TV and DVR:** HDHomeRun and M3U tuners, XMLTV guides, recordings and series rules, a
   green, amber or red health dot on every channel, and Watch together for live channels.

@@ -81,6 +81,7 @@ mod searchhealth;
 pub mod seasons;
 pub mod serversettings;
 mod stopstream;
+mod subproviders;
 mod torrents;
 pub mod trackers;
 mod trailers;

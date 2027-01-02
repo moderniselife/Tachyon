@@ -11,7 +11,7 @@ data class Chapter(val startMs: Long, val endMs: Long = 0, val title: String? = 
 @Serializable
 data class Loudness(val integratedLufs: Double = 0.0, val truePeakDb: Double = 0.0, val gainDb: Double = 0.0)
 
-// ---- OpenSubtitles ----
+// ---- subtitle search ----
 
 @Serializable
 data class SubtitlesStatus(val enabled: Boolean = false)
@@ -27,6 +27,8 @@ data class SubtitleHit(
     val aiTranslated: Boolean = false,
     val trusted: Boolean = false,
     val fps: Double? = null,
+    /** "OpenSubtitles", "SubDL", "Gestdown" or "SubSource"; null from older servers. */
+    val provider: String? = null,
 )
 
 @Serializable

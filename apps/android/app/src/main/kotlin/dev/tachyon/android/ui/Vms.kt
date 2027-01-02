@@ -785,7 +785,7 @@ class PlayerVm(
     /** Version (file) picked by the viewer; null = the server's default one. Reset when the title changes. */
     var fileId by mutableStateOf(startFileId); private set
 
-    /** GET /subtitles/status: "Find subtitles..." is offered only when the server has OpenSubtitles set up. */
+    /** GET /subtitles/status: "Find subtitles..." is offered only when the server has a subtitle provider set up. */
     var subtitlesEnabled by mutableStateOf(false); private set
     /** The profile's preferred subtitle language (GET /preferences), null when unset. */
     var preferredSubtitleLanguage by mutableStateOf<String?>(null); private set

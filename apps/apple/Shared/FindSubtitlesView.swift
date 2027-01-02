@@ -1,7 +1,7 @@
 import SwiftUI
 import TachyonKit
 
-/// "Find subtitles...": search OpenSubtitles for the title in one language and download a result into the player.
+/// "Find subtitles...": search the subtitle providers for the title in one language and download a result into the player.
 struct FindSubtitlesView: View {
     let controller: PlaybackController
     let onClose: () -> Void

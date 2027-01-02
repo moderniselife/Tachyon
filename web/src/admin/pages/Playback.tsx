@@ -56,6 +56,7 @@ export default function Playback() {
         </div>
         <div className="ad-span-3">
           <OpenSubtitlesCard />
+          <SubtitleProvidersCard />
         </div>
       </div>
     </>
@@ -184,6 +185,56 @@ function DownloadsBody({ data }: { data: AdminDownloads }) {
   );
 }
 
+/** SubDL, Gestdown and SubSource, searched alongside OpenSubtitles. Keys are never sent back. */
+function SubtitleProvidersCard() {
+  const cfg = useQuery({ queryKey: ['admin', 'subtitles'], queryFn: ({ signal }) => api.get<SubtitlesConfig>('/admin/subtitles/config', undefined, signal) });
+  // null until touched: an untouched switch is not saved, so pasting a key turns its provider on
+  const [subdl, setSubdl] = useState<boolean | null>(null);
+  const [gestdown, setGestdown] = useState<boolean | null>(null);
+  const [subsource, setSubsource] = useState<boolean | null>(null);
+  const [subdlKey, setSubdlKey] = useState('');
+  const [subsourceKey, setSubsourceKey] = useState('');
+  const save = useAct((b: SubtitlesConfigInput) => api.put<SubtitlesConfig>('/admin/subtitles/config', b), [['admin', 'subtitles'], ['subtitles']], 'Subtitle providers saved.');
+  const part = (on: boolean | null, key = '') => ({ ...(on === null ? {} : { enabled: on }), ...(key ? { apiKey: key } : {}) });
+  const keyHint = (has: boolean | undefined, from: string) => (has ? 'A key is saved. Leave blank to keep it.' : from);
+  return (
+    <Card title="More subtitle providers">
+      <p className="ad-muted">Searched at the same time as OpenSubtitles, in one list, most popular first. They keep working when OpenSubtitles has no downloads left.</p>
+      <form
+        className="ad-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate(
+            { subdl: part(subdl, subdlKey), gestdown: part(gestdown), subsource: part(subsource, subsourceKey) },
+            {
+              onSuccess: () => {
+                setSubdlKey('');
+                setSubsourceKey('');
+                setSubdl(null);
+                setGestdown(null);
+                setSubsource(null);
+              },
+            },
+          );
+        }}
+      >
+        <Toggle checked={gestdown ?? cfg.data?.gestdown?.enabled ?? false} onChange={setGestdown} label="Gestdown" description="TV episodes only. No account or key needed." />
+        <Toggle checked={subdl ?? cfg.data?.subdl?.enabled ?? false} onChange={setSubdl} label="SubDL" description="Films and TV. Needs a free API key from subdl.com." />
+        <Field label="SubDL API key" hint={keyHint(cfg.data?.subdl?.hasKey, 'From your account at subdl.com')}>
+          <input className="ad-input" type="password" autoComplete="off" value={subdlKey} onChange={(e) => setSubdlKey(e.target.value)} />
+        </Field>
+        <Toggle checked={subsource ?? cfg.data?.subsource?.enabled ?? false} onChange={setSubsource} label="SubSource" description="Films and TV. Needs an API key from subsource.net." />
+        <Field label="SubSource API key" hint={keyHint(cfg.data?.subsource?.hasKey, 'From the API tab of your account at subsource.net')}>
+          <input className="ad-input" type="password" autoComplete="off" value={subsourceKey} onChange={(e) => setSubsourceKey(e.target.value)} />
+        </Field>
+        <div className="ad-form-actions">
+          <button type="submit" className="btn btn-primary focusable" disabled={save.isPending}>Save</button>
+        </div>
+      </form>
+    </Card>
+  );
+}
+
 /** OpenSubtitles: the key and login are saved here; the secrets are never sent back. */
 function OpenSubtitlesCard() {
   const cfg = useQuery({ queryKey: ['admin', 'subtitles'], queryFn: ({ signal }) => api.get<SubtitlesConfig>('/admin/subtitles/config', undefined, signal) });
@@ -215,7 +266,7 @@ function OpenSubtitlesCard() {
           });
         }}
       >
-        <Toggle checked={enabled} onChange={setEnabled} label="Find subtitles" description="Adds “Find subtitles…” to the player’s subtitles menu." />
+        <Toggle checked={enabled} onChange={setEnabled} label="Use OpenSubtitles" description="“Find subtitles…” is in the player’s subtitles menu while any provider is on." />
         <Field label="API key" hint={cfg.data?.hasKey ? 'A key is saved. Leave blank to keep it.' : 'Your OpenSubtitles.com API key'}>
           <input className="ad-input" type="password" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
         </Field>

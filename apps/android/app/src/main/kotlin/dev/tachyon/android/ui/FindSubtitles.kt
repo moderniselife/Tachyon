@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.tachyon.android.data.*
 
-/** "Find subtitles...": search OpenSubtitles for the title in one language and download a result into the player. */
+/** "Find subtitles...": search the subtitle providers for the title in one language and download a result into the player. */
 @Composable
 fun FindSubtitlesPanel(vm: PlayerVm, session: PlaySession, positionMs: Long, onClose: () -> Unit) {
     val tv = LocalIsTv.current

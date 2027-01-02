@@ -1911,10 +1911,10 @@ impl PlaybackService {
         self.cfg.transcode_dir.join("os-subtitles")
     }
 
-    /// A subtitle already downloaded from OpenSubtitles (by its file id): `(name, text)`. Lets the
-    /// same subtitle be attached to another title, file or profile without using the provider's
-    /// small daily download quota again.
-    pub async fn cached_provider_subtitle(&self, id: i64) -> Option<(String, String)> {
+    /// A subtitle already downloaded from a provider, by its key (an OpenSubtitles file id, or
+    /// `provider-hash`): `(name, text)`. Lets the same subtitle be attached to another title,
+    /// file or profile without using a small daily download quota again.
+    pub async fn cached_provider_subtitle(&self, id: &str) -> Option<(String, String)> {
         let dir = self.os_cache_dir();
         let text = tokio::fs::read_to_string(dir.join(format!("{id}.srt")))
             .await
@@ -1925,10 +1925,10 @@ impl PlaybackService {
         Some((name, text))
     }
 
-    /// Keeps a downloaded OpenSubtitles file by its id (see [`Self::cached_provider_subtitle`]).
+    /// Keeps a downloaded subtitle by its key (see [`Self::cached_provider_subtitle`]).
     pub async fn cache_provider_subtitle(
         &self,
-        id: i64,
+        id: &str,
         name: &str,
         text: &str,
     ) -> std::io::Result<()> {

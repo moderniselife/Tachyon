@@ -1630,12 +1630,39 @@ async fn opensubtitles_search_and_download_become_tracks() {
             .unwrap()
     });
 
+    // a server that never set subtitles up offers none
     assert_eq!(
         t.call("GET", &format!("/titles/{}/subtitles/search", m.0), None)
             .await
             .0,
         StatusCode::NOT_FOUND,
-        "off until set up"
+        "nothing set up"
+    );
+    // Gestdown switched on needs nothing else; it is television only, so a film asks nobody
+    let (s, _) = t
+        .call(
+            "PUT",
+            "/admin/subtitles/config",
+            Some(json!({"gestdown": {"enabled": true}})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let v = t.get(&format!("/titles/{}/subtitles/search", m.0)).await;
+    assert_eq!(v["items"], json!([]));
+    let (s, _) = t
+        .call(
+            "PUT",
+            "/admin/subtitles/config",
+            Some(json!({"gestdown": {"enabled": false}})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        t.call("GET", &format!("/titles/{}/subtitles/search", m.0), None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND,
+        "off with every provider off"
     );
     let (s, v) = t.call("PUT", "/admin/subtitles/config", Some(json!({"enabled": true, "apiKey": "osk", "username": "me", "password": "pw", "baseUrl": base}))).await;
     assert_eq!(s, StatusCode::OK, "{v}");
@@ -1741,4 +1768,235 @@ async fn opensubtitles_search_and_download_become_tracks() {
         "{vtt}"
     );
     t.finish().await;
+}
+
+/// Stand-ins for SubDL, Gestdown and SubSource in one server. Counts what was asked.
+static OTHER_ASKED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn one_file_zip(name: &str, text: &str) -> Vec<u8> {
+    use std::io::Write;
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    w.start_file(name, zip::write::SimpleFileOptions::default())
+        .unwrap();
+    w.write_all(text.as_bytes()).unwrap();
+    w.finish().unwrap().into_inner()
+}
+
+async fn fake_others(
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let path = uri.path().to_string();
+    let q = uri.query().unwrap_or("").to_string();
+    OTHER_ASKED.lock().unwrap().push(path.clone());
+    let subsource_key = headers.get("x-api-key").and_then(|v| v.to_str().ok());
+    let srt = "1\n00:00:01,000 --> 00:00:02,500\nFrom the archive\n";
+    match path.as_str() {
+        "/api/v1/subtitles" => {
+            assert!(
+                q.contains("api_key=test-subdl-key") && q.contains("type=tv"),
+                "{q}"
+            );
+            assert!(q.contains("tmdb_id=2316"), "{q}");
+            if !q.contains("episode_number=2") {
+                return axum::Json(json!({"status": false, "error": "can't find movie or tv"}))
+                    .into_response();
+            }
+            axum::Json(json!({"status": true, "subtitles": [
+                {"release_name": "The.Office.S01E02.WEB-DL-NTb", "language": "EN", "hi": false,
+                 "url": "/subtitle/111-222.zip?api_key=test-subdl-key"},
+                {"release_name": "The.Office.S01E02.HDTV", "language": "EN", "hi": false,
+                 "url": "/subtitle/333-444.zip?api_key=test-subdl-key"}
+            ]}))
+            .into_response()
+        }
+        "/subtitle/111-222.zip" | "/subtitle/333-444.zip" => {
+            assert_eq!(q, "api_key=test-subdl-key");
+            one_file_zip("The.Office.S01E02.srt", srt).into_response()
+        }
+        "/shows/external/tvdb/73244" => {
+            axum::Json(json!({"shows": [{"id": "abc", "name": "The Office", "tvDbId": 73244}]}))
+                .into_response()
+        }
+        "/subtitles/download/g-3" => srt.into_response(),
+        "/subtitles/get/abc/1/3/eng" => axum::Json(json!({"matchingSubtitles": [
+            {"version": "NTb", "downloadUri": "/subtitles/download/g-3", "downloadCount": 4}
+        ]}))
+        .into_response(),
+        "/subtitles/get/abc/1/2/eng" => axum::Json(json!({"matchingSubtitles": [
+            {"version": "HDTV", "completed": true, "hearingImpaired": false,
+             "downloadUri": "/subtitles/download/g-1", "downloadCount": 9}
+        ]}))
+        .into_response(),
+        // SubSource is busy
+        "/api/v1/movies/search" => {
+            assert_eq!(subsource_key, Some("test-subsource-key"));
+            (
+                StatusCode::TOO_MANY_REQUESTS,
+                [("retry-after", "3600")],
+                "slow down",
+            )
+                .into_response()
+        }
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[tokio::test]
+async fn subtitles_from_several_providers_make_one_list() {
+    let dir = std::env::temp_dir().join(format!("tachyon-api-subs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cfg = tachyon_playback::PlaybackConfig::new(
+        tachyon_playback::ffmpeg::FfmpegConfig::software("ffmpeg"),
+        "ffprobe".into(),
+        dir.join("t"),
+    );
+    let pb = tachyon_playback::PlaybackService::new(cfg, Arc::new(FakeBackend));
+    let mut t = match T::with(Some(pb.clone())).await {
+        Some(t) => t,
+        None => return,
+    };
+    let (_, show, _) = t.seed().await;
+    let (_, v) = t
+        .call(
+            "POST",
+            "/auth/setup",
+            Some(json!({"username": "joe", "password": "correct horse"})),
+        )
+        .await;
+    t.token = Some(v["token"].as_str().unwrap().to_owned());
+    sqlx::query("UPDATE titles SET tmdb_id = 2316, tvdb_id = 73244 WHERE id = $1")
+        .bind(show.0)
+        .execute(t.cat.pool())
+        .await
+        .unwrap();
+    let ep: i64 = sqlx::query_scalar("SELECT id FROM titles WHERE name = 'Episode 1.2'")
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move {
+        axum::serve(l, axum::Router::new().fallback(fake_others))
+            .await
+            .unwrap()
+    });
+    let (s, v) = t
+        .call(
+            "PUT",
+            "/admin/subtitles/config",
+            Some(json!({
+                "subdl": {"apiKey": "test-subdl-key", "baseUrl": base},
+                "gestdown": {"enabled": true, "baseUrl": base},
+                "subsource": {"apiKey": "test-subsource-key", "baseUrl": base},
+            })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let cfg = t.get("/admin/subtitles/config").await;
+    assert_eq!(cfg["subdl"], json!({"enabled": true, "hasKey": true}));
+    assert_eq!(cfg["gestdown"], json!({"enabled": true}));
+    assert_eq!(cfg["subsource"], json!({"enabled": true, "hasKey": true}));
+    assert!(!cfg.to_string().contains("test-sub"), "{cfg}");
+    assert_eq!(t.get("/subtitles/status").await["enabled"], true);
+
+    // one list, each saying where it came from; the busy provider is left out, and not asked
+    // again until its time is up
+    let search = format!("/titles/{ep}/subtitles/search?lang=en");
+    let v = t.get(&search).await;
+    let v2 = t.get(&search).await;
+    assert_eq!(v, v2);
+    assert!(!v.to_string().contains("test-sub"), "{v}");
+    let items = v["items"].as_array().unwrap();
+    let from: Vec<&str> = items
+        .iter()
+        .map(|i| i["provider"].as_str().unwrap())
+        .collect();
+    // Gestdown's has a download count; SubDL gives none, so it sits in the middle
+    // Gestdown's has a download count; SubDL gives none, so it sits in the middle, and its copy
+    // of the release Gestdown has is not listed twice
+    assert_eq!(from, ["Gestdown", "SubDL"], "{v}");
+    let count = |p: &str| {
+        OTHER_ASKED
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|a| *a == p)
+            .count()
+    };
+    assert_eq!(count("/api/v1/movies/search"), 1);
+
+    // an app that knows nothing about providers downloads by the number alone
+    let hit = items.iter().find(|i| i["provider"] == "SubDL").unwrap();
+    assert!(hit["osFileId"].as_i64().unwrap() < 0);
+    let body = json!({"osFileId": hit["osFileId"], "language": "en"});
+    for _ in 0..2 {
+        let (s, d) = t
+            .call(
+                "POST",
+                &format!("/titles/{ep}/subtitles/download"),
+                Some(body.clone()),
+            )
+            .await;
+        assert_eq!(s, StatusCode::OK, "{d}");
+        assert_eq!(d["remaining"], Value::Null);
+    }
+    let zips = OTHER_ASKED
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|a| a.ends_with(".zip"))
+        .count();
+    assert_eq!(zips, 1, "the second time it was kept already");
+    let (s, d) = t
+        .call(
+            "POST",
+            &format!("/titles/{ep}/subtitles/download"),
+            Some(json!({"osFileId": -12345, "language": "en"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{d}");
+    let path: String = sqlx::query_scalar("SELECT path FROM file_quality WHERE title_id = $1")
+        .bind(ep)
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+    let kept = pb.downloaded("webdav", &path).await;
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let vtt = std::fs::read_to_string(&kept[0].0).unwrap();
+    assert!(vtt.contains("From the archive"), "{vtt}");
+
+    // "always show subtitles": playing an episode with none fetches the top of the list
+    let next: i64 = sqlx::query_scalar("SELECT id FROM titles WHERE name = 'Episode 1.3'")
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+    let (s, v) = t
+        .call(
+            "PUT",
+            "/preferences",
+            Some(json!({"autoSubtitles": true, "subtitleLanguage": "en"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let next_path: String = sqlx::query_scalar("SELECT path FROM file_quality WHERE title_id = $1")
+        .bind(next)
+        .fetch_one(t.cat.pool())
+        .await
+        .unwrap();
+    t.call("POST", &format!("/titles/{next}/play"), Some(json!({})))
+        .await;
+    let mut got = Vec::new();
+    for _ in 0..100 {
+        got = pb.downloaded("webdav", &next_path).await;
+        if !got.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(got.len(), 1, "{got:?}");
+    t.finish().await;
+    let _ = std::fs::remove_dir_all(&dir);
 }

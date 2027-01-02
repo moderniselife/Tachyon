@@ -251,6 +251,8 @@ namespace Tachyon.Core.Playback
         public bool AiTranslated { get; set; }
         public bool Trusted { get; set; }
         public double? Fps { get; set; }
+        /// <summary>"OpenSubtitles", "SubDL", "Gestdown" or "SubSource"; null from older servers.</summary>
+        public string Provider { get; set; }
     }
 
     class SubtitleHits { public List<SubtitleHit> Items { get; set; } = new List<SubtitleHit>(); }

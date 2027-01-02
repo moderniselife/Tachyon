@@ -239,6 +239,7 @@ namespace Tachyon.Core.Tests.PlayerUi
             Assert.Equal(new[] { "Trusted uploader", "AI translated" }, SubtitleFinderLogic.Badges(h).ToArray());
             Assert.Equal("1 download", SubtitleFinderLogic.Meta(new SubtitleHit { Downloads = 1 }));
             Assert.Equal("5 downloads · 25 fps", SubtitleFinderLogic.Meta(new SubtitleHit { Downloads = 5, Fps = 25.0 }));
+            Assert.Equal("SubDL", SubtitleFinderLogic.Meta(new SubtitleHit { Provider = "SubDL" }));
             Assert.Equal("Unnamed release", SubtitleFinderLogic.Title(new SubtitleHit()));
         }
 

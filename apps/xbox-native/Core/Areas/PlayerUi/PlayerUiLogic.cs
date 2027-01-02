@@ -367,12 +367,16 @@ namespace Tachyon.Core.PlayerUi
 
         public static string Title(SubtitleHit h) => string.IsNullOrWhiteSpace(h.Release) ? "Unnamed release" : h.Release.Trim();
 
-        /// <summary>"1 download", "12,400 downloads", with the frame rate when the uploader gave one.</summary>
+        /// <summary>Where it came from, then "1 download" (left out when the provider gives no count), then the frame rate.</summary>
         public static string Meta(SubtitleHit h)
         {
-            var count = h.Downloads.ToString("N0", CultureInfo.InvariantCulture) + " download" + (h.Downloads == 1 ? "" : "s");
-            if (!h.Fps.HasValue || h.Fps.Value <= 0) return count;
-            return count + " · " + Math.Round(h.Fps.Value, 3).ToString("0.###", CultureInfo.InvariantCulture) + " fps";
+            var parts = new List<string>();
+            if (h.Provider != null) parts.Add(h.Provider);
+            if (h.Provider == null || h.Downloads > 0)
+                parts.Add(h.Downloads.ToString("N0", CultureInfo.InvariantCulture) + " download" + (h.Downloads == 1 ? "" : "s"));
+            if (h.Fps.HasValue && h.Fps.Value > 0)
+                parts.Add(Math.Round(h.Fps.Value, 3).ToString("0.###", CultureInfo.InvariantCulture) + " fps");
+            return string.Join(" · ", parts);
         }
 
         public static bool IsOpenSubtitlesTrack(SubtitleTrack t) => t.Index >= 2000 && (t.Title ?? "").StartsWith("OS ", StringComparison.Ordinal);
@@ -387,7 +391,7 @@ namespace Tachyon.Core.PlayerUi
         public static string ErrorMessage(Exception e)
         {
             var api = e as PlaybackApiException;
-            if (api != null && api.Status == 503) return string.IsNullOrWhiteSpace(api.Message) ? "The daily OpenSubtitles download limit is used up. Try again tomorrow." : api.Message;
+            if (api != null && api.Status == 503) return string.IsNullOrWhiteSpace(api.Message) ? "The daily subtitle download limit is used up. Try again tomorrow." : api.Message;
             if (api != null && api.Status == 404) return "Subtitle search is not set up on this server.";
             return e == null || string.IsNullOrWhiteSpace(e.Message) ? "Something went wrong." : e.Message;
         }

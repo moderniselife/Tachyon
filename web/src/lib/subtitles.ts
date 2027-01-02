@@ -2,7 +2,7 @@ import { ApiError } from '../api/client';
 import type { PlaySubtitle } from '../api/types';
 import type { SubtitleHit } from '../api/subtitles';
 
-/** Languages offered by "Find subtitles…" (OpenSubtitles codes). */
+/** Languages offered by "Find subtitles…". */
 export const SUBTITLE_LANGUAGES: { code: string; name: string }[] = [
   { code: 'en', name: 'English' },
   { code: 'es', name: 'Spanish' },
@@ -54,11 +54,12 @@ export function resultTitle(h: Pick<SubtitleHit, 'release'>): string {
   return h.release.trim() || 'Unnamed release';
 }
 
-/** `1 download`, `12,400 downloads`, with the frame rate when the uploader gave one. */
-export function resultMeta(h: Pick<SubtitleHit, 'downloads' | 'fps'>): string {
+/** Where it came from, then `1 download`, `12,400 downloads` (left out when the provider gives no count), then the frame rate when the uploader gave one. */
+export function resultMeta(h: Pick<SubtitleHit, 'downloads' | 'fps' | 'provider'>): string {
   const n = h.downloads.toLocaleString('en-US');
-  const count = `${n} download${h.downloads === 1 ? '' : 's'}`;
-  return h.fps ? `${count} · ${Number(h.fps.toFixed(3))} fps` : count;
+  const count = h.provider && !h.downloads ? null : `${n} download${h.downloads === 1 ? '' : 's'}`;
+  const fps = h.fps ? `${Number(h.fps.toFixed(3))} fps` : null;
+  return [h.provider, count, fps].filter(Boolean).join(' · ');
 }
 
 /** OpenSubtitles tracks the server adds to a session: index from 2000, title `OS <release>`. */
@@ -75,7 +76,7 @@ export function pickDownloadedTrack(before: readonly number[], after: readonly P
 
 /** Text for a failed search or download. A 503 is the day's download quota running out. */
 export function subtitleErrorMessage(e: unknown): string {
-  if (e instanceof ApiError && e.status === 503) return e.message || 'The daily OpenSubtitles download limit is used up. Try again tomorrow.';
+  if (e instanceof ApiError && e.status === 503) return e.message || 'The daily subtitle download limit is used up. Try again tomorrow.';
   if (e instanceof ApiError && e.status === 404) return 'Subtitle search is not set up on this server.';
   if (e instanceof Error) return e.message;
   return 'Something went wrong.';

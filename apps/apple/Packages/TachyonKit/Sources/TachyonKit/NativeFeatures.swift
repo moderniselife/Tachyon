@@ -61,7 +61,7 @@ public enum LoudnessLogic {
     }
 }
 
-// MARK: - OpenSubtitles
+// MARK: - Subtitle search
 
 public struct SubtitleHit: Decodable, Hashable, Identifiable, Sendable {
     public let osFileId: Int
@@ -73,11 +73,13 @@ public struct SubtitleHit: Decodable, Hashable, Identifiable, Sendable {
     public let aiTranslated: Bool
     public let trusted: Bool
     public let fps: Double?
+    /// "OpenSubtitles", "SubDL", "Gestdown" or "SubSource"; nil from older servers.
+    public let provider: String?
 
     public var id: Int { osFileId }
 
     public init(osFileId: Int, language: String = "", release: String = "", downloads: Int = 0, hearingImpaired: Bool = false,
-                machineTranslated: Bool = false, aiTranslated: Bool = false, trusted: Bool = false, fps: Double? = nil) {
+                machineTranslated: Bool = false, aiTranslated: Bool = false, trusted: Bool = false, fps: Double? = nil, provider: String? = nil) {
         self.osFileId = osFileId
         self.language = language
         self.release = release
@@ -87,10 +89,11 @@ public struct SubtitleHit: Decodable, Hashable, Identifiable, Sendable {
         self.aiTranslated = aiTranslated
         self.trusted = trusted
         self.fps = fps
+        self.provider = provider
     }
 
     private enum Keys: String, CodingKey {
-        case osFileId, language, release, downloads, hearingImpaired, machineTranslated, aiTranslated, trusted, fps
+        case osFileId, language, release, downloads, hearingImpaired, machineTranslated, aiTranslated, trusted, fps, provider
     }
 
     public init(from decoder: Decoder) throws {
@@ -104,6 +107,7 @@ public struct SubtitleHit: Decodable, Hashable, Identifiable, Sendable {
         aiTranslated = try c.decodeIfPresent(Bool.self, forKey: .aiTranslated) ?? false
         trusted = try c.decodeIfPresent(Bool.self, forKey: .trusted) ?? false
         fps = try c.decodeIfPresent(Double.self, forKey: .fps)
+        provider = try c.decodeIfPresent(String.self, forKey: .provider)
     }
 }
 
@@ -117,7 +121,7 @@ public struct SubtitlesStatus: Decodable, Sendable {
 
 public struct SubtitlePreferences: Decodable, Sendable {
     public let subtitleLanguage: String?
-    /// Subtitles on for everything in `subtitleLanguage`, fetched from OpenSubtitles when missing.
+    /// Subtitles on for everything in `subtitleLanguage`, fetched from a subtitle provider when missing.
     public let autoSubtitles: Bool?
     /// Grown-ups only: children's titles in the history don't count and none are suggested.
     public let noKids: Bool?
@@ -184,7 +188,8 @@ public enum SubtitleLogic {
         return t.isEmpty ? "Unnamed release" : t
     }
 
-    /// `1 download`, `12,400 downloads`, with the frame rate when the uploader gave one.
+    /// Where it came from, then `1 download`, `12,400 downloads` (left out when the provider
+    /// gives no count), then the frame rate when the uploader gave one.
     public static func meta(_ h: SubtitleHit) -> String {
         let digits = String(h.downloads)
         var grouped = ""
@@ -192,12 +197,18 @@ public enum SubtitleLogic {
             if i > 0, i % 3 == 0 { grouped.append(",") }
             grouped.append(ch)
         }
-        let count = "\(String(grouped.reversed())) download\(h.downloads == 1 ? "" : "s")"
-        guard let fps = h.fps, fps > 0 else { return count }
-        var s = String(format: "%.3f", fps)
-        while s.hasSuffix("0") { s.removeLast() }
-        if s.hasSuffix(".") { s.removeLast() }
-        return "\(count) \u{00B7} \(s) fps"
+        var parts: [String] = []
+        if let provider = h.provider { parts.append(provider) }
+        if h.provider == nil || h.downloads > 0 {
+            parts.append("\(String(grouped.reversed())) download\(h.downloads == 1 ? "" : "s")")
+        }
+        if let fps = h.fps, fps > 0 {
+            var s = String(format: "%.3f", fps)
+            while s.hasSuffix("0") { s.removeLast() }
+            if s.hasSuffix(".") { s.removeLast() }
+            parts.append("\(s) fps")
+        }
+        return parts.joined(separator: " \u{00B7} ")
     }
 
     /// OpenSubtitles tracks the server adds to a session: index from 2000, title `OS <release>`.
@@ -214,7 +225,7 @@ public enum SubtitleLogic {
     /// Text for a failed search or download. A 503 is the day's download quota running out.
     public static func errorMessage(_ error: Error) -> String {
         if let e = error as? ApiError {
-            if e.status == 503 { return e.message.isEmpty ? "The daily OpenSubtitles download limit is used up. Try again tomorrow." : e.message }
+            if e.status == 503 { return e.message.isEmpty ? "The daily subtitle download limit is used up. Try again tomorrow." : e.message }
             if e.status == 404 { return "Subtitle search is not set up on this server." }
         }
         return error.localizedDescription

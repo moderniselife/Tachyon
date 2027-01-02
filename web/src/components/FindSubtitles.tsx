@@ -16,7 +16,7 @@ interface Props {
   onDownloaded: (saved: SubtitleDownload, hit: SubtitleHit) => void;
 }
 
-/** "Find subtitles…": search OpenSubtitles for this title in one language and download a result. */
+/** "Find subtitles…": search the subtitle providers for this title in one language and download a result. */
 export function FindSubtitles({ titleId, fileId, defaultLanguage, className = '', onClose, onDownloaded }: Props) {
   const [picked, setPicked] = useState<string | null>(null);
   const lang = picked ?? defaultLanguage;

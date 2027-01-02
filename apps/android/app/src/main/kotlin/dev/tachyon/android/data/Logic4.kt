@@ -72,14 +72,14 @@ object SubtitleLogic {
 
     fun title(h: SubtitleHit): String = h.release.trim().ifEmpty { "Unnamed release" }
 
-    /** `1 download`, `12,400 downloads`, with the frame rate when the uploader gave one. */
+    /** Where it came from, then the download count (left out when the provider gives none), then the frame rate. */
     fun meta(h: SubtitleHit): String {
         val n = java.text.NumberFormat.getIntegerInstance(java.util.Locale.US).format(h.downloads)
-        val count = "$n download${if (h.downloads == 1L) "" else "s"}"
-        val fps = h.fps ?: return count
-        if (fps <= 0) return count
-        val txt = java.math.BigDecimal(fps).setScale(3, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
-        return "$count · $txt fps"
+        val count = "$n download${if (h.downloads == 1L) "" else "s"}".takeIf { h.provider == null || h.downloads > 0 }
+        val fps = h.fps?.takeIf { it > 0 }?.let {
+            java.math.BigDecimal(it).setScale(3, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString() + " fps"
+        }
+        return listOfNotNull(h.provider, count, fps).joinToString(" · ")
     }
 
     fun isOpenSubtitlesTrack(t: SubtitleTrack): Boolean = t.index >= 2000 && (t.title ?: "").startsWith("OS ")
@@ -91,7 +91,7 @@ object SubtitleLogic {
     }
 
     fun errorMessage(e: Throwable): String = when {
-        e is ApiException && e.status == 503 -> e.message.ifBlank { "The daily OpenSubtitles download limit is used up. Try again tomorrow." }
+        e is ApiException && e.status == 503 -> e.message.ifBlank { "The daily subtitle download limit is used up. Try again tomorrow." }
         e is ApiException && e.status == 404 -> "Subtitle search is not set up on this server."
         else -> e.message?.ifBlank { null } ?: "Something went wrong."
     }

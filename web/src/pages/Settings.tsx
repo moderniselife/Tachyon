@@ -249,8 +249,8 @@ export default function Settings() {
           {!prefs.data?.subtitleLanguage
             ? 'Pick a language above first.'
             : osubs.data?.enabled
-              ? 'Subtitles in this language come on for everything. When a file has none, Tachyon downloads them from OpenSubtitles as it starts.'
-              : 'Subtitles in this language come on for everything that has them. Downloading missing ones needs OpenSubtitles set up in Admin.'}
+              ? 'Subtitles in this language come on for everything. When a file has none, Tachyon downloads them from a subtitle provider as it starts.'
+              : 'Subtitles in this language come on for everything that has them. Downloading missing ones needs a subtitle provider set up in Admin.'}
         </p>
         {(setLang.isError || setAuto.isError) && <p className="set-note" role="alert">Could not save that.</p>}
       </section>

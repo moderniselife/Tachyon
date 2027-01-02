@@ -1797,18 +1797,22 @@ A profile can bring in what it watched elsewhere so recommendations know its tas
 | `GET /history/imports` | `{running, source?, done?, total?, last?, error?, sources: [{source, titles, lastWatched}]}`. `last` is `{source, rows, titles, matched, notFound, notFoundSample, inLibrary, markedWatched, at}`; `notFoundSample` lists up to 100 of the titles that matched nothing. |
 | `DELETE /history/imports/{source}` | Forgets what that source added (titles marked watched stay watched). `204`. |
 
-## Subtitle downloads (OpenSubtitles)
+## Subtitle downloads (OpenSubtitles, SubDL, Gestdown, SubSource)
 
-An admin saves an OpenSubtitles.com API key (and, for more than 5 downloads a day, an account).
+Every provider that is on is searched at once (10 s each when there are several) and the results
+make one list. OpenSubtitles needs an API key (and, for more than 5 downloads a day, an account),
+SubDL and SubSource need a key, and Gestdown (TV episodes only) needs nothing and is on unless
+the admin switches it off. A provider that answers "too many requests" is left alone until its
+reset.
 Downloads are stored as WebVTT for one file and appear in that file's `PlaySession.subtitles`
 from index 2000 (`external: true`, title `OS <release>`).
 
 | Route | |
 |---|---|
 | `GET /subtitles/status` | `{enabled}`. |
-| `GET /titles/{id}/subtitles/search?lang=en,fr` | Films and episodes (by TMDB/IMDb ids, else name and year): `{items: [{osFileId, language, release, downloads, hearingImpaired, machineTranslated, aiTranslated, trusted, fps}]}`, human-made and trusted first, then most downloaded. `404` when not set up. |
-| `POST /titles/{id}/subtitles/download` | `{osFileId, language, fileId?, label?}`: downloads for that version (default the best copy). Returns `{saved, remaining, resetTime}`. Start a new play session to see the track. `503` when the day's quota is used up. |
-| `GET /admin/subtitles/config`, `PUT /admin/subtitles/config` | `{enabled, hasKey, username, hasPassword}`; `PUT` takes `{enabled?, apiKey?, username?, password?}` (empty strings clear). |
+| `GET /titles/{id}/subtitles/search?lang=en,fr` | Films and episodes: `{items: [{osFileId, language, release, downloads, hearingImpaired, machineTranslated, aiTranslated, trusted, fps, provider}]}`, best first: people-made, closest release to the file, plain before hearing-impaired, then most popular (download counts compared within each provider). `downloads` is 0 when the provider gives none. `404` when no provider is on. |
+| `POST /titles/{id}/subtitles/download` | `{osFileId, language, fileId?, label?}`: downloads for that version (default the best copy). `osFileId` is negative for SubDL, Gestdown and SubSource and is only known until the server restarts (`400`: search again). Returns `{saved, remaining, resetTime}` (`remaining` is OpenSubtitles' quota, null otherwise). Start a new play session to see the track. `503` when a quota is used up. |
+| `GET /admin/subtitles/config`, `PUT /admin/subtitles/config` | `{enabled, hasKey, username, hasPassword, subdl: {enabled, hasKey}, gestdown: {enabled}, subsource: {enabled, hasKey}}`; `enabled` and the login are OpenSubtitles'. `PUT` takes `{enabled?, apiKey?, username?, password?, subdl?: {enabled?, apiKey?}, gestdown?: {enabled?}, subsource?: {enabled?, apiKey?}}` (empty strings clear). |
 | `POST /admin/subtitles/test` | `{ok, account, remaining?, error?}`. |
 
 ### Chapters

@@ -87,3 +87,11 @@ describe('subtitle errors', () => {
     expect(subtitleErrorMessage(42)).toBe('Something went wrong.');
   });
 });
+
+describe('where a result came from', () => {
+  it('names the provider, and leaves out a download count it does not give', () => {
+    expect(resultMeta({ provider: 'SubDL', downloads: 0, fps: null })).toBe('SubDL');
+    expect(resultMeta({ provider: 'Gestdown', downloads: 5, fps: 25 })).toBe('Gestdown · 5 downloads · 25 fps');
+    expect(resultMeta({ downloads: 0, fps: null })).toBe('0 downloads');
+  });
+});

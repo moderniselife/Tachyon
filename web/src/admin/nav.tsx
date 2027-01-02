@@ -69,7 +69,7 @@ export const NAV: NavGroup[] = [
     pages: [
       { to: '/admin/livetv', label: 'Live TV', words: 'tuners hdhomerun iptv m3u xmltv guide recording', icon: `${box(3, 8, 18, 12)}M8 3.5l4 4.5 4-4.5` },
       { to: '/admin/channels', label: 'Channels', words: 'tunarr syndicate schedule', icon: `${box(3, 5, 18, 14)}M3 10h18M9 10v9` },
-      { to: '/admin/playback', label: 'Playback', words: 'transcode workers subtitles opensubtitles downloads', icon: `M4 7h9M17 7h3M4 17h3M11 17h9${ring(15, 7, 2)}${ring(9, 17, 2)}` },
+      { to: '/admin/playback', label: 'Playback', words: 'transcode workers subtitles opensubtitles subdl gestdown subsource downloads', icon: `M4 7h9M17 7h3M4 17h3M11 17h9${ring(15, 7, 2)}${ring(9, 17, 2)}` },
     ],
   },
   {

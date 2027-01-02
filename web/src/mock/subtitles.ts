@@ -1,11 +1,20 @@
-// Mock OpenSubtitles: search, downloads that become subtitle tracks of a title's play sessions,
+// Mock subtitle providers: search, downloads that become subtitle tracks of a title's play sessions,
 // the day's quota, and the admin config. Mirrors /api/v1/subtitles and /api/v1/admin/subtitles.
+import type { SubtitlesConfigInput } from '../api/subtitles';
 import type { PlaySubtitle } from '../api/types';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
 const QUOTA = 5;
-let config = { enabled: true, hasKey: true, username: 'joe', hasPassword: true };
+let config = {
+  enabled: true,
+  hasKey: true,
+  username: 'joe',
+  hasPassword: true,
+  subdl: { enabled: false, hasKey: false },
+  gestdown: { enabled: true },
+  subsource: { enabled: false, hasKey: false },
+};
 let remaining = QUOTA;
 
 interface Release {
@@ -71,6 +80,7 @@ export function handleSubtitles(method: string, path: string, q: URLSearchParams
         aiTranslated: !!r.aiTranslated,
         trusted: !!r.trusted,
         fps: r.fps,
+        provider: 'OpenSubtitles',
       })),
     });
   }
@@ -92,12 +102,19 @@ export function handleSubtitles(method: string, path: string, q: URLSearchParams
 
   if (method === 'GET' && path === '/admin/subtitles/config') return json(config);
   if (method === 'PUT' && path === '/admin/subtitles/config') {
-    const b = (body ?? {}) as { enabled?: boolean; apiKey?: string; username?: string; password?: string };
+    const b = (body ?? {}) as SubtitlesConfigInput;
+    const keyed = (cur: { enabled: boolean; hasKey: boolean }, p?: { enabled?: boolean; apiKey?: string }) => {
+      const hasKey = p?.apiKey !== undefined ? p.apiKey !== '' : cur.hasKey;
+      return { enabled: p?.enabled ?? (p?.apiKey ? true : cur.enabled), hasKey };
+    };
     config = {
       enabled: b.enabled ?? config.enabled,
       hasKey: b.apiKey !== undefined ? b.apiKey !== '' : config.hasKey,
       username: b.username ?? config.username,
       hasPassword: b.password !== undefined ? b.password !== '' : config.hasPassword,
+      subdl: keyed(config.subdl, b.subdl),
+      gestdown: { enabled: b.gestdown?.enabled ?? config.gestdown.enabled },
+      subsource: keyed(config.subsource, b.subsource),
     };
     return json(config);
   }

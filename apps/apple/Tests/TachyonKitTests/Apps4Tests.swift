@@ -103,6 +103,8 @@ final class SubtitleDownloadTests: XCTestCase {
         XCTAssertEqual(SubtitleLogic.meta(hits[1]), "1 download")
         XCTAssertEqual(SubtitleLogic.meta(SubtitleHit(osFileId: 1, downloads: 5, fps: 25)), "5 downloads \u{00B7} 25 fps")
         XCTAssertEqual(SubtitleLogic.meta(SubtitleHit(osFileId: 1, downloads: 1_234_567)), "1,234,567 downloads")
+        XCTAssertEqual(SubtitleLogic.meta(SubtitleHit(osFileId: -1, provider: "SubDL")), "SubDL")
+        XCTAssertEqual(SubtitleLogic.meta(SubtitleHit(osFileId: -2, downloads: 5, provider: "Gestdown")), "Gestdown \u{00B7} 5 downloads")
     }
 
     func testNewTrackAfterDownload() throws {

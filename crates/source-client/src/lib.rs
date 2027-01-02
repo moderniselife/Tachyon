@@ -347,7 +347,7 @@ impl Source {
         let mut delay = Duration::from_millis(500);
         let mut last = SourceError::Request(url.clone(), "no attempt".into());
         for attempt in 1..=ATTEMPTS {
-            match self.health.gate() {
+            match self.health.peek() {
                 health::Gate::Open => return Err(SourceError::CircuitOpen(self.cfg.name.clone())),
                 health::Gate::Wait(d) => tokio::time::sleep(d).await,
                 health::Gate::Go => {}
@@ -359,6 +359,13 @@ impl Source {
                 .acquire_owned()
                 .await
                 .expect("semaphore never closes");
+            // Asked only now, right before sending: a request that claimed the one half-open test
+            // and then waited in the budget or for a connection (or was dropped there) kept the
+            // whole source refused.
+            match self.health.gate() {
+                health::Gate::Open => return Err(SourceError::CircuitOpen(self.cfg.name.clone())),
+                health::Gate::Wait(_) | health::Gate::Go => {}
+            }
             let sent = Instant::now();
             self.note_request();
             match self.request(&url, &range).send().await {

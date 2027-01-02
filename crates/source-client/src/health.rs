@@ -17,6 +17,9 @@ use serde::Serialize;
 const WINDOW: usize = 200;
 const TRIP: u32 = 5;
 const OPEN_FOR: Duration = Duration::from_secs(30);
+/// A test request that has said nothing for this long (cancelled, dropped, still hanging) no
+/// longer holds the circuit shut: the next request tests the source instead.
+const PROBE_FOR: Duration = Duration::from_secs(60);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -60,7 +63,8 @@ struct Inner {
     failures: u64,
     consecutive: u32,
     open_until: Option<Instant>,
-    probing: bool,
+    /// A half-open test request is out, since then.
+    probing: Option<Instant>,
     backoff_until: Option<Instant>,
     bytes_today: u64,
     day: u64,
@@ -100,7 +104,7 @@ impl Health {
                 failures: 0,
                 consecutive: 0,
                 open_until: None,
-                probing: false,
+                probing: None,
                 backoff_until: None,
                 bytes_today: 0,
                 day: today(),
@@ -115,6 +119,19 @@ impl Health {
             .store(slow_ms, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// What `gate` would say, without claiming the half-open test request.
+    pub fn peek(&self) -> Gate {
+        let g = self.inner.lock().unwrap();
+        let now = Instant::now();
+        if g.open_until.is_some_and(|u| now < u) {
+            return Gate::Open;
+        }
+        match g.backoff_until {
+            Some(until) if now < until => Gate::Wait(until - now),
+            _ => Gate::Go,
+        }
+    }
+
     pub fn gate(&self) -> Gate {
         self.gate_at(Instant::now())
     }
@@ -125,11 +142,14 @@ impl Health {
             if now < until {
                 return Gate::Open;
             }
-            // half open: one request tests the source
-            if g.probing {
+            // half open: one request tests the source. A test that never reported back (its
+            // reader gave up) must not keep the source shut for ever.
+            if g.probing
+                .is_some_and(|since| now.duration_since(since) < PROBE_FOR)
+            {
                 return Gate::Open;
             }
-            g.probing = true;
+            g.probing = Some(now);
         }
         match g.backoff_until {
             Some(until) if now < until => Gate::Wait(until - now),
@@ -155,7 +175,7 @@ impl Health {
         Self::push(&mut g, true);
         g.consecutive = 0;
         g.open_until = None;
-        g.probing = false;
+        g.probing = None;
     }
 
     /// A network error or 5xx. True when this one opened the circuit.
@@ -168,10 +188,10 @@ impl Health {
         Self::push(&mut g, false);
         g.failures += 1;
         g.consecutive += 1;
-        if g.probing || g.consecutive >= TRIP {
+        if g.probing.is_some() || g.consecutive >= TRIP {
             let opened = g.open_until.is_none_or(|u| u <= now);
             g.open_until = Some(now + OPEN_FOR);
-            g.probing = false;
+            g.probing = None;
             return opened;
         }
         false
@@ -188,12 +208,12 @@ impl Health {
         if g.backoff_until.is_none_or(|u| u < until) {
             g.backoff_until = Some(until);
         }
-        g.probing = false;
+        g.probing = None;
     }
 
     /// A request that ended without saying anything about the source (404, cancelled).
     pub fn neutral(&self) {
-        self.inner.lock().unwrap().probing = false;
+        self.inner.lock().unwrap().probing = None;
     }
 
     pub fn add_bytes(&self, n: u64) {
@@ -293,6 +313,24 @@ mod tests {
         h.success(Duration::from_millis(100));
         assert_eq!(h.gate_at(much_later), Gate::Go);
         assert_eq!(h.gate_at(much_later), Gate::Go, "closed again");
+    }
+
+    #[test]
+    fn a_test_request_that_never_reports_back_does_not_keep_the_source_shut() {
+        let h = Health::new(5000);
+        let t0 = Instant::now();
+        for _ in 0..TRIP {
+            h.failure_at(t0);
+        }
+        let later = t0 + OPEN_FOR + Duration::from_millis(1);
+        assert_eq!(h.gate_at(later), Gate::Go, "the test request");
+        // its reader gave up: no success, failure or neutral ever comes
+        assert_eq!(h.gate_at(later + Duration::from_secs(5)), Gate::Open);
+        assert_eq!(
+            h.gate_at(later + PROBE_FOR + Duration::from_millis(1)),
+            Gate::Go,
+            "another request tests the source"
+        );
     }
 
     #[test]
